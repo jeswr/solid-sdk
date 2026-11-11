@@ -1,12 +1,19 @@
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConnectionState } from "../../src/auth/connections.js";
 import { ConnectionCard } from "../../src/ui/ConnectionCard.js";
 import { PlanReport } from "../../src/ui/Report.js";
-import { fakeConnections, samplePlan, sourceRoot, sourceWebId } from "./fixtures.js";
+import {
+  connectionFor,
+  fakeAuth,
+  fakeConnections,
+  samplePlan,
+  sourceRoot,
+  sourceWebId,
+} from "./fixtures.js";
 
 afterEach(cleanup);
 const connected: ConnectionState = {
@@ -65,6 +72,31 @@ describe("server identity on connection cards", () => {
     } else expect(notice).not.toBeInTheDocument();
   });
 
+  it("shows the sign-in form only once this account's step is reached", async () => {
+    const connection = connectionFor("target", fakeAuth(null));
+    const state = {
+      ...connected,
+      status: "signed-out",
+      root: null,
+      roots: [],
+      webId: null,
+    } as const;
+    const card = (later: boolean) => (
+      <ConnectionCard
+        connection={connection}
+        state={{ ...state, roots: [] }}
+        side="target"
+        disabled={false}
+        later={later}
+      />
+    );
+    const view = render(card(true));
+    expect(screen.getByText(/sign in to this account in the next step/)).toBeVisible();
+    view.rerender(card(false));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "WebID" })).toBeVisible());
+    expect(screen.queryByText(/in the next step/)).not.toBeInTheDocument();
+  });
+
   it("keeps an unknown-target plan actionable and offers no writable resolution", () => {
     render(
       <PlanReport
@@ -84,6 +116,7 @@ describe("server identity on connection cards", () => {
             },
           ],
         }}
+        sourceRoot={sourceRoot}
         resolutions={{}}
         onChange={() => {}}
       />,
@@ -92,6 +125,6 @@ describe("server identity on connection cards", () => {
       /Go back to options to reconnect or choose another target/,
     );
     expect(screen.getAllByRole("radio")).toHaveLength(1);
-    expect(screen.getByRole("radio", { name: /Stop migration/ })).toBeVisible();
+    expect(screen.getByRole("radio", { name: /Stop the migration/ })).toBeVisible();
   });
 });

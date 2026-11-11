@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { ErrorBoundary, ThemeProvider, ThemeToggle } from "@jeswr/app-shell";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
@@ -109,6 +110,17 @@ function downloadReport(report: RunReport): void {
   anchor.download = "pod-migration-report.json";
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function formatSize(bytes: number): string {
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+  const power = bytes < 1000 ? 0 : Math.min(Math.floor(Math.log10(bytes) / 3), units.length - 1);
+  return new Intl.NumberFormat(undefined, {
+    style: "unit",
+    unit: units[power],
+    unitDisplay: power ? "short" : "long",
+    maximumFractionDigits: 1,
+  }).format(bytes / 1000 ** power);
 }
 
 function ProgressView({
@@ -276,14 +288,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<RunReport | null>(null);
   const [previous, setPrevious] = useState(readPreviousRun);
+  const [accepted, setAccepted] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
   const operation = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => {
-    for (const connection of connections) void connection.initialize(location.href);
-  }, [connections]);
   useEffect(() => {
     if (steps[step]) heading.current?.focus();
   }, [step]);
@@ -295,6 +305,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     [],
   );
 
+  // Leaving stops a run after the current request, so the browser asks first.
+  useEffect(() => {
+    if (busy !== "running") return;
+    const confirmLeave = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", confirmLeave);
+    return () => window.removeEventListener("beforeunload", confirmLeave);
+  }, [busy]);
+
   const source = useMemo<PodSide | null>(
     () =>
       sourceState.root && sourceState.webId
@@ -304,11 +322,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             implementation: sourceState.implementation,
             publicHttp: createPodHttp({
               root: sourceState.root,
-              fetch: sourceConnection.auth.publicFetch,
+              fetch: sourceConnection.publicFetch,
             }),
             http: createPodHttp({
               root: sourceState.root,
-              fetch: sourceConnection.auth.authenticatedFetch,
+              fetch: sourceConnection.fetch,
             }),
           }
         : null,
@@ -323,7 +341,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             implementation: targetState.implementation,
             http: createPodHttp({
               root: targetState.root,
-              fetch: targetConnection.auth.authenticatedFetch,
+              fetch: targetConnection.fetch,
             }),
           }
         : null,
@@ -337,6 +355,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     operation.current = null;
     setPlan(null);
     setResolutions({});
+    setAccepted(false);
     setError(null);
     setBusy(null);
     setCancelling(false);
@@ -381,12 +400,13 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     ).length ?? 0;
   const aborted = plan?.report.some((item) => resolutions[item.id] === "abort") ?? false;
   const ready = Boolean(
-    plan && source && target && destination && !unresolved && !aborted && !busy,
+    plan && source && target && destination && !unresolved && !aborted && !busy && accepted,
   );
 
   function invalidateOptions(): void {
     setPlan(null);
     setResolutions({});
+    setAccepted(false);
     setError(null);
   }
 
@@ -396,6 +416,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     const current = ++generation.current;
     operation.current = controller;
     setBusy("planning");
+    setAccepted(false);
     setStep(3);
     setPlan(null);
     setProgress(null);
@@ -512,8 +533,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         ],
       };
     } finally {
-      if (generation.current === current) {
-        persist();
+      // Keep the record even when an account change ended the run: it lists what was written.
+      persist();
+      if (generation.current !== current) setPrevious(journal);
+      else {
         setReport(journal);
         setStep(5);
         setBusy(null);
@@ -546,14 +569,17 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         </div>
       </header>
       <main id="main">
-        <section className="intro">
-          <span className="eyebrow">A careful move, on your terms</span>
+        <section className={step === 0 ? "intro" : "intro compact"}>
           <h1>Your pod. A new home.</h1>
-          <p>Copy your files between Solid pods, with a clear plan for who can access them.</p>
-          <div className="safety-note">
-            <span aria-hidden="true">◇</span> Review first. Keep control. Your source stays in
-            place.
-          </div>
+          {step === 0 && (
+            <>
+              <p>Copy your files between Solid pods, with a clear plan for who can access them.</p>
+              <div className="safety-note">
+                <span aria-hidden="true">◇</span> Review first. Keep control. Your source stays in
+                place.
+              </div>
+            </>
+          )}
         </section>
         <nav aria-label="Migration steps">
           <ol className="stepper">
@@ -604,34 +630,35 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               {error}
             </p>
           )}
-          {step < 3 && (
-            <>
-              <p className="section-description">
-                {step === 0
-                  ? "Start with the account that holds the files you want to copy."
-                  : step === 1
-                    ? "Sign in to the account that will receive your files. You can use a different provider."
-                    : "Choose where your files will go and how links should be handled."}
-              </p>
-              <div className="connections-grid">
-                <ConnectionCard
-                  connection={sourceConnection}
-                  state={sourceState}
-                  side="source"
-                  disabled={Boolean(busy)}
-                />
-                <div className="direction" aria-hidden="true">
-                  →
-                </div>
-                <ConnectionCard
-                  connection={targetConnection}
-                  state={targetState}
-                  side="target"
-                  disabled={Boolean(busy)}
-                />
+          <div hidden={step >= 3}>
+            <p className="section-description">
+              {step === 0
+                ? "Start with the account that holds the files you want to copy."
+                : step === 1
+                  ? "Sign in to the account that will receive your files. You can use a different provider."
+                  : "Choose where your files will go and how links should be handled."}
+            </p>
+            <div className="connections-grid">
+              <ConnectionCard
+                key={sourceConnection.id}
+                connection={sourceConnection}
+                state={sourceState}
+                side="source"
+                disabled={Boolean(busy) || !!targetState.signingIn}
+              />
+              <div key="direction" className="direction" aria-hidden="true">
+                →
               </div>
-            </>
-          )}
+              <ConnectionCard
+                key={targetConnection.id}
+                connection={targetConnection}
+                state={targetState}
+                side="target"
+                later={step === 0}
+                disabled={Boolean(busy) || !!sourceState.signingIn}
+              />
+            </div>
+          </div>
           {step === 0 && (
             <div className="actions">
               <button
@@ -738,8 +765,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               {plan && !busy && (
                 <>
                   <p className="section-description">
-                    Review the destination and every permission choice. Nothing has been written
-                    yet.
+                    Check where your files go and answer the questions below. Nothing has been
+                    written yet.
                   </p>
                   <div className="route-summary">
                     <div>
@@ -762,8 +789,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       <dd>{plan.stats.containers}</dd>
                     </div>
                     <div>
-                      <dt>Bytes</dt>
-                      <dd>{plan.stats.bytes.toLocaleString()}</dd>
+                      <dt>Size</dt>
+                      <dd>{formatSize(plan.stats.bytes)}</dd>
                     </div>
                     <div>
                       <dt>Permission documents</dt>
@@ -776,7 +803,15 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       {plan.sourceSystem.toUpperCase()} → {plan.targetSystem.toUpperCase()}
                     </abbr>
                   </p>
-                  <PlanReport plan={plan} resolutions={resolutions} onChange={setResolutions} />
+                  <PlanReport
+                    plan={plan}
+                    sourceRoot={source?.root ?? ""}
+                    resolutions={resolutions}
+                    onChange={(next) => {
+                      setAccepted(false);
+                      setResolutions(next);
+                    }}
+                  />
                   <div aria-live="polite" className={`notice ${aborted ? "error" : ""}`}>
                     {aborted ? (
                       <>
@@ -784,11 +819,20 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                         it to a safe option or go back.
                       </>
                     ) : unresolved ? (
-                      `${unresolved} permission ${unresolved === 1 ? "decision still needs" : "decisions still need"} your choice.`
+                      `${unresolved.toLocaleString()} ${unresolved === 1 ? "item still needs" : "items still need"} your choice.`
                     ) : (
-                      "All required decisions are resolved. You can start when you are ready."
+                      "Every choice is made. Confirm below, then start when you are ready."
                     )}
                   </div>
+                  <label className="toggle-option acceptance">
+                    <input
+                      type="checkbox"
+                      checked={accepted}
+                      disabled={unresolved > 0 || aborted}
+                      onChange={(event) => setAccepted(event.target.checked)}
+                    />
+                    <span>I have reviewed the destination and these choices.</span>
+                  </label>
                   <div className="actions">
                     <button type="button" onClick={() => setStep(2)}>
                       Back to options

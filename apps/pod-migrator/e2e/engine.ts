@@ -1,4 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+import { reportItem } from "@jeswr/pod-access";
+
+const root = "https://alice.solidcommunity.net/";
+
 // Deterministic, inert screenshot engine; never included in production builds.
 export function createPodHttp({ root }: { root: string }) {
   return { root };
@@ -11,54 +15,36 @@ export async function planMigration({ onProgress }: { onProgress?: (progress: un
     targetSystem: "acp",
     resources: [],
     stats: { containers: 12, resources: 116, bytes: 2841024, aclDocuments: 24 },
+    // The engine's own wording and quantities, so the screens show what a real plan looks like.
     report: [
-      {
-        id: "owner",
-        kind: "source-owner-kept",
-        severity: "info",
-        resourceUrl: "https://alice.solidcommunity.net/",
-        title: "Your source account keeps its access",
-        explanation:
-          "Your original WebID will keep the permissions it already has, so you can continue using both accounts.",
-        recommended: "acknowledge",
-        options: [
-          {
-            id: "acknowledge",
-            label: "Keep this access",
-            description: "Keep the original account’s permissions.",
-          },
-        ],
-      },
-      {
-        id: "friends",
-        kind: "group-unsupported",
-        severity: "needs-decision",
-        resourceUrl: "https://alice.solidcommunity.net/shared/",
-        title: "Choose what happens to your friends group",
-        explanation:
-          "The destination cannot follow this group’s changing membership. Leaving out this grant means the group will not receive access from this rule. It does not make anything more public.",
-        sourceRuleTurtle:
-          "@prefix acl: <http://www.w3.org/ns/auth/acl#>. <#friends> acl:mode acl:Read.",
-        recommended: "skip",
-        options: [
-          {
-            id: "skip",
-            label: "Leave out the group grant",
-            description: "Group members will not receive access from this rule.",
-          },
-          {
-            id: "expand",
-            label: "Use the current members",
-            description:
-              "Give access to the people in the group today. Future membership changes will not follow.",
-          },
-          {
-            id: "abort",
-            label: "Stop the migration",
-            description: "Do not write anything to the destination.",
-          },
-        ],
-      },
+      reportItem(
+        "protected-target",
+        root,
+        "The target root and target WebID document are protected. Root merging preserves existing member controls and requires a safety proof.",
+        ["skip", "merge", "abort"],
+      ),
+      ...["contacts/", "profile/", "settings/"].map((path) =>
+        reportItem("target-exists", root + path, "This target path already exists.", [
+          "skip",
+          "abort",
+        ]),
+      ),
+      reportItem(
+        "group-unsupported",
+        `${root}shared/`,
+        "ACP has no WAC groups. Publicly readable current members: https://bob.example/#me.",
+        ["skip", "expand", "abort"],
+        "0",
+        "@prefix acl: <http://www.w3.org/ns/auth/acl#>. <#friends> acl:mode acl:Read.",
+      ),
+      ...Array.from({ length: 128 }, (_, index) =>
+        reportItem(
+          "source-owner-kept",
+          `${root}documents/note-${index}.ttl`,
+          "The source owner's WebID is kept verbatim.",
+          ["acknowledge"],
+        ),
+      ),
     ],
   };
 }

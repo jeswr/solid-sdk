@@ -199,3 +199,10 @@ it("keeps the same-account job through status flickers and warns before leaving 
   window.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(false);
 });
+
+it("offers Pod Migrator for moving to another provider", () => {
+  render(<ExportSettings />);
+  const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
+  expect(link.getAttribute("href")).toBe("https://jeswr.github.io/solid-sdk/pod-migrator/");
+  expect(link.getAttribute("rel")).toContain("noopener");
+});
