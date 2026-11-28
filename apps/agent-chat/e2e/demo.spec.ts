@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 async function holdUntil(page: Page, name: RegExp, ready: Locator) {
@@ -41,8 +42,13 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   await holdUntil(page, /Hold to set limit/, page.getByText(/This demo signs fictional approvals/));
   await confirmDemo(page);
   await expect(page.getByText(/New rule: up to \$100\/month at Stride & Co/)).toBeVisible();
+  await expect(page.locator(".limit-chip").last()).toContainText("$20 of $100");
+  await page.reload();
+  await expect(page.locator(".receipt-head")).toHaveCount(1);
   await send(page, "Reorder my usual socks");
   await expect(page.locator(".limit-chip").last()).toContainText("$32 of $100");
+  await page.reload();
+  await expect(page.locator(".receipt-head")).toHaveCount(2);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await send(page, "Get the Stormshell jacket too");
   await expect(
@@ -50,7 +56,29 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   ).toBeVisible();
   await page.getByRole("button", { name: "Not now" }).last().click();
   await expect(page.getByText(/Nothing was charged/)).toBeVisible();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download my records" }).click();
+  expect((await downloading).suggestedFilename()).toBe("errand-records.json");
+  await page.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
+  await expect(page.locator(".stopped-banner")).toContainText("until you resume");
+  await page.reload();
+  await expect(page.locator(".stopped-banner")).toContainText("until you resume");
+  await page.getByRole("button", { name: /^(What it can do|Can do)$/ }).click();
+  await expect(page.getByText("$32 of $100", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await expect(page.getByText("$32 of $100", { exact: false })).toBeVisible();
+  await holdUntil(page, /^Hold to start over/, page.getByText(/No spending limits yet/));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /What should I take care of/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accounts" })).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("Accounts is visible only in preview", async ({ page }) => {
+  await page.goto("/?preview=accounts");
+  await page.getByRole("button", { name: "Accounts" }).click();
+  await expect(page.getByText(/These rows are examples/)).toBeVisible();
 });
 
 test("mortgage: share only what is needed, face check, signed decision", async ({ page }) => {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { useState, useSyncExternalStore } from "react";
 import type { Session } from "../engine/session.js";
 import type { ProductView } from "../engine/types.js";
@@ -26,6 +27,8 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
   const [record, setRecord] = useState<string>();
   const [sheetHidden, setSheetHidden] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
+  const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
   const products: ProductView[] = state.chats.flatMap((c) =>
     c.messages.flatMap((m) => (m.type === "products" ? m.items : [])),
@@ -43,6 +46,13 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
   };
   const title =
     view === "chat" ? (chat?.title ?? "New chat") : NAV.find((n) => n.id === view)?.label;
+
+  if (!state.deviceKid)
+    return (
+      <p className="column muted" role="status">
+        Opening Errand…
+      </p>
+    );
 
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
@@ -79,7 +89,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           </button>
         ))}
         <h6>You</h6>
-        {NAV.slice(1).map((n) => (
+        {navigation.slice(1).map((n) => (
           <button
             key={n.id}
             type="button"
@@ -119,7 +129,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
           onClick={() => engine.stop()}
-          disabled={state.stopped}
+          disabled={state.stopped || state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
         >
           <span className="dot" /> {state.stopped ? "Stopped" : "Stop"}
@@ -127,7 +137,13 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
       </header>
 
       <main className="main">
-        {state.stopped && (
+        {(state.storageNotice || state.restoreNotice) && (
+          <div className="column muted" role="status">
+            {state.storageNotice && <div>{state.storageNotice}</div>}
+            {state.restoreNotice && <div>{state.restoreNotice}</div>}
+          </div>
+        )}
+        {state.stopped && !state.resetting && (
           <div className="stopped-banner" role="status">
             <Icon name="pause" size={16} />
             <span>Stopped. {AGENT_NAME} will take no action until you resume.</span>
@@ -148,7 +164,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
             )}
           </div>
         )}
-        {view === "chat" && (
+        {view === "chat" && !state.resetting && (
           <>
             <Conversation
               session={session}
@@ -162,14 +178,16 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         {view === "can-do" && (
           <CanDo session={session} state={state} onStop={() => engine.stop()} />
         )}
-        {view === "activity" && <Activity state={state} open={record} onOpen={setRecord} />}
-        {view === "accounts" && <Accounts />}
+        {view === "activity" && (
+          <Activity session={session} state={state} open={record} onOpen={setRecord} />
+        )}
+        {view === "accounts" && accountsPreview && <Accounts />}
       </main>
 
       {view === "chat" && <Glance state={state} onOpenActivity={openRecord} />}
 
       <nav className="tabbar" aria-label="Sections">
-        {NAV.map((n) => (
+        {navigation.map((n) => (
           <button
             key={n.id}
             type="button"

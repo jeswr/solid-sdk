@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { type CheckLine, formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../engine/session.js";
@@ -243,7 +244,7 @@ function Message({
                   key={c.id}
                   type="button"
                   className="chip"
-                  disabled={state.working}
+                  disabled={state.working || state.stopped}
                   onClick={() => void session.send(`Go with ${c.party}`)}
                 >
                   Go with {c.party}
@@ -559,7 +560,13 @@ export function Conversation({
           </p>
           <div className="chips">
             {STARTERS.map((s) => (
-              <button key={s} type="button" className="chip" onClick={() => void session.send(s)}>
+              <button
+                key={s}
+                type="button"
+                className="chip"
+                disabled={state.stopped}
+                onClick={() => void session.send(s)}
+              >
                 {s}
               </button>
             ))}

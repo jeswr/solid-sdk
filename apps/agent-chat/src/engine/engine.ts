@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The agent engine behind the chat. The core (scripted or a live model) only proposes; every
  * purchase, data share and step-up goes through the outbound gate in @jeswr/agent-consent,
@@ -42,6 +43,7 @@ import {
 } from "@jeswr/agent-consent";
 import { type PasskeyEnv, type UserCheck, verifyUser } from "../ui/passkey.js";
 import { Parties } from "./parties.js";
+import { restoreSnapshot, type SessionStorage, type Snapshot, settledMessage } from "./storage.js";
 import type {
   ActivityEntry,
   Chat,
@@ -72,6 +74,7 @@ export interface EngineOptions {
   readonly now?: () => Date;
   readonly demoMode?: boolean;
   readonly passkeyEnv?: () => PasskeyEnv;
+  readonly storage?: SessionStorage;
 }
 
 export interface RunToken {
@@ -109,6 +112,8 @@ export class StoppedError extends Error {
 }
 
 const UNDO_MS = 10 * 60_000;
+const STORAGE_UNAVAILABLE = "This session will not be kept.";
+const INITIAL_ORDINAL = 20418;
 
 export class Engine {
   private state: EngineState;
@@ -119,9 +124,12 @@ export class Engine {
   private readonly ruleRecords: string[] = [];
   /** Fail closed immediately, including while the signed revocation is being persisted. */
   private readonly revokedRules = new Set<string>();
+  /** Raised rules retire the previous ID without withdrawing authority from its successors. */
+  private readonly retiredRules = new Set<string>();
   /** Verified ancestry includes retired rules, so direct links can be followed transitively. */
   private readonly ruleLineage = new Map<string, readonly string[]>();
   private readonly approvalRecords = new Map<string, string>();
+  private readonly consumedApprovals: string[] = [];
   private readonly attestations = new Map<string, string>();
   private readonly ledger: SpendRecord[] = [];
   private readonly history = new Map<string, { purchases: number; shares: number }>();
@@ -129,14 +137,19 @@ export class Engine {
   private resolver: Resolver | undefined;
   private approvalAttempt?: ApprovalAttempt;
   private approvalTimer: ReturnType<typeof setTimeout> | undefined;
-  private seq = 0;
+  private seq = 1;
   private runController = new AbortController();
   private actionQueue: Promise<void> = Promise.resolve();
   private readonly pace: number;
   private readonly clock: () => Date;
   readonly demoMode: boolean;
   private readonly passkeyEnv?: () => PasskeyEnv;
-  /** Products shown in the current chat, so "choose" and follow-ups can find them. */
+  private readonly storage?: SessionStorage;
+  private storageEnabled = false;
+  private write?: Promise<void>;
+  private dirty = false;
+  private workingChat?: string;
+  private ordinal = INITIAL_ORDINAL;
   readonly ready: Promise<void>;
 
   constructor(options: EngineOptions = {}) {
@@ -144,22 +157,27 @@ export class Engine {
     this.clock = options.now ?? (() => new Date());
     this.demoMode = options.demoMode === true;
     this.passkeyEnv = options.passkeyEnv;
-    const first: Chat = { id: "chat-1", title: "New chat", messages: [] };
-    this.state = {
-      chats: [first],
-      activeChat: first.id,
+    this.storage = options.storage;
+    this.state = this.emptyState();
+    this.ready = this.init();
+  }
+
+  private emptyState(): EngineState {
+    return {
+      chats: [{ id: "chat-1", title: "New chat", messages: [] }],
+      activeChat: "chat-1",
       rules: [],
       activity: [],
       stopped: false,
       working: false,
       core: "scripted",
-      liveAvailable: false,
+      liveAvailable: this.state?.liveAvailable ?? false,
     };
-    this.ready = this.init();
   }
 
   private async init(): Promise<void> {
-    this.key = await createDeviceKey();
+    await this.restore();
+    this.key ??= await createDeviceKey();
     this.parties = await Parties.create(
       [
         ...STORES.map((s) => ({ id: s.id, name: s.name })),
@@ -171,7 +189,173 @@ export class Engine {
       ],
       this.clock,
     );
+    this.storageEnabled = !!this.storage && !this.state.storageNotice;
     this.set({ deviceKid: this.key.kid });
+  }
+
+  private async restore(): Promise<void> {
+    if (!this.storage) return;
+    try {
+      const stored = await this.storage.load();
+      if (stored === undefined) return;
+      const restored = await restoreSnapshot(stored);
+      if (!restored) {
+        this.set({ restoreNotice: "Your saved session could not be read and was discarded." });
+        await this.storage.clear();
+        return;
+      }
+      const { snapshot, records, discardedRecords } = restored;
+      this.key = snapshot.key;
+      this.seq = snapshot.seq;
+      this.ordinal = snapshot.ordinal;
+      this.ledger.push(...snapshot.ledger);
+      for (const spend of this.ledger) {
+        const purchases = this.history.get(spend.merchant)?.purchases ?? 0;
+        this.history.set(spend.merchant, { purchases: purchases + 1, shares: 0 });
+      }
+      for (const [id, count] of snapshot.declined) this.declined.set(id, count);
+      for (const id of snapshot.revokedRules) this.revokedRules.add(id);
+      for (const id of snapshot.retiredRules) this.retiredRules.add(id);
+      this.consumedApprovals.push(...snapshot.consumedApprovals);
+      for (const jws of snapshot.ruleRecords) {
+        this.ruleRecords.push(jws);
+        const record = records.get(jws);
+        if (record?.type === "spending-rule") {
+          this.ruleJwsIds.set(jws, record.rule.id);
+          this.ruleLineage.set(record.rule.id, record.rule.supersedes ?? []);
+        }
+      }
+      const rules = this.ruleViews(await this.verifiedRules());
+      this.set({
+        chats: snapshot.chats,
+        activeChat: snapshot.activeChat,
+        activity: snapshot.activity,
+        stopped: snapshot.stopped,
+        rules,
+        ...(discardedRecords
+          ? {
+              restoreNotice: "Some saved consent records could not be verified and were discarded.",
+            }
+          : {}),
+      });
+      if (snapshot.interruptedChat) {
+        this.push(snapshot.interruptedChat, {
+          type: "text",
+          role: "agent",
+          text: "A task was interrupted when the page reloaded.",
+        });
+      }
+      if (discardedRecords || snapshot.interruptedChat) await this.storage.save(this.snapshot());
+    } catch {
+      this.set({ storageNotice: STORAGE_UNAVAILABLE });
+    }
+  }
+
+  private snapshot(): Snapshot {
+    const interruptedChat = this.workingChat ?? this.state.pending?.chatId;
+    return {
+      version: 1,
+      key: this.key,
+      chats: this.state.chats.map((chat) => ({
+        ...chat,
+        messages: chat.messages.map(settledMessage).filter((message) => message !== undefined),
+      })),
+      activeChat: this.state.activeChat,
+      activity: this.state.activity,
+      ruleRecords: [...this.ruleRecords],
+      revokedRules: [...this.revokedRules],
+      consumedApprovals: [...this.consumedApprovals],
+      retiredRules: [...this.retiredRules],
+      ledger: [...this.ledger],
+      declined: [...this.declined],
+      stopped: this.state.stopped,
+      seq: this.seq,
+      ordinal: this.ordinal,
+      ...(interruptedChat ? { interruptedChat } : {}),
+    };
+  }
+
+  private persist(): void {
+    if (!this.storageEnabled || !this.storage) return;
+    this.dirty = true;
+    if (this.write) return;
+    const storage = this.storage;
+    this.write = (async () => {
+      // Collapse synchronous updates and serialize transactions so an older write cannot win.
+      await Promise.resolve();
+      try {
+        while (this.dirty && this.storageEnabled) {
+          this.dirty = false;
+          await storage.save(this.snapshot());
+        }
+      } catch {
+        this.storageEnabled = false;
+        this.set({ storageNotice: STORAGE_UNAVAILABLE });
+      } finally {
+        this.write = undefined;
+      }
+    })();
+  }
+
+  async flushPersistence(): Promise<void> {
+    await this.write;
+  }
+
+  async startOver(): Promise<void> {
+    await this.ready;
+    if (this.state.resetting) return;
+    this.set({ resetting: true });
+    this.storageEnabled = false;
+    this.stop();
+    await this.flushPersistence();
+    let storageNotice: string | undefined;
+    try {
+      await this.storage?.clear();
+    } catch {
+      storageNotice = STORAGE_UNAVAILABLE;
+    }
+    this.key = await createDeviceKey();
+    this.ruleRecords.length = 0;
+    this.consumedApprovals.length = 0;
+    this.revokedRules.clear();
+    this.retiredRules.clear();
+    this.ruleLineage.clear();
+    this.ruleJwsIds.clear();
+    this.ledger.length = 0;
+    this.history.clear();
+    this.declined.clear();
+    this.workingChat = undefined;
+    this.seq = 1;
+    this.ordinal = INITIAL_ORDINAL;
+    this.runController = new AbortController();
+    this.state = this.emptyState();
+    this.storageEnabled = !!this.storage && !storageNotice;
+    this.set({
+      deviceKid: this.key.kid,
+      storageNotice,
+      ...(storageNotice ? { restoreNotice: "The saved session could not be cleared." } : {}),
+    });
+  }
+
+  async exportRecords(): Promise<string> {
+    await this.ready;
+    const publicKey = this.key.publicJwk;
+    const signed = new Set([...this.ruleRecords, ...this.consumedApprovals]);
+    for (const entry of this.state.activity) if (entry.consentJws) signed.add(entry.consentJws);
+    const records = await Promise.all(
+      [...signed].map(async (jws) => ((await verifyRecord(jws, publicKey)) ? jws : undefined)),
+    );
+    return JSON.stringify(
+      {
+        mode: this.demoMode ? "simulated" : "standard",
+        publicKey,
+        records: records.filter((jws) => jws !== undefined),
+        instructions:
+          "For each compact ES256 JWS in records, call verifyRecord(record, publicKey) from @jeswr/agent-consent. A returned record verifies against the included device key. That signature alone does not prove a passkey or face check took place.",
+      },
+      null,
+      2,
+    );
   }
 
   // ---- state plumbing -------------------------------------------------------------------
@@ -187,6 +371,12 @@ export class Engine {
 
   private set(patch: Partial<EngineState>): void {
     this.state = { ...this.state, ...patch };
+    if (
+      ["chats", "activeChat", "activity", "stopped", "working", "pending", "rules"].some((field) =>
+        Object.hasOwn(patch, field),
+      )
+    )
+      this.persist();
     for (const fn of this.listeners) fn(this.state);
   }
 
@@ -371,14 +561,16 @@ export class Engine {
     this.set({ liveAvailable: available });
   }
 
-  setWorking(working: boolean): void {
-    this.set({ working });
+  setWorking(chatId?: string): void {
+    this.workingChat = chatId;
+    this.set({ working: chatId !== undefined });
   }
 
   /** One tap stops everything at once; pending approvals are cancelled. */
   stop(): void {
     if (this.state.stopped) return;
     this.runController.abort();
+    this.workingChat = undefined;
     this.approvalRecords.clear();
     this.attestations.clear();
     clearTimeout(this.approvalTimer);
@@ -402,6 +594,7 @@ export class Engine {
   }
 
   resume(): void {
+    if (this.state.resetting) return;
     if (this.runController.signal.aborted) this.runController = new AbortController();
     this.set({ stopped: false });
     this.log({ outcome: "go", filter: "asked", summary: "You resumed Errand", checks: [] });
@@ -425,17 +618,20 @@ export class Engine {
 
   /** Verified, in-force spending rules: every record re-verified against the pinned key. */
   private async verifiedRules(): Promise<SpendingRule[]> {
+    const key = this.key;
     const rules = new Map<string, SpendingRule>();
     const revoked = new Set<string>();
     for (const jws of this.ruleRecords) {
-      const r = await verifyRecord(jws, this.key.publicJwk);
+      const r = await verifyRecord(jws, key.publicJwk);
       if (r?.type === "spending-rule") {
         rules.set(r.rule.id, r.rule);
-        this.ruleLineage.set(r.rule.id, r.rule.supersedes ?? []);
+        if (key === this.key) this.ruleLineage.set(r.rule.id, r.rule.supersedes ?? []);
       }
       if (r?.type === "revocation") revoked.add(r.ruleId);
     }
-    return [...rules.values()].filter((r) => !revoked.has(r.id) && !this.isRuleRevoked(r));
+    return [...rules.values()].filter(
+      (r) => !revoked.has(r.id) && !this.retiredRules.has(r.id) && !this.isRuleRevoked(r),
+    );
   }
 
   private async verifiedApprovals(): Promise<Set<string>> {
@@ -456,8 +652,12 @@ export class Engine {
   private async refreshRules(run: RunToken): Promise<void> {
     const rules = await this.verifiedRules();
     this.guard(run);
+    this.set({ rules: this.ruleViews(rules) });
+  }
+
+  private ruleViews(rules: SpendingRule[]): RuleView[] {
     const now = this.now();
-    const views: RuleView[] = rules
+    return rules
       .filter((rule) => !this.isRuleRevoked(rule))
       .map((rule) => {
         const u = ruleUsage(rule, this.ledger, { minor: 0, currency: rule.limit.currency }, now);
@@ -473,22 +673,24 @@ export class Engine {
           ...(u.resetsAt ? { resetsAt: u.resetsAt } : {}),
         };
       });
-    this.set({ rules: views });
   }
 
   private readonly ruleJwsIds = new Map<string, string>();
 
   /** Revocation is an immediate withdrawal of authority, independent of action cancellation. */
   async revokeRule(ruleId: string, chatId?: string): Promise<void> {
+    if (!this.key) await this.ready;
+    if (this.state.resetting) return;
+    const key = this.key;
     this.revokedRules.add(ruleId);
     const view = this.state.rules.find((r) => r.rule.id === ruleId);
     this.set({ rules: this.state.rules.filter((r) => !this.isRuleRevoked(r.rule)) });
-    await this.ready;
-    const jws = await signRecord(this.key, {
+    const jws = await signRecord(key, {
       type: "revocation",
       ruleId,
       issuedAt: this.now().toISOString(),
     });
+    if (this.state.resetting || key !== this.key) return;
     this.ruleRecords.push(jws);
     if (view) {
       this.log({
@@ -507,6 +709,8 @@ export class Engine {
           change: "revoked",
         });
     }
+    this.persist();
+    await this.flushPersistence();
   }
 
   // ---- the gate and the principal --------------------------------------------------------
@@ -813,7 +1017,12 @@ export class Engine {
       this.guard(run);
       if (gate.outcome === "go") {
         // Reserve single-use authority before any effect, including failed or paused work.
+        const used = gate.basis === "approval" ? this.approvalRecords.get(digest) : undefined;
         this.approvalRecords.delete(digest);
+        if (used) {
+          this.consumedApprovals.push(used);
+          this.persist();
+        }
         if (!authority && gate.basis === "rule" && gate.spend?.outcome === "covered")
           authority = `Within ${describeRule(gate.spend.usage.rule).replace(/^your /, "your ")}`;
         return {
@@ -867,7 +1076,10 @@ export class Engine {
         this.guard(run);
         if (expireIfDue()) return { result: "expired", action };
         if (this.isRuleRevoked(rule)) return { result: "denied", action };
-        if (revocation) this.ruleRecords.push(revocation);
+        if (revocation) {
+          this.ruleRecords.push(revocation);
+          if (retirement) this.retiredRules.add(retirement.ruleId);
+        }
         this.ruleRecords.push(consentJws);
         this.ruleJwsIds.set(consentJws, rule.id);
         this.ruleLineage.set(rule.id, rule.supersedes ?? []);
@@ -1001,8 +1213,6 @@ export class Engine {
     await step(0, "done");
     return hits;
   }
-
-  private ordinal = 20418;
 
   /**
    * Buy one product. Reads the product page first: its text is content, so any instruction
@@ -1211,6 +1421,7 @@ export class Engine {
         chat.id === chatId ? { ...chat, messages: [...chat.messages, message] } : chat,
       ),
     });
+    await this.flushPersistence();
     await this.refreshRules(run);
     const item = a.items[0] as (typeof a.items)[number];
     const arrives = a.delivery?.replace(/^Free, /, "").replace(/^arrives /, "arriving ") ?? "";

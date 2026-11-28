@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import {
   type ApprovalRequest,
   type DeviceKey,
@@ -12,7 +13,7 @@ import {
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import type { SampleTool } from "../src/engine/core.js";
-import { Engine, StoppedError } from "../src/engine/engine.js";
+import { Engine, type EngineOptions, StoppedError } from "../src/engine/engine.js";
 import { Parties, type PartyKey } from "../src/engine/parties.js";
 import { Session } from "../src/engine/session.js";
 import type { ChatMessage } from "../src/engine/types.js";
@@ -180,8 +181,12 @@ describe("counterparty message admission", () => {
 });
 
 /** Answers each approval with the next scripted answer, recording what was asked. */
-function harness(answers: ((r: ApprovalRequest) => PrincipalResponse)[], now = () => NOW) {
-  const session = new Session({ pace: 0, now, demoMode: true });
+function harness(
+  answers: ((r: ApprovalRequest) => PrincipalResponse)[],
+  now = () => NOW,
+  storage?: EngineOptions["storage"],
+) {
+  const session = new Session({ pace: 0, now, demoMode: true, storage });
   const asked: ApprovalRequest[] = [];
   session.engine.subscribe((s) => {
     const req = s.pending?.request;
@@ -358,6 +363,236 @@ const raise =
       draft: { ...offered.draft, limit: { minor, currency: "USD" } },
     };
   };
+
+describe("session persistence", () => {
+  function memoryStorage() {
+    let value: unknown;
+    return {
+      load: async () => structuredClone(value),
+      save: async (snapshot: unknown) => {
+        value = structuredClone(snapshot);
+      },
+      clear: async () => {
+        value = undefined;
+      },
+    };
+  }
+
+  it.each([
+    "budget",
+    "allowance",
+  ] as const)("restores %s usage before gating another purchase", async (kind) => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500, kind)], undefined, storage);
+    await first.session.send("buy socks");
+    await first.session.send("buy socks");
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    expect(second.session.engine.getState().rules[0]?.used.minor).toBe(2400);
+    expect(second.messages().filter((m) => m.type === "receipt")).toHaveLength(2);
+    expect(second.session.engine.getState().deviceKid).toBe(
+      first.session.engine.getState().deviceKid,
+    );
+    await second.session.send("buy socks");
+    expect(second.asked.map((r) => r.kind)).toEqual(["limit-exceeded"]);
+  });
+
+  it("exports verifiable consumed approvals and signed rule history without chats", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500), once], undefined, storage);
+    await first.session.send("buy socks");
+    await first.session.send("buy jacket");
+    const ruleId = first.session.engine.getState().rules[0]?.rule.id;
+    if (!ruleId) throw new Error("no rule");
+    await first.session.engine.revokeRule(ruleId);
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    const result = JSON.parse(await second.session.engine.exportRecords());
+    expect(result.mode).toBe("simulated");
+    expect(result.publicKey).not.toHaveProperty("d");
+    expect(result.instructions).toContain("verifyRecord");
+    expect(JSON.stringify(result)).not.toContain("buy socks");
+    expect(
+      await Promise.all(
+        result.records.map(
+          async (jws: string) => (await verifyRecord(jws, result.publicKey))?.type,
+        ),
+      ),
+    ).toEqual(expect.arrayContaining(["spending-rule", "approval", "revocation"]));
+    expect(result.records).toHaveLength(3);
+    expect(second.session.engine.getState().rules).toHaveLength(0);
+    await second.session.send("buy jacket");
+    expect(second.asked).toHaveLength(1);
+  });
+
+  it("drops a pending request and records the interruption in its chat", async () => {
+    const storage = memoryStorage();
+    const { session } = harness([], undefined, storage);
+    await session.engine.ready;
+    const chat = session.engine.newChat();
+    const asked = deferred();
+    session.engine.subscribe((s) => {
+      if (s.pending) asked.resolve();
+    });
+    const task = session.send("buy socks");
+    await asked.promise;
+    await session.engine.flushPersistence();
+    const second = harness([], undefined, storage);
+    await second.session.engine.ready;
+    const state = second.session.engine.getState();
+    session.engine.stop();
+    await task;
+    expect(state.activeChat).toBe(chat);
+    expect(state.working).toBe(false);
+    expect(state.pending).toBeUndefined();
+    const restored = state.chats.find((c) => c.id === chat)?.messages;
+    expect(restored?.some((m) => m.type === "approval")).toBe(false);
+    expect(restored?.some((m) => m.type === "text" && /task was interrupted/i.test(m.text))).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    {
+      prompt: "buy socks",
+      kind: "purchase",
+      field: "approvalRecords",
+      answers: [once],
+      askedAgain: ["purchase"],
+    },
+    {
+      prompt: "Go with North Bank",
+      kind: "step-up",
+      field: "attestations",
+      answers: [once, face],
+      askedAgain: ["disclosure"],
+    },
+  ])("drops an unused $field entry before reloading", async ({
+    prompt,
+    kind,
+    field,
+    answers,
+    askedAgain,
+  }) => {
+    const storage = memoryStorage();
+    const first = harness([...answers], undefined, storage);
+    const captured = deferred();
+    const release = deferred();
+    let unused: string | undefined;
+    let paused = false;
+    const verify = crypto.subtle.verify.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+      if (unused && !paused) {
+        paused = true;
+        await release.promise;
+      }
+      return verify(...args);
+    });
+    const unsubscribe = first.session.engine.subscribe((s) => {
+      const request = first.asked.find((r) => r.kind === kind);
+      const approved = s.chats[0]?.messages.some(
+        (m) => m.type === "approval" && m.requestId === request?.id && m.state === "approved-once",
+      );
+      if (!approved || unused) return;
+      const map = (first.session.engine as unknown as Record<string, Map<string, string>>)[field];
+      unused = map?.values().next().value;
+      captured.resolve();
+    });
+    const run = first.session.send(prompt);
+    await captured.promise;
+    unsubscribe();
+    let second: ReturnType<typeof harness>;
+    try {
+      await first.session.engine.flushPersistence();
+      expect(unused).toBeTruthy();
+      expect(JSON.stringify(await storage.load())).not.toContain(unused);
+      second = harness([deny], undefined, storage);
+      await second.session.engine.ready;
+      expect(second.session.engine.getState().pending).toBeUndefined();
+      expect(
+        second.messages().some((m) => m.type === "approval" && m.state === "approved-once"),
+      ).toBe(false);
+    } finally {
+      first.session.engine.stop();
+      release.resolve();
+      spy.mockRestore();
+      await run;
+    }
+    await second.session.send(prompt);
+    expect(second.asked.map((r) => r.kind)).toEqual(askedAgain);
+  });
+
+  it("warns about bad records and clears an unsupported snapshot", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    const saved = (await storage.load()) as object;
+    await storage.save({ ...saved, ruleRecords: ["unverifiable"] });
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    expect(second.session.engine.getState().restoreNotice).toContain("could not be verified");
+    expect(second.session.engine.getState().rules).toEqual([]);
+    await second.session.send("buy socks");
+    expect(second.asked).toHaveLength(1);
+    await storage.save({ ...saved, version: 2 });
+    const third = harness([], undefined, storage);
+    await third.session.engine.ready;
+    expect(third.session.engine.getState().restoreNotice).toContain("session could not be read");
+    expect(third.messages()).toEqual([]);
+    expect(await storage.load()).toBeUndefined();
+  });
+
+  it("continues in memory after a failed write and can reset during an approval", async () => {
+    const storage = memoryStorage();
+    vi.spyOn(storage, "save").mockRejectedValue(new Error("storage denied"));
+    const { session } = harness([], undefined, storage);
+    const asked = deferred();
+    session.engine.subscribe((s) => {
+      if (s.pending) asked.resolve();
+    });
+    const task = session.send("buy socks");
+    await asked.promise;
+    expect(session.engine.getState().storageNotice).toBe("This session will not be kept.");
+    await session.engine.startOver();
+    await task;
+    expect(session.engine.getState()).toMatchObject({ stopped: false, working: false, rules: [] });
+    expect(session.engine.getState().pending).toBeUndefined();
+  });
+
+  it("reports a failed disk reset while clearing the in-memory session", async () => {
+    const storage = memoryStorage();
+    const { session } = harness([], undefined, storage);
+    await session.send("help");
+    vi.spyOn(storage, "clear").mockRejectedValueOnce(new Error("storage denied"));
+    await session.engine.startOver();
+    expect(session.engine.getState().restoreNotice).toBe("The saved session could not be cleared.");
+    expect(session.engine.getState().chats[0]?.messages).toEqual([]);
+    expect(await storage.load()).toBeDefined();
+    await session.engine.startOver();
+    expect(await storage.load()).toBeUndefined();
+  });
+
+  it("keeps Stop across reload and clears state and key on Start over", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    first.session.engine.stop();
+    await first.session.engine.flushPersistence();
+    const second = harness([], undefined, storage);
+    await second.session.engine.ready;
+    expect(second.session.engine.getState().stopped).toBe(true);
+    const previousKid = second.session.engine.getState().deviceKid;
+    await second.session.engine.startOver();
+    expect(await storage.load()).toBeUndefined();
+    expect(second.session.engine.getState()).toMatchObject({
+      stopped: false,
+      rules: [],
+      activity: [],
+    });
+    expect(second.messages()).toEqual([]);
+    expect(second.session.engine.getState().deviceKid).not.toBe(previousKid);
+  });
+});
 
 function deferred() {
   let resolve!: () => void;

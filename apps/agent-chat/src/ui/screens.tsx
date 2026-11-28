@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney, shortDate } from "@jeswr/agent-consent";
 import { useState } from "react";
 import type { Session } from "../engine/session.js";
@@ -27,6 +28,7 @@ export function CanDo({
   onStop: () => void;
 }) {
   const [confirming, setConfirming] = useState<string>();
+  const [confirmReset, setConfirmReset] = useState(false);
   return (
     <div className="scroll">
       <div className="column screen">
@@ -149,12 +151,38 @@ export function CanDo({
             {state.stopped ? "Stopped" : `Stop ${AGENT_NAME}`}
           </button>
         </div>
+        <h2>Start over</h2>
+        <div className="card card-pad">
+          <p>Clear this session’s chats, limits, activity and signing key from this browser.</p>
+          {confirmReset ? (
+            <div style={{ width: 180 }}>
+              <HoldToConfirm
+                label="Hold to start over"
+                primary={false}
+                onConfirm={() => {
+                  setConfirmReset(false);
+                  setConfirming(undefined);
+                  void session.engine.startOver();
+                }}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              disabled={state.resetting}
+              onClick={() => setConfirmReset(true)}
+            >
+              {state.resetting ? "Clearing session…" : "Start over"}
+            </button>
+          )}
+        </div>
         <p className="about">
           About: this is a demo of an Answerable agent. The stores, banks and people are fictional
           and both sides of every exchange run this code. Approvals and spending rules are signed
           with a key created on this device (
           {state.deviceKid ? `key ${state.deviceKid.slice(0, 12)}…` : "creating"}); the gate
-          verifies the signature every time it relies on one. Reloading the page starts over.
+          verifies the signature every time it relies on one.
         </p>
       </div>
     </div>
@@ -253,10 +281,12 @@ export function ActivityDetail({ entry, onBack }: { entry: ActivityEntry; onBack
 }
 
 export function Activity({
+  session,
   state,
   open,
   onOpen,
 }: {
+  session: Session;
   state: EngineState;
   open?: string;
   onOpen: (id?: string) => void;
@@ -272,6 +302,22 @@ export function Activity({
         <p className="lead">
           Everything {AGENT_NAME} did, asked or refused, with the reason and the record.
         </p>
+        <button
+          type="button"
+          className="btn"
+          disabled={state.resetting}
+          onClick={async () => {
+            const records = await session.engine.exportRecords();
+            const url = URL.createObjectURL(new Blob([records], { type: "application/json" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "errand-records.json";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}
+        >
+          Download my records
+        </button>
         <fieldset className="filters" aria-label="Filter">
           {FILTERS.map((f) => (
             <button
