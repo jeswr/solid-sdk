@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -158,7 +158,22 @@ export interface MandateRevocation {
   readonly at: string;
 }
 
+export interface PrincipalControl {
+  readonly stopped: boolean;
+  readonly sequence: number;
+  /** Approvals issued up to and including this instant cannot release another action. */
+  readonly stoppedAt?: string;
+}
+
+export interface TaskBudget {
+  steps: number;
+  actions: number[];
+}
+
 export interface RuntimeState {
+  principalControl?: PrincipalControl;
+  senderWindows?: Record<string, number[]>;
+  taskBudgets?: Record<Iri, TaskBudget>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;
   authoredProofs: Record<
     string,

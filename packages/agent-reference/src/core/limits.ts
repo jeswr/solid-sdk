@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Resource bounds for untrusted input and workflow execution (R15).
  *
@@ -39,6 +40,14 @@ export interface PilotLimits {
   readonly maxOutboundPerStep: number;
   /** Max delivery steps a workflow driver may run before it stops. */
   readonly maxWorkflowSteps: number;
+  /** Inbound attempts per verified key in a sliding window. */
+  readonly maxMessagesPerSenderWindow: number;
+  readonly senderWindowMs: number;
+  /** Outbound actions per task in a sliding window. */
+  readonly maxActionsPerTaskWindow: number;
+  readonly actionWindowMs: number;
+  /** Total core proposals per task, including proposals the gate refuses. */
+  readonly maxStepsPerTask: number;
 }
 
 export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
@@ -57,9 +66,23 @@ export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
   maxSeenMessages: 10_000,
   maxOutboundPerStep: 6,
   maxWorkflowSteps: 200,
+  maxMessagesPerSenderWindow: 64,
+  senderWindowMs: 60_000,
+  maxActionsPerTaskWindow: 64,
+  actionWindowMs: 60_000,
+  maxStepsPerTask: 128,
 });
 
-// AUTHORED-BY Codex GPT-6
+/** Maximum concurrent verified sender buckets. Unattributed traffic shares one more. */
+export const MAX_SENDER_BUCKETS = 256;
+export const MAX_UNATTRIBUTED_MESSAGES = 8;
+
+/** Drop entries at or before the sliding window boundary. */
+export function withinWindow(times: readonly number[], now: number, windowMs: number): number[] {
+  return times.filter((time) => time > now - windowMs);
+}
+
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** Public range proofs and encrypted per-party packets have linear roster overhead. */
 export function jointLimits(
   kind: "open" | "contribute" | "partial" | "outcome",
@@ -92,6 +115,16 @@ export function resolveLimits(overrides: Partial<PilotLimits> = {}): PilotLimits
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
       throw new RangeError(`limit ${name} must be a positive finite number`);
     }
+  }
+  for (const name of [
+    "maxMessagesPerSenderWindow",
+    "senderWindowMs",
+    "maxActionsPerTaskWindow",
+    "actionWindowMs",
+    "maxStepsPerTask",
+  ] as const) {
+    if (!Number.isSafeInteger(merged[name]))
+      throw new RangeError(`limit ${name} must be a positive safe integer`);
   }
   return Object.freeze(merged);
 }

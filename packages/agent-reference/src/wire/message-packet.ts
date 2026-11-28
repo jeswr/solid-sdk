@@ -1,4 +1,5 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** Complete document carriage. No compatibility envelope is emitted here. */
 
@@ -212,6 +213,40 @@ export function declaredJwsKid(packet: MessagePacket): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Unverified outer proof routing hint for the inbound limiter. */
+export function declaredSenderKid(packet: MessagePacket, limits: PilotLimits): string | undefined {
+  try {
+    const { proof, proofGraph } = readJson(packet.jsonld, limits);
+    const keyFrom = (item: unknown): string | undefined => {
+      if (!item || typeof item !== "object") return undefined;
+      const { jws, verificationMethod } = item as Record<string, unknown>;
+      if (typeof jws === "string") return peekHeader(jws).kid;
+      if (typeof verificationMethod === "string")
+        return verificationMethod.replace(/^urn:awp:key:/, "");
+      if (
+        verificationMethod &&
+        typeof verificationMethod === "object" &&
+        "id" in verificationMethod &&
+        typeof verificationMethod.id === "string"
+      )
+        return verificationMethod.id.replace(/^urn:awp:key:/, "");
+      return undefined;
+    };
+    const hint = keyFrom(proof);
+    if (hint) return hint;
+    if (
+      proofGraph &&
+      typeof proofGraph === "object" &&
+      "@graph" in proofGraph &&
+      Array.isArray(proofGraph["@graph"])
+    )
+      return proofGraph["@graph"].map(keyFrom).find(Boolean);
+  } catch {
+    // The integrity check owns malformed input.
+  }
+  return undefined;
 }
 
 /** Inspector metadata only; the gate independently verifies the indicated proof. */

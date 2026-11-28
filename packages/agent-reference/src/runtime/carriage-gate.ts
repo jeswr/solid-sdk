@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** Gate-side carriage checks. Readable text is derived only after signature verification. */
 
 import { readA2a } from "../bindings/a2a.js";
@@ -128,12 +128,17 @@ export async function receiveCarriage(
   name: (id: string | undefined) => string,
   answersOurs: (id: string) => boolean,
   accept: (wire: unknown) => Promise<StepResult>,
+  rate: {
+    preflight: (wire: unknown) => StepResult | undefined;
+    charge: (kid: string) => boolean;
+    refuse: () => StepResult;
+  },
 ): Promise<StepResult> {
   if (
     !isDelivery(input) &&
     !(input && typeof input === "object" && "bytes" in input && "mediaType" in input)
   )
-    return accept(input);
+    return rate.preflight(input) ?? accept(input);
   let wire: unknown;
   let readable: string | undefined;
   try {
@@ -191,8 +196,11 @@ export async function receiveCarriage(
         }
       }
     }
+    const refused = rate.preflight(wire);
+    if (refused) return refused;
     if (readable !== undefined) {
-      const checked = await gate.verifyIntegrity(wire, meta, answersOurs);
+      const checked = await gate.verifyIntegrity(wire, meta, answersOurs, rate.charge);
+      if (!checked.ok && checked.rateRefused) return rate.refuse();
       // A failed signature is handled by the ordinary gate, with its original reason.
       if (!checked.ok) return accept(wire);
       if (!checked.signedBy)

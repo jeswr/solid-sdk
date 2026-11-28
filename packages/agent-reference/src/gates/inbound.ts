@@ -1,4 +1,5 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 
 import {
@@ -12,7 +13,7 @@ import {
 } from "../mechanisms/access-pointer.js";
 import { readCarried } from "../settlement/carried.js";
 
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 
 import { digestBytes as credentialDigest } from "../core/canonical.js";
 import { mapCodeClaim } from "../mechanisms/code-mapping.js";
@@ -35,6 +36,7 @@ import { checkIndexReceipt } from "../suites/trust-index.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
 import {
   declaredJwsKid,
+  declaredSenderKid,
   documentConfiguration,
   isMessagePacket,
   nativeDocumentLimits,
@@ -81,7 +83,7 @@ import {
   verifyOpaqueDerivation,
 } from "../derive/verification.js";
 import { AuthorityChainChecks } from "../mechanisms/authority-chain.js";
-import { type KeyAlg, verifyCompact } from "../mechanisms/jws.js";
+import { type KeyAlg, peekHeader, verifyCompact } from "../mechanisms/jws.js";
 import { OrganizationChecks } from "../mechanisms/organizations.js";
 import {
   MECHANISM_ID,
@@ -153,6 +155,7 @@ export type IntegrityResult =
       /** Set once the payload parsed, so the runtime can bind the rejection to its id. */
       readonly message?: AnyMessage;
       readonly kid?: string;
+      readonly rateRefused?: true;
     };
 
 /** The minimum a relayed claim must say for the gate to ask who stands behind it. */
@@ -291,6 +294,33 @@ export class InboundGate {
     );
   }
 
+  /** Select a bucket without proof verification, identity discovery or payload admission. */
+  senderHint(wire: unknown): string | undefined {
+    if (isMessagePacket(wire))
+      return declaredSenderKid(wire, nativeDocumentLimits(this.deps.limits));
+    if (
+      wire &&
+      typeof wire === "object" &&
+      "format" in wire &&
+      wire.format === "awp-jws-compact/0.1" &&
+      "jws" in wire &&
+      typeof wire.jws === "string"
+    ) {
+      const header = wire.jws.slice(0, 2733);
+      const separator = header.indexOf(".");
+      if (separator > 0) return peekHeader(header.slice(0, separator)).kid;
+    }
+    return undefined;
+  }
+
+  rateRefused(): void {
+    // No sender, arrival payload, configuration or bucket details leave this check.
+    this.verdictEvent("integrity", "fail", "Inbound rate limit exceeded.", {
+      reason: "bounds-exceeded",
+    });
+    this.decisionEvent("refuse", "Inbound rate limit exceeded.", "bounds-exceeded");
+  }
+
   /**
    * Integrity: bounds, signature and pinned-key attribution, schema, sender/key binding,
    * configuration/algorithm binding, audience, time window and evidence bounds (the pilot's
@@ -300,6 +330,7 @@ export class InboundGate {
     wire: unknown,
     meta: { binding?: string },
     answersOurs: (id: Iri) => boolean,
+    chargeSender?: (kid: string) => boolean,
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
@@ -550,6 +581,9 @@ export class InboundGate {
     }
     if (new Set((msg.content ?? []).map((p) => p.id)).size !== (msg.content ?? []).length)
       return fail("malformed", "duplicate content part");
+
+    if (signedBy && chargeSender && !chargeSender(signedBy.kid))
+      return { ok: false, reason: "bounds-exceeded", detail: "bounds-exceeded", rateRefused: true };
 
     if (signedBy && this.deps.gate.organizations && sender.onBehalfOf) {
       const current = await this.organizations()?.key(
@@ -1424,7 +1458,7 @@ export class InboundGate {
   }
 
   /** Source, terms and fitness of one claim: one event each. Returns whether all passed. */
-  // AUTHORED-BY Codex GPT-6
+  // AUTHORED-BY Codex GPT-6.2 Sol
   async checkJointBindings(session: JsonObject): Promise<boolean> {
     if (!session.wire) return true; // Existing test-only protocol has a distinct wire format.
     const roster = session.roster as JsonObject[];

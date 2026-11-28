@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import type { OdrlRule } from "@jeswr/solid-odrl";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
@@ -9,6 +9,7 @@ import { join } from "path";
 import { expect, it } from "vitest";
 import type { GateContext } from "../src/gates/common.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
@@ -336,6 +337,16 @@ async function fixture(action = "pay", canApprove = true, extra: Partial<GateCon
     recorder,
     cast,
     pay,
+    control: (action: "stop" | "resume", sequence: number) =>
+      signPrincipalInstruction(p.ownerKey, {
+        type: "PrincipalInstruction",
+        action,
+        sequence,
+        issuer: p.identity.party,
+        actor: p.identity.actor,
+        issuedAt: now().toISOString(),
+        validUntil: new Date(now().getTime() + 60_000).toISOString(),
+      }),
     effects: () => effects,
     advance: (date: string) => {
       time = new Date(date);
@@ -600,4 +611,33 @@ it("a signed principal denial is recorded as a P6 refusal and never executes", a
     verdict: "fail",
     reason: "approval-denied",
   });
+});
+
+it("stops an otherwise authorized payment after the payment checks", async () => {
+  const f = await fixture("pay", false);
+  await f.pay(f.rt, "before-stop");
+  expect(f.effects()).toBe(1);
+
+  // Form the second agreement without executing a payment, then retry that plan stopped.
+  await f.pay(f.rt, "second-agreement", 500, undefined, descriptionUrl);
+  expect(f.effects()).toBe(1);
+  await f.rt.stop(await f.control("stop", 1));
+  const stopped = await f.pay(f.rt, "payment-stopped", 500, "second-agreement");
+  expect(stopped.decisions).toContainEqual(
+    expect.objectContaining({
+      outcome: "deny",
+      reason: "stopped-by-principal",
+    }),
+  );
+  expect(f.recorder.events().slice(-8)).toContainEqual(
+    expect.objectContaining({
+      check: "limits-approval",
+      reason: "stopped-by-principal",
+      verdict: "fail",
+    }),
+  );
+  expect(f.effects()).toBe(1);
+  await f.rt.resume(await f.control("resume", 2));
+  await f.pay(f.rt, "payment-resumed", 500, "second-agreement");
+  expect(f.effects()).toBe(2);
 });

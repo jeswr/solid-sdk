@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import type { Quad, Term } from "@jeswr/fetch-rdf";
 import { DataFactory, type Store } from "n3";
 import { digestBytes } from "../../core/canonical.js";
@@ -70,6 +70,9 @@ export const GENERIC_SECTIONS = [
   "paymentReceipts",
   "paymentTotals",
   "paymentReleases",
+  "principalControl",
+  "senderWindows",
+  "taskBudgets",
 ] as const satisfies readonly (keyof RuntimeState)[];
 
 const typedSections = {
@@ -102,7 +105,13 @@ const arraySections: ReadonlySet<Section> = new Set([
   "trustPins",
   "revokedMandates",
 ]);
-const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead"]);
+const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead", "principalControl"]);
+// Omit these sections entirely until used, so older canonical snapshots still round-trip.
+const omittedWhenAbsent: ReadonlySet<Section> = new Set([
+  "principalControl",
+  "senderWindows",
+  "taskBudgets",
+]);
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
   typedSections[section as keyof typeof typedSections];
@@ -594,6 +603,7 @@ export class SnapshotMemo {
     for (const section of sections) {
       const value = state[section];
       if (value === undefined) {
+        if (omittedWhenAbsent.has(section)) continue;
         const absent = this.absent.get(section);
         if (!absent) throw new TypeError(`Missing snapshot section ${section}`);
         chunks.push(absent.bytes);
@@ -667,7 +677,7 @@ export class SnapshotMemo {
     const result: Partial<Record<keyof RuntimeState, unknown>> = { version: 1 };
     for (const section of sections) {
       const entries = this.entries.get(section);
-      (entries ? this.present.get(section)! : this.absent.get(section)!).verify();
+      (entries ? this.present.get(section) : this.absent.get(section))?.verify();
       if (!entries) continue;
 
       const id = sectionIri(section);
@@ -803,7 +813,9 @@ function decodeState(dataset: Store): RuntimeState {
   const result: Partial<Record<keyof RuntimeState, unknown>> = { version: 1 };
   for (const section of sections) {
     const id = sectionIri(section);
-    const node = new StoreNode(id, graphContents(dataset, id), "StateSection");
+    const local = graphContents(dataset, id);
+    if (omittedWhenAbsent.has(section) && local.size === 0) continue;
+    const node = new StoreNode(id, local, "StateSection");
     const present = sectionPresent(node, section);
     const entries = ordered(node, ENTRY);
     if (!present) {

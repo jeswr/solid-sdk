@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Retention and capacity policy for retained runtime state.
  *
@@ -175,6 +175,8 @@ export function compactState(
       if (taskExcess > 0) taskExcess--;
     }
   }
+
+  for (const id of removedOwners) delete state.taskBudgets?.[`task:${id}`];
 
   if (removedOwners.size > 0) {
     for (const [key, record] of Object.entries(state.domain)) {

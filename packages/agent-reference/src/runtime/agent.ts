@@ -1,4 +1,5 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
@@ -36,7 +37,13 @@ import {
   openConversation,
   transition,
 } from "../core/conversation.js";
-import { type PilotLimits, resolveLimits } from "../core/limits.js";
+import {
+  MAX_SENDER_BUCKETS,
+  MAX_UNATTRIBUTED_MESSAGES,
+  type PilotLimits,
+  resolveLimits,
+  withinWindow,
+} from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
@@ -110,7 +117,12 @@ import {
   verifySelectivePresentation,
 } from "../mechanisms/selective.js";
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
-import { representationSchema, TYP, verifyStatement } from "../mechanisms/statements.js";
+import {
+  principalInstructionSchema,
+  representationSchema,
+  TYP,
+  verifyStatement,
+} from "../mechanisms/statements.js";
 import { TrustStore } from "../mechanisms/trust.js";
 import { copyData } from "../model/copy.js";
 import { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
@@ -165,6 +177,7 @@ import type {
   PendingAction,
   RuntimeState,
   StateStore,
+  TaskBudget,
   TaskState,
   WireMessage,
 } from "../store/state.js";
@@ -802,6 +815,15 @@ export class AgentRuntime {
       },
     });
     this.outbound = new OutboundGate({
+      stopped: () => this.stopped,
+      recordStopped: (subject, conversation) =>
+        this.record({
+          type: "action-stopped",
+          subject,
+          ...(conversation ? { conversation } : {}),
+          reason: "stopped-by-principal",
+          at: this.now(),
+        }),
       identity: this.identity,
       now: () => this.now(),
       referencePeer: (id) => {
@@ -1272,6 +1294,169 @@ export class AgentRuntime {
     }
   }
 
+  private get stopped(): boolean {
+    return this.state.principalControl?.stopped === true;
+  }
+
+  /** Apply a signed, actor-bound instruction from the pinned principal. */
+  stop(instruction: string): Promise<StepResult> {
+    return this.applyPrincipalInstruction("stop", instruction);
+  }
+
+  resume(instruction: string): Promise<StepResult> {
+    return this.applyPrincipalInstruction("resume", instruction);
+  }
+
+  private applyPrincipalInstruction(action: "stop" | "resume", jws: string): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const at = this.now();
+      const check = await verifyStatement(jws, {
+        trust: this.trust,
+        typ: TYP.principalInstruction,
+        role: "party",
+        schema: principalInstructionSchema,
+        limits: this.limits,
+        verifier: this.identity.actor,
+        at,
+      });
+      this.record(check.verification);
+      const instruction = check.payload;
+      const previous = this.state.principalControl;
+      if (
+        !instruction ||
+        check.verification.outcome !== "valid" ||
+        check.signer?.subject !== this.trust.data.owner ||
+        instruction.issuer !== this.trust.data.owner ||
+        instruction.actor !== this.identity.actor ||
+        instruction.action !== action ||
+        instruction.sequence <= (previous?.sequence ?? 0) ||
+        Date.parse(instruction.issuedAt) > Date.parse(at) ||
+        Date.parse(instruction.validUntil) <= Date.parse(at)
+      ) {
+        this.record({
+          type: "principal-instruction",
+          action,
+          outcome: "refused",
+          reason: "not-authorised",
+          at,
+        });
+        this.persist();
+        return this.result("rejected", { reason: "not-authorised", outbound: [] });
+      }
+
+      if (action === "stop") this.cancelApprovals(at);
+      const priorStop = previous?.stoppedAt;
+      const stoppedAt = action === "stop" && (!priorStop || priorStop < at) ? at : priorStop;
+      this.state.principalControl = {
+        stopped: action === "stop",
+        sequence: instruction.sequence,
+        ...(stoppedAt ? { stoppedAt } : {}),
+      };
+      this.record({
+        type: "principal-instruction",
+        action,
+        sequence: instruction.sequence,
+        issuer: instruction.issuer,
+        digest: check.verification.protectedObject,
+        outcome: "applied",
+        at,
+      });
+      this.persist();
+      this.outbound.principalInstruction(action);
+      return this.result("local", { outbound: [] });
+    });
+  }
+
+  private cancelApprovals(at: string): void {
+    for (const [digest, pending] of Object.entries(this.state.pending)) {
+      delete this.state.pending[digest];
+      const cont = pending.continuation as unknown as Continuation;
+      if (cont.type === "effect") {
+        const effect = this.state.effects[cont.plan.key];
+        // Recovery must not pick up a plan whose approval was cancelled.
+        if (effect?.status === "planned")
+          this.state.effects[effect.key] = {
+            ...effect,
+            status: "concluded",
+            conclusion: "not-executed",
+            receiptSent: true,
+            endedAt: at,
+          };
+        const task = this.state.tasks[pending.conversation];
+        if (task?.status === "pending-approval")
+          this.state.tasks[task.id] = { ...task, status: "denied", updatedAt: at };
+      }
+    }
+    for (const [digest, approval] of Object.entries(this.state.approvals))
+      if (!this.state.usedApprovals[approval.id]) delete this.state.approvals[digest];
+    for (const [digest, approvals] of Object.entries(this.state.organisationApprovals)) {
+      const used = approvals.filter((approval) => this.state.usedApprovals[approval.id]);
+      if (used.length) this.state.organisationApprovals[digest] = used;
+      else delete this.state.organisationApprovals[digest];
+    }
+  }
+
+  /** Get the active rate window and retire keys that have gone idle. */
+  private senderWindows(now: number): Record<string, number[]> {
+    this.state.senderWindows ??= {};
+    const windows = this.state.senderWindows;
+    for (const [key, times] of Object.entries(windows)) {
+      const active = withinWindow(times, now, this.limits.senderWindowMs);
+      if (active.length) windows[key] = active;
+      else delete windows[key];
+    }
+    return windows;
+  }
+
+  private preflightSender(wire: unknown): StepResult | undefined {
+    const now = this.clock().getTime();
+    const windows = this.senderWindows(now);
+    const hint = this.inbound.senderHint(wire);
+    const active = hint ? windows[`key:${hint}`] : undefined;
+    if (active)
+      return active.length >= this.limits.maxMessagesPerSenderWindow
+        ? this.refuseSenderRate()
+        : undefined;
+    if (hint && this.trust.resolver("actor")(hint))
+      return this.senderCapacityReached(windows) ? this.refuseSenderRate() : undefined;
+
+    // Arbitrary carriage labels and claimed identities share a single quota.
+    windows.unattributed ??= [];
+    const bucket = windows.unattributed;
+    if (
+      bucket.length >= Math.min(MAX_UNATTRIBUTED_MESSAGES, this.limits.maxMessagesPerSenderWindow)
+    )
+      return this.refuseSenderRate();
+    bucket.push(now);
+    return undefined;
+  }
+
+  private senderCapacityReached(windows: Record<string, number[]>): boolean {
+    return Object.keys(windows).length - Number(!!windows.unattributed) >= MAX_SENDER_BUCKETS;
+  }
+
+  private chargeSender(kid: string): boolean {
+    const now = this.clock().getTime();
+    const windows = this.senderWindows(now);
+    const key = `key:${kid}`;
+    const active = windows[key];
+    if (
+      (active && active.length >= this.limits.maxMessagesPerSenderWindow) ||
+      (!active && this.senderCapacityReached(windows))
+    )
+      return false;
+    windows[key] ??= [];
+    windows[key].push(now);
+    return true;
+  }
+
+  private refuseSenderRate(): StepResult {
+    this.inbound.rateRefused();
+    this.record({ type: "rejection", reason: "bounds-exceeded", at: this.now() });
+    this.persist();
+    return this.result("rejected", { reason: "bounds-exceeded", outbound: [] });
+  }
+
   /**
    * Local owner action: stop honouring the current mandate. The revocation is persisted
    * (mandate id + version, and digest), so reopening the state or reloading the same — or
@@ -1442,7 +1627,13 @@ export class AgentRuntime {
    * This host-only ingress has no core dispatch and cannot execute an effect.
    */
   admitSettlementMessage(wire: WireMessage): Promise<AnyMessage> {
-    const admitted = this.settlementIngress.then(() => this.admitSettlementMessageInner(wire));
+    const admitted = this.settlementIngress.then(async () => {
+      try {
+        return await this.admitSettlementMessageInner(wire);
+      } finally {
+        this.persist();
+      }
+    });
     this.settlementIngress = admitted.then(
       () => undefined,
       () => undefined,
@@ -1461,7 +1652,17 @@ export class AgentRuntime {
       memory: this.gateMemory,
       agreementTerms: () => ({ purpose: "urn:purpose:valuation" }),
     });
-    const checked = await gate.verifyIntegrity(wire, { binding: "direct-local/0.1" }, () => false);
+    if (this.preflightSender(wire)) throw new RejectError("bounds-exceeded", "bounds-exceeded");
+    const checked = await gate.verifyIntegrity(
+      wire,
+      { binding: "direct-local/0.1" },
+      () => false,
+      (kid) => this.chargeSender(kid),
+    );
+    if (!checked.ok && checked.rateRefused) {
+      this.refuseSenderRate();
+      throw new RejectError("bounds-exceeded", "bounds-exceeded");
+    }
     const admission = gate.arrive(wire, "direct-local/0.1", checked.message);
     if (!checked.ok) {
       admission.failIntegrity(checked.reason, checked.detail);
@@ -1787,6 +1988,11 @@ export class AgentRuntime {
    */
   checkTransmission(req: TransmitRequest): Promise<{ ok: true } | TransmitResult> {
     return this.exclusive(async () => {
+      const stopped = this.stoppedTransmission(req);
+      if (stopped) {
+        this.persist();
+        return { status: "refused", reason: stopped[0], detail: stopped[1] };
+      }
       const rec = this.state.transmissions[req.messageId];
       if (rec && this.transmissionPayloadDiffers(rec, req))
         return {
@@ -1957,6 +2163,8 @@ export class AgentRuntime {
   /** Address-only prose never enters facts or instruction channels, whatever it says. */
   receiveEmail(input: { from: string; text: string; purpose: Iri; challenge?: string }) {
     return this.exclusive(async () => {
+      if (this.preflightSender(undefined)) return { ok: false as const, reason: "bounds-exceeded" };
+      this.persist();
       const sink = this.options.gates?.sink;
       const fail = (reason: ReasonCode) => {
         sink?.emit({
@@ -2161,6 +2369,10 @@ export class AgentRuntime {
             isClaimEvidence(item) && digestOf(unverifiedEvidenceClaim(item)) === fact.digest,
         );
       if (!original) throw new Error("The admitted signed statement is unavailable");
+      if (this.outbound.stopBoundary(itemId)) {
+        this.persist();
+        throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
+      }
       await pod.store(
         { id: itemId, claimType: fact.claimType, issuer: fact.source },
         original.value,
@@ -2201,6 +2413,10 @@ export class AgentRuntime {
       const expired = !(
         Math.min(Date.parse(pointer.validUntil), Date.parse(pointer.copy.deleteBy)) > Date.parse(at)
       );
+      if (!expired && this.outbound.stopBoundary(pointer.id, conversation)) {
+        this.persist();
+        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+      }
       const response = expired
         ? undefined
         : await pod.read(pointer, this.identity.actor, key).catch(() => undefined);
@@ -2352,6 +2568,7 @@ export class AgentRuntime {
   }
 
   private async reconcilePodGrants() {
+    if (this.stopped) return;
     const pod = this.options.gates?.accessPod;
     if (!pod) return;
     for (const [id, attempt] of Object.entries(this.state.pendingPodGrants)) {
@@ -3066,11 +3283,17 @@ export class AgentRuntime {
       at: this.now(),
     };
     let result: Awaited<ReturnType<ResourceReader["read"]>>;
+    if (this.outbound.stopBoundary(reference.ref)) {
+      this.persist();
+      return { ok: false as const, reason: "stopped-by-principal" };
+    }
     try {
-      result = await holder.read(
-        reference,
-        await signCompact(key, "awp-resource-read+jws", request),
-      );
+      const signed = await signCompact(key, "awp-resource-read+jws", request);
+      if (this.outbound.stopBoundary(reference.ref)) {
+        this.persist();
+        return { ok: false as const, reason: "stopped-by-principal" };
+      }
+      result = await holder.read(reference, signed);
     } catch {
       return fail("lookup-failed");
     }
@@ -4639,25 +4862,45 @@ export class AgentRuntime {
     });
     this.state.conversations[id] = conv;
     this.setDomain(`_start:${id}`, input.plan as unknown as Json, id);
-    if (input.discover !== false || !input.configuration) {
-      const discoveryConfig = input.configuration ?? this.options.accepted[0];
-      if (!discoveryConfig) throw new Error("no accepted configuration");
-      const out = await this.emit(
-        id,
-        "describe",
-        {},
-        { configuration: discoveryConfig, evidence: input.plan.evidence ?? [] },
-      );
+    try {
+      if (input.discover !== false || !input.configuration) {
+        const discoveryConfig = input.configuration ?? this.options.accepted[0];
+        if (!discoveryConfig) throw new Error("no accepted configuration");
+        const out = await this.emit(
+          id,
+          "describe",
+          {},
+          { configuration: discoveryConfig, evidence: input.plan.evidence ?? [] },
+        );
+        this.persist();
+        return this.result("local", { conversation: id, outbound: [out] });
+      }
+      const outbound = await this.continueStart(id);
       this.persist();
-      return this.result("local", { conversation: id, outbound: [out] });
+      return this.result(outbound.pending ? "pending-approval" : "local", {
+        conversation: id,
+        outbound: outbound.messages,
+        ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
+      });
+    } catch (error) {
+      if (error instanceof MessageReleaseError && error.result.reason === "stopped-by-principal")
+        this.closeLocally(this.mustConversation(id), "refused", error.result.reason);
+      throw error;
     }
-    const outbound = await this.continueStart(id);
-    this.persist();
-    return this.result(outbound.pending ? "pending-approval" : "local", {
-      conversation: id,
-      outbound: outbound.messages,
-      ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
-    });
+  }
+
+  private refuseControlledAction(decision: AuthorisationDecision, conversation: Iri): void {
+    if (
+      decision.outcome === "deny" &&
+      (decision.reason === "stopped-by-principal" || decision.reason === "budget-exceeded")
+    )
+      throw new MessageReleaseError(
+        this.result("rejected", {
+          reason: decision.reason,
+          conversation,
+          outbound: [],
+        }),
+      );
   }
 
   /** Emit the opening propose/invoke once the configuration is known. */
@@ -4679,7 +4922,8 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
-      const decision = this.authorise(intent, false, plan.evidence);
+      const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
+      this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         return {
           messages: [],
@@ -4727,7 +4971,8 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
-      const decision = this.authorise(intent, false, plan.evidence);
+      const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
+      this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         return {
           messages: [],
@@ -4763,6 +5008,7 @@ export class AgentRuntime {
     return {
       messages: [
         await this.emit(conversationId, "invoke", body, {
+          step: !intent,
           evidence: anonymous ? [] : [...this.ownEvidence(), ...(plan.evidence ?? [])],
           ...(plan.content ? { content: plan.content } : {}),
           ...(plan.conditions ? { conditions: plan.conditions } : {}),
@@ -4807,8 +5053,28 @@ export class AgentRuntime {
       const handler = this.handlers.get(operationKey(input.operation));
       const intent = handler?.intentForInvoke?.(this.context(conv), input.input);
       const evidence = [...this.ownEvidence(), ...(input.evidence ?? [])];
+      const body = {
+        operation: { ...input.operation },
+        input: input.input,
+        basis: { kind: "agreement", agreement: conv.agreement },
+        ...(input.purpose ? { purpose: input.purpose } : {}),
+      };
       if (intent) {
-        const decision = this.authorise(intent, false, evidence);
+        const decision = this.authorise(intent, false, evidence, undefined, conv.id);
+        this.refuseControlledAction(decision, conv.id);
+        if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
+          const pending = this.park(conv.id, intent, {
+            type: "message",
+            plan: { kind: "invoke", body, intent, evidence },
+          });
+          this.persist();
+          return this.result("pending-approval", {
+            conversation: conv.id,
+            reason: decision.reason,
+            outbound: [],
+            pendingApproval: pending,
+          });
+        }
         if (decision.outcome !== "permit") {
           this.persist();
           return this.result("local", {
@@ -4819,13 +5085,8 @@ export class AgentRuntime {
           });
         }
       }
-      const body = {
-        operation: input.operation,
-        input: input.input,
-        basis: { kind: "agreement", agreement: conv.agreement },
-        ...(input.purpose ? { purpose: input.purpose } : {}),
-      };
       const out = await this.emit(conv.id, "invoke", body, {
+        step: !intent,
         evidence,
         ...(intent ? { intent } : {}),
       });
@@ -4838,22 +5099,41 @@ export class AgentRuntime {
 
   /** Process one inbound wire message. Never throws on hostile input. */
   receive(wire: unknown, meta: ReceiveMetadata = {}): Promise<StepResult> {
-    return this.exclusive(() =>
-      receiveCarriage(
+    return this.exclusive(async () => {
+      let charged: string | undefined;
+      const charge = (kid: string) => {
+        if (charged === kid) return true;
+        if (!this.chargeSender(kid)) return false;
+        charged = kid;
+        return true;
+      };
+      const result = await receiveCarriage(
         wire,
         meta,
         this.inbound,
         this.options.gates?.name ?? ((id) => id ?? "the represented party"),
         (id) => Boolean(this.state.outbox[id]),
-        (recovered) => this.receiveGuarded(recovered, meta),
-      ),
-    );
+        (recovered) => this.receiveGuarded(recovered, meta, charge),
+        {
+          preflight: (recovered) => this.preflightSender(recovered),
+          charge,
+          refuse: () => this.refuseSenderRate(),
+        },
+      );
+      // Carriage refusals can return before normal message processing persists the counter.
+      if (result.disposition === "rejected" && result.detail !== undefined) this.persist();
+      return result;
+    });
   }
 
-  private async receiveGuarded(wire: unknown, meta: ReceiveMetadata): Promise<StepResult> {
+  private async receiveGuarded(
+    wire: unknown,
+    meta: ReceiveMetadata,
+    chargeSender?: (kid: string) => boolean,
+  ): Promise<StepResult> {
     this.gateMemory.receivingReceipt = meta.admissionReceipt;
     try {
-      return await this.receiveInner(wire, meta);
+      return await this.receiveInner(wire, meta, chargeSender);
     } catch (error) {
       this.admission = undefined;
       if (error instanceof RejectError) {
@@ -4884,7 +5164,11 @@ export class AgentRuntime {
     throw new RejectError(reason, detail);
   }
 
-  private async receiveInner(wire: unknown, meta: ReceiveMetadata): Promise<StepResult> {
+  private async receiveInner(
+    wire: unknown,
+    meta: ReceiveMetadata,
+    chargeSender?: (kid: string) => boolean,
+  ): Promise<StepResult> {
     const at = this.now();
     try {
       this.carriage = isMessagePacket(wire)
@@ -4895,9 +5179,13 @@ export class AgentRuntime {
     }
     // Verification records do not emit trace events. Admit once, then render the
     // arrival from that very dataset before recording the integrity verdict.
-    const checked = await this.inbound.verifyIntegrity(wire, meta, (id) =>
-      Boolean(this.state.outbox[id]),
+    const checked = await this.inbound.verifyIntegrity(
+      wire,
+      meta,
+      (id) => Boolean(this.state.outbox[id]),
+      chargeSender,
     );
+    if (!checked.ok && checked.rateRefused) return this.refuseSenderRate();
     const inspected = checked.message ?? (await inspectMessagePacket(wire)) ?? peekWire(wire);
     const admission = this.inbound.arrive(wire, meta.binding, inspected);
     this.admission = admission;
@@ -4954,6 +5242,7 @@ export class AgentRuntime {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e))
+        .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
       // An entry still `processing`/`interrupted` means a crash cut dispatch short after a
       // write-ahead snapshot. The message is NOT re-dispatched (its partial effects are
@@ -4963,6 +5252,7 @@ export class AgentRuntime {
       // A redelivery is answered from the record, not admitted again.
       this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted, at });
+      this.persist();
       return this.result("duplicate", {
         messageId: msg.id,
         kind: msg.kind,
@@ -5109,10 +5399,35 @@ export class AgentRuntime {
         credentialsAdmitted: false,
       };
     this.retainedMessageViews.set(msg.id, msg);
-    const outbound = await this.dispatch(msg);
+    let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
+    try {
+      outbound = await this.dispatch(msg);
+    } catch (error) {
+      if (
+        !(error instanceof MessageReleaseError) ||
+        (error.result.reason !== "stopped-by-principal" &&
+          error.result.reason !== "budget-exceeded")
+      )
+        throw error;
+      outbound = {
+        disposition: admission.admitted ? "accepted" : error.result.disposition,
+        reason: error.result.reason,
+        outbound: [
+          ...this.state.seen[msg.id]!.responses.map((id) => this.state.outbox[id])
+            .filter((entry): entry is OutboxEntry => !!entry)
+            .map((entry) => this.outboundFromEntry(entry)),
+          ...error.result.outbound,
+        ],
+        pending: error.result.pendingApproval,
+      };
+    }
     const record = this.state.recordMessages[msg.id];
     const admitted =
-      admission.admitted && outbound.disposition === "accepted" && outbound.reason === undefined;
+      admission.admitted &&
+      outbound.disposition === "accepted" &&
+      (outbound.reason === undefined ||
+        outbound.reason === "stopped-by-principal" ||
+        outbound.reason === "budget-exceeded");
     if (admitted && rememberCredentials && record)
       this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
     const conv = this.state.conversations[msg.conversation];
@@ -5951,7 +6266,10 @@ export class AgentRuntime {
         intent,
         false,
         "evidence" in reply ? reply.evidence : undefined,
+        undefined,
+        conv.id,
       );
+      this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         const pending = this.park(
           conv.id,
@@ -6000,7 +6318,7 @@ export class AgentRuntime {
     intent?: ActionIntent,
   ): Promise<OutboundMessage[]> {
     const conv = this.mustConversation(conversationId);
-    const authorised = intent ? { intent } : {};
+    const authorised = intent ? { intent } : { step: true };
     switch (reply.type) {
       case "accept": {
         const open = conv.openProposal;
@@ -6132,7 +6450,7 @@ export class AgentRuntime {
         ];
       }
       case "receipt":
-        return [await this.replyReceipt(conv, inReplyTo, reply)];
+        return [await this.replyReceipt(conv, inReplyTo, reply, undefined, true)];
       default:
         return [];
     }
@@ -6143,6 +6461,7 @@ export class AgentRuntime {
     inReplyTo: Iri,
     reply: Omit<import("../core/types.js").ReceiptBody, "ref">,
     id?: Iri,
+    step = false,
   ): Promise<OutboundMessage> {
     return this.emit(
       conv.id,
@@ -6154,7 +6473,7 @@ export class AgentRuntime {
         ...(reply.observed ? { observed: reply.observed } : {}),
         final: reply.final,
       },
-      { inReplyTo, ...(id ? { id } : {}) },
+      { inReplyTo, ...(id ? { id } : {}), step },
     );
   }
 
@@ -6249,7 +6568,8 @@ export class AgentRuntime {
     compactJws?: boolean,
   ): Promise<OutboundMessage[]> {
     if (m.intent) {
-      const decision = this.authorise(m.intent, false, m.evidence);
+      const decision = this.authorise(m.intent, false, m.evidence, undefined, conversationId);
+      this.refuseControlledAction(decision, conversationId);
       if (decision.outcome === "approval-required") {
         this.park(conversationId, m.intent, { type: "message", plan: m });
         return [];
@@ -6268,6 +6588,7 @@ export class AgentRuntime {
     return [
       await this.emit(conversationId, m.kind, m.body as never, {
         ...(compactJws && { compactJws }),
+        step: !m.intent,
         evidence: m.evidence ?? [],
         ...(m.intent ? { intent: m.intent } : {}),
       }),
@@ -6280,11 +6601,44 @@ export class AgentRuntime {
    * The outbound gate's release around the pilot's mandate decision. `quiet` re-authorises
    * at transmission or reconciliation without showing a new release.
    */
+  private taskBudget(owner: Iri, proposal = false): TaskBudget {
+    this.state.taskBudgets ??= {};
+    const budgets = this.state.taskBudgets;
+    const task = this.options.gates?.taskId;
+    const key = task ? `configured:${task}` : `task:${owner}`;
+    budgets[key] ??= { steps: 0, actions: [] };
+    const budget = budgets[key];
+    if (proposal && budget.steps < Number.MAX_SAFE_INTEGER) budget.steps++;
+    budget.actions = withinWindow(
+      budget.actions,
+      this.clock().getTime(),
+      this.limits.actionWindowMs,
+    );
+    return budget;
+  }
+
+  private budgetExceeded(owner: Iri, proposal = false): boolean {
+    const budget = this.taskBudget(owner, proposal);
+    return (
+      budget.steps > this.limits.maxStepsPerTask ||
+      budget.actions.length >= this.limits.maxActionsPerTaskWindow
+    );
+  }
+
+  private countAction(owner: Iri): void {
+    const budget = this.taskBudget(owner);
+    const excess = budget.actions.length - this.limits.maxActionsPerTaskWindow + 1;
+    if (excess > 0) budget.actions.splice(0, excess);
+    budget.actions.push(this.clock().getTime());
+  }
+
   private authorise(
     intent: ActionIntent,
     quiet = false,
     evidence: readonly EvidenceItem[] = [],
     withdrawal?: { grant: PodGrant; reason: "principal" | "expiry" },
+    owner: Iri = intent.conversation,
+    phase: "proposal" | "approval" | "retry" = "proposal",
   ): AuthorisationDecision {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
@@ -6318,10 +6672,15 @@ export class AgentRuntime {
     if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
     this.reauthorising = quiet;
     try {
-      effective = this.outbound.release(intent, decision, [
-        ...evidence,
-        ...(this.options.gates?.supplementaryEvidence ?? []),
-      ]).decision;
+      effective = this.outbound.release(
+        intent,
+        decision,
+        [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])],
+        (phase === "retry" || !quiet) &&
+          this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped),
+        quiet ? undefined : approvals.get(actionDigest(intent)),
+        phase !== "retry",
+      ).decision;
     } finally {
       this.reauthorising = false;
     }
@@ -6818,6 +7177,7 @@ export class AgentRuntime {
           (entry) => entry.conversation === conversation && entry.kind === "invoke",
         );
         if (previous) {
+          if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
           const message = peekWire(previous.wire);
           if (message) {
             this.dutyExecutor().sent(duty.id, previous.id, conversation);
@@ -7182,6 +7542,10 @@ export class AgentRuntime {
     basis: Iri,
     newChallenge?: EmailChallenge,
   ): Promise<OutboundMessage[]> {
+    if (this.stopped) {
+      this.authorise(plan.intent, false, [], undefined, ownerId);
+      return [];
+    }
     const existingChallenge = this.state.effects[plan.key]?.emailChallenge;
     if (
       existingChallenge &&
@@ -7294,6 +7658,7 @@ export class AgentRuntime {
         false,
         [],
         withdrawal?.grant && { grant: withdrawal.grant, reason: expiry ? "expiry" : "principal" },
+        ownerId,
       );
     } finally {
       this.outbound.holdEmailContext(undefined);
@@ -7364,6 +7729,7 @@ export class AgentRuntime {
       startedAt: at,
     };
     this.state.effects[plan.key] = attempting;
+    this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
     const result = await this.callAdapter(() => adapter.execute(plan.key, plan.params), "adapter");
     return this.conclude(attempting, result, "direct-response");
@@ -7435,6 +7801,12 @@ export class AgentRuntime {
   }
 
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
+    const intent = this.findEffectIntent(effect);
+    if (this.stopped) {
+      if (intent) this.authorise(intent, true);
+      else this.outbound.stopBoundary(effect.key, effect.conversation);
+      return [];
+    }
     const adapter = this.effectAdapters.get(effect.adapter);
     if (!adapter) return [];
     const result = await this.callAdapter(
@@ -7452,7 +7824,6 @@ export class AgentRuntime {
     if (result.conclusion === "not-executed" && effect.attempts < max) {
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
-      const intent = this.findEffectIntent(effect);
       const plan = intent && {
         key: effect.key,
         adapter: effect.adapter,
@@ -7486,6 +7857,8 @@ export class AgentRuntime {
                 grant: withdrawal.grant,
                 reason: plan.params.reason === "expiry" ? "expiry" : "principal",
               },
+              effect.conversation,
+              "retry",
             );
           } finally {
             this.recordReleaseDigest = undefined;
@@ -7494,6 +7867,7 @@ export class AgentRuntime {
         }
       }
       if (decision?.outcome === "permit") {
+        this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
         this.persist();
@@ -7602,7 +7976,7 @@ export class AgentRuntime {
 
   /** Outbox entries a binding has not yet confirmed taking (hand-off tracking only). */
   undeliveredOutbound(): OutboundMessage[] {
-    if (!this.options.trackHandOff) return [];
+    if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
       .filter((e) => !e.handedOff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -7651,6 +8025,7 @@ export class AgentRuntime {
       return s;
     });
     if ("lookup" in step) {
+      if (this.stopped) return this.stopTransmissionBeforeIo(req);
       const attempt = step.lookup;
       const found = await this.lookupOutside(io);
       step = await this.exclusive(async () => {
@@ -7779,6 +8154,8 @@ export class AgentRuntime {
 
   /** Phase 1 (serial): what to do with this request now. */
   private transmitStart(req: TransmitRequest, io: TransmissionIo): TransmitStep {
+    const stopped = this.stoppedTransmission(req);
+    if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
     const rec = this.state.transmissions[req.messageId];
     if (rec && this.transmissionPayloadDiffers(rec, req)) {
       return {
@@ -7922,13 +8299,12 @@ export class AgentRuntime {
     attempt: number,
     resend: boolean,
   ): Promise<TransmitResult> {
+    if (this.stopped) return this.stopTransmissionBeforeIo(req, { number: attempt, resend });
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
-    const call = Promise.resolve()
-      .then(() => io.send())
-      .finally(() => {
-        settled = true;
-      });
+    const call = (async () => io.send())().finally(() => {
+      settled = true;
+    });
     let sent: ProviderSendResult | undefined;
     let failure: string | undefined;
     try {
@@ -7974,11 +8350,48 @@ export class AgentRuntime {
     });
   }
 
+  /** The stop landed between the durable transmission decision and provider I/O. */
+  private stopTransmissionBeforeIo(
+    req: TransmitRequest,
+    attempt?: { number: number; resend: boolean },
+  ): Promise<TransmitResult> {
+    return this.exclusive(async () => {
+      const entry = this.state.outbox[req.messageId];
+      this.outbound.stopForPrincipal(req.messageId, entry?.conversation);
+      if (attempt) {
+        this.inFlight.delete(req.messageId);
+        const prior = this.state.transmissions[req.messageId];
+        if (prior?.attempts === attempt.number)
+          this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", {
+            detail: "Stopped before calling the provider.",
+          });
+      }
+      const result = this.refuseTransmission(
+        req,
+        "stopped-by-principal",
+        "The principal stopped the agent.",
+      );
+      this.persist();
+      return result;
+    });
+  }
+
+  private stoppedTransmission(req: TransmitRequest): [TransmissionRefusal, string] | undefined {
+    if (!this.stopped) return undefined;
+    const entry = this.state.outbox[req.messageId];
+    if (entry?.intent)
+      this.authorise(entry.intent, true, this.outboundFromEntry(entry).message.evidence);
+    else this.outbound.stopBoundary(req.messageId, entry?.conversation);
+    return ["stopped-by-principal", "The principal stopped the agent."];
+  }
+
   /** Why a (re)transmission must not happen now, or undefined if it may. */
   private transmissionRefusal(
     req: TransmitRequest,
     maxAttempts = MAX_TRANSMISSION_ATTEMPTS,
   ): [TransmissionRefusal, string] | undefined {
+    const stopped = this.stoppedTransmission(req);
+    if (stopped) return stopped;
     const entry = this.state.outbox[req.messageId];
     if (!entry) return ["unknown-message", "not a message in this agent's outbox"];
     if (wireDigest(entry.wire) !== req.wireDigest)
@@ -8141,6 +8554,10 @@ export class AgentRuntime {
         }
       }
       let after = this.state.tasks[task.id] as TaskState;
+      if (this.stopped && !this.state.effects[input.plan.key]) {
+        after = { ...after, status: "denied", updatedAt: this.now() };
+        this.state.tasks[task.id] = after;
+      }
       const pending = Object.values(this.state.pending).find((p) => p.conversation === task.id);
       if (
         pending &&
@@ -8224,6 +8641,7 @@ export class AgentRuntime {
           a.conversation !== waiting.conversation ||
           Date.parse(a.validUntil) <= Date.parse(this.now()) ||
           Date.parse(a.issuedAt) > Date.parse(this.now()) ||
+          this.approvalBeforeStop(a.issuedAt) ||
           this.state.usedApprovals[a.id]
         )
           return this.result("rejected", { reason: "not-authorised", outbound: [] });
@@ -8248,7 +8666,14 @@ export class AgentRuntime {
           jws,
           at: this.now(),
         });
-        const decision = this.authorise(waiting.intent);
+        const decision = this.authorise(
+          waiting.intent,
+          false,
+          [],
+          undefined,
+          waiting.conversation,
+          "approval",
+        );
         this.persist();
         if (decision.outcome !== "permit")
           return this.result(
@@ -8272,6 +8697,13 @@ export class AgentRuntime {
         this.resuming = false;
       }
     });
+  }
+
+  private approvalBeforeStop(issuedAt: string): boolean {
+    const stoppedAt = this.state.principalControl?.stoppedAt;
+    return (
+      this.stopped || (stoppedAt !== undefined && Date.parse(issuedAt) <= Date.parse(stoppedAt))
+    );
   }
 
   /** Submit an owner approval (or denial) JWS; resumes the matching pending action. */
@@ -8307,6 +8739,16 @@ export class AgentRuntime {
       return this.result("rejected", { reason: "approval-denied", detail: v.reason, outbound: [] });
     }
     const a = v.approval;
+    if (this.approvalBeforeStop(a.issuedAt)) {
+      this.record({
+        type: "approval-refused",
+        reason: "approval-denied",
+        id: a.id,
+        at: this.now(),
+      });
+      this.persist();
+      return this.result("rejected", { reason: "approval-denied", outbound: [] });
+    }
     if (this.state.usedApprovals[a.id])
       return this.result("rejected", {
         reason: "approval-denied",
@@ -8662,6 +9104,7 @@ export class AgentRuntime {
       resumePacket?: MessagePacket;
       approved?: boolean;
       compactJws?: boolean;
+      step?: boolean;
     },
   ): Promise<OutboundMessage> {
     const proposedTerms =
@@ -8846,7 +9289,7 @@ export class AgentRuntime {
       };
       classifyOffer(proposedTerms.payment, "terms.payment");
     }
-    if (!opts.resume && opts.intent?.action === "pay" && kind === "invoke") {
+    if (!this.stopped && !opts.resume && opts.intent?.action === "pay" && kind === "invoke") {
       let document: unknown;
       try {
         document = await this.outbound.paymentOrder(opts.intent);
@@ -9082,7 +9525,7 @@ export class AgentRuntime {
       }
     }
     let credentialMessage: MessageNode | undefined;
-    if (!opts.resumePacket && this.options.gates?.agreementCredential) {
+    if (!this.stopped && !opts.resumePacket && this.options.gates?.agreementCredential) {
       const credentialKey = this.keysByAlg.get("EdDSA");
       if (!credentialKey) throw new Error("The agreement credential needs an Ed25519 actor key.");
       credentialMessage = agreementMessageNode(message)!;
@@ -9186,6 +9629,9 @@ export class AgentRuntime {
       ...(opts.intent ? { intent: opts.intent } : {}),
       ...(this.operationOf(conv) ? { operation: this.operationOf(conv) } : {}),
       ...(opts.approved ? { approved: true } : {}),
+      budgetExceeded:
+        !opts.intent &&
+        this.budgetExceeded(conv.id, !!opts.step && !this.resuming && !this.stopped),
     });
     if (release.outcome !== "go") {
       const pending =
@@ -9381,6 +9827,7 @@ export class AgentRuntime {
           throw new Error("The reference delivery record is unavailable");
       } else this.record({ type: "message-out", ...deliveryRecord });
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
+      this.countAction(conversationId);
       const announce = this.outbound.seal(message, wire, {
         vocabulary,
         known,
