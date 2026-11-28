@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // Classic script, with a pure renderer for the static site tests.
 (function () {
   'use strict';
@@ -42,7 +43,15 @@
       <h2>For builders. Run the reference agent.</h2>
       <p><span class="status doing">Source, research grade</span></p>
       <p class="prose">The reference agent behind this site is open source, and it produced the runs you can step through here. It is for people who build agents. It has not had an outside security review.</p>
-      <p class="small muted">You will need: Node and a terminal.</p>
+      <div class="prose md">
+        <p>Use Node.js 24 and pnpm. From a checkout of the <a href="https://github.com/jeswr/solid-sdk" rel="noopener noreferrer">solid-sdk repository on GitHub</a> after <code>pnpm install</code>, run these commands from the repository root to compile and replay the shortest mortgage scenario.</p>
+        <pre><code>pnpm exec turbo run build --filter='@jeswr/agent-reference^...'
+cd packages/agent-reference
+pnpm exec tsc -p tsconfig.build.json
+node scripts/copy-generated.mjs
+node scripts/run-scenarios.mjs --scenario=mortgage-core --configuration=baseline --no-linked</code></pre>
+        <p>The replay writes <code>traces/mortgage-core--baseline.json</code> in the package. <a href="#/conformance">See which scenarios have recorded traces</a>.</p>
+      </div>
       <h2>What setting up will involve.</h2>
       <div class="prose">
         <p>Whichever route you take, three things happen:</p>
