@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "fs";
+import { join } from "path";
 import { expect, it } from "vitest";
 import { CORE_REASON_CODES } from "../src/core/types.js";
 
