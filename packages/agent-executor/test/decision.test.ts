@@ -1,8 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { AGENT } from "@jeswr/agent-mandate";
 import { canonicalJson, digestOf } from "@jeswr/agent-model";
 import { describe, expect, it, vi } from "vitest";
-import { createExecutor, proposalApprovalTerms, proposalTermsDigest } from "../src/index.js";
+import {
+  composeApprovalPreview,
+  createExecutor,
+  proposalApprovalTerms,
+  proposalTermsDigest,
+} from "../src/index.js";
 import { control, harness, NOW, seal, UNTIL } from "./helpers.js";
 
 it("hashes body-free approval terms while binding every private proposal field", async () => {
@@ -180,7 +186,10 @@ describe("DESIGN §4.1 ordered enforcement", () => {
       conversation: e.proposal.intent.conversation,
     });
     Object.assign(e, { wire, wireDigest: wire.digest });
-    e.proposal.renderedPreview = await h.binding.send.preview(wire);
+    e.proposal.renderedPreview = composeApprovalPreview(
+      h.options.summarize(e.renderable),
+      await h.binding.send.preview(wire),
+    );
     vi.mocked(h.binding.send.validate).mockImplementation(async (wire, context) => {
       const { termsDigest: _digest, ...intent } = context.intent;
       const carrier = JSON.parse(wire.bytes);

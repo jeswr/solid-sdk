@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent module specifiers exclude node: schemes
 import { spawn } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent module specifiers exclude node: schemes
@@ -97,7 +98,7 @@ it.each([
     memory.entries.set(entry.proposal.id, entry);
     const store = await createFileTransmissionStore({ io: fs, directory: process.argv[1], exclusive: memory.transmissions.exclusive });
     setInterval(() => {}, 1000);
-    const executor = createExecutor({ ownerWebId: mandate.issuer, agentWebId: mandate.subject,
+    const executor = createExecutor({ ownerWebId: mandate.issuer, agentWebId: mandate.subject, summarize: () => "Fixture decision",
       proposals: { ...memory.proposals,
         writeDisposition: async (id, result) => {
           await memory.proposals.writeDisposition(id, result);

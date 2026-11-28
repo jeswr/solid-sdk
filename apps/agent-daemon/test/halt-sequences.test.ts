@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import {
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   proposalTermsDigest,
@@ -22,6 +24,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
     const local = createLocalState(directory);
     const at = "2026-11-01T12:00:00.000Z";
     const until = "2026-12-01T12:00:00.000Z";
+    const summarize = () => "Fixture decision";
     const owner = "https://owner.example/#me";
     const agent = "https://agent.example/#me";
     for (let sequence = 0; sequence < 256; sequence++) {
@@ -55,6 +58,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
       });
       const executor = createExecutor({
         ownerWebId: owner,
+        summarize,
         agentWebId: agent,
         proposals: stores.proposals,
         approvals: stores.approvalStore,
@@ -72,7 +76,12 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
         bindings: {
           direct: {
             id: "direct",
-            carriage: { id: "fixture", structured: "native", footer: "none", maxBytes: 65536 },
+            carriage: {
+              id: "fixture",
+              structured: "footer-url-only",
+              footer: "none",
+              maxBytes: 65536,
+            },
             send: {
               render: async () => wire,
               preview: async (wire) => wire.bytes,
@@ -128,7 +137,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
           proposal: {
             ...exampleRecords["action-proposal"],
             id: `urn:proposal:${index}`,
-            renderedPreview: wire.bytes,
+            renderedPreview: composeApprovalPreview(summarize(), wire.bytes),
             createdAt: at,
             validUntil: until,
             intent: {

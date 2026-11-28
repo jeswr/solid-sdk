@@ -20,6 +20,10 @@ export interface Wire {
 export interface RenderableProposal {
   readonly message: AnyMessage;
   readonly compactJws: string;
+  /** Content digests from the gate's released message, when present. */
+  readonly contentDigests?: readonly string[];
+  /** Identifier supplied by the gate if its release used an approval rule. */
+  readonly approvalRule?: string;
 }
 export interface AccountRef {
   readonly id: string;
@@ -54,7 +58,7 @@ export interface SendBinding {
     readonly maxBytes: number;
   };
   readonly send: {
-    /** Pure, bounded wire parser: exact human-visible text, never re-rendered from the proposal. */
+    /** Pure, bounded parser of the wire's visible text and any signed payload it carries. */
     preview(wire: Wire): Promise<string>;
     render(
       proposal: RenderableProposal,
@@ -196,6 +200,8 @@ export interface ExecutorOptions {
   readonly clock: Clock;
   readonly tokens: TokenProvider;
   readonly bindings: Readonly<Record<string, SendBinding>>;
+  /** Pure, trusted summary of the gate release. Use the same function in the projector. */
+  readonly summarize: (renderable: RenderableProposal) => string;
   readonly transmissions: TransmissionStore;
   readonly audit: AuditSink;
   /** Both executor and binding default to dry-run. */

@@ -3,9 +3,8 @@
 import type { ProposalContext } from "@jeswr/agent-channels";
 import {
   createOutboxProjector,
-  ProposalRefusedError,
   type ProposalRelease,
-  proposalTermsDigest,
+  type RenderableProposal,
 } from "@jeswr/agent-executor";
 import {
   type ActionProposal,
@@ -28,20 +27,11 @@ export interface OutboundMapping {
   plan(proposal: ActionProposal): { conversation: string; plan: OutboundPlan } | undefined;
 }
 
-/** Finalize the channel's wire preview before the host persists the entry. */
-export function createDaemonOutboxProjector(options: Parameters<typeof createOutboxProjector>[0]) {
-  const bindings = { ...options.bindings };
-  const project = createOutboxProjector({ ...options, bindings });
-  return async (proposal: ActionProposal) => {
-    const entry = await project(proposal);
-    const binding = bindings[entry.proposal.intent.binding];
-    if (!binding) throw new ProposalRefusedError("unsupported-binding");
-    entry.proposal.renderedPreview = await binding.send.preview(entry.wire).catch(() => {
-      throw new ProposalRefusedError("preview-mismatch");
-    });
-    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
-    return entry;
-  };
+/** Project using the same summary the daemon gate issues with each release. */
+export function createDaemonOutboxProjector(
+  options: Omit<Parameters<typeof createOutboxProjector>[0], "summarize">,
+) {
+  return createOutboxProjector({ ...options, summarize: summarizeGateDecision });
 }
 
 const digest = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
@@ -58,6 +48,7 @@ const receiptSchema = z.discriminatedUnion("state", [
     id: z.string(),
     conversation: z.string(),
     wire: digest,
+    approvalRule: z.string().optional(),
     // Older receipts can be read, but require a fresh runtime release.
     mandate: digest.optional(),
   }),
@@ -175,7 +166,7 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
         if (previous.state === "checking") return refused("result-uncertain");
         if (previous.state === "refused") return refused(previous.reason);
         if (previous.mandate !== undefined && previous.mandate === rt.activeMandateDigest())
-          return render(findMessage(previous));
+          return render(findMessage(previous), previous.approvalRule);
       }
 
       // An interrupted or indeterminate release cannot cause a second signature on retry.
@@ -198,7 +189,9 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
         );
       if (mandate === undefined || mandate !== rt.activeMandateDigest())
         return recordRefusal("mandate-invalid");
-      const result = render(out);
+      const decision = step.decisions.at(-1);
+      const approvalRule = decision?.basis === "owner-approval" ? decision.matchedRule : undefined;
+      const result = render(out, approvalRule);
       if (!result.ok) return recordRefusal(result.reason);
       await writeReceipt(
         name,
@@ -208,6 +201,7 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
           conversation: out.conversation,
           id: out.id,
           wire: digestBytes(result.renderable.compactJws),
+          ...(approvalRule === undefined ? {} : { approvalRule }),
           mandate,
         },
         (digest) => prepare?.(result, name, digest),
@@ -217,22 +211,34 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
   };
 }
 
-function render(out: OutboundMessage): ProposalRelease {
+function render(out: OutboundMessage, approvalRule: string | undefined): ProposalRelease {
   if (out.wire.format !== "awp-jws-compact/0.1") return refused("unsupported-configuration");
   const checked = validateMessage(out.message);
   if (!checked.ok) return refused(checked.reason);
-  const message = checked.message;
-  const { body } = message;
-  const preview = canonicalJson({
-    kind: message.kind,
-    ...("operation" in body && { operation: body.operation.id }),
-    ...(message.to?.party !== undefined && { recipient: message.to.party }),
-    ...("purpose" in body && body.purpose !== undefined && { purpose: body.purpose }),
-    terms: body,
+  const renderable: RenderableProposal = {
+    message: checked.message,
+    compactJws: out.wire.jws,
     ...(out.message.content && {
       contentDigests: out.message.content.map(({ digest }) => digest),
     }),
+    ...(approvalRule === undefined ? {} : { approvalRule }),
+  };
+  return { ok: true, renderable, preview: summarizeGateDecision(renderable) };
+}
+
+/** Summarize the signed release and the gate's approval rule for the owner. */
+export function summarizeGateDecision({
+  message,
+  contentDigests,
+  approvalRule,
+}: RenderableProposal): string {
+  const { body } = message;
+  return canonicalJson({
+    kind: message.kind,
+    ...("operation" in body && { operation: body.operation.id }),
+    ...(message.to && { recipient: message.to.party ?? message.to.actor }),
+    ...("purpose" in body && body.purpose !== undefined && { purpose: body.purpose }),
+    ...(contentDigests === undefined ? {} : { contentDigests }),
+    ...(approvalRule === undefined ? {} : { approvalRule }),
   });
-  if (preview.length > 16384) return refused("bounds-exceeded");
-  return { ok: true, renderable: { message, compactJws: out.wire.jws }, preview };
 }

@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
+import { createInMemoryDirectBinding } from "@jeswr/agent-channels/testing";
 import { expect, it, vi } from "vitest";
 import { parseMime } from "../../agent-channels/src/email/mime.js";
 import { EMAIL_MIME } from "../../agent-channels/src/profiles.js";
-import { signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
+import { options, signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
 import { createExecutor } from "../src/index.js";
 import type { LookupResult, SendResult } from "../src/types.js";
 import { harness, NOW, seal } from "./helpers.js";
@@ -27,7 +29,7 @@ it.each([
   });
   const wire = await send.render(renderable, EMAIL_MIME);
   Object.assign(entry, { wire, wireDigest: wire.digest, renderable });
-  const expected = await send.preview(wire);
+  const expected = `What the gate decided:\nFixture decision\n\n${await send.preview(wire)}`;
   const tree = parseMime(wire.bytes);
   if (!tree.ok) throw new Error("Expected rendered MIME");
   const html = tree.root.children?.[0]?.children?.[1]?.text;
@@ -62,7 +64,10 @@ it.each([
     },
   };
   const approval = vi.spyOn(h.options.approvals, "findVerified");
-  const executor = createExecutor({ ...h.options, bindings: { gmail: binding } });
+  const executor = createExecutor({
+    ...h.options,
+    bindings: { gmail: binding },
+  });
   const result = await executor.transmit(entry.proposal.id);
   if (kind === "matching") {
     expect(result).toMatchObject({ status: "sent" });
@@ -166,4 +171,67 @@ it("rechecks after a lookup await and before retry dispatch", async () => {
   );
   expect(h.binding.send.transmit).not.toHaveBeenCalled();
   expect(h.options.tokens.send).not.toHaveBeenCalled();
+});
+
+it.each([
+  "wire-only",
+  "composed",
+])("refuses a substituted signed payload under the %s preview format", async (format) => {
+  const h = harness("direct");
+  const entry = await h.enqueue();
+  const renderable = signed();
+  const substituted = signed({ ...renderable.message, id: "urn:example:substituted" });
+  const direct = createInMemoryDirectBinding(options());
+  const wire = await direct.send.render(substituted, direct.carriage);
+  Object.assign(entry, { wire, wireDigest: wire.digest, renderable });
+  const wirePreview = await direct.send.preview(wire);
+  entry.proposal.renderedPreview =
+    format === "wire-only"
+      ? wirePreview
+      : `What the gate decided:\nFixture decision\n\n${wirePreview}`;
+  seal(entry);
+  h.needsApproval();
+  h.confirm(entry);
+
+  const executor = createExecutor({
+    ...h.options,
+    bindings: {
+      direct: {
+        id: "direct",
+        carriage: direct.carriage,
+        send: { ...h.binding.send, render: async () => wire, preview: direct.send.preview },
+      },
+    },
+  });
+  expect(await executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "preview-mismatch",
+  });
+  expect(h.auditRecords).toContainEqual(
+    expect.objectContaining({ type: "tamper-suspected", outcome: "preview-mismatch" }),
+  );
+  expect(h.binding.send.transmit).not.toHaveBeenCalled();
+});
+
+it.each([
+  "gate",
+  "wire",
+] as const)("refuses an edit to the approved %s section", async (section) => {
+  const h = harness();
+  const entry = await h.enqueue();
+  const wirePreview = await h.binding.send.preview(entry.wire);
+  entry.proposal.renderedPreview = `What the gate decided:\nFixture decision\n\n${wirePreview}`;
+  seal(entry);
+  h.needsApproval();
+  h.confirm(entry);
+  entry.proposal.renderedPreview =
+    section === "gate"
+      ? entry.proposal.renderedPreview.replace("Fixture decision", "Changed decision")
+      : `${entry.proposal.renderedPreview} unapproved`;
+
+  expect(await h.executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "preview-mismatch",
+  });
+  expect(h.binding.send.transmit).not.toHaveBeenCalled();
 });

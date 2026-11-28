@@ -18,23 +18,30 @@ is the default; both the executor and binding must explicitly enable effects.
 Dry runs record a `ready(dry-run)` evaluation and leave the proposal queued. They do not
 call the send binding, reserve a commitment or consume a provider attempt.
 
-Wire integrity also requires `await binding.send.preview(entry.wire)` to equal
-`proposal.renderedPreview` byte for byte. The required pure, bounded preview parser
-reads the actual wire, rather than rendering from the proposal. A mismatch or parser
-exception records `refused(preview-mismatch)` and `tamper-suspected` / decision audit
-outcomes just like `wire-mismatch`, before any mandate, approval-store, token or
-transport request. Every retry, resend and pre-dispatch re-evaluation checks again.
-Existing uncertain commitments survive a preview refusal.
+`createOutboxProjector` and `createExecutor` require the same pure, trusted
+`summarize(renderable)` callback. The projector checks the release's preview against
+that summary and renders the channel wire. `composeApprovalPreview` places the one-line
+summary under `What the gate decided:`, followed by a blank line and the exact channel
+preview. The heading is reserved and the composed text must fit 16,384 characters.
+Both the projector and executor check that a channel carrying the signed envelope
+shows the released JWS payload. Both sections come from trusted code.
+
+The executor reconstructs the entire preview byte for byte using the summary callback
+and the channel's pure, bounded parser of `entry.wire`. A mismatch or parser exception
+records `refused(preview-mismatch)` and the `tamper-suspected` and decision audit outcomes
+before mandate, approval-store, token or transport requests. Every retry, resend and
+pre-dispatch re-evaluation checks again. Existing uncertain commitments survive a
+preview refusal.
 
 Email previews contain `To: <To header>\nSubject: <Subject header>\n\n` followed by
 the decoded text/plain body and footer (only CRLF becomes LF). Matrix uses content.body;
 Teams uses its card TextBlock; Mastodon uses request.status; Discord joins content and
 embed footer with LF. When the wire also delivers the signed envelope (email, Teams,
-native Matrix), the preview starts with the complete signed message as one line of
-canonical JSON, then the human text. Entries queued under an older preview format refuse
-as preview-mismatch after deploy; drain or re-propose them first.
-Direct's native envelope carries no human text, so its preview is the signed message. Reserved scaffolds
-such as Slack have no send half yet. See agent-channels for parsing bounds.
+native Matrix), the channel preview starts with the complete signed message as one line of
+canonical JSON, then the human text. Direct previews the signed message alone. The
+gate summary is also present for footer-only channels such as Mastodon.
+Older entries with only a wire preview refuse with `preview-mismatch` and cannot be sent.
+Re-propose the action with the composed preview and ask the owner to approve the new digest.
 
 `runOutboxOnce()` processes the trusted outbox queue. The daemon must call
 `onControlOrMandateChange()` on **every** notification or polling-detected change in
@@ -78,9 +85,9 @@ lookup and before handing over send credentials, closing asynchronous revocation
   `queued()` must enumerate all pending and unresolved
   items, including those waiting for approval or control/mandate re-evaluation.
   Send/event/audit persistence errors propagate; an audit failure never authorizes a send.
-- `proposalTermsDigest(entry)` defines approval identity. Build the wire first, set
-  `wireDigest` and `proposal.renderedPreview = await binding.send.preview(wire)`, then
-  set `proposal.intent.termsDigest` using this helper before approval.
+- `proposalTermsDigest(entry)` defines approval identity. Use `createOutboxProjector`
+  to build the wire, set `wireDigest` and the composed `proposal.renderedPreview`, and
+  calculate `proposal.intent.termsDigest` before requesting approval.
   It covers the complete intent except the digest itself, proposal id, preview, expiry,
   signed carrier, account, wire digest and media type. Changing any term invalidates old approvals.
   `proposalApprovalTerms(entry)` returns the body-free preimage shared with agent-audit:

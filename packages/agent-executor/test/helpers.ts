@@ -3,7 +3,7 @@
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
 import { type ControlStatement, canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { vi } from "vitest";
-import { createExecutor, proposalTermsDigest } from "../src/index.js";
+import { composeApprovalPreview, createExecutor, proposalTermsDigest } from "../src/index.js";
 import { createMemoryStores } from "../src/testing.js";
 import type {
   AccountingMandate,
@@ -12,6 +12,7 @@ import type {
   SendBinding,
   TransmissionRecord,
 } from "../src/types.js";
+export const summarize = () => "Fixture decision";
 export const OWNER = "https://owner.example/profile#me";
 export const AGENT_ID = "https://agent.example/profile#me";
 export const NOW = "2026-10-31T12:00:00.000Z";
@@ -20,7 +21,7 @@ export function harness(bindingId = "gmail") {
   const stores = createMemoryStores();
   const binding: SendBinding = {
     id: bindingId,
-    carriage: { id: "test/1", structured: "native", footer: "none", maxBytes: 65536 },
+    carriage: { id: "test/1", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
     send: {
       preview: vi.fn(async (wire) => wire.bytes),
       render: vi.fn(async (p) => {
@@ -70,6 +71,7 @@ export function harness(bindingId = "gmail") {
   });
   const options: ExecutorOptions = {
     ownerWebId: OWNER,
+    summarize,
     agentWebId: AGENT_ID,
     proposals: stores.proposals,
     approvals: stores.approvalStore,
@@ -122,11 +124,14 @@ export function harness(bindingId = "gmail") {
           parameters: {},
           conversation: "urn:conversation:1",
         },
-        renderedPreview: await binding.send.preview({
-          bytes,
-          mediaType: "application/json",
-          digest: digestBytes(bytes),
-        }),
+        renderedPreview: composeApprovalPreview(
+          summarize(),
+          await binding.send.preview({
+            bytes,
+            mediaType: "application/json",
+            digest: digestBytes(bytes),
+          }),
+        ),
         wasGeneratedBy: "urn:proposer:1",
         createdAt: NOW,
         validUntil: UNTIL,

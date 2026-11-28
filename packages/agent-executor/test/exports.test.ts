@@ -32,8 +32,10 @@ it.each(entries)("resolves the %s public API", (subpath, target) => {
   expect(Object.keys(modules[subpath] as object).sort()).toEqual(
     subpath === "."
       ? [
+          "GATE_DECISION_HEADING",
           "MAX_TRANSMISSION_ATTEMPTS",
           "ProposalRefusedError",
+          "composeApprovalPreview",
           "createExecutor",
           "createFileTransmissionStore",
           "createHaltFileCheck",
