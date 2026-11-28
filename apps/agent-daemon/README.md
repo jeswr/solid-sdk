@@ -231,10 +231,12 @@ decision before returning the release for rendering. Persist and return the exac
 entry the executor reads. `createDaemonOutboxProjector` uses the executor's projector
 with `summarizeGateDecision`. The approval text starts with the gate's one-line
 summary under `What the gate decided:`, followed by the channel's exact wire preview.
-The summary shows the kind and available operation, recipient, purpose, content
-digests and gate approval-rule identifier. Full terms appear in the signed-message
-portion of channels that carry it. Footer-only channels such as Mastodon still show
-the gate's summary. The approval digest binds the entire preview, account, wire and
+The summary shows the message kind and available operation, recipient actor, purpose,
+and content digests from the signed payload. A different claimed party appears as
+`onBehalfOf`. `approvalRule`, when present, is unsigned host metadata bound by the
+approval digest. Full terms appear in the signed-message portion of channels that
+carry it. Footer-only channels such as Mastodon still show the gate's summary.
+The approval digest binds the entire preview, account, wire and
 intent. The daemon verifies that digest before publishing the pending proposal. A
 typed refusal is cached and audited with the
 proposal reference, and the daemon skips outbox and pending proposal publication
@@ -243,8 +245,12 @@ same mandate is active. A changed mandate requires a fresh runtime release, and
 queued envelopes released under a different mandate fail verification.
 An interrupted release without a completed receipt requires a new proposal.
 
-Older entries with only a wire preview are refused with `preview-mismatch` and
-cannot be sent. Re-propose the action and ask the owner to approve its new digest.
+Older entries with a wire-only preview or an outdated gate summary are refused with
+`preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
+record remains unresolved. Establish whether the old attempt delivered before
+re-proposing the same action. Use a new proposal ID and ask the owner to approve its
+new digest. Existing transmission records retain the terms digest for their original
+proposal ID.
 
 The reference mandate controls release and sealing. The executor independently
 checks the VC mandate, HALT, approval and limits before delivery. **Known

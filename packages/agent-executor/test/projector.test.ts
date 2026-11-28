@@ -1,10 +1,18 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
 import { createMastodonSend } from "@jeswr/agent-channels/mastodon/send";
 import { createInMemoryDirectBinding } from "@jeswr/agent-channels/testing";
+import { canonicalJson } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { EMAIL_MIME, MASTODON_FOOTER } from "../../agent-channels/src/profiles.js";
-import { options, signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
+import {
+  at,
+  message,
+  options,
+  signed,
+  verifyMessage,
+} from "../../agent-channels/test/fixtures/signed.js";
 import * as execution from "../src/index.js";
 import { harness } from "./helpers.js";
 
@@ -113,6 +121,82 @@ it.each([
   expect(entry.proposal.renderedPreview).toBe(
     `${heading}\n${summary}\n\n${await send.preview(entry.wire)}`,
   );
+});
+
+it.each(
+  (["actor", "party"] as const).flatMap((field) =>
+    (
+      [
+        ["U+0085", "\u0085"],
+        ["U+202E", "\u202e"],
+        ["U+200B", "\u200b"],
+      ] as const
+    ).map(([codePoint, character]) => ({ field, codePoint, character })),
+  ),
+)("refuses $codePoint in to.$field on the Mastodon footer-only carriage", async ({
+  field,
+  character,
+}) => {
+  const h = harness("mastodon");
+  const entry = await h.enqueue();
+  const to = { actor: recipient, party: "https://receiver.example/owner" };
+  to[field] += character;
+  const renderable = signed({ ...message, to });
+  const summarize = () => canonicalJson({ recipient: to.actor, onBehalfOf: to.party });
+  const preview = summarize();
+  const send = createMastodonSend({
+    account,
+    instance: "https://social.example",
+    recipients: new Map([[to.actor, "recipient@social.example"]]),
+    verify: verifyMessage,
+    verifyApproval: async () => false,
+    now: () => at,
+  });
+  const binding: execution.SendBinding = {
+    id: "mastodon",
+    carriage: MASTODON_FOOTER,
+    send: {
+      ...h.binding.send,
+      render: send.render,
+      preview: send.preview,
+      validate: (wire, { renderable, expected }) => send.validate(wire, renderable, expected),
+    },
+  };
+  const wire = await send.render(renderable, MASTODON_FOOTER);
+  const wirePreview = await send.preview(wire);
+  expect(wirePreview).not.toContain(character);
+  expect
+    .soft(() => execution.composeApprovalPreview(preview, wirePreview))
+    .toThrow("preview-mismatch");
+
+  // An entry produced by an older projector still needs the same check at send time.
+  Object.assign(entry, { account, renderable, wire, wireDigest: wire.digest });
+  entry.proposal.renderedPreview = `${heading}\n${preview}\n\n${wirePreview}`;
+  entry.proposal.intent.termsDigest = execution.proposalTermsDigest(entry);
+  h.needsApproval();
+  h.confirm(entry);
+  const executor = execution.createExecutor({
+    ...h.options,
+    bindings: { mastodon: binding },
+    summarize,
+  });
+  const project = projectWith(binding, renderable, preview, preview);
+  const [projection, transmission] = await Promise.allSettled([
+    project(entry.proposal),
+    executor.transmit(entry.proposal.id),
+  ]);
+  expect
+    .soft(projection)
+    .toMatchObject({ status: "rejected", reason: { reason: "preview-mismatch" } });
+  expect.soft(transmission).toEqual({
+    status: "fulfilled",
+    value: { status: "refused", reason: "preview-mismatch" },
+  });
+  expect(h.auditRecords).toContainEqual(
+    expect.objectContaining({ type: "tamper-suspected", outcome: "preview-mismatch" }),
+  );
+  expect(h.options.tokens.send).not.toHaveBeenCalled();
+  expect(h.binding.send.transmit).not.toHaveBeenCalled();
 });
 
 it("refuses when the gate preview differs from the host summary", async () => {

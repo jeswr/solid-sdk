@@ -90,3 +90,49 @@ All commands used Node 24.22.3 via `PATH=/opt/node24/bin:$PATH`.
 
 The full workspace gate was omitted because it builds agent-reference and would
 regenerate traces. The worktree is uncommitted.
+
+## Review round 1
+
+- The executor applies the shared channel text check inside `composeApprovalPreview`.
+  Six Mastodon cases cover U+0085, U+202E and U+200B in both `to.actor` and `to.party`.
+  The status preview parses cleanly in each case. Projection and send both refuse
+  with `preview-mismatch` before transmission, and send records the tamper outcome.
+- The daemon summary uses the routed actor as `recipient` and shows a different
+  claimed party as `onBehalfOf`. It reads `contentDigests` from the compact JWS
+  payload. Both READMEs identify `approvalRule` as unsigned, approval-digest-bound
+  host metadata. The suite envelope schema still refuses top-level `content`, so
+  the signed-content regression exercises the summarizer directly.
+- Both READMEs require a new proposal ID and fresh approval to upgrade an old entry.
+  The legacy `attempting` regression verifies refusal before provider lookup,
+  preservation of the old transmission record, refusal after same-ID re-projection,
+  and dispatch under a freshly approved proposal ID.
+- The executor harness and daemon halt-sequence test use native carriage with signed
+  fixtures and summaries based on the renderable message ID. The executor regressions
+  cover a mismatched signed payload and a stale summary after the message ID changes.
+  The account-binding fixture keeps the signed account independent of the outbox
+  account, and the process-death fixture reads the signed payload for its preview.
+  The daemon publication test expects the recipient actor and distinct claimed party.
+
+The test-first executor run had 8 failures out of 40. All six Mastodon cases and
+both native harness cases accepted the mismatched preview. The test-first daemon
+run had 2 failures out of 20. The summary showed the claimed party as the recipient
+and omitted or trusted stale content digests. The equal-actor-and-party and legacy
+`attempting` cases passed on the baseline and pin existing behavior.
+
+All commands used Node 24.22.3. No test skips were added. The full suites ran without
+filters. The full workspace gate invokes the reference build, so verification used
+the package-level commands below.
+
+| Command | Result |
+| --- | --- |
+| `pnpm exec vitest run --root packages/agent-executor --coverage.enabled=false test/projector.test.ts test/preview.test.ts --maxWorkers=2` | 40 passed. |
+| `pnpm exec vitest run --root apps/agent-daemon test/outbound.test.ts test/halt-sequences.test.ts --maxWorkers=2` | 21 passed. |
+| `pnpm exec vitest run --root packages/agent-executor --coverage --maxWorkers=4` | 612 passed. Four process-death tests timed out waiting for child stdout. A standalone subprocess probe returned `EPERM` and empty stdout. |
+| `pnpm exec vitest run --root apps/agent-daemon --maxWorkers=4` | 302 passed, 41 failed, 1 pre-existing sandbox skip. The 38 cloud/CSS failures were `listen EPERM`. Three CLI, packaging and launchd subprocess cases had empty output or `EPERM`. |
+| `pnpm exec vitest run --root packages/agent-channels --coverage --maxWorkers=4` | 970 passed, 10 loopback cases failed with `listen EPERM`, and 1 pre-existing native Matrix skip. |
+| `pnpm exec tsc -p <project>/tsconfig.json` and `pnpm exec tsc -p <project>/tsconfig.test.json` for channels, executor and daemon | Passed. |
+| `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` in agent-reference | Passed. No trace changes. |
+| Biome on changed TypeScript, `check:agent-layers`, `check:rdf-discipline`, `check:app-duplication`, `git diff --check` | Passed. |
+
+The blocked listener and subprocess integrations still need verification outside
+this sandbox. The changes are uncommitted.

@@ -521,7 +521,8 @@ it("presents the gate decision and the channel preview of the signed wire", asyn
     expect(JSON.parse(release.preview)).toEqual({
       kind: "deliver",
       operation: SCHEDULE_OP.id,
-      recipient: peer.party,
+      recipient: peer.actor,
+      onBehalfOf: peer.party,
     });
     expect(entry.proposal.renderedPreview).toBe(
       `What the gate decided:\n${release.preview}\n\n${await f.binding.send.preview(entry.wire)}`,
@@ -529,6 +530,44 @@ it("presents the gate decision and the channel preview of the signed wire", asyn
     expect(entry.proposal.renderedPreview).toContain(peer.party);
     expect(entry.proposal.renderedPreview).toContain(SCHEDULE_OP.id);
     expect(entry.proposal.renderedPreview).toContain('"durationMinutes":30');
+  } finally {
+    await f.close();
+  }
+});
+
+it("shows a single recipient when the signed actor and claimed party match", async () => {
+  const f = await fixture();
+  try {
+    const message = { ...f.inbound, to: { actor: peer.actor, party: peer.actor } };
+    const { jws } = await craftSigned(f.sender, message);
+    expect(JSON.parse(daemon.summarizeGateDecision({ message, compactJws: jws }))).toEqual({
+      kind: "invoke",
+      operation: SCHEDULE_OP.id,
+      purpose: PURPOSE.scheduling,
+      recipient: peer.actor,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("summarizes content digests from the signed payload even when stored metadata differs", async () => {
+  const f = await fixture();
+  try {
+    const bytes = "Fictional attachment";
+    const digest = digestBytes(bytes);
+    const { jws } = await craftSigned(f.sender, {
+      ...f.inbound,
+      content: [{ id: "urn:attachment:1", mediaType: "text/plain", digest, bytes }],
+    });
+    const renderable = { message: f.inbound, compactJws: jws };
+    expect
+      .soft(JSON.parse(daemon.summarizeGateDecision(renderable)))
+      .toHaveProperty("contentDigests", [digest]);
+    const stale = { ...renderable, contentDigests: [digestBytes("other content")] };
+    expect(JSON.parse(daemon.summarizeGateDecision(stale))).toHaveProperty("contentDigests", [
+      digest,
+    ]);
   } finally {
     await f.close();
   }
@@ -829,7 +868,8 @@ it("renders a valid release using sign: gate.release only after its linked decis
       `What the gate decided:\n${canonicalJson({
         kind: "deliver",
         operation: SCHEDULE_OP.id,
-        recipient: peer.party,
+        recipient: peer.actor,
+        onBehalfOf: peer.party,
       })}\n\n${await direct.send.preview(entry.wire)}`,
     );
   } finally {

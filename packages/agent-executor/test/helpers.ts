@@ -1,29 +1,36 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { signedPayloadJson } from "@jeswr/agent-channels/provider/send";
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
 import { type ControlStatement, canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { vi } from "vitest";
+import { signed } from "../../agent-channels/test/fixtures/signed.js";
 import { composeApprovalPreview, createExecutor, proposalTermsDigest } from "../src/index.js";
 import { createMemoryStores } from "../src/testing.js";
 import type {
   AccountingMandate,
   ExecutorOptions,
   OutboxEntry,
+  RenderableProposal,
   SendBinding,
   TransmissionRecord,
 } from "../src/types.js";
-export const summarize = () => "Fixture decision";
+export const summarize = ({ message }: RenderableProposal) => message.id;
 export const OWNER = "https://owner.example/profile#me";
 export const AGENT_ID = "https://agent.example/profile#me";
 export const NOW = "2026-10-31T12:00:00.000Z";
 export const UNTIL = "2026-12-31T12:00:00.000Z";
 export function harness(bindingId = "gmail") {
   const stores = createMemoryStores();
+  const maxBytes = 65536;
   const binding: SendBinding = {
     id: bindingId,
-    carriage: { id: "test/1", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
+    carriage: { id: "test/1", structured: "native", footer: "none", maxBytes },
     send: {
-      preview: vi.fn(async (wire) => wire.bytes),
+      preview: vi.fn(async (wire) =>
+        signedPayloadJson(JSON.parse(wire.bytes).compactJws, maxBytes),
+      ),
       render: vi.fn(async (p) => {
         const bytes = canonicalJson(p);
         return { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
@@ -88,24 +95,21 @@ export function harness(bindingId = "gmail") {
     dryRun: false,
   };
   async function enqueue(id = "urn:proposal:1", amount = 0): Promise<OutboxEntry> {
-    const renderable: OutboxEntry["renderable"] = {
-      compactJws: "synthetic.signed.carrier",
-      message: {
-        profile: "urn:test:profile",
-        configuration: "urn:test:config",
-        id,
-        conversation: "urn:conversation:1",
-        kind: "invoke",
-        from: { actor: AGENT_ID },
-        createdAt: NOW,
-        expiresAt: UNTIL,
-        body: {
-          operation: { id: "urn:operation:send", version: "1" },
-          input: {},
-          basis: { kind: "public" },
-        },
+    const renderable = signed({
+      profile: "urn:test:profile",
+      configuration: "urn:test:config",
+      id,
+      conversation: "urn:conversation:1",
+      kind: "invoke",
+      from: { actor: AGENT_ID },
+      createdAt: NOW,
+      expiresAt: UNTIL,
+      body: {
+        operation: { id: "urn:operation:send", version: "1" },
+        input: {},
+        basis: { kind: "public" },
       },
-    };
+    });
     const bytes = canonicalJson(renderable);
     const entry: OutboxEntry = {
       proposal: {
@@ -125,7 +129,7 @@ export function harness(bindingId = "gmail") {
           conversation: "urn:conversation:1",
         },
         renderedPreview: composeApprovalPreview(
-          summarize(),
+          summarize(renderable),
           await binding.send.preview({
             bytes,
             mediaType: "application/json",

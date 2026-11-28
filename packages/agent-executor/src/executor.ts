@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import {
   HUMAN_TEXT_HEADING,
   MAX_PREVIEW_LENGTH,
   type ProposalContext,
   ProviderRejectedError,
+  previewText,
   SendNotDispatchedError,
   SIGNED_MESSAGE_HEADING,
   signedPayloadJson,
@@ -37,6 +39,11 @@ export const GATE_DECISION_HEADING = "What the gate decided:";
 
 /** Preserve the wire preview verbatim after the gate's one-line summary. */
 export function composeApprovalPreview(gateSummary: string, wirePreview: string): string {
+  try {
+    previewText(gateSummary);
+  } catch {
+    throw new Error("preview-mismatch");
+  }
   if (
     /[\r\n\u2028\u2029]/u.test(gateSummary) ||
     gateSummary.includes(GATE_DECISION_HEADING) ||

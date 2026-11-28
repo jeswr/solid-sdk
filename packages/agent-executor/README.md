@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 
 # @jeswr/agent-executor
 
@@ -24,7 +25,9 @@ that summary and renders the channel wire. `composeApprovalPreview` places the o
 summary under `What the gate decided:`, followed by a blank line and the exact channel
 preview. The heading is reserved and the composed text must fit 16,384 characters.
 Both the projector and executor check that a channel carrying the signed envelope
-shows the released JWS payload. Both sections come from trusted code.
+shows the released JWS payload. The gate summary must also pass the channel previews'
+character validation. `approvalRule`, when present, is unsigned host metadata bound
+by the approval digest. Verified mandates and approvals establish authority.
 
 The executor reconstructs the entire preview byte for byte using the summary callback
 and the channel's pure, bounded parser of `entry.wire`. A mismatch or parser exception
@@ -40,8 +43,12 @@ embed footer with LF. When the wire also delivers the signed envelope (email, Te
 native Matrix), the channel preview starts with the complete signed message as one line of
 canonical JSON, then the human text. Direct previews the signed message alone. The
 gate summary is also present for footer-only channels such as Mastodon.
-Older entries with only a wire preview refuse with `preview-mismatch` and cannot be sent.
-Re-propose the action with the composed preview and ask the owner to approve the new digest.
+Older entries with a wire-only preview or an outdated gate summary refuse with
+`preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
+record remains unresolved. Establish whether the old attempt delivered before
+re-proposing the same action. Use a new proposal ID, generate the composed preview,
+and ask the owner to approve the new digest. Existing transmission records retain
+the terms digest for their original proposal ID.
 
 `runOutboxOnce()` processes the trusted outbox queue. The daemon must call
 `onControlOrMandateChange()` on **every** notification or polling-detected change in

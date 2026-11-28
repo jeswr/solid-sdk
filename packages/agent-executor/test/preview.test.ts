@@ -2,13 +2,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
 import { createInMemoryDirectBinding } from "@jeswr/agent-channels/testing";
+import { canonicalJson } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { parseMime } from "../../agent-channels/src/email/mime.js";
 import { EMAIL_MIME } from "../../agent-channels/src/profiles.js";
 import { options, signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
-import { createExecutor } from "../src/index.js";
+import { composeApprovalPreview, createExecutor } from "../src/index.js";
 import type { LookupResult, SendResult } from "../src/types.js";
-import { harness, NOW, seal } from "./helpers.js";
+import { harness, NOW, seal, summarize } from "./helpers.js";
 
 it.each([
   "matching",
@@ -29,7 +30,7 @@ it.each([
   });
   const wire = await send.render(renderable, EMAIL_MIME);
   Object.assign(entry, { wire, wireDigest: wire.digest, renderable });
-  const expected = `What the gate decided:\nFixture decision\n\n${await send.preview(wire)}`;
+  const expected = `What the gate decided:\n${summarize(renderable)}\n\n${await send.preview(wire)}`;
   const tree = parseMime(wire.bytes);
   if (!tree.ok) throw new Error("Expected rendered MIME");
   const html = tree.root.children?.[0]?.children?.[1]?.text;
@@ -115,6 +116,7 @@ it.each([
 ])("rechecks the preview before a %s without consuming a new attempt", async (kind) => {
   const h = harness(kind === "a2a-resend" ? "a2a" : "gmail");
   const entry = await h.enqueue();
+  const wirePreview = await h.binding.send.preview(entry.wire);
   const send = vi.mocked(h.binding.send.transmit);
   if (kind === "retry") send.mockResolvedValueOnce({ outcome: "rejected", detail: "refused" });
   else send.mockRejectedValueOnce(new Error("ambiguous send"));
@@ -147,7 +149,7 @@ it.each([
   expect(h.options.mandates.load).not.toHaveBeenCalled();
   expect(h.records.get(entry.proposal.id)).toEqual(previous);
   // The same approved wire can still pass a fresh parse and use the existing retry rules.
-  vi.mocked(h.binding.send.preview).mockImplementation(async (wire) => wire.bytes);
+  vi.mocked(h.binding.send.preview).mockResolvedValue(wirePreview);
   send.mockResolvedValue({ outcome: "accepted", providerRef: "test:retry" } satisfies SendResult);
   expect(await h.executor.transmit(entry.proposal.id)).toMatchObject({ status: "sent" });
   expect(send).toHaveBeenCalledOnce();
@@ -188,7 +190,7 @@ it.each([
   entry.proposal.renderedPreview =
     format === "wire-only"
       ? wirePreview
-      : `What the gate decided:\nFixture decision\n\n${wirePreview}`;
+      : `What the gate decided:\n${summarize(renderable)}\n\n${wirePreview}`;
   seal(entry);
   h.needsApproval();
   h.confirm(entry);
@@ -220,13 +222,11 @@ it.each([
   const h = harness();
   const entry = await h.enqueue();
   const wirePreview = await h.binding.send.preview(entry.wire);
-  entry.proposal.renderedPreview = `What the gate decided:\nFixture decision\n\n${wirePreview}`;
-  seal(entry);
   h.needsApproval();
   h.confirm(entry);
   entry.proposal.renderedPreview =
     section === "gate"
-      ? entry.proposal.renderedPreview.replace("Fixture decision", "Changed decision")
+      ? composeApprovalPreview("Changed decision", wirePreview)
       : `${entry.proposal.renderedPreview} unapproved`;
 
   expect(await h.executor.transmit(entry.proposal.id)).toEqual({
@@ -234,4 +234,91 @@ it.each([
     reason: "preview-mismatch",
   });
   expect(h.binding.send.transmit).not.toHaveBeenCalled();
+});
+
+it("refuses a changed signed payload in the native harness even when its preview is approved", async () => {
+  const h = harness();
+  const entry = await h.enqueue();
+  const differentPreview = canonicalJson({
+    ...entry.renderable.message,
+    id: "urn:fixture:other-message",
+  });
+  vi.mocked(h.binding.send.preview).mockResolvedValue(differentPreview);
+  entry.proposal.renderedPreview = composeApprovalPreview(
+    h.options.summarize(entry.renderable),
+    differentPreview,
+  );
+  seal(entry);
+  h.needsApproval();
+  h.confirm(entry);
+
+  expect(await h.executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "preview-mismatch",
+  });
+  expect(h.binding.send.transmit).not.toHaveBeenCalled();
+});
+
+it("rebuilds the gate summary when the renderable message id changes", async () => {
+  const h = harness();
+  const entry = await h.enqueue();
+  const oldSummary = h.options.summarize(entry.renderable);
+  const renderable = signed({ ...entry.renderable.message, id: "urn:fixture:other-message" });
+  const wire = await h.binding.send.render(renderable, h.binding.carriage, {
+    proposalId: entry.proposal.id,
+    conversation: entry.proposal.intent.conversation,
+  });
+  Object.assign(entry, { renderable, wire, wireDigest: wire.digest });
+  entry.proposal.renderedPreview = composeApprovalPreview(
+    oldSummary,
+    await h.binding.send.preview(wire),
+  );
+  seal(entry);
+  h.needsApproval();
+  h.confirm(entry);
+
+  expect(await h.executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "preview-mismatch",
+  });
+  expect(h.binding.send.transmit).not.toHaveBeenCalled();
+});
+
+it("preserves a legacy attempting record and requires a new proposal id and approval", async () => {
+  const h = harness();
+  const entry = await h.enqueue();
+  const composed = entry.proposal.renderedPreview;
+  entry.proposal.renderedPreview = await h.binding.send.preview(entry.wire);
+  seal(entry);
+  const prior = structuredClone(h.prior(entry, "attempting"));
+  const lookup = vi.fn(
+    async (): Promise<LookupResult> => ({ outcome: "found", providerRef: "test:1" }),
+  );
+  Object.assign(h.binding.send, { lookup });
+  h.needsApproval();
+  h.confirm(entry);
+
+  expect(await h.executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "preview-mismatch",
+  });
+  entry.proposal.renderedPreview = composed;
+  seal(entry);
+  h.confirm(entry);
+  expect(await h.executor.transmit(entry.proposal.id)).toEqual({
+    status: "refused",
+    reason: "wire-mismatch",
+  });
+  expect(h.records.get(entry.proposal.id)).toEqual(prior);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(h.binding.send.transmit).not.toHaveBeenCalled();
+
+  const replacement = await h.enqueue("urn:proposal:replacement");
+  expect(await h.executor.transmit(replacement.proposal.id)).toMatchObject({
+    status: "awaiting-approval",
+  });
+  h.confirm(replacement);
+  expect(await h.executor.transmit(replacement.proposal.id)).toMatchObject({ status: "sent" });
+  expect(h.binding.send.transmit).toHaveBeenCalledOnce();
+  expect(h.records.get(entry.proposal.id)).toEqual(prior);
 });

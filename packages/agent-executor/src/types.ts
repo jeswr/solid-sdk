@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import type { ProposalContext } from "@jeswr/agent-channels/provider/send";
 import type { Approval, Mandate, MandateVerifier, PolicyEngine } from "@jeswr/agent-mandate";
 import type {
@@ -20,9 +21,7 @@ export interface Wire {
 export interface RenderableProposal {
   readonly message: AnyMessage;
   readonly compactJws: string;
-  /** Content digests from the gate's released message, when present. */
-  readonly contentDigests?: readonly string[];
-  /** Identifier supplied by the gate if its release used an approval rule. */
+  /** Unsigned host metadata bound by the approval digest when the release used an approval rule. */
   readonly approvalRule?: string;
 }
 export interface AccountRef {

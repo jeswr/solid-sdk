@@ -16,6 +16,7 @@ import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { signed } from "../../../packages/agent-channels/test/fixtures/signed.js";
 import { createLocalState } from "../src/local.js";
 
 it("property: all 256 Halt/Resume/file sequences fence the executor using real daemon local state", async () => {
@@ -24,7 +25,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
     const local = createLocalState(directory);
     const at = "2026-11-01T12:00:00.000Z";
     const until = "2026-12-01T12:00:00.000Z";
-    const summarize = () => "Fixture decision";
+    const summarize = ({ message }: OutboxEntry["renderable"]) => message.id;
     const owner = "https://owner.example/#me";
     const agent = "https://agent.example/#me";
     for (let sequence = 0; sequence < 256; sequence++) {
@@ -32,25 +33,22 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
       // synchronous dispatch fence use the actual filesystem adapter.
       await local.resume(async () => true);
       const stores = createMemoryStores(at);
-      const renderable: OutboxEntry["renderable"] = {
-        compactJws: "synthetic.signed.carrier",
-        message: {
-          id: "urn:message:fixture",
-          profile: "urn:profile:fixture",
-          configuration: "urn:config:fixture",
-          conversation: "urn:conversation:fixture",
-          kind: "invoke",
-          from: { actor: agent },
-          createdAt: at,
-          expiresAt: until,
-          body: {
-            operation: { id: "urn:operation:send", version: "1" },
-            input: {},
-            basis: { kind: "public" },
-          },
+      const renderable = signed({
+        id: "urn:message:fixture",
+        profile: "urn:profile:fixture",
+        configuration: "urn:config:fixture",
+        conversation: "urn:conversation:fixture",
+        kind: "invoke",
+        from: { actor: agent },
+        createdAt: at,
+        expiresAt: until,
+        body: {
+          operation: { id: "urn:operation:send", version: "1" },
+          input: {},
+          basis: { kind: "public" },
         },
-      };
-      const bytes = canonicalJson(renderable);
+      });
+      const bytes = canonicalJson(renderable.message);
       const wire = { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
       const transmit = vi.fn<SendBinding["send"]["transmit"]>(async (_wire, io) => {
         io.assertAuthority();
@@ -78,7 +76,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
             id: "direct",
             carriage: {
               id: "fixture",
-              structured: "footer-url-only",
+              structured: "native",
               footer: "none",
               maxBytes: 65536,
             },
@@ -137,7 +135,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
           proposal: {
             ...exampleRecords["action-proposal"],
             id: `urn:proposal:${index}`,
-            renderedPreview: composeApprovalPreview(summarize(), wire.bytes),
+            renderedPreview: composeApprovalPreview(summarize(renderable), wire.bytes),
             createdAt: at,
             validUntil: until,
             intent: {

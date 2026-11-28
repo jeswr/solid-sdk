@@ -98,7 +98,7 @@ it.each([
     memory.entries.set(entry.proposal.id, entry);
     const store = await createFileTransmissionStore({ io: fs, directory: process.argv[1], exclusive: memory.transmissions.exclusive });
     setInterval(() => {}, 1000);
-    const executor = createExecutor({ ownerWebId: mandate.issuer, agentWebId: mandate.subject, summarize: () => "Fixture decision",
+    const executor = createExecutor({ ownerWebId: mandate.issuer, agentWebId: mandate.subject, summarize: ({ message }) => message.id,
       proposals: { ...memory.proposals,
         writeDisposition: async (id, result) => {
           await memory.proposals.writeDisposition(id, result);
@@ -116,7 +116,9 @@ it.each([
         if (record.outcome === 'attempting' && (stage === 'dispatch' || (stage === 'retry-claim' && record.transmission.attempts === 2))) { process.stdout.write('durable\\n'); await new Promise(() => {}); }
       } },
       tokens: { send: async () => { throw new Error('must not request credentials'); } },
-      bindings: { [binding.id]: { ...binding, send: { render: async () => entry.wire, preview: async (wire) => wire.bytes, validate: async () => ({ ok: true }),
+      bindings: { [binding.id]: { ...binding, send: { render: async () => entry.wire,
+        preview: async (wire) => Buffer.from(JSON.parse(wire.bytes).compactJws.split('.')[1], 'base64url').toString('utf8'),
+        validate: async () => ({ ok: true }),
         transmit: async () => {
           if (stage === 'dispatch') throw new Error('must not transmit before process death');
           if (stage.startsWith('retry-')) return { outcome: 'rejected', detail: 'not accepted' };

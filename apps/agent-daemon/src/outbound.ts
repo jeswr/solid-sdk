@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import type { ProposalContext } from "@jeswr/agent-channels";
 import {
   createOutboxProjector,
@@ -16,6 +17,7 @@ import {
 } from "@jeswr/agent-model";
 import type { AgentRuntime, OperationHandler, OutboundMessage } from "@jeswr/agent-reference";
 import type { OutboundPlan } from "@jeswr/agent-reference/runtime/operations";
+import { decodeJws } from "@jeswr/agent-reference/wire/inspect";
 import { readdir } from "fs/promises";
 import { join } from "path";
 import { z } from "zod";
@@ -218,27 +220,34 @@ function render(out: OutboundMessage, approvalRule: string | undefined): Proposa
   const renderable: RenderableProposal = {
     message: checked.message,
     compactJws: out.wire.jws,
-    ...(out.message.content && {
-      contentDigests: out.message.content.map(({ digest }) => digest),
-    }),
     ...(approvalRule === undefined ? {} : { approvalRule }),
   };
   return { ok: true, renderable, preview: summarizeGateDecision(renderable) };
 }
 
+const signedContent = z.object({
+  content: z
+    .array(z.object({ digest: z.string().max(128) }))
+    .max(16)
+    .optional(),
+});
+
 /** Summarize the signed release and the gate's approval rule for the owner. */
 export function summarizeGateDecision({
   message,
-  contentDigests,
+  compactJws,
   approvalRule,
 }: RenderableProposal): string {
-  const { body } = message;
+  // The reference payload can contain content parts outside the suite message type.
+  const { content } = signedContent.parse(decodeJws(compactJws).payload);
+  const { body, to } = message;
   return canonicalJson({
     kind: message.kind,
     ...("operation" in body && { operation: body.operation.id }),
-    ...(message.to && { recipient: message.to.party ?? message.to.actor }),
+    ...(to && { recipient: to.actor }),
+    ...(to?.party !== undefined && to.party !== to.actor && { onBehalfOf: to.party }),
     ...("purpose" in body && body.purpose !== undefined && { purpose: body.purpose }),
-    ...(contentDigests === undefined ? {} : { contentDigests }),
+    ...(content !== undefined && { contentDigests: content.map(({ digest }) => digest) }),
     ...(approvalRule === undefined ? {} : { approvalRule }),
   });
 }
