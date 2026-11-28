@@ -165,11 +165,13 @@ export interface EngineState {
   readonly rules: readonly RuleView[];
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
+  readonly readOnly: boolean;
   readonly working: boolean;
   readonly core: "scripted" | "live";
   readonly liveAvailable: boolean;
   readonly deviceKid?: string;
   readonly storageNotice?: string;
+  readonly resumeBlocked?: boolean;
   readonly restoreNotice?: string;
   readonly resetting?: boolean;
 }

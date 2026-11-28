@@ -30,24 +30,51 @@ export interface Snapshot {
   readonly ordinal: number;
 }
 
-export interface SessionStorage {
-  load(): Promise<unknown>;
-  save(snapshot: Snapshot): Promise<void>;
-  clear(): Promise<void>;
+export interface StoredSession {
+  readonly generation: number;
+  readonly snapshot?: unknown;
+  readonly stopped?: boolean;
 }
+
+export interface SessionStorage {
+  load(): Promise<StoredSession>;
+  save(snapshot: Snapshot, expected: number): Promise<number>;
+  clear(expected?: number, stopped?: boolean): Promise<number>;
+  clearOtherMode?(): Promise<void>;
+}
+
+export class GenerationConflict extends Error {}
 
 const STORE = "session";
 const KEY = "current";
+
+function databaseName(demoMode: boolean): string {
+  return demoMode ? "errand-simulated" : "errand";
+}
+
+function storedSession(value: unknown): StoredSession {
+  const record = fields(value);
+  if (record && Object.hasOwn(record, "generation")) {
+    if (typeof record.generation !== "number" || !count(record.generation))
+      throw new Error("Invalid Errand storage generation");
+    return {
+      generation: record.generation,
+      snapshot: record.snapshot,
+      stopped: record.stopped === true,
+    };
+  }
+  // Pre-generation snapshots are read as generation zero.
+  return { generation: 0, snapshot: value };
+}
 
 export function indexedDbStorage(
   demoMode: boolean,
   factory?: Pick<IDBFactory, "open">,
 ): SessionStorage {
-  const name = demoMode ? "errand-simulated" : "errand";
   let database: Promise<IDBDatabase> | undefined;
   const connect = () => {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = (factory ?? globalThis.indexedDB).open(name, 1);
+      const request = (factory ?? globalThis.indexedDB).open(databaseName(demoMode), 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
       request.onerror = () => reject(request.error);
       request.onblocked = () => reject(new Error("Errand storage is blocked"));
@@ -62,26 +89,96 @@ export function indexedDbStorage(
     });
     return database;
   };
+
   async function transact<T>(
     mode: IDBTransactionMode,
-    use: (store: IDBObjectStore) => IDBRequest<T>,
+    use: (current: StoredSession, store: IDBObjectStore) => T,
   ): Promise<T> {
     const db = await connect();
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
-      const request = use(tx.objectStore(STORE));
-      tx.oncomplete = () => resolve(request.result);
+      const tx =
+        mode === "readwrite"
+          ? db.transaction(STORE, mode, { durability: "strict" })
+          : db.transaction(STORE, mode);
+      const store = tx.objectStore(STORE);
+      const request = store.get(KEY);
+      let result: T;
+      request.onsuccess = () => {
+        try {
+          result = use(storedSession(request.result), store);
+        } catch (error) {
+          reject(error);
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(tx.error);
     });
   }
+
+  function update(value: Omit<StoredSession, "generation">, expected?: number): Promise<number> {
+    return transact("readwrite", ({ generation }, store) => {
+      if (expected !== undefined && generation !== expected) throw new GenerationConflict();
+      const next = generation + 1;
+      if (!Number.isSafeInteger(next)) throw new Error("Errand storage generation exhausted");
+      store.put({ generation: next, ...value }, KEY);
+      return next;
+    });
+  }
+
+  let other: SessionStorage | undefined;
   return {
-    load: () => transact("readonly", (store) => store.get(KEY)),
-    save: async (snapshot) => {
-      await transact("readwrite", (store) => store.put(snapshot, KEY));
+    load: () => transact("readonly", (current) => current),
+    save: (snapshot, expected) => update({ snapshot }, expected),
+    // Retain the generation after deleting the snapshot and key, so old tabs cannot recreate them.
+    clear: (expected, stopped = false) => update({ stopped }, expected),
+    clearOtherMode: async () => {
+      other ??= indexedDbStorage(!demoMode, factory);
+      await other.clear();
     },
-    clear: async () => {
-      await transact("readwrite", (store) => store.delete(KEY));
+  };
+}
+
+export type PeerEvent = "stop" | "reset" | "save-failed";
+
+export interface SessionPeers {
+  acquire(): Promise<boolean>;
+  listen(receive: (event: PeerEvent) => void): void;
+  publish(event: PeerEvent, otherMode?: boolean): void;
+}
+
+export function browserPeers(demoMode: boolean): SessionPeers {
+  let channel: BroadcastChannel | undefined;
+  try {
+    channel = new BroadcastChannel("errand-session");
+  } catch {
+    // Generation checks still protect writes when the browser cannot broadcast.
+  }
+  return {
+    acquire: () =>
+      new Promise<boolean>((resolve) => {
+        const locks = navigator.locks;
+        if (!locks) {
+          resolve(true);
+          return;
+        }
+        void locks
+          .request(databaseName(demoMode), { mode: "exclusive", ifAvailable: true }, (lock) => {
+            resolve(lock !== null);
+            // The browser releases the lock when this document is destroyed.
+            if (lock) return new Promise<void>(() => {});
+          })
+          .catch(() => resolve(true));
+      }),
+    listen: (receive) => {
+      channel?.addEventListener("message", ({ data }) => {
+        if (data?.demoMode !== demoMode) return;
+        const event = data.event;
+        if (event === "stop" || event === "reset" || event === "save-failed") receive(event);
+      });
     },
+    publish: (event, otherMode = false) =>
+      channel?.postMessage({ demoMode: otherMode ? !demoMode : demoMode, event }),
   };
 }
 

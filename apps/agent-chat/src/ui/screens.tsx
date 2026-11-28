@@ -84,7 +84,12 @@ export function CanDo({
                   />
                 </div>
               ) : (
-                <button type="button" className="btn text" onClick={() => setConfirming(r.rule.id)}>
+                <button
+                  type="button"
+                  className="btn text"
+                  disabled={state.readOnly || state.resetting}
+                  onClick={() => setConfirming(r.rule.id)}
+                >
                   Turn off
                 </button>
               )}
@@ -146,14 +151,17 @@ export function CanDo({
             className="btn"
             style={{ color: "var(--stop)", borderColor: "var(--stop)" }}
             onClick={onStop}
-            disabled={state.stopped}
+            disabled={state.stopped || state.readOnly || state.resetting}
           >
             {state.stopped ? "Stopped" : `Stop ${AGENT_NAME}`}
           </button>
         </div>
         <h2>Start over</h2>
         <div className="card card-pad">
-          <p>Clear this session’s chats, limits, activity and signing key from this browser.</p>
+          <p>
+            Clear chats, limits, activity and signing keys for both standard and demo mode from this
+            browser.
+          </p>
           {confirmReset ? (
             <div style={{ width: 180 }}>
               <HoldToConfirm
@@ -170,7 +178,7 @@ export function CanDo({
             <button
               type="button"
               className="btn"
-              disabled={state.resetting}
+              disabled={state.resetting || state.readOnly}
               onClick={() => setConfirmReset(true)}
             >
               {state.resetting ? "Clearing session…" : "Start over"}

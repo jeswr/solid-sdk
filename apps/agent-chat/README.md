@@ -43,7 +43,7 @@ separate simulated identity-provider step. Browser passkey verification gates th
 signature locally.
 
 **What it can do** lists every rule, with meters and hold-to-turn-off. Choose **Start over**
-and hold to clear the saved session and its signing key. **Activity** keeps each decision
+and hold to clear both modes’ saved sessions and signing keys. **Activity** keeps each decision
 with its checks, digest and signed consent record. **Download my records** saves the compact
 JWS records, the device public JWK and verification instructions in one JSON file. The file
 contains no chat text or private key. **Accounts** is available at `?preview=accounts` and
@@ -54,7 +54,14 @@ device signing key in a versioned IndexedDB snapshot. On reopening, it verifies 
 records and rebuilds limit meters from recorded spend. An interrupted task has to be requested
 again, including any approvals or face check it needs. If IndexedDB is unavailable, Errand
 works in memory and shows “This session will not be kept.” Simulated Face ID uses a separate
-snapshot and key, and its exports are marked simulated.
+snapshot and key, and its exports and recorded face checks are marked simulated.
+
+With Web Locks, the first tab owns its mode and others are read-only. Reload a read-only
+tab after closing the active tab to take over. Stop and Start over update open tabs.
+IndexedDB checks the snapshot generation before each write, including in browsers without
+Web Locks. If another tab wrote first, Errand reloads the saved state and asks you to retry.
+Errand saves a spend reservation before placing an order. If a save fails, Errand stops,
+removes spending authority and tries to replace the saved session with a stopped state.
 
 ## Modes
 

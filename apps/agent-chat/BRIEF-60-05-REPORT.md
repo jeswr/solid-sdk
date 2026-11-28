@@ -38,5 +38,49 @@ regenerate its traces. Changes are in the worktree.
 
 - Verify the phone and desktop flows against real Chromium IndexedDB in a runner that
   permits loopback.
-- Coordinate concurrent Errand tabs. The app serializes writes within each page, while
-  simultaneously open tabs can overwrite each other's snapshot.
+
+## Review round 1
+
+- `src/engine/{engine,session,storage,types}.ts` use an exclusive Web Lock per mode and
+  compare generations inside each IndexedDB write transaction. A stale action reloads the
+  winning state and stops. Stop and Start over notify open tabs through BroadcastChannel.
+  Start over removes both snapshots and signing keys. Each database retains its generation
+  so a stale tab cannot recreate a deleted key or rule.
+- A failed save stops Errand, drops spending rules and replaces the old snapshot with a
+  stopped record. If the recovery write also fails, the app keeps Stop on in memory,
+  disables Resume and tells the visitor the saved session may return after reload.
+  Purchases reserve spend durably before contacting the store and release the reservation
+  when the simulated order is cancelled or cannot be confirmed. A crash after the
+  reservation leaves the amount counted against the limit.
+- The UI disables actions in read-only tabs and explains why. It also names both modes in
+  the Start over confirmation. Demo activity records “Simulated face check” and rewrites
+  any saved activity that uses the old wording.
+- The new unit cases reproduced five failures before the fix. A stale tab placed an order,
+  a failed save left Errand running with its spending rules, the store saw a purchase
+  before the ledger recorded it, the saved mortgage activity lacked the simulated check
+  label, and reset left the other mode's snapshot intact. Those cases now pass. The suite
+  also covers the Web Lock and BroadcastChannel behavior, a failed cleanup, purchase rollback,
+  and a stale tab attempting to undo Stop or reset.
+- Playwright now opens two same-mode pages, reloads mid-mortgage and after the decision,
+  and reads the downloaded JSON. The download test verifies signed records and checks that
+  a string visible in the chat is absent from the file and the decoded records.
+
+| Command | Result |
+| --- | --- |
+| `pnpm run test` in `apps/agent-chat` | 184 passed. Coverage is 97.44% lines, 89.27% branches, 97.00% functions and 94.97% statements. All thresholds passed. |
+| `pnpm run typecheck` in `apps/agent-chat` | Passed. |
+| `pnpm run lint` in `apps/agent-chat` | Passed with six existing CSS warnings. |
+| `pnpm run lint:root` | Passed with existing warnings. |
+| `pnpm exec playwright test --list` | Listed 18 phone and desktop tests. |
+| `CI=1 pnpm run test:e2e` | Vite could not start. Running Vite directly confirmed `listen EPERM` on `127.0.0.1:5191`. The browser tests remain unverified in this sandbox. |
+| `git diff --check` | Passed. |
+
+The worktree is uncommitted. The full workspace gate was omitted because it would build
+`agent-reference`.
+
+### Proposed tracker beads
+
+- Review finding 3. Validate saved purchase evidence against the ledger and derive
+  revocations from verified signed records.
+- Review finding 5. Label or omit restored display-only inbound evidence whose party
+  signatures cannot be re-verified.

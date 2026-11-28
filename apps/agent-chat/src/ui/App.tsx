@@ -66,6 +66,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         <button
           type="button"
           className="btn new"
+          disabled={state.readOnly || state.resetting}
           onClick={() => {
             engine.newChat();
             go("chat");
@@ -111,6 +112,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className="icon-btn menu"
           aria-label="New chat"
+          disabled={state.readOnly || state.resetting}
           onClick={() => {
             engine.newChat();
             go("chat");
@@ -129,7 +131,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
           onClick={() => engine.stop()}
-          disabled={state.stopped || state.resetting}
+          disabled={state.stopped || state.resetting || state.readOnly}
           aria-label={`Stop ${AGENT_NAME}`}
         >
           <span className="dot" /> {state.stopped ? "Stopped" : "Stop"}
@@ -137,8 +139,9 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
       </header>
 
       <main className="main">
-        {(state.storageNotice || state.restoreNotice) && (
+        {(state.readOnly || state.storageNotice || state.restoreNotice) && (
           <div className="column muted" role="status">
+            {state.readOnly && <div>Errand is open in another tab. This tab is read-only.</div>}
             {state.storageNotice && <div>{state.storageNotice}</div>}
             {state.restoreNotice && <div>{state.restoreNotice}</div>}
           </div>
@@ -146,22 +149,28 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         {state.stopped && !state.resetting && (
           <div className="stopped-banner" role="status">
             <Icon name="pause" size={16} />
-            <span>Stopped. {AGENT_NAME} will take no action until you resume.</span>
-            {resuming ? (
-              <div style={{ width: 170 }}>
-                <HoldToConfirm
-                  label="Hold to resume"
-                  onConfirm={() => {
-                    setResuming(false);
-                    engine.resume();
-                  }}
-                />
-              </div>
-            ) : (
-              <button type="button" className="btn" onClick={() => setResuming(true)}>
-                Resume
-              </button>
-            )}
+            <span>
+              {state.resumeBlocked
+                ? "Stopped. Use Start over to clear the saved session."
+                : `Stopped. ${AGENT_NAME} will take no action until you resume.`}
+            </span>
+            {!state.readOnly &&
+              !state.resumeBlocked &&
+              (resuming ? (
+                <div style={{ width: 170 }}>
+                  <HoldToConfirm
+                    label="Hold to resume"
+                    onConfirm={() => {
+                      setResuming(false);
+                      engine.resume();
+                    }}
+                  />
+                </div>
+              ) : (
+                <button type="button" className="btn" onClick={() => setResuming(true)}>
+                  Resume
+                </button>
+              ))}
           </div>
         )}
         {view === "chat" && !state.resetting && (
