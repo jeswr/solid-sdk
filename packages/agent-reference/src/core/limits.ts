@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Resource bounds for untrusted input and workflow execution (R15).
  *
@@ -82,7 +81,7 @@ export function withinWindow(times: readonly number[], now: number, windowMs: nu
   return times.filter((time) => time > now - windowMs);
 }
 
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 /** Public range proofs and encrypted per-party packets have linear roster overhead. */
 export function jointLimits(
   kind: "open" | "contribute" | "partial" | "outcome",

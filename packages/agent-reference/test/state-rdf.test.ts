@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { parseRdfSync } from "@jeswr/fetch-rdf";

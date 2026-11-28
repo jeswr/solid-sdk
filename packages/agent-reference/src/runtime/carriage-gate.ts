@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** Gate-side carriage checks. Readable text is derived only after signature verification. */
 

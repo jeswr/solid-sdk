@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 import type { Quad, Term } from "@jeswr/fetch-rdf";
 import { DataFactory, type Store } from "n3";
 import { digestBytes } from "../../core/canonical.js";

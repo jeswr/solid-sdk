@@ -1,5 +1,4 @@
-// AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 
 import {
@@ -13,7 +12,7 @@ import {
 } from "../mechanisms/access-pointer.js";
 import { readCarried } from "../settlement/carried.js";
 
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 
 import { digestBytes as credentialDigest } from "../core/canonical.js";
 import { mapCodeClaim } from "../mechanisms/code-mapping.js";
@@ -1458,7 +1457,7 @@ export class InboundGate {
   }
 
   /** Source, terms and fitness of one claim: one event each. Returns whether all passed. */
-  // AUTHORED-BY Codex GPT-6.2 Sol
+  // AUTHORED-BY Codex GPT-6
   async checkJointBindings(session: JsonObject): Promise<boolean> {
     if (!session.wire) return true; // Existing test-only protocol has a distinct wire format.
     const roster = session.roster as JsonObject[];

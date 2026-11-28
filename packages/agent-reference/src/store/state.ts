@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
