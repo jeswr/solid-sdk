@@ -1,0 +1,82 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "11-data-access.md",
+  "requirements": [
+    {
+      "id": "DA-1",
+      "status": "partly",
+      "code": [
+        "src/suites/registry.ts",
+        "src/mechanisms/dataset-query.ts",
+        "src/mechanisms/access-pointer.ts",
+        "src/derive/adapters/sparq-aggregate.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts",
+        "test/solid-by-reference.test.ts",
+        "test/sparq-aggregate.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--data-access-by-reference-solid.json",
+        "research-data-access--baseline.json",
+        "cohort-count--baseline.json"
+      ],
+      "reasons": [],
+      "note": "Value, reference and query alternatives run, but the named income and deposit mortgage cases are absent and the two proved deposits await sparq."
+    },
+    {
+      "id": "DA-2",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The data access suite describes the exact release and what each participant learns."
+    },
+    {
+      "id": "DA-3",
+      "status": "document-only",
+      "code": ["src/gates/inbound.ts", "src/derive/verification.ts"],
+      "tests": ["test/derive.test.ts", "test/content-parts.test.ts", "test/joint.test.ts"],
+      "traces": ["cohort-count--baseline.json", "cohort-count--branch-2--baseline.json"],
+      "reasons": ["derivation-not-verified"],
+      "note": "The suite describes the proof or source statement a recipient can verify without access to the underlying data."
+    },
+    {
+      "id": "DA-4",
+      "status": "document-only",
+      "code": [
+        "src/mechanisms/access-pointer.ts",
+        "src/mechanisms/access-translation.ts",
+        "src/gates/quality.ts"
+      ],
+      "tests": ["test/solid-by-reference.test.ts", "test/solid-access-control.test.ts"],
+      "traces": ["mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json"],
+      "reasons": [],
+      "note": "The pointer suite specifies how the released terms bound the access grant."
+    },
+    {
+      "id": "DA-5",
+      "status": "document-only",
+      "code": [
+        "src/mechanisms/references.ts",
+        "src/mechanisms/access-pointer.ts",
+        "src/runtime/retention.ts"
+      ],
+      "tests": ["test/solid-reference-status.test.ts", "test/references.test.ts"],
+      "traces": ["mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json"],
+      "reasons": [],
+      "note": "The suite states how withdrawal, expiry or deletion ends the route to the content."
+    },
+    {
+      "id": "DA-6",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The suite discloses the privacy assumptions that the chosen route needs, including any limits on collusion."
+    }
+  ]
+}
