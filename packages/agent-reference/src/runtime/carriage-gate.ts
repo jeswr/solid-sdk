@@ -16,7 +16,7 @@ import {
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import type { AnyMessage } from "../core/types.js";
-import type { InboundGate } from "../gates/inbound.js";
+import type { InboundGate, IntegrityResult } from "../gates/inbound.js";
 import { type SigningKey, verifyCompact } from "../mechanisms/jws.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { configurationById } from "../profile/configurations.js";
@@ -127,21 +127,22 @@ export async function receiveCarriage(
   meta: { binding?: string },
   gate: InboundGate,
   name: (id: string | undefined) => string,
-  answersOurs: (id: string) => boolean,
-  accept: (wire: unknown) => Promise<StepResult>,
+  accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
   rate: {
-    preflight: (wire: unknown) => StepResult | undefined;
-    charge: (kid: string) => boolean;
+    preflight: (wire: unknown) => Promise<StepResult | undefined>;
+    check: (wire: unknown) => Promise<IntegrityResult>;
     refuse: () => StepResult;
+    carriageRefused: () => void;
   },
 ): Promise<StepResult> {
   if (
     !isDelivery(input) &&
     !(input && typeof input === "object" && "bytes" in input && "mediaType" in input)
   )
-    return rate.preflight(input) ?? accept(input);
+    return (await rate.preflight(input)) ?? accept(input);
   let wire: unknown;
   let readable: string | undefined;
+  let checked: IntegrityResult | undefined;
   try {
     const notices: CarriageNotice[] = [];
     let hasDescriptionHint = false;
@@ -197,13 +198,13 @@ export async function receiveCarriage(
         }
       }
     }
-    const refused = rate.preflight(wire);
+    const refused = await rate.preflight(wire);
     if (refused) return refused;
     if (readable !== undefined) {
-      const checked = await gate.verifyIntegrity(wire, meta, answersOurs, rate.charge);
+      checked = await rate.check(wire);
       if (!checked.ok && checked.rateRefused) return rate.refuse();
       // A failed signature is handled by the ordinary gate, with its original reason.
-      if (!checked.ok) return accept(wire);
+      if (!checked.ok) return accept(wire, checked);
       if (!checked.signedBy)
         throw new CarriageError(
           "no-structured-content",
@@ -231,6 +232,7 @@ export async function receiveCarriage(
     const admission = gate.arrive(wire, meta.binding, peekWire(wire));
     admission.failIntegrity(reason, "The carriage was refused before reaching the core.");
     admission.refuse(reason, "The carriage was refused before reaching the core.");
+    rate.carriageRefused();
     return {
       disposition: "rejected",
       reason,
@@ -239,5 +241,5 @@ export async function receiveCarriage(
       decisions: [],
     };
   }
-  return accept(wire);
+  return accept(wire, checked);
 }

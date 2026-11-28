@@ -249,3 +249,47 @@ it("holds an already signed outbox entry and suppresses replayed replies until r
   expect(await runtime.transmit(request, { send })).toMatchObject({ status: "sent" });
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it("accepts a slightly future stop and cuts off older approvals on the principal's clock", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const first = required((await f.start(runtime)).pendingApproval);
+  f.advance(20_000);
+  const old = await f.cast.approval(principal.name, first.actionDigest, first.intent.conversation);
+  f.advance(10_000);
+  const stop = await f.instruction("stop", 1);
+  f.advance(-30_000);
+  expect(await runtime.stop(stop)).toMatchObject({ disposition: "local" });
+  await runtime.resume(await f.instruction("resume", 2));
+  f.advance(60_000);
+  const reparked = await runtime.sendMessage(first.intent.conversation, {
+    kind: "invoke",
+    body: { operation, input: {}, basis: { kind: "public" } },
+    intent: first.intent,
+  });
+  const fresh = required(reparked.pendingApproval);
+  expect(fresh.actionDigest).toBe(first.actionDigest);
+  expect((await runtime.submitApproval(old)).reason).toBe("approval-denied");
+  expect(
+    (
+      await runtime.submitApproval(
+        await f.cast.approval(principal.name, fresh.actionDigest, fresh.intent.conversation),
+      )
+    ).outbound,
+  ).toHaveLength(1);
+});
+
+it("enforces the configured stop skew and rejects unsafe sequence numbers", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { principalInstructionClockSkewMs: 10_000 } });
+  expect(
+    (await runtime.stop(await f.instruction("stop", Number.MAX_SAFE_INTEGER + 1))).disposition,
+  ).toBe("rejected");
+  f.advance(10_000);
+  const boundary = await f.instruction("stop", 1);
+  f.advance(1);
+  const tooFar = await f.instruction("stop", 1);
+  f.advance(-10_001);
+  expect((await runtime.stop(tooFar)).disposition).toBe("rejected");
+  expect((await runtime.stop(boundary)).disposition).toBe("local");
+});

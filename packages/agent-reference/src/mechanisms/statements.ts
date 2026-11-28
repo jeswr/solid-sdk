@@ -54,7 +54,7 @@ export type RepresentationStatement = z.infer<typeof representationSchema>;
 export const principalInstructionSchema = z.strictObject({
   type: z.literal("PrincipalInstruction"),
   action: z.enum(["stop", "resume"]),
-  sequence: z.number().int().positive(),
+  sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   issuer: iri,
   actor: iri,
   issuedAt: instant,

@@ -31,7 +31,12 @@ const task = "urn:task:pay",
   purpose = "urn:purpose:pay",
   op = "urn:op:pay",
   descriptionUrl = "https://fictional.example/payer/description";
-async function fixture(action = "pay", canApprove = true, extra: Partial<GateContext> = {}) {
+async function fixture(
+  action = "pay",
+  canApprove = true,
+  extra: Partial<GateContext> = {},
+  uncertain = false,
+) {
   let time = new Date("2026-11-13T09:00:00.000Z");
   const now = () => time;
   const cast = new Cast(now);
@@ -210,6 +215,8 @@ async function fixture(action = "pay", canApprove = true, extra: Partial<GateCon
               action === "pay" ? effects + 1 : 0,
             );
             effects++;
+            if (uncertain)
+              return { conclusion: "uncertain" as const, reason: "submission unknown" };
             return { conclusion: "completed" as const, observed: { submitted: true } };
           },
           reconcile: async () => ({ conclusion: "not-executed" as const, reason: "not executed" }),
@@ -641,4 +648,32 @@ it("stops an otherwise authorized payment after the payment checks", async () =>
   await f.rt.resume(await f.control("resume", 2));
   await f.pay(f.rt, "payment-resumed", 500, "second-agreement");
   expect(f.effects()).toBe(2);
+});
+
+it("reconciles an uncertain pre-stop action without retrying on its consumed approval", async () => {
+  const f = await fixture(
+    "use",
+    true,
+    {
+      personDecisions: [{ action: "use", decider: "principal" }],
+    },
+    true,
+  );
+  const held = await f.pay(f.rt, "uncertain-before-stop");
+  expect(held.pendingApproval).toBeDefined();
+  const pending = required(f.rt.pendingApprovals()[0]);
+  await f.rt.submitApproval(
+    await f.cast.approval("payer", pending.actionDigest, pending.conversation),
+  );
+  expect(f.effects()).toBe(1);
+  expect(f.store.load().effects["urn:effect:uncertain-before-stop"]?.status).toBe("attempting");
+  await f.rt.stop(await f.control("stop", 1));
+  await f.rt.resume(await f.control("resume", 2));
+  await f.rt.reconcile();
+  expect(f.effects()).toBe(1);
+  expect(f.store.load().effects["urn:effect:uncertain-before-stop"]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+    attempts: 1,
+  });
 });

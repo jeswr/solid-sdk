@@ -27,8 +27,29 @@
 | Regression run including `test/engine.test.ts` | 38 passed and one catalogue count failed. The same assertion failed on clean `HEAD` with 163 of 168 paths. The five result-proof paths need the offline-unavailable `sparq-zk-result/5` adapter. |
 | `git diff --check` | Passed. |
 
-## Remaining work
+## Remaining work before review round 1
 
 - A well-formed forged hint naming a pinned key can reach cryptographic verification until the verified key window is full. The wire hint alone cannot distinguish the forgery from the pinned sender. A proposed follow-up to sst-ans.28 is to use an authenticated carriage identity to bound these attempts without giving outsiders a way to exhaust the pinned sender's quota.
 - A signed stop blocks new releases after the instruction is applied. I/O already started by a provider can still finish. A proposed follow-up is to expose cancellation and its outcome where a provider supports it.
 - The independent review and stop scenario belong to the following lanes. The full workspace gate would rebuild the engine and generate traces. This lane used the package's direct TypeScript compiler and left the scenarios, outlines, traces and generated source unchanged. The changes are uncommitted.
+
+## Review round 1
+
+- `src/runtime/agent.ts`, `src/gates/inbound.ts`, `src/runtime/carriage-gate.ts`, `src/wire/message-packet.ts` and `src/core/limits.ts` bound failed signed verification globally. When that window fills, a pinned key or one of the 256 recently verified discovered keys can proceed by proving possession locally. A forged hint alone reaches neither the full integrity gate nor register or WebID discovery at that point. A forged hint for a known key still costs a bounded local proof check. A hard cap on those local checks while preserving genuine traffic for the same public key would require an authenticated carriage signal.
+- Exact redeliveries or previously seen message IDs use the duplicate window, capped at four entries or the configured sender limit, whichever is lower. The exact-wire check includes RDF attachments and applies before discovery, including after restart. Replay integrity and conflict checks still run within the duplicate quota. Unsigned messages and address-only email share their own window. The 256 active discovered-sender slots are separate from slots for the actor keys in the pinned trust store.
+- Rate refusals emit the reason-only trace and do no runtime snapshot or evidence ledger write. The runtime batches refusal totals into one ledger entry at its next ordinary checkpoint or on `close()`, which also flushes dirty counters. An abrupt crash can lose window increments and aggregate refusal counts since the last checkpoint. For the file-backed ledger, the corresponding uncheckpointed audit suffix can also be lost on recovery. The recent discovered-key cache is process-local and is rebuilt by successful verification after a restart.
+- `src/mechanisms/statements.ts`, the runtime and the RDF approval store enforce positive safe-integer sequences and a configurable future skew for signed principal instructions, defaulting to 60 seconds. The approval cutoff is the later of the signed stop time and the runtime receipt time, and successive stops can only advance it. Reconciliation can still observe an uncertain effect after resume. Any new attempt must be authorized without a pre-stop approval. Older approval records without a timestamp are ineligible for retries after a stop.
+
+The pre-change run of `sender-rate`, `principal-stop` and `durable-capabilities` reproduced eight failures. They covered forged hints reaching integrity, replay consuming sender quota, refusal writes, unsigned traffic blocking discovered senders, discovery exhausting pinned slots, a consumed approval allowing an effect retry, and two skew tests. The unsafe-sequence assertion already passed with Zod's integer validation and remains covered at the configured skew boundary. A separate check reproduced a missing RDF attachment reaching full integrity after saturation. It now fails at the local proof check before WebID discovery.
+
+| Verification from `packages/agent-reference` | Result |
+| --- | --- |
+| `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` | Passed. |
+| `pnpm exec tsc -p tsconfig.json --noEmit` | Passed. |
+| `pnpm exec biome check --diagnostic-level=error` on changed TypeScript files and `git diff --check` | Passed. |
+| `pnpm run check:rdf-pipeline` | Zero failures. The existing 216 allowlisted sites remain. |
+| `pnpm exec vitest run --maxWorkers=1` on `principal-stop`, `sender-rate` and `task-budget` | 17 passed. |
+| The same Vitest command with the three suites plus `state-file-format`, `state-rdf`, `durable-capabilities`, `approval-release`, `carrier-bounds`, `runtime-packets`, `scenario-runs` and `oracle` | 97 passed across 11 suites, including all six scenario and oracle tests. |
+| `pnpm exec vitest run --maxWorkers=1 test/engine.test.ts`, split into the catalogue test and the other ten tests | Ten passed. The catalogue assertion still reports 163 of 168 paths, matching the baseline failure from the five result-proof paths that need the offline-unavailable `sparq-zk-result/5` adapter. |
+
+Deferred tracker items from the review are access withdrawal while stopped, recipient-bound statements still signed while stopped, and a stop waiting behind `exclusive()`.

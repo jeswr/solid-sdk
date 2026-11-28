@@ -138,6 +138,7 @@ storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("ApprovalGrant", {
   id: iri("recordIdentifier"),
   decision: text("approvalDecisionName"),
+  issuedAt: instant("issuedAt", true),
   validUntil: instant("effectiveUntil"),
   jws: exact("approvalJws", "approvalJwsDigest"),
   payment: field("open", "approvalPayment", true),

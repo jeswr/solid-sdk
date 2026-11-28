@@ -33,9 +33,10 @@ import { confidenceFitness } from "../suites/reliance-confidence.js";
 import { corroborateIncome } from "../suites/reliance-corroboration.js";
 import { checkIndexReceipt } from "../suites/trust-index.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
+import { checkCarriageSize } from "../wire/attachments.js";
 import {
   declaredJwsKid,
-  declaredSenderKid,
+  declaredSender,
   documentConfiguration,
   isMessagePacket,
   nativeDocumentLimits,
@@ -90,13 +91,13 @@ import {
   TYP,
   verifyStatement,
 } from "../mechanisms/statements.js";
-import type { TrustStore } from "../mechanisms/trust.js";
+import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
 import { configurationById } from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import type { OperationHandler } from "../runtime/operations.js";
 import { packetView } from "../trace/packet.js";
-import type { TraceObservation, VerifiedStatement } from "../trace/recorder.js";
+import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import type { Resolution } from "../trust/resolver.js";
 import {
@@ -155,6 +156,7 @@ export type IntegrityResult =
       readonly message?: AnyMessage;
       readonly kid?: string;
       readonly rateRefused?: true;
+      readonly unverified?: true;
     };
 
 /** The minimum a relayed claim must say for the gate to ask who stands behind it. */
@@ -294,9 +296,8 @@ export class InboundGate {
   }
 
   /** Select a bucket without proof verification, identity discovery or payload admission. */
-  senderHint(wire: unknown): string | undefined {
-    if (isMessagePacket(wire))
-      return declaredSenderKid(wire, nativeDocumentLimits(this.deps.limits));
+  senderHint(wire: unknown): { signed: boolean; kid?: string } {
+    if (isMessagePacket(wire)) return declaredSender(wire, nativeDocumentLimits(this.deps.limits));
     if (
       wire &&
       typeof wire === "object" &&
@@ -307,17 +308,100 @@ export class InboundGate {
     ) {
       const header = wire.jws.slice(0, 2733);
       const separator = header.indexOf(".");
-      if (separator > 0) return peekHeader(header.slice(0, separator)).kid;
+      return {
+        signed: true,
+        kid: separator > 0 ? peekHeader(header.slice(0, separator)).kid : undefined,
+      };
     }
-    return undefined;
+    return { signed: false };
   }
 
-  rateRefused(): void {
-    // No sender, arrival payload, configuration or bucket details leave this check.
-    this.verdictEvent("integrity", "fail", "Inbound rate limit exceeded.", {
+  /** Recognize exact redeliveries for budgeting, while still verifying them at intake. */
+  replayDigest(wire: unknown): string | undefined {
+    const limits = this.deps.limits;
+    if (isMessagePacket(wire)) {
+      if (wire.jsonld.length > nativeDocumentLimits(limits).maxEnvelopeBytes) return undefined;
+      try {
+        checkCarriageSize(wire.jsonld, wire.attachments);
+        return digestOf([wire.jsonld, wire.attachments]);
+      } catch {
+        return undefined;
+      }
+    }
+    if (!wire || typeof wire !== "object") return undefined;
+    const { format, jws, payload } = wire as Record<string, unknown>;
+    const bytes =
+      format === "awp-jws-compact/0.1"
+        ? jws
+        : format === "awp-unsigned-json/0.1"
+          ? payload
+          : undefined;
+    if (
+      typeof bytes !== "string" ||
+      bytes.length > limits.maxEnvelopeBytes ||
+      Buffer.byteLength(bytes) > limits.maxEnvelopeBytes
+    )
+      return undefined;
+    return digestBytes(bytes);
+  }
+
+  /** When discovery is throttled, only an exact proof under a known key gets to continue. */
+  async provesSender(wire: unknown, key: PinnedKey): Promise<boolean> {
+    const resolve = (id: string) => (id.replace(/^urn:awp:key:/, "") === key.kid ? key : undefined);
+    const limits = this.deps.limits;
+    if (isMessagePacket(wire)) {
+      let configuration: string;
+      try {
+        configuration = documentConfiguration(wire).configuration;
+      } catch {
+        return false;
+      }
+      const config = configurationById(configuration);
+      const suite =
+        config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
+          ? "data-integrity"
+          : "jws";
+      return (
+        await verifyMessagePacket(wire, {
+          suite,
+          resolve,
+          limits: nativeDocumentLimits(limits),
+        })
+      ).ok;
+    }
+    const jws = (wire as { jws: string }).jws;
+    return (
+      (
+        await verifyCompact(jws, {
+          resolve,
+          typ: TYP.message,
+          allowedAlgs: ["EdDSA", "ES256"],
+          limits,
+        })
+      ).outcome === "valid"
+    );
+  }
+
+  rateRefused(sink: TraceSink | undefined): void {
+    // The runtime checkpoints a single aggregate record. Individual refusals are trace-only.
+    const caption = "Inbound rate limit exceeded.";
+    sink?.emit({
+      part: "inbound-gate",
+      kind: "check",
+      check: "integrity",
+      verdict: "fail",
+      ...checkRefs(this.deps.gate, "integrity"),
       reason: "bounds-exceeded",
+      caption,
     });
-    this.decisionEvent("refuse", "Inbound rate limit exceeded.", "bounds-exceeded");
+    sink?.emit({
+      part: "inbound-gate",
+      kind: "decision",
+      verdict: OUTCOME_VERDICT.refuse,
+      outcome: "refuse",
+      reason: "bounds-exceeded",
+      caption,
+    });
   }
 
   /**
@@ -329,7 +413,10 @@ export class InboundGate {
     wire: unknown,
     meta: { binding?: string },
     answersOurs: (id: Iri) => boolean,
-    chargeSender?: (kid: string) => boolean,
+    rate?: {
+      verified: (key: PinnedKey) => void;
+      charge: (message: AnyMessage, kid?: string) => boolean;
+    },
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
@@ -406,7 +493,10 @@ export class InboundGate {
       const pinned = checked.kid ? resolve(checked.kid) : undefined;
       if (declared.signed && !pinned)
         return { ok: false, reason: "unknown-key", detail: "message key is not pinned" };
-      if (pinned) signedBy = { subject: pinned.subject, alg: pinned.alg, kid: pinned.kid };
+      if (pinned) {
+        signedBy = { subject: pinned.subject, alg: pinned.alg, kid: pinned.kid };
+        rate?.verified(pinned);
+      }
       verification = {
         type: "verification",
         protectedObject: digestBytes(wire.jsonld),
@@ -424,7 +514,6 @@ export class InboundGate {
             : "integrity and pinned-key attribution only; not source authority",
         ],
       };
-      this.deps.record(verification);
     } else if (w.format === "awp-jws-compact/0.1" && typeof w.jws === "string") {
       // Brief 26b resolver seam: selected WebID exchanges verify with fetched profile material.
       webId = await this.deps.gate.webId?.resolve(w.jws);
@@ -464,8 +553,8 @@ export class InboundGate {
               ]
             : [v.detail],
       };
-      this.deps.record(verification);
       if (v.outcome !== "valid") {
+        this.deps.record(verification);
         return {
           ok: false,
           reason: v.reason === "bounds-exceeded" ? "bounds-exceeded" : v.reason,
@@ -473,6 +562,7 @@ export class InboundGate {
           extra: { binding: meta.binding ?? "unknown", digest: v.digest },
         };
       }
+      rate?.verified(v.pinned);
       payload = v.payload;
       signedBy = { subject: v.pinned.subject, alg: v.alg, kid: v.kid };
     } else if (w.format === "awp-unsigned-json/0.1" && typeof w.payload === "string") {
@@ -500,7 +590,6 @@ export class InboundGate {
           "unsigned: no integrity or attribution; acceptable only for anonymous public requests",
         ],
       };
-      this.deps.record(verification);
     } else {
       return {
         ok: false,
@@ -513,6 +602,9 @@ export class InboundGate {
     const checked = graphMessage
       ? { ok: true as const, message: graphMessage }
       : validateMessage(payload);
+    if (checked.ok && rate && !rate.charge(checked.message, signedBy?.kid))
+      return { ok: false, reason: "bounds-exceeded", detail: "bounds-exceeded", rateRefused: true };
+    this.deps.record(verification);
     if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };
     const msg = checked.message;
     const envelope = msg instanceof MessageNode ? msg : MessageEnvelopeNode.fromMessage(msg);
@@ -580,9 +672,6 @@ export class InboundGate {
     }
     if (new Set((msg.content ?? []).map((p) => p.id)).size !== (msg.content ?? []).length)
       return fail("malformed", "duplicate content part");
-
-    if (signedBy && chargeSender && !chargeSender(signedBy.kid))
-      return { ok: false, reason: "bounds-exceeded", detail: "bounds-exceeded", rateRefused: true };
 
     if (signedBy && this.deps.gate.organizations && sender.onBehalfOf) {
       const current = await this.organizations()?.key(

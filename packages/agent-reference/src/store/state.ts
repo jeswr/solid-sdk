@@ -59,6 +59,8 @@ import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js"
 
 export interface SeenEntry {
   readonly digest: string;
+  /** Digest of the received wire bytes for replay budgeting. */
+  readonly wireDigest?: string;
   /** Selected suite digest of the complete admitted native document. */
   readonly documentDigest?: string;
   readonly expiresAt: string;
@@ -207,6 +209,7 @@ export interface RuntimeState {
     {
       id: Iri;
       decision: "approve" | "deny";
+      issuedAt?: string;
       validUntil: string;
       jws: string;
       payment?: import("../settlement/types.js").PaymentApprovalBinding;

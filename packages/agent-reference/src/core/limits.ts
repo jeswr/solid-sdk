@@ -23,6 +23,8 @@ export interface PilotLimits {
   readonly maxEvidenceItems: number;
   /** Accepted clock skew between peers. */
   readonly maxClockSkewMs: number;
+  /** Accepted future skew on signed principal instructions. */
+  readonly principalInstructionClockSkewMs: number;
   /** Max lifetime (expiresAt - createdAt) of one message. */
   readonly maxMessageLifetimeMs: number;
   /** Max messages (in + out) recorded in one conversation. */
@@ -57,6 +59,7 @@ export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
   maxArrayLength: 512,
   maxEvidenceItems: 16,
   maxClockSkewMs: 5 * 60_000,
+  principalInstructionClockSkewMs: 60_000,
   maxMessageLifetimeMs: 24 * 3_600_000,
   maxMessagesPerConversation: 32,
   maxProposalRounds: 3,
@@ -72,9 +75,10 @@ export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
   maxStepsPerTask: 128,
 });
 
-/** Maximum concurrent verified sender buckets. Unattributed traffic shares one more. */
+/** Maximum concurrent buckets for verified keys outside the pinned trust store. */
 export const MAX_SENDER_BUCKETS = 256;
 export const MAX_UNATTRIBUTED_MESSAGES = 8;
+export const MAX_DUPLICATE_MESSAGES = 4;
 
 /** Drop entries at or before the sliding window boundary. */
 export function withinWindow(times: readonly number[], now: number, windowMs: number): number[] {
@@ -116,6 +120,7 @@ export function resolveLimits(overrides: Partial<PilotLimits> = {}): PilotLimits
     }
   }
   for (const name of [
+    "principalInstructionClockSkewMs",
     "maxMessagesPerSenderWindow",
     "senderWindowMs",
     "maxActionsPerTaskWindow",

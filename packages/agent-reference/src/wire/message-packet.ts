@@ -215,7 +215,10 @@ export function declaredJwsKid(packet: MessagePacket): string | undefined {
 }
 
 /** Unverified outer proof routing hint for the inbound limiter. */
-export function declaredSenderKid(packet: MessagePacket, limits: PilotLimits): string | undefined {
+export function declaredSender(
+  packet: MessagePacket,
+  limits: PilotLimits,
+): { signed: boolean; kid?: string } {
   try {
     const { proof, proofGraph } = readJson(packet.jsonld, limits);
     const keyFrom = (item: unknown): string | undefined => {
@@ -234,18 +237,19 @@ export function declaredSenderKid(packet: MessagePacket, limits: PilotLimits): s
       return undefined;
     };
     const hint = keyFrom(proof);
-    if (hint) return hint;
+    if (hint) return { signed: true, kid: hint };
     if (
       proofGraph &&
       typeof proofGraph === "object" &&
       "@graph" in proofGraph &&
       Array.isArray(proofGraph["@graph"])
     )
-      return proofGraph["@graph"].map(keyFrom).find(Boolean);
+      return { signed: true, kid: proofGraph["@graph"].map(keyFrom).find(Boolean) };
+    return { signed: proof !== undefined || proofGraph !== undefined };
   } catch {
-    // The integrity check owns malformed input.
+    // The integrity check owns malformed input. Budget it with unattributed signed traffic.
+    return { signed: true };
   }
-  return undefined;
 }
 
 /** Inspector metadata only; the gate independently verifies the indicated proof. */
