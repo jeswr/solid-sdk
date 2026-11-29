@@ -26,6 +26,7 @@ import { parseMatrixMessage } from "@jeswr/agent-channels/matrix";
 import { RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import {
   type ApprovalContext,
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   ProposalRefusedError,
@@ -238,7 +239,7 @@ function harness() {
       const entry: OutboxEntry = {
         proposal: {
           ...proposal,
-          renderedPreview: wire.bytes,
+          renderedPreview: composeApprovalPreview(released.preview, wire.bytes),
           intent: {
             ...proposal.intent,
             action: "https://jeswr.org/ns/agent#SendMessage",
@@ -932,7 +933,8 @@ it("executes and audits daemon proposal evidence using the same signed approval"
   };
   const bytes = canonicalJson(renderable);
   const wire = { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
-  proposal.renderedPreview = wire.bytes;
+  const summarize = () => "Fixture decision";
+  proposal.renderedPreview = composeApprovalPreview(summarize(), wire.bytes);
   const outbox: OutboxEntry = {
     proposal,
     renderable,
@@ -1053,6 +1055,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
     return checked.valid ? [checked.approval] : [];
   });
   const executor = createExecutor({
+    summarize,
     ownerWebId: OWNER,
     agentWebId: AGENT_ID,
     proposals: stores.proposals,
@@ -1067,7 +1070,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
     bindings: {
       gmail: {
         id: "gmail",
-        carriage: { id: "fixture", structured: "native", footer: "none", maxBytes: 65536 },
+        carriage: { id: "fixture", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
         send: {
           render: async () => wire,
           preview: async (wire) => wire.bytes,

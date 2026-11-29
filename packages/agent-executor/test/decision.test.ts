@@ -1,8 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { AGENT } from "@jeswr/agent-mandate";
 import { canonicalJson, digestOf } from "@jeswr/agent-model";
 import { describe, expect, it, vi } from "vitest";
-import { createExecutor, proposalApprovalTerms, proposalTermsDigest } from "../src/index.js";
+import { signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
+import {
+  composeApprovalPreview,
+  createExecutor,
+  proposalApprovalTerms,
+  proposalTermsDigest,
+} from "../src/index.js";
 import { control, harness, NOW, seal, UNTIL } from "./helpers.js";
 
 it("hashes body-free approval terms while binding every private proposal field", async () => {
@@ -171,21 +178,29 @@ describe("DESIGN §4.1 ordered enforcement", () => {
     const e = await h.enqueue("urn:proposal:1", 100);
     const { termsDigest: _digest, ...signedIntent } = structuredClone(e.proposal.intent);
     if (e.renderable.message.kind !== "invoke") throw new Error("Expected synthetic invoke");
-    // Synthetic signed-carrier payload: validation derives its action terms from the wire.
-    Object.assign(e.renderable.message.body, {
-      input: { intent: signedIntent, account: structuredClone(e.account) },
+    // Validation derives the action terms from the payload signed into the wire.
+    const renderable = signed({
+      ...e.renderable.message,
+      body: {
+        ...e.renderable.message.body,
+        input: { intent: signedIntent, account: structuredClone(e.account) },
+      },
     });
-    const wire = await h.binding.send.render(e.renderable, h.binding.carriage, {
+    const wire = await h.binding.send.render(renderable, h.binding.carriage, {
       proposalId: e.proposal.id,
       conversation: e.proposal.intent.conversation,
     });
-    Object.assign(e, { wire, wireDigest: wire.digest });
-    e.proposal.renderedPreview = await h.binding.send.preview(wire);
+    Object.assign(e, { renderable, wire, wireDigest: wire.digest });
+    e.proposal.renderedPreview = composeApprovalPreview(
+      h.options.summarize(e.renderable),
+      await h.binding.send.preview(wire),
+    );
     vi.mocked(h.binding.send.validate).mockImplementation(async (wire, context) => {
       const { termsDigest: _digest, ...intent } = context.intent;
       const carrier = JSON.parse(wire.bytes);
-      return canonicalJson(carrier.message.body.input) ===
-        canonicalJson({ intent, account: context.account }) &&
+      const payload = (await verifyMessage(carrier.compactJws)) as typeof e.renderable.message;
+      return payload.kind === "invoke" &&
+        canonicalJson(payload.body.input) === canonicalJson({ intent, account: context.account }) &&
         canonicalJson(carrier) === canonicalJson(context.renderable)
         ? { ok: true }
         : { ok: false, reason: "action-mismatch" };

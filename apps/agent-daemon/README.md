@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 
 # @jeswr/app-agent-daemon
 
@@ -210,6 +211,7 @@ const gate = createInboundGate({
   outbound: { handlers, plan },
 });
 // Configure every send half used by bindings with verify: gate.verifyOwn.
+// Configure createExecutor with summarize: summarizeGateDecision.
 const project: DaemonOptions["project"] = async (proposal, sign) => {
   const prepareEntry = createDaemonOutboxProjector({
     bindings,
@@ -226,15 +228,29 @@ const project: DaemonOptions["project"] = async (proposal, sign) => {
 The projector can use the daemon's `sign` callback or be configured with
 `sign: gate.release`. Both pass through the leased gate and write the linked
 decision before returning the release for rendering. Persist and return the exact
-entry the executor reads. `createDaemonOutboxProjector` calls the channel's
-`send.preview` on the rendered wire and binds that preview, account, wire and
-intent to the approval digest. The daemon verifies
-that digest before publishing the pending proposal. A typed refusal is cached and audited with the
+entry the executor reads. `createDaemonOutboxProjector` uses the executor's projector
+with `summarizeGateDecision`. The approval text starts with the gate's one-line
+summary under `What the gate decided:`, followed by the channel's exact wire preview.
+The summary shows the message kind and available operation, recipient actor, purpose,
+and content digests from the signed payload. A different claimed party appears as
+`onBehalfOf`. `approvalRule`, when present, is unsigned host metadata bound by the
+approval digest. Full terms appear in the signed-message portion of channels that
+carry it. Footer-only channels such as Mastodon still show the gate's summary.
+The approval digest binds the entire preview, account, wire and
+intent. The daemon verifies that digest before publishing the pending proposal. A
+typed refusal is cached and audited with the
 proposal reference, and the daemon skips outbox and pending proposal publication
 for that refusal. Confirmed gate releases reuse their original wire while the
 same mandate is active. A changed mandate requires a fresh runtime release, and
 queued envelopes released under a different mandate fail verification.
 An interrupted release without a completed receipt requires a new proposal.
+
+Older entries with a wire-only preview or an outdated gate summary are refused with
+`preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
+record remains unresolved. Establish whether the old attempt delivered before
+re-proposing the same action. Use a new proposal ID and ask the owner to approve its
+new digest. Existing transmission records retain the terms digest for their original
+proposal ID.
 
 The reference mandate controls release and sealing. The executor independently
 checks the VC mandate, HALT, approval and limits before delivery. **Known
