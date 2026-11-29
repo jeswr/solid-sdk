@@ -2004,8 +2004,9 @@ describe("Errand cutover regressions", () => {
     expect(f.savedRow()[1].snapshot.payments).toEqual([]);
     await restored.resume();
     if (sharing) {
+      // The sharing approval was signed before the stop, so the engine refuses it for the stop.
       expect(await restored.answer(sharing.ask, sharing.jws)).toMatchObject({
-        reason: "approval-denied",
+        reason: "stopped-by-principal",
         outbound: [],
       });
     } else {
