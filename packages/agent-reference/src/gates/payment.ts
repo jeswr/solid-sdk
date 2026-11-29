@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { z } from "zod";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
@@ -104,8 +106,9 @@ export interface PaymentRecord {
   /** The selected executable adapter guarantees a closed payment instruction. */
   protocolScoped: boolean;
   accountBindings?: readonly PaymentAccountNode[];
+  payeeScope?: { verifiedPayee?: string };
   binding: () => string | undefined;
-  mandate: () => { reason?: string; ask?: boolean };
+  mandate: () => { reason?: string; ask?: boolean; requiresApproval?: boolean };
   approval: () => "approved" | "required" | "denied" | "unneeded";
   ordered: (onceKey: string) => boolean;
   /** Expected payer, supplied by the runtime, never by protocol objects or the core. */
@@ -152,26 +155,12 @@ export function paymentDigest(facts: PaymentFacts): string {
     instalment: facts.instalment,
   });
 }
-export function checkPayment(facts: PaymentFacts, record: PaymentRecord): PaymentResult {
-  const verdicts: PaymentVerdict[] = [];
-  const test = (
-    check: PaymentVerdict["check"],
-    ok: boolean,
-    fact: string,
-    reason: string,
-    ask = false,
-  ): boolean => {
-    verdicts.push({ check, ok, fact, ...(!ok ? { reason, ...(ask ? { ask } : {}) } : {}) });
-    return ok;
-  };
-  const finish = (): PaymentResult => {
-    const failed = verdicts.find((v) => !v.ok);
-    return {
-      ok: !failed,
-      verdicts,
-      ...(failed ? { reason: failed.reason, ask: failed.ask } : { digest: paymentDigest(facts) }),
-    };
-  };
+type AgreementRecord = Pick<
+  PaymentRecord,
+  "agreement" | "proofsVerified" | "inEffect" | "payer" | "purpose" | "now"
+>;
+
+function paymentAgreementStatus(facts: PaymentFacts, record: AgreementRecord) {
   const a = record.agreement;
   const held =
     !!a &&
@@ -187,6 +176,47 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     Date.parse(a.validUntil) > Date.parse(record.now) &&
     !!a.validFrom &&
     Date.parse(a.validFrom) <= Date.parse(record.now);
+  return { held, current };
+}
+
+/** Resolve the proposed payee only from a current agreement signed by that party. */
+export function verifiedPaymentPayee(
+  facts: PaymentFacts,
+  record: AgreementRecord & { offeror?: string },
+): string | undefined {
+  const { held, current } = paymentAgreementStatus(facts, record);
+  const payee = record.agreement?.duty?.payee;
+  if (held && current && payee && payee === record.offeror && payee === facts.payee) return payee;
+}
+
+export function checkPayment(facts: PaymentFacts, record: PaymentRecord): PaymentResult {
+  const verdicts: PaymentVerdict[] = [];
+  const test = (
+    check: PaymentVerdict["check"],
+    ok: boolean,
+    fact: string,
+    reason: string,
+    ask = false,
+    passReason?: string,
+  ): boolean => {
+    verdicts.push({
+      check,
+      ok,
+      fact,
+      ...(ok ? (passReason ? { reason: passReason } : {}) : { reason, ...(ask ? { ask } : {}) }),
+    });
+    return ok;
+  };
+  const finish = (): PaymentResult => {
+    const failed = verdicts.find((v) => !v.ok);
+    return {
+      ok: !failed,
+      verdicts,
+      ...(failed ? { reason: failed.reason, ask: failed.ask } : { digest: paymentDigest(facts) }),
+    };
+  };
+  const a = record.agreement;
+  const { held, current } = paymentAgreementStatus(facts, record);
   if (
     !test(
       "P1",
@@ -216,10 +246,13 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
       "P3",
       !!facts.payee &&
         facts.payee === a?.duty?.payee &&
+        (!record.payeeScope || record.payeeScope.verifiedPayee === facts.payee) &&
         (record.accountBindings ?? []).every(
           (binding) => binding.account !== facts.account || binding.payee === a?.duty?.payee,
         ),
-      "The payment recipient must be the party named by the agreement's compensation duty.",
+      record.payeeScope
+        ? "The store rule requires the payment payee to match the verified offeror and compensation duty."
+        : "The payment recipient must be the party named by the agreement's compensation duty.",
       "payee-differs",
     )
   )
@@ -239,9 +272,12 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     !test(
       "P5",
       !mandate.reason,
-      "The mandate permits this purpose and amount within its payment and period limits.",
+      mandate.requiresApproval
+        ? "The mandate permits payment above its limit with approval for this exact order."
+        : "The mandate permits this purpose and amount within its payment and period limits.",
       mandate.reason ?? "not-authorised",
       mandate.ask,
+      mandate.requiresApproval ? "limit-exceeded" : undefined,
     )
   )
     return finish();
@@ -253,6 +289,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
       "Approval covers the terms digest and this exact payment order where required.",
       approval === "denied" ? "approval-denied" : "approval-required",
       approval === "required",
+      mandate.requiresApproval && approval === "approved" ? "approval-given" : undefined,
     )
   )
     return finish();

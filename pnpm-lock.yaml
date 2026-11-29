@@ -143,6 +143,9 @@ importers:
       '@jeswr/agent-consent':
         specifier: workspace:*
         version: link:../../packages/agent-consent
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../../packages/agent-reference
       jose:
         specifier: ^6.0.0
         version: 6.2.14

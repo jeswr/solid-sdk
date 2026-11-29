@@ -1,6 +1,9 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-05) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 # Errand: consumer agent app
 
 `@jeswr/app-agent-chat` is a chat app for a personal agent that buys things, shares
@@ -77,6 +80,24 @@ attestations are checked against the signed action, method, issuer and fifteen-m
 then consumed for the bank release. Stop permanently cancels active and queued tasks and
 discards their unused consent; resume starts fresh work. A live-model failure uses the demo
 fallback only if no tool started, and repeated tool calls within one request return the same result.
+
+## Engine host
+
+`src/engine/host` runs Errand, the stores and the fictional payment provider on the
+reference engine in memory. The scripted core interface contains product search,
+purchase and rule explanation. The host takes Sam's public key and a signing callback
+for mandates and approvals. It exports the gates' shared session trace.
+
+The shopping host is headless. The running app still uses the existing consent gate.
+The reference engine applies signed per-purchase and monthly limits to the verified
+payee. It asks for one-time approval before releasing a payment outside those limits.
+For an over-limit payment eligible for approval, P5 records `limit-exceeded`
+under CM-12. P6 holds the order for approval and records `approval-given` when
+the signed approval matches that order.
+
+Stride has a startup trust pin. Peak's actor key is provisioned for signature
+verification, and its shopping messages require the retail register's authorization
+for the operation. Fleet reaches a principal trust question.
 
 ## Commands
 
