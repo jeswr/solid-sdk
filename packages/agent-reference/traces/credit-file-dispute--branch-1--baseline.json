@@ -84,8 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:a4f5c64363c7150074c5e892750981a5bf359c443a4e32142edbc1f1ecad1e21"
   },
   "standIns": [
     {
@@ -264,7 +265,7 @@
       "caption": "The credit reference agency's payment status statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3a9d5218f073148890c9f2c1587812a720461321bf3042465c0e5b222d97cee9"
+        "sha-256:21f50055fd8b6e31929f3f340f33469bc334878337449670b3ed2569db774b03"
       ]
     },
     {
@@ -463,7 +464,7 @@
       "caption": "The lender which received the payment's payment status statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ff138cd7821423e0a13293fc1294cb0fc297f181ca79b1b201b364110c0889d4"
+        "sha-256:4b735c144af05523e96ae6b000acaaf88bf5e36747e8e0c94e2766bcc6f5d467"
       ]
     },
     {
@@ -857,7 +858,7 @@
       "caption": "The propose message goes to The credit reference agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:49e579f48a021b20c56e72b5fa6e3f35338eda60f55f02a87648a764cb4f1455"
+        "sha-256:bccb411a08d448dba6487d3ec2d0190e53437cdbf5997cc602dac1ffa95cc58d"
       ]
     },
     {
@@ -1459,7 +1460,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0388535114a0ff3295f9292ea3d3b89960911bd37f73a1e3d6ae63f5013476a9"
+        "sha-256:2f49bcd2ce701c84d7b8fc2b0a5d646cbc05016e033f09225d0ca38ae2d5e3c3"
       ]
     },
     {
@@ -1544,7 +1545,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4529a47d6a2eb99441916d6e81b3c563b8a598cc48d1386f3cb851e3020c66f2"
+        "sha-256:13affe62c2a25b42e6fe533e0418705110c5e61f4a0a17fd69d3707c1fcf5bf9"
       ]
     },
     {

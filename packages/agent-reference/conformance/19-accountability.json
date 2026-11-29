@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6",
   "schema": "agent-conformance/0.1",
   "document": "19-accountability.md",
   "requirements": [
@@ -93,12 +93,12 @@
     },
     {
       "id": "AC-9",
-      "status": "not-met",
-      "code": [],
-      "tests": [],
-      "traces": [],
-      "reasons": [],
-      "note": "The reference engine lacks principal stop control and an accountability entry for stopping."
+      "status": "partly",
+      "code": ["src/runtime/agent.ts", "src/gates/outbound.ts"],
+      "tests": ["test/principal-stop.test.ts", "test/scenario-runs.test.ts"],
+      "traces": ["mortgage-stopped--baseline.json"],
+      "reasons": ["stopped-by-principal"],
+      "note": "The principal stop is signed, recorded, and enforced on release. Operator and authority stops have no equivalent evidence."
     }
   ]
 }

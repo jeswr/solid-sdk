@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 import { parseRdf } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
@@ -7,6 +8,7 @@ import { DataFactory, Store } from "n3";
 import ShaclValidator from "rdf-validate-shacl";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import { NamedValuesNode, scopedId } from "../src/model/named-values.js";
 import { StoreNode } from "../src/model/store/common.js";
 import {
   REQUIRED_TYPED_RECORDS,
@@ -155,6 +157,95 @@ it("falls back to a shape-valid untyped record when the payload timestamp is inv
   expect((await (await shapes()).validate(storeProjection(dataset, graph) as never)).conforms).toBe(
     true,
   );
+});
+
+it.each([
+  ["DuplicateRecord", { type: "duplicate", message: "urn:message", interrupted: false, at }],
+  [
+    "RejectionRecord",
+    {
+      type: "rejection",
+      reason: "bounds-exceeded",
+      count: 2,
+      dropped: 1,
+      refusals: [{ wireDigest: null, at }],
+      at,
+    },
+  ],
+  [
+    "PrincipalInstructionRecord",
+    {
+      type: "principal-instruction",
+      action: "stop",
+      outcome: "applied",
+      issuer: "urn:principal",
+      digest,
+      sequence: 1,
+      at,
+    },
+  ],
+  [
+    "ActionStoppedRecord",
+    {
+      type: "action-stopped",
+      subject: "outbound invocation",
+      conversation: "urn:conversation",
+      reason: "stopped-by-principal",
+      at,
+    },
+  ],
+  [
+    "ApprovalRefusedRecord",
+    { type: "approval-refused", reason: "stopped-by-principal", id: "urn:approval", at },
+  ],
+  [
+    "MandateRevokedRecord",
+    { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
+  ],
+] as const)("encodes %s as a typed ledger payload", async (className, record) => {
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
+  expect(dataset.getObjects(payload, rdfType, graph)).toEqual([namedNode(awp + className)]);
+  const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph) as typeof entry;
+  expect(JSON.stringify(decoded.record)).toBe(JSON.stringify(entry.record));
+  expect(verifyLedger([decoded]).ok).toBe(true);
+  expect((await (await shapes()).validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+    true,
+  );
+});
+
+it("still reads the canonical legacy untyped encoding of a newly typed record", () => {
+  const record = { type: "duplicate", message: "urn:message", interrupted: false, at };
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const encoded = recordEntryDataset(entry);
+  const legacy = new Store(encoded.getQuads(graph, null, null, graph));
+  const [payload] = legacy.getObjects(graph, `${awp}record`, graph);
+  if (payload?.termType !== "NamedNode") throw new Error("Missing record payload node");
+  const collection = new Store();
+  const values = NamedValuesNode.from(
+    record,
+    scopedId(payload.value, awp + "recordValues"),
+    collection,
+  );
+  legacy.addQuad(payload, namedNode(rdfType), namedNode(awp + "UntypedRecord"), namedNode(graph));
+  legacy.addQuad(payload, namedNode(awp + "recordValues"), namedNode(values.id), namedNode(graph));
+  for (const { subject, predicate, object } of collection)
+    legacy.addQuad(DataFactory.quad(subject, predicate, object, namedNode(graph)));
+
+  const decoded = recordEntryFrom(readNQuads(writeNQuads(legacy)), graph) as typeof entry;
+  expect(decoded).toEqual(entry);
+  expect(JSON.stringify(decoded.record)).toBe(JSON.stringify(entry.record));
+  expect(verifyLedger([decoded]).ok).toBe(true);
+  legacy.addQuad(
+    payload,
+    namedNode(awp + "reason"),
+    namedNode(awp + "reason/prohibited"),
+    namedNode(graph),
+  );
+  expect(() => recordEntryFrom(legacy, graph)).toThrow("Malformed record entry graph");
 });
 
 it("round-trips committed and legacy withheld entries without exposing payload terms", async () => {

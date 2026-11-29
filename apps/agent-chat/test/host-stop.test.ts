@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Claude Opus 5.5
 import { AgentRuntime, MemoryStateStore } from "@jeswr/agent-reference/host";
 import { decodeJwt } from "jose";
 import { expect, it, vi } from "vitest";
@@ -72,7 +73,8 @@ it("voids a waiting approval and refuses a pre-stop signature after resume", asy
   expect(current.actionDigest).toBe(old.actionDigest);
   expect(shopper.paymentApprovalBinding(current.actionDigest)).toEqual(draft.payment);
   const refusal = await host.answer(current, signature);
-  expect(refusal).toMatchObject({ reason: "approval-denied", outbound: [] });
+  // A payment approval signed before the stop is refused for the stop (caller and record agree).
+  expect(refusal).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
   expect(refusal.detail).toBeUndefined();
   expect(approval(host).actionDigest).toBe(current.actionDigest);
   expect(

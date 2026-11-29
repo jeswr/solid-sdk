@@ -105,8 +105,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:5f4af68123e15030cc42ff8025c43caedefea011a078b7894ff3d0d1e70c0567"
   },
   "standIns": [
     {
@@ -288,7 +289,7 @@
       "caption": "The meter data service's energy half hourly statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7b032804021d0a54e7641bd74dfcd7479a1bba34dbb56510856961364023a39f"
+        "sha-256:d189fe6f51f7fa72506bb708e5f7526de6bf05bbeb41ee11e810fe072bf26408"
       ]
     },
     {
@@ -584,7 +585,7 @@
       "caption": "The invoke message goes to The household’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:98fb744183c6e63b03a3dc70953173be49ed10e8693e0e1f87091942a811c117"
+        "sha-256:4c575d6af2368f025815b52ecd1c4625e2219d15f6bd84363132e09205bc2688"
       ]
     },
     {
@@ -1002,7 +1003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4cf7023d2d802b4fcc4b51e10a0ba9d723d6069cad4a295154e4c84701eb88c8"
+        "sha-256:ac4e0f5acce7f05f6586914e08508d45307c6876231a38966e3f541bdb904e2b"
       ]
     },
     {
@@ -1233,7 +1234,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b4f6e23e57a54ceccc67cfe8af85e22db505468ddd63d74b3f9dfa5f97bd05bb"
+        "sha-256:fdd6211dcd71a3b5f2a22d538c6dd5b5cff394f105b4d9bb09b9d4dd9e1f4dbe"
       ]
     }
   ],

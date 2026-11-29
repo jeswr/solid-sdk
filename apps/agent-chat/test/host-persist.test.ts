@@ -1054,7 +1054,8 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     expect(restored.pending()).toEqual([]);
     expect(await restored.answer(ask, jws)).toMatchObject({
       disposition: "rejected",
-      reason: "approval-denied",
+      // An approval signed before the principal's stop is refused for the stop itself.
+      reason: beforeReload === "stop" ? "stopped-by-principal" : "approval-denied",
       outbound: [],
     });
     expect(

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 ((root) => {
   const contextFiles = new Map([
     ["https://w3id.org/jeswr/awp/context/v1", ["v1.jsonld", "Message context"]],
@@ -80,6 +81,14 @@
       ) {
         throw new Error(`A linked view is missing from ${trace.linkedTable}.`);
       }
+    }
+  }
+
+  function validateInline(trace) {
+    try {
+      checkKeys(trace, validateTable(trace.linked));
+    } catch {
+      throw new Error("This trace has an invalid inline RDF table.");
     }
   }
 
@@ -259,7 +268,17 @@
     dialog.addEventListener("keydown", (e) => e.stopPropagation());
   }
 
-  const api = { bind, checkKeys, entries, html, load, packet, tablePath, validateTable };
+  const api = {
+    bind,
+    checkKeys,
+    entries,
+    html,
+    load,
+    packet,
+    tablePath,
+    validateInline,
+    validateTable,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.AX.linked = api;
 })(typeof window !== "undefined" ? window : globalThis);

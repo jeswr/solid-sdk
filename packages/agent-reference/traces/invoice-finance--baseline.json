@@ -85,8 +85,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:fe71c7184e42745a318d9eb736da30dfe5fff614675a7068dd64d6729d8bde35"
   },
   "standIns": [
     {
@@ -256,7 +257,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d07d6fca84f4921f340d4a538308bcd0fbcf860396e3ebb373683ec1d35e5aff"
+        "sha-256:6f7393b97dc339770b32c8e3b1977b3c17ae79d214d58772681b860614b45003"
       ]
     },
     {
@@ -664,7 +665,7 @@
       "caption": "The action goes: take the next step in Financing an invoice once with The first financier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:37157235ddb1c0e457f6dd009015dcf477f10c90aa5ba225ba469cca14d03855"
+        "sha-256:7a42ad9ee4b7d00b50027894f916b7a57e6b246683608af0d4bf111e5b22ab23"
       ]
     }
   ],

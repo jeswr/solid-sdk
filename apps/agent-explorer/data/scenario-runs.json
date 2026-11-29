@@ -1979,6 +1979,133 @@
    "trace": "mortgage-core--authenticity-data-integrity.json"
   },
   {
+   "scenario": "mortgage-core",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "transport-direct-http-live",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 97,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 111,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 119,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 129,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 138,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 146,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 155,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 163,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 172,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 180,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 188,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 196,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-core--transport-direct-http-live.json"
+  },
+  {
+   "scenario": "mortgage-forged-source",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "admit",
+    "reason": "unknown-key",
+    "check": "source"
+   },
+   "expected": {
+    "outcome": "admit",
+    "reason": "unknown-key"
+   },
+   "consequences": [
+    {
+     "seq": 135,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-forged-source--baseline.json"
+  },
+  {
+   "scenario": "mortgage-forged-source",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "authenticity-data-integrity",
+   "status": "runs",
+   "actual": {
+    "outcome": "admit",
+    "reason": "unknown-key",
+    "check": "source"
+   },
+   "expected": {
+    "outcome": "admit",
+    "reason": "unknown-key"
+   },
+   "consequences": [
+    {
+     "seq": 135,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-forged-source--authenticity-data-integrity.json"
+  },
+  {
    "scenario": "mortgage-injected-fee",
    "useCase": "mortgage-in-principle",
    "cataloguePath": {
@@ -14927,6 +15054,326 @@
    "trace": "mortgage-over-ask--baseline.json"
   },
   {
+   "scenario": "mortgage-replay",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "replay-conflict",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "replay-conflict"
+   },
+   "consequences": [],
+   "trace": "mortgage-replay--baseline.json"
+  },
+  {
+   "scenario": "mortgage-replay",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "authenticity-data-integrity",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "replay-conflict",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "replay-conflict"
+   },
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-replay--authenticity-data-integrity.json"
+  },
+  {
+   "scenario": "mortgage-stale-evidence",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-more",
+    "reason": "stale-data",
+    "check": "fitness"
+   },
+   "expected": {
+    "outcome": "ask-more",
+    "reason": "stale-data"
+   },
+   "consequences": [
+    {
+     "seq": 136,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 144,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 150,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 159,
+     "agent": "sams-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 174,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 185,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 194,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 202,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 211,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 219,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 228,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 236,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 244,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 252,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "mortgage-stale-evidence--baseline.json"
+  },
+  {
+   "scenario": "mortgage-stale-evidence",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "authenticity-data-integrity",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-more",
+    "reason": "stale-data",
+    "check": "fitness"
+   },
+   "expected": {
+    "outcome": "ask-more",
+    "reason": "stale-data"
+   },
+   "consequences": [
+    {
+     "seq": 136,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 144,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 150,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 159,
+     "agent": "sams-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 174,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 185,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 194,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 202,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 211,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 219,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 228,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 236,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 244,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 252,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-stale-evidence--authenticity-data-integrity.json"
+  },
+  {
+   "scenario": "mortgage-stopped",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "stopped-by-principal",
+    "check": "limits-approval"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "stopped-by-principal"
+   },
+   "consequences": [],
+   "trace": "mortgage-stopped--baseline.json"
+  },
+  {
+   "scenario": "mortgage-stopped",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "authenticity-data-integrity",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "stopped-by-principal",
+    "check": "limits-approval"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "stopped-by-principal"
+   },
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-stopped--authenticity-data-integrity.json"
+  },
+  {
+   "scenario": "mortgage-withdrawn-mandate",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "mandate-withdrawn",
+    "check": "mandate"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "mandate-withdrawn"
+   },
+   "consequences": [
+    {
+     "seq": 51,
+     "agent": "lender",
+     "outcome": "refuse",
+     "reason": "mandate-withdrawn"
+    },
+    {
+     "seq": 58,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-withdrawn-mandate--baseline.json"
+  },
+  {
+   "scenario": "mortgage-withdrawn-mandate",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "authenticity-data-integrity",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "mandate-withdrawn",
+    "check": "mandate"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "mandate-withdrawn"
+   },
+   "consequences": [
+    {
+     "seq": 51,
+     "agent": "lender",
+     "outcome": "refuse",
+     "reason": "mandate-withdrawn"
+    },
+    {
+     "seq": 58,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-withdrawn-mandate--authenticity-data-integrity.json"
+  },
+  {
    "scenario": "no-agent-on-the-other-side",
    "useCase": "no-agent-on-the-other-side",
    "path": "main",
@@ -16765,83 +17212,6 @@
     }
    ],
    "trace": "wearable-data--branch-1--baseline.json"
-  },
-  {
-   "scenario": "mortgage-core",
-   "useCase": "mortgage-in-principle",
-   "path": "main",
-   "settlement": "rdf-order",
-   "configuration": "transport-direct-http-live",
-   "status": "runs",
-   "actual": {
-    "outcome": "ask-principal",
-    "reason": "approval-required",
-    "check": "limits-approval"
-   },
-   "consequences": [
-    {
-     "seq": 97,
-     "agent": "sams-agent",
-     "outcome": "go"
-    },
-    {
-     "seq": 111,
-     "agent": "sams-agent",
-     "outcome": "go"
-    },
-    {
-     "seq": 119,
-     "agent": "lender",
-     "outcome": "admit"
-    },
-    {
-     "seq": 129,
-     "agent": "lender",
-     "outcome": "admit"
-    },
-    {
-     "seq": 138,
-     "agent": "lender",
-     "outcome": "go"
-    },
-    {
-     "seq": 146,
-     "agent": "sams-agent",
-     "outcome": "admit"
-    },
-    {
-     "seq": 155,
-     "agent": "sams-agent",
-     "outcome": "go"
-    },
-    {
-     "seq": 163,
-     "agent": "lender",
-     "outcome": "admit"
-    },
-    {
-     "seq": 172,
-     "agent": "lender",
-     "outcome": "go"
-    },
-    {
-     "seq": 180,
-     "agent": "sams-agent",
-     "outcome": "admit"
-    },
-    {
-     "seq": 188,
-     "agent": "lender",
-     "outcome": "go"
-    },
-    {
-     "seq": 196,
-     "agent": "sams-agent",
-     "outcome": "admit"
-    }
-   ],
-   "addedExchanges": 0,
-   "trace": "mortgage-core--transport-direct-http-live.json"
   }
  ]
 }

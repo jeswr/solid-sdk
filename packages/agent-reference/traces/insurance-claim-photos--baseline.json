@@ -76,8 +76,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:8851685f0850930475967534735c8661534db94ef62d0fa916b04d18dc685fb2"
   },
   "standIns": [
     {
@@ -261,7 +262,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:64f66b0e61df17d2f10eed2feffab2778715c7a1331304bd0adecae62f58d478"
+        "sha-256:50e2e9295f39ea370ea816a11b39beb058701d3dc42143f6a26f09e2bbca5559"
       ]
     },
     {
@@ -461,7 +462,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8abf072f2b89d074f229fe3425f600b56e098bbd91d4de71387952ad5cdb840a"
+        "sha-256:8b6e01db9d23d83fb21e5fb314b9870fdf47e12f1e5d5b4d3d22d7120485362b"
       ]
     },
     {
@@ -656,7 +657,7 @@
       "caption": "The accepted repair garage's repair estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:803a091f77a13ea0fc5488c686ed8a7b15b130844736ce9f5e9329f5f5179935"
+        "sha-256:9dad890a78c54dc39c250186c040458c1cce3424a5efc6d8c018f1c5114675ca"
       ]
     },
     {
@@ -952,7 +953,7 @@
       "caption": "The invoke message goes to The policyholder’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26cc80c02ec9ee929fdafc5a16714bfa8c53271c53c478e2b0f1917b1852f011"
+        "sha-256:98032b6444627c89779880400e12405ef83ec21c61299e96aca3abca5bad198d"
       ]
     },
     {
@@ -1370,7 +1371,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:55901de8fbc35aee0d4cd8e71c76c410c9633afbc6a05df226f5bfb51e693a8f"
+        "sha-256:c227b4c1648d0e42439ef4e1957c95b7e3e2abbfac92114432e14a01f1358ec3"
       ]
     },
     {
@@ -2058,7 +2059,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:57ec755463fe8c5c5b943d10908b6e4f2fe1d068355f23a12aad62d16078b476"
+        "sha-256:40d041848a896f6172de2389dae65dd7de31fd09776aef11ad7b33246c0d7d95"
       ]
     },
     {
@@ -2862,7 +2863,7 @@
       "caption": "The invoke message goes to The insurer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cbf3e9465e0440526675616f252e8c79d21e30e88bab3200a43bd61fbd42b304"
+        "sha-256:fc994f232abd1b3eb70c0657800f18e02212aacd778cbc1c9a4ae6a3b8458d9e"
       ]
     },
     {
@@ -4087,7 +4088,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9399693f21ed1372e13ec0c2025f5d912dc8afbd7a02f58be96ec78a3025ecc3"
+        "sha-256:0f97161b9d630b9c48a111861e8fba03ccae7ad63e9dec1a2857988cc8b4cf54"
       ]
     },
     {
@@ -4212,7 +4213,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14; claim content opinion.",
       "linked": [
-        "sha-256:3a505dadf1a31aa395a38f3dca12d875d29bb8167fc6fc5871d739c602a7b166"
+        "sha-256:9257b0995bec94aa145c3e1b7f368a5de5398a9e9a8a4e61f749a3fbf860bff9"
       ]
     },
     {
@@ -4223,7 +4224,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:7f01583e24e64ecacb690ca6bee958fb5d677e74c91e653e2d3ffdc27180dce2; claim damage severity.",
       "linked": [
-        "sha-256:6a2ccbcb8744adcaf87abebb21f5bcb005f05128a32f4e3f7ef0ab41f8a6be22"
+        "sha-256:a6ec82a02f676f24028103d4bdefb6935b775f00dbaa432c970d89b670dc9aa7"
       ]
     },
     {
@@ -4429,7 +4430,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:16c746f52d1db4e7e6b0078bf3ea261fb85cfba1d41f896950a954ef3d5dee34"
+        "sha-256:2efadfbedf33c027694bbb1258328191d5c3c845de14fef28b458ffc6416dbc6"
       ]
     },
     {

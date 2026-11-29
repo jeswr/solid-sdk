@@ -74,8 +74,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:0296940a492cb0e8fe8b51f82572b0faddddf801494a48fb4970e94eb86b659f"
   },
   "standIns": [
     {
@@ -245,7 +246,7 @@
       "caption": "A taxpayer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d0beb61eb9ee839b723359ae5316ee18c0d95adda8acae70e540e11963ab2f9d"
+        "sha-256:222641dc7e4f878872c0fce52b06817acf0cd39f64054d5358b4f577c9dd71ac"
       ]
     },
     {
@@ -606,7 +607,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:77534436738232ebc944ef36a872f250145488b4b9b6f568eb63d579ad96b284"
+        "sha-256:9fa6fab601673a208c6d136e503dbb339f16c8719fb2bc208d9bcb768da98d49"
       ]
     },
     {
@@ -1247,7 +1248,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a67d10f0d3b33db4b1157ea46587f1055f3abf56c2029322f6ee5dfb94bc19fc"
+        "sha-256:95ebe990a1b1499a64560576368a37a10b8ec82d0da5f87f107b20054e200336"
       ]
     },
     {

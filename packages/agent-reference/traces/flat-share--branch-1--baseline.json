@@ -68,8 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:ce4902cbe0036c8de2afc4f16e3ddfc1d23ce54fbf1c73d74b671972cd3f2cc4"
   },
   "standIns": [],
   "events": [
@@ -347,7 +348,7 @@
       "caption": "The propose message goes to Blair’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e1951d541b4c46dd3273848ee8e20600609e368833c4b25020abda71f35ec366"
+        "sha-256:0f42bcb1555383cd8d5a49fd81462dc8408e8542561574b1d095ed39915cda47"
       ]
     },
     {
@@ -690,7 +691,7 @@
       "caption": "The runtime holds the message without showing it to the core.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f9e00989d1c62774627f877d64d300cfb58678eafbc8bdafb21b8b4b4fc08fc9"
+        "sha-256:cdcdd295bceac27506570c41b4796b1b11abc05308fb0a7a2c89b500bc3c2c7c"
       ]
     },
     {
@@ -742,7 +743,7 @@
       "caption": "The held message is refused.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c87d11b97cbcb0b1390f4876da5e1cfd91b43a0dce61376c59ebacec7f446168"
+        "sha-256:9d974e08fee7fc20344fe985c4ae44f5649637ddcc742f12ca3507d9d488d611"
       ]
     }
   ],

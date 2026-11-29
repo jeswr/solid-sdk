@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 
 import {
   type AccessPointer,
@@ -96,6 +97,7 @@ import {
 import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
 import { CONFIG_WEBID, configurationById } from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
+import { AWP } from "../profile/vocabulary.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import type { OperationHandler } from "../runtime/operations.js";
 import { packetView } from "../trace/packet.js";
@@ -1434,18 +1436,22 @@ export class InboundGate {
     verdict: Verdict,
     caption: string,
     extra: Partial<TraceEventInput> = {},
+    observation?: TraceObservation,
   ): void {
-    this.emit({
-      part: "inbound-gate",
-      kind: "check",
-      check,
-      verdict,
-      ...checkRefs(this.deps.gate, check),
-      // Every verdict carries a code; a pass without one of its own takes the check's pass code.
-      ...(verdict === "pass" && !extra.reason ? { reason: PASS_CODE[check] } : {}),
-      ...extra,
-      caption,
-    });
+    this.emit(
+      {
+        part: "inbound-gate",
+        kind: "check",
+        check,
+        verdict,
+        ...checkRefs(this.deps.gate, check),
+        // Every verdict carries a code; a pass without one of its own takes the check's pass code.
+        ...(verdict === "pass" && !extra.reason ? { reason: PASS_CODE[check] } : {}),
+        ...extra,
+        caption,
+      },
+      observation,
+    );
   }
 
   /** A paid acceptance is an agreement only when both native credential proofs verify. */
@@ -1928,6 +1934,7 @@ export class InboundGate {
           ...(r.rule ? { rule: r.rule } : {}),
           ...(r.resolution ? resolutionTrace(r.resolution, this.deps.gate, r.rule?.id) : {}),
         },
+        r.verdict !== "pass" ? { kind: "withheld-statement", evidence: item, claim: c } : undefined,
       );
       if (c && r.reason === "source-unknown" && this.deps.gate.resolver?.pinnedOnly)
         this.deps.gate.sink?.emit({
@@ -3110,7 +3117,10 @@ export class Admission {
   async complete(
     conv: ConversationState,
     msg: AnyMessage,
-  ): Promise<{ ok: true } | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean }> {
+  ): Promise<
+    | { ok: true }
+    | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean; claim?: string }
+  > {
     if (this.decided) return { ok: true };
     await this.source(msg);
     if (this.sourceFailure) {
@@ -3252,15 +3262,37 @@ export class Admission {
             digest: digestOf(c),
           });
       }
+    // The negotiated evidence disclosure has a mandate target distinct from the
+    // wire operation. Its rule requests replacement evidence on a curable failure.
+    const evidenceRequest =
+      msg.kind === "deliver" &&
+      conv.phase === "agreed" &&
+      msg.body.basis.kind === "agreement" &&
+      msg.body.ref === msg.body.basis.agreement
+        ? this.deps.agreementTerms(conv.id)?.evidenceRequest
+        : undefined;
     for (const r of this.claimCache.values()) {
       if (!r.claim || this.admittedClaims.includes(r.claim)) continue;
+      const claimType = r.claim.claimType;
+      const agreementDisclosure =
+        Array.isArray(evidenceRequest) &&
+        evidenceRequest.some(
+          (entry) =>
+            (entry as JsonObject | null)?.claimType === claimType &&
+            (entry as JsonObject | null)?.optional !== true,
+        );
       const reason = this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`];
-      let detail = reason && this.gate.requiredFailure(r.claim, reason, operation);
+      let detail =
+        reason &&
+        (this.gate.requiredFailure(r.claim, reason, operation) ??
+          (agreementDisclosure
+            ? this.gate.requiredFailure(r.claim, reason, `${AWP}op/evidence-disclosure`)
+            : undefined));
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
         const missing = this.missingClaims(required, task, subject, need.purpose);
-        const other = missing.filter((kind) => kind !== r.claim!.claimType);
+        const other = missing.filter((kind) => kind !== claimType);
         if (other.length) {
           detail += ` ${other.map((kind) => claimRequest(this.deps.gate, kind, undefined, "label")).join(" ")}`;
           this.gate.verdictEvent("fitness", "ask-more", detail, {
@@ -3274,7 +3306,13 @@ export class Admission {
         }
         this.outcome = "ask-more";
         this.gate.decisionEvent("ask-more", detail, reason);
-        return { ok: false, reason: reason as ReasonCode, detail, askMore: true };
+        return {
+          ok: false,
+          reason: reason as ReasonCode,
+          detail,
+          askMore: true,
+          ...(agreementDisclosure && other.length === 0 ? { claim: claimType } : {}),
+        };
       }
     }
     const conflict = this.gate.resolvePrecedence(need.purpose);
