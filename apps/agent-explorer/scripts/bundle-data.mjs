@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // Bundles data/model.json, data/scenarios.json, data/roadmap.json (if present), traces/*.json,
-// tours/*.json and the optional spec and conformance documents into
+// tours/*.json, media/chapters.json and the optional spec and conformance documents into
 // data/bundle.js (metadata and summaries), plus fetchable traces and their shared tables.
 // Usage: node scripts/bundle-data.mjs
 import {
@@ -309,6 +310,8 @@ function readSpecs() {
 const specs = readSpecs();
 
 const payload = { model, scenarios, traces, tours, specs };
+const chaptersPath = join(root, "media/chapters.json");
+if (existsSync(chaptersPath)) payload.walkthrough = readJson(chaptersPath);
 const conformanceSource = join(root, "../../packages/agent-reference/conformance");
 const sourceDocuments = readConformance(conformanceSource);
 const conformance = sourceDocuments.length ? sourceDocuments : readConformance(join(root, "data/conformance"));
