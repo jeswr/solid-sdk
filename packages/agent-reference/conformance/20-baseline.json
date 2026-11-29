@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6",
   "schema": "agent-conformance/0.1",
   "document": "20-baseline.md",
   "requirements": [
@@ -17,17 +17,22 @@
         "test/traces.test.ts",
         "test/configuration-matrix.test.ts",
         "test/runtime-graph-ingress.test.ts",
-        "test/mandate-status.test.ts"
+        "test/mandate-status.test.ts",
+        "test/scenario-runs.test.ts"
       ],
       "traces": [
         "mortgage-core--baseline.json",
         "mortgage-main--baseline.json",
         "mortgage-over-ask--baseline.json",
         "mortgage-out-of-limit--baseline.json",
-        "mortgage-injected-fee--baseline.json"
+        "mortgage-injected-fee--baseline.json",
+        "mortgage-stale-evidence--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json"
       ],
       "reasons": [],
-      "note": "The five committed mortgage cases use direct-local carriage, while real direct HTTP and mortgage-stale-evidence, mortgage-forged-source, mortgage-withdrawn-mandate and mortgage-replay are absent."
+      "note": "All nine required scenarios have direct-local baseline traces. The direct HTTP binding and its retry evidence remain open."
     },
     {
       "id": "BL-2",

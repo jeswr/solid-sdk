@@ -62,6 +62,7 @@ import {
 import { LocalSingleUseRegister, type SingleUseItem } from "../mechanisms/single-use.js";
 import {
   representationSchema,
+  signPrincipalInstruction,
   signStatement,
   TYP,
   verifyStatement,
@@ -394,6 +395,57 @@ interface SolidStepFixture {
   advance(milliseconds: number): void;
 }
 
+const endsWithoutRelease = (outcome: string | undefined) =>
+  outcome === "refuse" || outcome === "stop";
+
+/** CF-8: correlate refused material with releases and stores after the deciding event. */
+export function afterRefusalProblem(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  standalone?: RefusedStatement,
+): string | undefined {
+  const received =
+    decision.part === "inbound-gate" && decision.messageId !== undefined
+      ? events.findLast(
+          (event) =>
+            event.seq < decision.seq &&
+            event.agent === decision.agent &&
+            event.kind === "message-in" &&
+            event.messageId === decision.messageId &&
+            (decision.gateRun === undefined || event.gateRun === decision.gateRun),
+        )?.packet
+      : undefined;
+  const packet = decision.packet ?? received;
+  const content = packet?.layers.content.digest;
+  const message = decision.messageDigest ?? packet?.layers.header.digest;
+  const evidence = packet?.layers.evidence.raw;
+  const statementIds = new Set(
+    Array.isArray(evidence)
+      ? evidence.map((claim: { id?: string }) => claim?.id).filter(Boolean)
+      : [],
+  );
+  if (standalone) statementIds.add(standalone.id);
+  for (const event of events) {
+    if (event.seq <= decision.seq) continue;
+    if (
+      event.kind === "message-out" &&
+      event.agent === decision.agent &&
+      ((decision.actionDigest && event.actionDigest === decision.actionDigest) ||
+        (message && (event.messageDigest ?? event.packet?.layers.header.digest) === message) ||
+        (content && event.packet?.layers.content.digest === content))
+    )
+      return `CF-8: message-out at event ${event.seq} carries material refused at event ${decision.seq}`;
+    if (
+      event.kind === "store" &&
+      ((message && event.messageDigest === message) ||
+        (content && event.fact && digestOf(event.fact.value) === content) ||
+        (event.fact && statementIds.has(event.fact.id)))
+    )
+      return `CF-8: store at event ${event.seq} holds content refused at event ${decision.seq}`;
+  }
+  return undefined;
+}
+
 /** Run every path independently, including branches whose world changes affect setup. */
 export async function runScenario(
   profileInput: unknown,
@@ -596,7 +648,7 @@ export async function runScenario(
       world.requiredMethods.some((method) => !configured.requiredMethods.includes(method));
     const expected =
       path.catalogueExpected ??
-      (path.kind === "branch" && path.expect
+      (path.expect && (path.kind === "branch" || endsWithoutRelease(path.expect.outcome))
         ? { outcome: path.expect.outcome, reason: path.expect.reason }
         : undefined);
     const comparison =
@@ -640,6 +692,23 @@ export async function runScenario(
         expectationProblem = "an effect followed a stop";
       }
     }
+    const decisions = decisionsOf(trace.events);
+    if (expected && endsWithoutRelease(expected.outcome)) {
+      const decision =
+        witnessed && endsWithoutRelease(witnessed.outcome) && witness?.reason === expected.reason
+          ? witnessed
+          : decisions.find(
+              (event) =>
+                (!judgedAgent || event.agent === judgedAgent) &&
+                endsWithoutRelease(event.outcome) &&
+                event.reason === expected.reason,
+            );
+      expectationProblem = decision
+        ? (afterRefusalProblem(trace.events, decision, run.standaloneRefusals?.get(decision.seq)) ??
+          expectationProblem)
+        : (expectationProblem ??
+          `CF-8: no deciding event for ${expected.outcome}/${expected.reason}`);
+    }
     if (expectationProblem && !options.reportExpectationFailures)
       throw new Error(`${scenario.id}/${path.id}: ${expectationProblem}`);
     const diff = difference(path.outline, outlineOf(trace));
@@ -647,10 +716,12 @@ export async function runScenario(
       throw new Error(
         `${scenario.id}/${path.id}: outline differs at ${diff.index}: ${JSON.stringify(diff)}`,
       );
-    const decisions = decisionsOf(trace.events);
     const firstDifference =
       path.kind === "main"
-        ? decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? ""))
+        ? ((witness && (endsWithoutRelease(witness.outcome) || witness.outcome === "ask-more")
+            ? witnessed
+            : undefined) ??
+          decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? "")))
         : comparison?.judged;
     const guardFailure = comparison?.failure;
     const noDivergence = !proofVariant && !!mainRun && comparison?.diverges === false;
@@ -671,7 +742,9 @@ export async function runScenario(
           )
         : undefined;
     const judgedReason = judged?.reason ?? proofCheck?.reason;
-    const check = judged?.check ?? proofCheck?.check;
+    const check =
+      judged?.check ??
+      (witnessed && judged?.seq === witnessed.seq ? witness?.check : proofCheck?.check);
     const actual =
       !guardFailure && !firstDifference && witness && witnessed
         ? { outcome: witness.outcome, reason: witness.reason, check: witness.check }
@@ -903,7 +976,10 @@ async function runPath(
     );
     await agreementStatus.setup();
   }
-  if (configuration.id === "authority-mandate-credential") {
+  if (
+    configuration.id === "authority-mandate-credential" ||
+    (configuration.id === "baseline" && scenario.mandateStatusFault?.purpose === "revocation")
+  ) {
     const sam = cast.get("sam-agent");
     mandateLists = new MandateStatusLists(sam.identity.party, sam.ownerKey, () =>
       now().toISOString(),
@@ -1942,6 +2018,12 @@ async function runPath(
   }
   const outputs: Record<string, unknown> = {};
   const queue: Array<{ from: string; out: OutboundMessage }> = [];
+  const redeliverySources = new Set(
+    scenario.script.flatMap((step) =>
+      step.type === "receive" && step.redeliver ? [step.redeliver] : [],
+    ),
+  );
+  const deliveries = new Map<string, { from: string; out: OutboundMessage; to: string }>();
   const openings = new Map<string, unknown>();
   const responses = new Map<string, { reply?: unknown; agreementPlan?: unknown }>();
   const partyName = (party: Scenario["parties"][number]) => profile.parties[party.id] ?? party.name;
@@ -2385,7 +2467,7 @@ async function runPath(
       assessments: profile.assessments,
       personDecisions: profile.personDecisions,
       readings: profile.readings,
-      actionClaims: profile.actionClaims,
+      actionClaims: [...profile.actionClaims, ...(scenario.actionClaims ?? [])],
       termsAcceptance: profile.termsAcceptance[agent.actor ?? ""],
       personMayRelyOn: profile.personMayRelyOn,
       requester: scenario.requester[agent.id],
@@ -3026,8 +3108,7 @@ async function runPath(
         recorder.sink(parties.get("sam-agent")?.traceId ?? "sam-agent").emit({
           part: "principal",
           kind: "record",
-          caption:
-            "Sam suspends the mandate. The principal signs and republishes the status list before the next action.",
+          caption: `Sam ${scenario.mandateStatusFault.purpose === "revocation" ? "withdraws" : "suspends"} the mandate. The principal signs and republishes the status list before the next action.`,
         });
         if (scenario.mandateStatusFault.attempt) {
           const attempted = resolveTemplate(
@@ -3820,6 +3901,21 @@ async function runPath(
       case "revoke-mandate":
         result = await runtime.revokeMandate();
         break;
+      case "principal-stop": {
+        const principal = cast.get(step.agent);
+        result = await runtime.stop(
+          await signPrincipalInstruction(principal.ownerKey, {
+            type: "PrincipalInstruction",
+            action: "stop",
+            sequence: step.sequence,
+            issuer: principal.identity.party,
+            actor: principal.identity.actor,
+            issuedAt: now().toISOString(),
+            validUntil: new Date(clock + 3_600_000).toISOString(),
+          }),
+        );
+        break;
+      }
       case "admit":
         result = await runtime.admitStatements(
           step.statements.map((id) => required(signed[id])),
@@ -3872,20 +3968,28 @@ async function runPath(
         break;
       }
       case "receive": {
-        const position = queue.findIndex(
-          (item) =>
-            (item.out.toActor === required(parties.get(step.agent)).actor ||
-              (!item.out.toActor && !!step.from && item.from === step.from)) &&
-            (!step.from || item.from === step.from),
-        );
-        if (position < 0)
-          throw new Error(
-            `${step.id}: no queued message to ${step.agent}; last decision ${recorder.events().findLast((e) => e.kind === "decision")?.reason ?? "none"}`,
+        let item: { from: string; out: OutboundMessage };
+        if (step.redeliver) {
+          const previous = deliveries.get(step.redeliver);
+          if (!previous || previous.to !== step.agent || (step.from && step.from !== previous.from))
+            throw new Error(`${step.id}: no earlier delivery ${step.redeliver} to ${step.agent}`);
+          item = previous;
+        } else {
+          const position = queue.findIndex(
+            (item) =>
+              (item.out.toActor === required(parties.get(step.agent)).actor ||
+                (!item.out.toActor && !!step.from && item.from === step.from)) &&
+              (!step.from || item.from === step.from),
           );
-        const item = required(queue.splice(position, 1)[0]);
-        const disclosure = required(runtimes.get(item.from)).disclosureHold(item.out.id);
-        if (disclosure.protected && !disclosure.holds)
-          throw new Error(`local transmission refused: ${disclosure.reason}`);
+          if (position < 0)
+            throw new Error(
+              `${step.id}: no queued message to ${step.agent}; last decision ${recorder.events().findLast((e) => e.kind === "decision")?.reason ?? "none"}`,
+            );
+          item = required(queue.splice(position, 1)[0]);
+          const disclosure = required(runtimes.get(item.from)).disclosureHold(item.out.id);
+          if (disclosure.protected && !disclosure.holds)
+            throw new Error(`local transmission refused: ${disclosure.reason}`);
+        }
         responses.set(step.agent, { reply: step.reply, agreementPlan: step.agreementPlan });
         let wire = structuredClone(item.out.wire);
         let hostileMessage = structuredClone(item.out.message);
@@ -3947,6 +4051,12 @@ async function runPath(
         }
         if (step.stripSignature)
           wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), { unsigned: true });
+        if (redeliverySources.has(step.id))
+          deliveries.set(step.id, {
+            from: item.from,
+            to: step.agent,
+            out: { ...item.out, wire, message: hostileMessage },
+          });
         if (step.outboundAtStep)
           recorder.label((who, event, current) =>
             who === (required(parties.get(step.agent)).traceId ?? step.agent) &&
@@ -3982,13 +4092,24 @@ async function runPath(
         break;
       }
       case "message":
-        result = await runtime.sendMessage(template<Iri>(step.conversation), {
-          kind: step.kind,
-          body: template<JsonObject>(step.body),
-          ...(step.intent ? { intent: template<ActionIntent>(step.intent) } : {}),
-          evidence: step.evidence.map((id) => required(signed[id]).evidence),
-        } as OutboundPlan);
-        enqueue(step.agent, result as StepResult);
+        try {
+          result = await runtime.sendMessage(template<Iri>(step.conversation), {
+            kind: step.kind,
+            body: template<JsonObject>(step.body),
+            ...(step.intent ? { intent: template<ActionIntent>(step.intent) } : {}),
+            evidence: step.evidence.map((id) => required(signed[id]).evidence),
+          } as OutboundPlan);
+          enqueue(step.agent, result as StepResult);
+        } catch (error) {
+          // sendMessage throws on a principal stop, after recording the actual gate decision.
+          if (
+            step.kind !== "accept" ||
+            !(error instanceof Error) ||
+            error.message !== "stopped-by-principal"
+          )
+            throw error;
+          result = { disposition: "rejected", reason: error.message, outbound: [] };
+        }
         break;
       case "effect":
         effectIntent = template<ActionIntent>(step.intent);
@@ -4151,9 +4272,12 @@ async function runPath(
           : issuer.identity;
         if (value.issuer !== identity)
           throw new Error("issuer-only source cannot sign for another organization");
-        const key = cast.agents.has(issuer.id)
-          ? cast.get(issuer.id).ownerKey
-          : required(sourceKeys.get(issuer.id));
+        const key =
+          step.signer === "unregistered"
+            ? await testKey(`engine/${scenario.id}/unregistered/${step.id}`)
+            : cast.agents.has(issuer.id)
+              ? cast.get(issuer.id).ownerKey
+              : required(sourceKeys.get(issuer.id));
         const jws = await signClaim(key, value);
         const item = {
           jws,

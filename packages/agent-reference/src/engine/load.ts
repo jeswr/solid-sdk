@@ -65,11 +65,10 @@ function linkRuleInputs(rules: unknown): void {
     if (Array.isArray(rule.inputsFrom)) rule.inputsFrom = rule.inputsFrom.map(iriReference);
 }
 
-function linkProfileReferences(document: Record<string, unknown>): void {
+function linkActionClaimReferences(document: Record<string, unknown>): void {
   // The same authoring fields also accept local action names and source aliases.
   for (const rule of fixtureRecords(document.actionClaims))
     if ("action" in rule) rule.action = iriReference(rule.action);
-  linkRuleInputs(document.rules);
 }
 
 function linkScenarioReferences(document: Record<string, unknown>): void {
@@ -104,8 +103,9 @@ export async function readCaseGraph(path: string) {
     document["@id"] = root;
     document["@type"] = profile ? "DomainProfile" : "Scenario";
     checkDocumentTerms(document, { allowJson: true, resolveContext: scenarioContext });
+    linkActionClaimReferences(document);
     if (profile) {
-      linkProfileReferences(document);
+      linkRuleInputs(document.rules);
     } else {
       // Check the trust shape before adding RDF types to the authored nodes.
       scenarioSchema.shape.trust.parse(document.trust);

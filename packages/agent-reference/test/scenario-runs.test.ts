@@ -25,7 +25,10 @@ import { publishScenarioRuns } from "../scripts/publish-scenario-runs.mjs";
 // @ts-expect-error Standalone Node scripts are deliberately JavaScript.
 import { ScenarioTraceWriter } from "../scripts/write-scenario-traces.mjs";
 import { digestBytes } from "../src/core/canonical.js";
-import { TRACE_SCHEMA } from "../src/trace/types.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import { outlineOf, TRACE_SCHEMA, type TraceEvent } from "../src/trace/types.js";
+import { clearDocumentCaches } from "../src/wire/document.js";
 import { STORE_CONTEXT } from "../src/wire/store-contexts.js";
 
 const scenario = "test";
@@ -311,3 +314,132 @@ it("removes traces and unused table keys when formerly runnable paths become blo
   expect(existsSync(join(traces, main.trace))).toBe(false);
   expect(existsSync(reference)).toBe(false);
 });
+
+const newMortgageScenarios = [
+  ["mortgage-stale-evidence", "lender", "fitness", "stale-data", "ask-more"],
+  ["mortgage-forged-source", "lender", "source", "unknown-key", undefined],
+  ["mortgage-withdrawn-mandate", "sams-agent", "mandate", "mandate-withdrawn", "stop"],
+  ["mortgage-replay", "lender", "integrity", "replay-conflict", "refuse"],
+  ["mortgage-stopped", "sams-agent", "limits-approval", "stopped-by-principal", "stop"],
+] as const;
+
+it.each(
+  newMortgageScenarios,
+)("%s runs and matches its baseline outline", async (id, agent, check, reason, outcome) => {
+  const root = new URL("../", import.meta.url).pathname;
+  const { profile, scenario } = loadCase(root, id);
+  const [result] = await runScenario(profile, scenario);
+  expect(result).toMatchObject({ path: "main", matches: true, disagrees: false });
+  const trace = result?.trace;
+  if (!trace) throw new Error(`${id}: expected a trace`);
+  expect(trace.configuration.id).toBe("baseline");
+  expect(trace.events).toContainEqual(
+    expect.objectContaining({ agent, kind: "check", check, verdict: "fail", reason }),
+  );
+  if (outcome)
+    expect(trace.events).toContainEqual(
+      expect.objectContaining({ agent, kind: "decision", outcome, reason }),
+    );
+  const outline = JSON.parse(readFileSync(join(root, "outlines", `${id}--baseline.json`), "utf8"));
+  expect(outlineOf(trace)).toEqual(outline.entries);
+  checkMortgageConsequences(id, trace.events);
+});
+
+it.each(newMortgageScenarios)("%s produces byte-identical baseline traces", async (id) => {
+  const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, id);
+  // Each run starts with cold conversion caches, as a fresh process does (bead sst-ans.74).
+  clearDocumentCaches();
+  const [one] = await runScenario(profile, scenario);
+  clearDocumentCaches();
+  const [two] = await runScenario(profile, scenario);
+  expect(one?.trace).toBeDefined();
+  expect(JSON.stringify(one?.trace) === JSON.stringify(two?.trace)).toBe(true);
+});
+
+function checkMortgageConsequences(
+  id: (typeof newMortgageScenarios)[number][0],
+  events: readonly TraceEvent[],
+) {
+  switch (id) {
+    case "mortgage-stale-evidence": {
+      const ask = events.find((e) => e.kind === "decision" && e.reason === "stale-data");
+      if (!ask) throw new Error("expected the lender to ask for a new statement");
+      const fresh = events.filter(
+        (e) => e.kind === "store" && e.fact?.id === "urn:awp:evidence:harbourbank-deposit-fresh",
+      );
+      expect(fresh.map((e) => e.agent)).toEqual(["sams-agent", "lender"]);
+      expect(fresh.every((e) => e.seq > ask.seq)).toBe(true);
+      expect(events.some((e) => e.fact?.id === "urn:awp:evidence:harbourbank-deposit-stale")).toBe(
+        false,
+      );
+      const final = events.findLast(
+        (e) => e.kind === "message-in" && e.packet?.kind === "receipt" && e.agent === "sams-agent",
+      );
+      expect(final?.packet?.layers.content.raw).toMatchObject({
+        final: true,
+        outcome: "completed",
+      });
+      break;
+    }
+    case "mortgage-forged-source":
+      expect(
+        events.some(
+          (e) => e.kind === "store" && e.fact?.id === "urn:awp:evidence:harbourbank-deposit-forged",
+        ),
+      ).toBe(false);
+      break;
+    case "mortgage-withdrawn-mandate":
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "check",
+          agent: "lender",
+          check: "authority",
+          verdict: "fail",
+          reason: "mandate-withdrawn",
+        }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "decision",
+          agent: "lender",
+          outcome: "refuse",
+          reason: "mandate-withdrawn",
+        }),
+      );
+      break;
+    case "mortgage-replay": {
+      const deliveries = events.filter(
+        (e) => e.agent === "lender" && e.kind === "message-in" && e.packet?.kind === "propose",
+      );
+      expect(deliveries).toHaveLength(3);
+      expect(deliveries.map((e) => e.messageId)).toEqual(Array(3).fill(deliveries[0]?.messageId));
+      expect(deliveries[1]?.packet?.jsonld).toBe(deliveries[0]?.packet?.jsonld);
+      expect(deliveries[1]?.packet?.layers.content.digest).toBe(
+        deliveries[0]?.packet?.layers.content.digest,
+      );
+      expect(deliveries[2]?.packet?.layers.content.digest).not.toBe(
+        deliveries[0]?.packet?.layers.content.digest,
+      );
+      expect(
+        events.filter(
+          (e) => e.agent === "lender" && e.kind === "message-out" && e.packet?.kind === "propose",
+        ),
+      ).toHaveLength(1);
+      break;
+    }
+    case "mortgage-stopped":
+      expect(
+        events.some(
+          (e) =>
+            e.kind === "message-in" && e.agent === "sams-agent" && e.packet?.kind === "propose",
+        ),
+      ).toBe(true);
+      expect(
+        events.some(
+          (e) =>
+            e.kind === "message-out" && e.agent === "sams-agent" && e.packet?.kind === "accept",
+        ),
+      ).toBe(false);
+      break;
+  }
+}
