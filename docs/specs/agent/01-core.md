@@ -150,9 +150,6 @@ Every message has one kind. The kinds below are the core set. A profile MAY add 
   terms that have since changed is not acceptance.
 - **CORE-M-8.** A `challenge` MUST say what would satisfy it, in terms the sender can act on,
   such as "an approval of this mandate with a certified face check".
-- **CORE-M-11.** A `deliver` MUST name the request it answers, in `inReplyTo` and in its body.
-  A sender MUST NOT deliver in answer to a message it did not admit, to a message from another
-  conversation, or to a request it has already answered.
 
 ### 4.3 How content can travel
 
@@ -179,6 +176,11 @@ treats them.
   derivation is assured (DER-7).
 - **CORE-M-10.** A message sent by an agent MUST say that it was sent by an automated agent,
   and for whom, in the signed header and in any copy meant for a person to read.
+- **CORE-M-11.** A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in
+  `inReplyTo` and identify the outstanding request and its basis in the body. The message and
+  request MUST belong to the same conversation as the delivery. An answered request can receive
+  a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
+  challenge. Binding structured deliveries is tracked in sst-ans.119.
 
 ## 5. The checks
 

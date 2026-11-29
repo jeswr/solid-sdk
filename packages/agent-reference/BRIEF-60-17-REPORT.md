@@ -82,3 +82,26 @@ lead because of sandbox `listen EPERM`. They cover guarded HTTP and identity
 encoding, the real 307, retries after reset, truncation and timeout, oversize
 responses, the four framing and read-deadline cases, and the idle socket burst.
 No tests in the requested run were skipped.
+
+## Review fixes (60-17-b)
+
+| Finding | Change | Verification |
+| --- | --- | --- |
+| M1 | Added conformance evidence for CORE-M-11, UNS-13a and the authorship note under UNS-1. The unstructured-content matrix covers these two clauses. | `test/conformance-matrix.test.ts` checks the rows against the Markdown and validates their evidence paths. The core row was missing at `4523add37`. |
+| L1 | Moved CORE-M-11 after CORE-M-10 and scoped it to prose, including replies to a reopened request. The row is marked `partly` pending structured delivery binding (sst-ans.119) and published trace evidence. | The matrix checks the clause ID. The prose tests exercise plain, agreement and replacement deliveries, and the structured setup still exercises the existing delivery path. |
+| L2 | The shared action gate stops prose that requires action-level approval with `approval-required` and an explanation. Exact-document disclosure approval remains available. Combined approval is tracked in sst-ans.116. | Tests verify zero asks across two proposals, refusal of an unsolicited action approval, and delivery refusal without a second ask when a new mandate takes effect during a disclosure hold. |
+| L3 | Ported the review probes for ID reuse after eviction, replies to our own outbound invocation, and the signed RDF round trip for CRLF, control characters, combining marks and astral characters. Added refusal tests for access parameters with an access pod, compact carriage under Data Integrity, and the anonymous-initiator guard using a restored snapshot. | All six cases passed on the original engine and on the fixed engine. The snapshot reaches the anonymous guard directly because ordinary public-read carriage cannot establish an answerable peer request for the initiator. |
+| L4 | Proposal and release share the safe-integer, UTF-8 and 32,768-byte checks, including the compact string limit where applicable. Release reads the installed profile again after approval. | A held reply is refused after restart with a fractional configured limit. The original engine released it. The existing proposal test covers the 32,768-byte ceiling. |
+| L5 | Refusal records use the available request ID. For a closed conversation with no link in the cached message, the runtime uses the continuation intent or omits the field if the intent is missing. | Both restored-snapshot cases previously recorded `inReplyTo: ""`. They now verify the actual request ID and the absence of the field, respectively. |
+
+In an isolated copy with the original runtime and final prose tests, five of 48
+tests failed. Those were the two action-approval cases in L2, the restart byte
+check in L4 and both refusal-record cases in L5. The original conformance test
+separately failed on the missing CORE-M-11 row.
+
+The seven requested Vitest files passed all **107 tests** with `--maxWorkers=1`.
+Package compilation with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`
+and the no-emit TypeScript check passed. The schema export check passed.
+`node scripts/check-no-trace-change.mjs` passed after compilation and the worktree
+has no diff in the committed traces, outlines or `scenario-runs.json`. Biome and
+`git diff --check` passed.

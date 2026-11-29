@@ -492,6 +492,15 @@ const DEFAULT_EFFECT_TIMEOUT_MS = 30_000;
 const MAX_RATE_REFUSAL_DETAILS = 64;
 const MAX_PROSE_EMAIL_BYTES = 32_768;
 const MAX_REPLY_BYTES = 32_768;
+const REPLY_ACTION_APPROVAL_UNAVAILABLE = "Action-level approval is unavailable for prose replies.";
+
+function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: number): boolean {
+  return (
+    Number.isSafeInteger(maxBytes) &&
+    Buffer.byteLength(text) <= Math.min(maxBytes, MAX_REPLY_BYTES) &&
+    (maxStringLength === undefined || text.length <= maxStringLength)
+  );
+}
 
 /** Outcome of a serial transmission phase: done, look up first, or send (outside the lock). */
 type TransmitStep =
@@ -7711,14 +7720,14 @@ export class AgentRuntime {
 
   private rejectReplyPlan(
     conversation: Iri,
-    inReplyTo: Iri,
+    inReplyTo: Iri | undefined,
     reason: string,
     detail?: string,
   ): never {
     this.record({
       type: "plan-message-blocked",
       conversation,
-      inReplyTo,
+      ...(inReplyTo ? { inReplyTo } : {}),
       kind: "deliver",
       reason,
       at: this.now(),
@@ -7827,11 +7836,12 @@ export class AgentRuntime {
     if (!profile?.proseReply) return reject("structured-form-required");
     if (typeof plan.text !== "string" || !plan.text || /[\uD800-\uDFFF]/u.test(plan.text))
       return reject("malformed");
-    const maxBytes = profile.proseReply.maxBytes;
     if (
-      !Number.isSafeInteger(maxBytes) ||
-      Buffer.byteLength(plan.text) > Math.min(maxBytes, MAX_REPLY_BYTES) ||
-      (compactJws && plan.text.length > this.limits.maxStringLength)
+      !replyFitsBounds(
+        plan.text,
+        profile.proseReply.maxBytes,
+        compactJws ? this.limits.maxStringLength : undefined,
+      )
     )
       return reject("bounds-exceeded");
     if (!this.identity.party) return reject("representation-missing");
@@ -7880,17 +7890,26 @@ export class AgentRuntime {
   ): Promise<OutboundMessage[]> {
     this.requireMessageOperation(conversationId, m.kind, m.body);
     if (m.intent) {
-      const decision = this.authorise(m.intent, false, m.evidence, undefined, conversationId);
+      // Only the exact-document disclosure ask can resume a prose reply (sst-ans.116).
+      const decision = this.authorise(
+        m.intent,
+        false,
+        m.evidence,
+        undefined,
+        conversationId,
+        "proposal",
+        reply ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+      );
       this.refuseControlledAction(decision, conversationId, reply?.inReplyTo);
-      if (reply && (decision.outcome !== "permit" || decision.basis === "owner-approval"))
+      if (reply && (decision.outcome !== "permit" || decision.basis === "owner-approval")) {
+        const reason = decision.outcome === "permit" ? "approval-required" : decision.reason;
         this.rejectReplyPlan(
           conversationId,
           reply.inReplyTo,
-          decision.outcome === "permit" ||
-            (decision.outcome === "approval-required" && decision.reason !== "budget-exceeded")
-            ? "approval-required"
-            : decision.reason,
+          reason,
+          reason === "approval-required" ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
         );
+      }
       if (decision.outcome === "approval-required") {
         this.park(conversationId, m.intent, { type: "message", plan: m });
         return [];
@@ -7961,6 +7980,7 @@ export class AgentRuntime {
     withdrawal?: { grant: PodGrant; reason: "principal" | "expiry" },
     owner: Iri = intent.conversation,
     phase: "proposal" | "approval" | "retry" = "proposal",
+    actionApprovalUnavailable?: string,
   ): AuthorisationDecision {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
@@ -8007,6 +8027,7 @@ export class AgentRuntime {
           this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped),
         quiet ? undefined : approvals.get(actionDigest(intent)),
         phase !== "retry",
+        actionApprovalUnavailable,
       ).decision;
     } finally {
       this.reauthorising = false;
@@ -10050,6 +10071,9 @@ export class AgentRuntime {
           undefined,
           waiting.conversation,
           "approval",
+          continuation.type === "release-message" && continuation.replyDigest
+            ? REPLY_ACTION_APPROVAL_UNAVAILABLE
+            : undefined,
         );
         this.persist();
         if (decision.outcome !== "permit")
@@ -10401,11 +10425,16 @@ export class AgentRuntime {
       return this.result("accepted", { outbound });
     }
     const conv = this.state.conversations[pending.conversation];
+    const intendedReplyTo =
+      cont.type === "release-message" && cont.replyDigest
+        ? cont.intent?.parameters?.inReplyTo
+        : undefined;
+    const replyTo = typeof intendedReplyTo === "string" ? intendedReplyTo : undefined;
     if (!conv || isTerminal(conv.phase)) {
       if (cont.type === "release-message" && cont.replyDigest)
         this.rejectReplyPlan(
           pending.conversation,
-          cont.message.inReplyTo ?? "",
+          replyTo ?? cont.message.inReplyTo,
           "conversation-closed",
         );
       this.persist();
@@ -10458,12 +10487,29 @@ export class AgentRuntime {
         return this.result("local", { reason: "approval-denied", outbound: [] });
       }
       if (cont.replyDigest) {
+        // Fresh prose holds include all three fields. Refuse an incomplete restored hold.
         if (!message.inReplyTo || !cont.document || !cont.intent)
-          this.rejectReplyPlan(conv.id, message.inReplyTo ?? "", "approval-mismatch");
+          this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
         this.replyRequest(conv.id, { inReplyTo: message.inReplyTo, digest: cont.replyDigest });
-        const decision = this.authorise(cont.intent, true, message.evidence, undefined, conv.id);
-        if (decision.outcome !== "permit" || decision.basis === "owner-approval")
-          this.rejectReplyPlan(conv.id, message.inReplyTo, "not-authorised");
+        const decision = this.authorise(
+          cont.intent,
+          true,
+          message.evidence,
+          undefined,
+          conv.id,
+          "proposal",
+          REPLY_ACTION_APPROVAL_UNAVAILABLE,
+        );
+        if (decision.outcome !== "permit" || decision.basis === "owner-approval") {
+          const needsApproval =
+            decision.reason === "approval-required" || decision.basis === "owner-approval";
+          this.rejectReplyPlan(
+            conv.id,
+            message.inReplyTo,
+            needsApproval ? "approval-required" : "not-authorised",
+            needsApproval ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+          );
+        }
       }
       if (Date.parse(message.expiresAt) <= Date.parse(this.now())) {
         this.persist();
@@ -10482,7 +10528,15 @@ export class AgentRuntime {
             !this.isRevoked(mandate) &&
             Date.parse(mandate.mandate.validFrom) <= at &&
             Date.parse(mandate.mandate.validUntil) > at
-          : this.authorise(pending.intent, true).outcome === "permit";
+          : this.authorise(
+              pending.intent,
+              true,
+              undefined,
+              undefined,
+              undefined,
+              "proposal",
+              cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+            ).outcome === "permit";
       if (!permitted) {
         this.persist();
         return this.result("rejected", {
@@ -10698,11 +10752,12 @@ export class AgentRuntime {
     );
     const anonymousRequester =
       cfg.requesterAuthentication === "not-applicable" && conv.role === "initiator";
+    const replyTo = opts.resume?.inReplyTo ?? opts.inReplyTo;
     if (
       opts.authoredText &&
       (anonymousRequester || (opts.compactJws && cfg.integrity.mechanism === "data-integrity"))
     )
-      this.rejectReplyPlan(conversationId, opts.inReplyTo ?? "", "unsupported-configuration");
+      this.rejectReplyPlan(conversationId, replyTo, "unsupported-configuration");
     const operation =
       (body as { operation?: OperationRef }).operation ??
       conv.operation ??
@@ -10925,6 +10980,7 @@ export class AgentRuntime {
       } as unknown as AnyMessage);
     if (opts.authoredText) {
       const part = message.content?.[0];
+      // Fresh replies are built from the plan. Restored replies must match the saved intent.
       if (
         !opts.replyDigest ||
         message.kind !== "deliver" ||
@@ -10934,18 +10990,21 @@ export class AgentRuntime {
         part.mediaType !== "text/plain" ||
         typeof part.bytes !== "string" ||
         message.body.output.reply !== part.id ||
-        opts.intent?.parameters.inReplyTo !== message.inReplyTo ||
+        opts.intent?.parameters?.inReplyTo !== message.inReplyTo ||
         opts.intent.parameters.contentDigest !== part.digest ||
         digestContent(part.bytes) !== part.digest
       )
-        this.rejectReplyPlan(conversationId, message.inReplyTo ?? "", "approval-mismatch");
+        this.rejectReplyPlan(conversationId, message.inReplyTo ?? replyTo, "approval-mismatch");
       if (this.options.gates?.accessPod && opts.intent.parameters.access !== undefined)
         this.rejectReplyPlan(conversationId, message.inReplyTo, "not-authorised");
       if (!content?.proseReply)
         this.rejectReplyPlan(conversationId, message.inReplyTo, "structured-form-required");
       if (
-        Buffer.byteLength(part.bytes) > content.proseReply.maxBytes ||
-        (opts.compactJws && part.bytes.length > this.limits.maxStringLength)
+        !replyFitsBounds(
+          part.bytes,
+          content.proseReply.maxBytes,
+          opts.compactJws ? this.limits.maxStringLength : undefined,
+        )
       )
         this.rejectReplyPlan(conversationId, message.inReplyTo, "bounds-exceeded");
       this.registerIdentifier(part.id);
@@ -11164,7 +11223,7 @@ export class AgentRuntime {
         this.limits,
       );
       if (!next.ok)
-        this.rejectReplyPlan(conv.id, message.inReplyTo ?? "", next.reason, next.detail);
+        this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, next.reason, next.detail);
       return next.state;
     };
     checkReplyTransition();
@@ -11182,7 +11241,7 @@ export class AgentRuntime {
     if (opts.authoredText && opts.approved) {
       const held = this.resumingDigest && this.state.approvals[this.resumingDigest];
       if (!held || held.decision !== "approve")
-        this.rejectReplyPlan(conv.id, message.inReplyTo ?? "", "approval-mismatch");
+        this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
       approvalBindingRecord = {
         type: "approval-message-binding",
         approval: held.id,

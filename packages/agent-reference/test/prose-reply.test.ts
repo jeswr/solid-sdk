@@ -2,17 +2,27 @@
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
-import { signMandate } from "../src/mechanisms/mandate.js";
+import { actionDigest, signMandate } from "../src/mechanisms/mandate.js";
 import { MessageNode } from "../src/model/message-nodes.js";
-import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import {
+  CONFIG_AUTHENTICITY_DI,
+  CONFIG_ED25519,
+  CONFIG_PUBLIC,
+} from "../src/profile/configurations.js";
 import type { AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
 import type { HandlerContext, ReplyPlan } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit } from "../src/scenarios/common.js";
+import { EvidencePod } from "../src/standins/pod-access.js";
+import { FictionalSolidStorage } from "../src/standins/storage.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
-import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
+import {
+  inspectMessagePacket,
+  type MessagePacket,
+  packetDocumentDigest,
+} from "../src/wire/message-packet.js";
 import {
   controlsFixture,
   operation,
@@ -69,16 +79,20 @@ async function fixture({
   const f = await controlsFixture();
   const use = permit("use", operation.id, [purpose], [sender.party]);
   const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
-  const mandate = mandateOf("replies", mandateAsk ? [] : [use], [
-    ...(mandateAsk ? [use] : []),
-    ...(allowContext ? [distribute] : []),
-  ])({
-    owner: principal.party,
-    actor: principal.actor,
-    validFrom: f.now().toISOString(),
-    validUntil: "2026-12-01T00:00:00Z",
-  });
-  const mandateJws = await signMandate(f.receiver.ownerKey, mandate);
+  const signedMandate = (ask: boolean, version = 1) =>
+    signMandate(f.receiver.ownerKey, {
+      ...mandateOf("replies", ask ? [] : [use], [
+        ...(ask ? [use] : []),
+        ...(allowContext ? [distribute] : []),
+      ])({
+        owner: principal.party,
+        actor: principal.actor,
+        validFrom: f.now().toISOString(),
+        validUntil: "2026-12-01T00:00:00Z",
+      }),
+      version,
+    });
+  const mandateJws = await signedMandate(mandateAsk);
   const handler = {
     ...f.handler,
     intentForInvoke: intentForPeer,
@@ -110,7 +124,7 @@ async function fixture({
       required(held.conversation),
     );
   const asks = () => f.trace.events().filter((event) => event.kind === "ask-principal");
-  return { ...f, handler, make, runtime, receive, approve, asks };
+  return { ...f, handler, make, runtime, receive, approve, asks, signedMandate };
 }
 
 type ReplyFixture = Awaited<ReturnType<typeof fixture>>;
@@ -239,15 +253,95 @@ it("shows exact prose and releases the same document once after a restart", asyn
   expect(resumed.undeliveredOutbound()).toHaveLength(1);
 });
 
-it("fails closed when mandate approval would precede the exact reply document", async () => {
+it("refuses mandate approval for a prose reply without asking, including on retry", async () => {
   const f = await fixture({ mandateAsk: true });
   const incoming = await f.receive();
-  const result = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
-  refused(result, "approval-required");
-  expect(result.pendingApproval).toBeUndefined();
-  expect(f.runtime.pendingApprovals()).toEqual([]);
+  const reply = plan(incoming);
+  const conversation = required(incoming.conversation);
+  const signing = vi.spyOn(authenticity, "sign");
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await f.runtime.sendMessage(conversation, reply);
+      refused(result, "approval-required");
+      expect(result.detail).toMatch(/action-level approval.*unavailable/i);
+      expect(result.pendingApproval).toBeUndefined();
+      expect(f.asks()).toEqual([]);
+      expect(f.runtime.pendingApprovals()).toEqual([]);
+    }
+    expect(
+      await f.runtime.submitApproval(
+        await f.cast.approval(principal.name, actionDigest(reply.intent), conversation),
+      ),
+    ).toMatchObject({ disposition: "rejected", reason: "approval-denied", outbound: [] });
+    expect(f.asks()).toEqual([]);
+    expect(signing).not.toHaveBeenCalled();
+    expect(f.runtime.undeliveredOutbound()).toEqual([]);
+  } finally {
+    signing.mockRestore();
+  }
+});
+
+it("rechecks the operation's byte limit when releasing approved prose", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  heldPacket(f, held);
+  const approval = await f.approve(held);
+  f.runtime.close();
+  const runtime = await f.make({
+    handlers: [
+      {
+        ...f.handler,
+        contentProfile: { ...f.handler.contentProfile, proseReply: { maxBytes: 1024.5 } },
+      },
+    ],
+  });
+  const signing = vi.spyOn(authenticity, "sign");
+  try {
+    refused(await runtime.submitApproval(approval), "bounds-exceeded");
+    expect(signing).not.toHaveBeenCalled();
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+  } finally {
+    signing.mockRestore();
+  }
+});
+
+it("refuses a held prose reply without a second ask when a new mandate requires action approval", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  heldPacket(f, held);
   expect(f.asks()).toHaveLength(1);
+  expect(await f.runtime.reloadMandate(await f.signedMandate(true, 2))).toMatchObject({ ok: true });
+  const result = await f.runtime.submitApproval(await f.approve(held));
+  refused(result, "approval-required");
+  expect(result.detail).toMatch(/action-level approval.*unavailable/i);
+  expect(f.asks()).toHaveLength(1);
+  expect(f.runtime.pendingApprovals()).toEqual([]);
   expect(f.runtime.undeliveredOutbound()).toEqual([]);
+});
+
+it("round-trips the exact UTF-8 prose and digest through the signed RDF packet", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  permitContext(f);
+  const runtime = await f.make();
+  const prose = "first\r\nsecond\u0000\u0007 tab\t \u{1F600} é e\u0301  ";
+  const result = await runtime.sendMessage(required(incoming.conversation), plan(incoming, prose));
+  expect(result).toMatchObject({ disposition: "local", phase: "completed" });
+  expect(result.outbound).toHaveLength(1);
+  const out = required(result.outbound[0]);
+  expect(out.wire.format).toBe("awp-jsonld/0.1");
+  const reread = required(await inspectMessagePacket(out.wire));
+  expect(reread.content).toMatchObject([
+    {
+      id: out.message.content?.[0]?.id,
+      mediaType: "text/plain",
+      bytes: prose,
+      digest: digestContent(prose),
+    },
+  ]);
+  expect(await runtime.selfCheck(out.wire)).toMatchObject({ ok: true });
 });
 
 it("preserves compact JWS through approval and rechecks conditions before provider transmission", async () => {
@@ -369,6 +463,107 @@ it("reports a replay as duplicate without issuing an admission digest a second t
   expect(replay).toMatchObject({ disposition: "duplicate", outbound: [] });
   expect(replay.messageDigest).toBeUndefined();
   expect(replay.admitted).toBeUndefined();
+});
+
+it("refuses a prose reply that names our own outbound invocation", async () => {
+  const f = await fixture();
+  const begun = await f.start(f.runtime);
+  expect(begun).toMatchObject({ disposition: "local" });
+  expect(begun.outbound).toHaveLength(1);
+  const out = required(begun.outbound[0]);
+  expect(out.message).toMatchObject({ kind: "invoke", from: { actor: principal.actor } });
+  const conversation = required(begun.conversation);
+  const reply = plan({ ...begun, messageId: out.id, messageDigest: digestOf(out.message) });
+  refused(await f.runtime.sendMessage(conversation, reply), "protocol-violation");
+  expect(f.asks()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+  expect(f.runtime.undeliveredOutbound()).toEqual([out]);
+});
+
+it("refuses access parameters on a prose reply when a pod is configured", async () => {
+  const f = await fixture();
+  const storage = new FictionalSolidStorage(
+    "https://storage.example",
+    "urn:test:storage",
+    f.receiver.ownerKey,
+    () => f.now().toISOString(),
+  );
+  const pod = new EvidencePod(storage, principal.party, principal.actor, f.receiver.actorKey);
+  const runtime = await f.make({
+    gates: { taskId: task, accessPod: pod, sink: f.trace.sink("receiver") },
+  });
+  const incoming = await runtime.receive(await f.signed(1));
+  expect(incoming).toMatchObject({ admitted: true });
+  const good = plan(incoming);
+  const intent = { ...good.intent, parameters: { ...good.intent.parameters, access: [] } };
+  refused(
+    await runtime.sendMessage(good.intent.conversation, { ...good, intent }),
+    "not-authorised",
+  );
+  expect(f.ledger.entries()).toContainEqual(
+    expect.objectContaining({
+      record: expect.objectContaining({
+        type: "plan-message-blocked",
+        inReplyTo: good.inReplyTo,
+        reason: "not-authorised",
+      }),
+    }),
+  );
+  expect(storage.accessLog).toEqual([]);
+  expect(f.asks()).toEqual([]);
+  expect(runtime.undeliveredOutbound()).toEqual([]);
+});
+
+it("refuses compact carriage for an admitted Data Integrity request", async () => {
+  const f = await fixture();
+  const runtime = await f.make({ accepted: [CONFIG_AUTHENTICITY_DI] });
+  const message = { ...f.message(1), configuration: CONFIG_AUTHENTICITY_DI };
+  const document = await writeAttachmentDocument(MessageNode.toNode(message as AnyMessage));
+  const incoming = await runtime.receive({
+    format: "awp-jsonld/0.1",
+    jsonld: JSON.stringify(
+      await authenticity.sign(document.document, {
+        suite: "data-integrity",
+        key: f.peer.actorKey,
+        verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+        created: f.now().toISOString(),
+      }),
+    ),
+    attachments: document.attachments,
+  });
+  expect(incoming).toMatchObject({ admitted: true });
+  refused(
+    await runtime.sendMessage(message.conversation, plan(incoming), { compactJws: true }),
+    "unsupported-configuration",
+  );
+  expect(f.asks()).toEqual([]);
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect(runtime.undeliveredOutbound()).toEqual([]);
+  expect(await runtime.sendMessage(message.conversation, plan(incoming))).toMatchObject({
+    disposition: "pending-approval",
+    reason: "context-not-clear",
+  });
+});
+
+it("refuses a prose delivery in a restored anonymous-initiator conversation", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const conversation = required(incoming.conversation);
+  f.runtime.close();
+  const state = f.store.load();
+  // Public-read carriage can open an unsigned invocation but cannot establish a replyable
+  // peer request on the initiator. Seed one from an admitted request to reach the emit guard.
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    role: "initiator",
+    configuration: CONFIG_PUBLIC,
+  };
+  f.store.save(state);
+  const runtime = await f.make();
+  refused(await runtime.sendMessage(conversation, plan(incoming)), "unsupported-configuration");
+  expect(f.asks()).toEqual([]);
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect(runtime.undeliveredOutbound()).toEqual([]);
 });
 
 it.each([
@@ -627,18 +822,70 @@ it("leaves the validity check for a held document in force", async () => {
   expect(runtime.undeliveredOutbound()).toEqual([]);
 });
 
-it("uses the conversation idle limit instead of expiry of the incoming request", async () => {
+it("blocks reuse of an admitted request ID after eviction and still answers the original", async () => {
   const f = await fixture();
   const incoming = f.message(1);
   incoming.expiresAt = new Date(f.now().getTime() + 100).toISOString();
   const step = await f.runtime.receive(await craftSigned(f.peer, incoming));
+  expect(step).toMatchObject({ disposition: "accepted", admitted: true });
   f.advance(6 * 60_000);
   await f.receive(2); // Evicts the expired request from the replay cache.
   expect(f.store.load().seen[incoming.id]).toBeUndefined();
+  const reused = { ...f.message(3), id: incoming.id };
+  const conflict = await f.runtime.receive(await craftSigned(f.peer, reused));
+  refused(conflict, "replay-conflict");
+  expect(conflict.admitted).toBeUndefined();
+  const original = plan(step);
+  refused(
+    await f.runtime.sendMessage(reused.conversation, {
+      ...original,
+      intent: { ...original.intent, conversation: reused.conversation },
+    }),
+    "protocol-violation",
+  );
   const held = await f.runtime.sendMessage(incoming.conversation, plan(step));
   expect(held).toMatchObject({ disposition: "pending-approval", reason: "context-not-clear" });
   f.advance(1_000);
-  expect((await f.runtime.submitApproval(await f.approve(held))).outbound).toHaveLength(1);
+  const released = await f.runtime.submitApproval(await f.approve(held));
+  expect(released.outbound).toHaveLength(1);
+  expect(released.outbound[0]?.message).toMatchObject({
+    conversation: incoming.conversation,
+    inReplyTo: incoming.id,
+  });
+});
+
+it.each([
+  { hasIntent: true, description: "records the bound request" },
+  { hasIntent: false, description: "omits an unknown request" },
+])("$description when a closed reply's cached message omits the link", async ({ hasIntent }) => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const conversation = required(incoming.conversation);
+  const held = await f.runtime.sendMessage(conversation, plan(incoming));
+  heldPacket(f, held);
+  const approval = await f.approve(held);
+  f.runtime.close();
+  const state = f.store.load();
+  const continuation = required(state.pending[required(held.pendingApproval).actionDigest])
+    .continuation as JsonObject;
+  delete (continuation.message as JsonObject).inReplyTo;
+  if (!hasIntent) delete continuation.intent;
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "completed",
+  };
+  f.store.save(state);
+  const runtime = await f.make();
+  refused(await runtime.submitApproval(approval), "conversation-closed");
+  const record = required(f.ledger.entries().at(-1)).record;
+  expect(record).toMatchObject({
+    type: "plan-message-blocked",
+    conversation,
+    reason: "conversation-closed",
+  });
+  if (hasIntent) expect(record).toHaveProperty("inReplyTo", incoming.messageId);
+  else expect(record).not.toHaveProperty("inReplyTo");
+  expect(runtime.undeliveredOutbound()).toEqual([]);
 });
 
 async function agreementFixture(f: ReplyFixture) {

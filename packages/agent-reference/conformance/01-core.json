@@ -212,6 +212,16 @@
       "note": "Signed represented messages and email copies name the principal, but equivalent labeling has not been shown for every human-facing carriage."
     },
     {
+      "id": "CORE-M-11",
+      "status": "partly",
+      "code": ["src/runtime/agent.ts", "src/core/conversation.ts"],
+      "tests": ["test/prose-reply.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The prose executor binds deliveries to the admitted peer message and outstanding request, including a replacement challenge; structured delivery binding is tracked in sst-ans.119 and there is no published prose trace.",
+      "bead": "sst-ans.119"
+    },
+    {
       "id": "CORE-C-1",
       "status": "met",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],

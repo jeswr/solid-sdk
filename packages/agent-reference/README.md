@@ -186,8 +186,9 @@ completes a plain invocation. Under an agreement it fulfils only the outstanding
 The conversation's idle limit governs when a reply can be proposed, and a replacement
 challenge may impose a shorter deadline. When the disclosure check asks the principal,
 approval binds the whole held document. Approval must arrive within the held document's
-validity window. Prose proposals that need a separate action-level approval stop before
-release.
+validity window. A proposal that needs action-level approval returns `approval-required`
+without creating an approval request. Combined action and document approval is tracked in
+sst-ans.116.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 

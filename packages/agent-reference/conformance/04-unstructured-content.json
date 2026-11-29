@@ -1,0 +1,26 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)",
+  "schema": "agent-conformance/0.1",
+  "document": "04-unstructured-content.md",
+  "requirements": [
+    {
+      "id": "UNS-1",
+      "status": "partly",
+      "code": ["src/runtime/agent.ts", "src/wire/attachments.ts"],
+      "tests": ["test/prose-reply.test.ts", "test/content-parts.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The statement exemption covers the runtime-authored prose reply part, with a signed round trip and separate evidence binding for relayed parts; no published trace exercises the exemption."
+    },
+    {
+      "id": "UNS-13a",
+      "status": "partly",
+      "code": ["src/profile/content.ts", "src/runtime/agent.ts", "src/gates/outbound.ts"],
+      "tests": ["test/prose-reply.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Tests cover operation opt-in, signed text carriage, exact-document disclosure approval and receiver classification; combined action and document approval and a published trace remain outstanding.",
+      "bead": "sst-ans.116"
+    }
+  ]
+}

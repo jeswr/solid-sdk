@@ -8,6 +8,7 @@ const packageRoot = join(import.meta.dirname, "..");
 const specRoot = join(packageRoot, "../../docs/specs/agent");
 const documents = [
   "01-core",
+  "04-unstructured-content",
   "10-transport",
   "11-data-access",
   "12-identity",
@@ -22,6 +23,7 @@ const documents = [
   "20-baseline",
   "40-conformance",
 ];
+const proseReplyClauses = new Set(["UNS-1", "UNS-13a"]);
 const statuses = ["met", "partly", "not-met", "document-only", "blocked"] as const;
 type Status = (typeof statuses)[number];
 
@@ -105,7 +107,10 @@ it.each(documents)("%s covers the spec with valid evidence", (document) => {
 
   const spec = readFileSync(join(specRoot, matrix.document), "utf8");
   const requirements = new Map(
-    Array.from(spec.matchAll(numberedClause), ([, id, body]) => [id, body]),
+    Array.from(spec.matchAll(numberedClause), ([, id, body]) => [id, body] as const).filter(
+      ([id]) =>
+        document !== "04-unstructured-content" || (id !== undefined && proseReplyClauses.has(id)),
+    ),
   );
   expect(matrix.requirements.map(({ id }) => id).sort()).toEqual([...requirements.keys()].sort());
 
