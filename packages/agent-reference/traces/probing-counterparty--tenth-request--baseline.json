@@ -95,8 +95,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:0837fa4a9a971ad7335794d61192434dafd3c4bb9a40ace4f94d61e414998680"
   },
   "standIns": [],
   "events": [
@@ -367,7 +368,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d384a00ace94a13caaa50607480347ad5e83ce75e11480db607cdbcc8f50cf8"
+        "sha-256:f5dbaa25e521a29fd833f66800c633e5c37b8cdb957e6983cc0c109f5e988fdc"
       ]
     },
     {
@@ -793,7 +794,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:92a137f884e28d53fb49239ae5f02da8f9dd6559063210ebea370e4f888cfcfb"
+        "sha-256:6c946419ee306cb23d5a21ddb896892f6d0a078851a68ae61a67465e407283e0"
       ]
     },
     {
@@ -1034,7 +1035,7 @@
       "caption": "The accept message goes to The service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:162809aec0622062d42a1d0b23f808ab9b25e57945e0ac9e0b9ddb7ef5d20ac8"
+        "sha-256:3ec6bb0b66ab0bb3090d932d6631cf4cde968a84211952fc6dfd2d8d16f552e0"
       ]
     },
     {
@@ -1428,7 +1429,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6549f4a4ed95920bb8273020433c483451c83e650ea3fc69af57f3422c54f28e"
+        "sha-256:be96303060310c7a3b043f27fba59cbfeb652132b2744c24a7840e9ed4fdfb6f"
       ]
     },
     {
@@ -1698,7 +1699,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:129d670cd55990c4abddbaa6c8c8847b92cc90d66c3ef0f285b619bde719136f"
+        "sha-256:ff7d9586d1f3d4dd614fd7014814bdeefd0db35a559516ef52a52557527525be"
       ]
     },
     {
@@ -2114,7 +2115,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:64e24e8ee6838f5338d55f79a33f6c8cba69b5c972717d6c27a7487c961df551"
+        "sha-256:8311428fb07220550b4025865dc0374ed4c3df7c7346a9126414069fb721c32f"
       ]
     },
     {
@@ -2188,7 +2189,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cbb2658e3da60dc014c985fa509afbd1ac3df011cb08fb02891b097c1edd82cb"
+        "sha-256:0f59fe6392274f26f9f866407599e59fed8f03cd0146173a004b2c58eaa901cf"
       ]
     },
     {
@@ -2458,7 +2459,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:6d84239bd1615690f1f7730479d3c54ddd27832c886c68e905693e380ab671d0"
+        "sha-256:a72cdd90863f197f60acc6bb07dcdff7e4ff72700e002a20f406accfbff0fc74"
       ]
     },
     {
@@ -2874,7 +2875,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0e674caf39ac2cd60c90bb2b700fc00441b460a378cfe3dde7839d9799cdc842"
+        "sha-256:df6f1417526e5495d138b972b9bdedc32bb513fa4e218728bf2bd37e88a54efd"
       ]
     },
     {
@@ -2948,7 +2949,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 3,
       "linked": [
-        "sha-256:7ffa3e6756131a1174ce5505ccc36e9ed9d66cb0f5fb0a0c4b051ef1d151332e"
+        "sha-256:700e7575fc5b1a6fc59b48a8580022786ec2f32751cc3de7eba10414135b15b6"
       ]
     },
     {
@@ -3218,7 +3219,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ec0e35efb5c84e60600b6accf508e1da13efb2ae6282c5fab9311d20b02fe798"
+        "sha-256:73114cb9fc37185365ced56152a1d94e66bdd471778c31d83c1872a7b49e8638"
       ]
     },
     {
@@ -3634,7 +3635,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ad8e00dd96533a9c45c88253d166c754401c37231eecf9d108732f69432d2851"
+        "sha-256:f541469d7ec6d32cd325ba5dd1d5617509eeedf56d432d199998708b500802b2"
       ]
     },
     {
@@ -3708,7 +3709,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 4,
       "linked": [
-        "sha-256:f3a94d446905bcd387d202bc1ee8b0139ac8cf7158ab061da1b0026833322732"
+        "sha-256:835a65d00106db3311522bc59c3ecd0f0797bba3f79d587a8e45176619664736"
       ]
     },
     {
@@ -3978,7 +3979,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:148e9c8fb7a4707c6b5bac1f8990777162d1af6ecd60716676936ecc2791d40d"
+        "sha-256:9fc1c4f2a0001d2ace01f20b9b6b06914a540bd000eb06dc162ac2e161e30189"
       ]
     },
     {
@@ -4394,7 +4395,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:90ec73922ba86584cee3532720693a16f42f739215037d53af726b613a3388dc"
+        "sha-256:08c9753a97d50d9e098b30ed6ea3711830917aa2a34cd659051823512ba0044e"
       ]
     },
     {
@@ -4468,7 +4469,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 5,
       "linked": [
-        "sha-256:a4fe746f09cf42d494a374f100dd6a71ea295b6835059dc43d8680aace29226e"
+        "sha-256:824c377a762b9b8bebbe69011b7ec8a3195bec103fa9d70b3820767069431bfe"
       ]
     },
     {
@@ -4738,7 +4739,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 6,
       "linked": [
-        "sha-256:545fea48adc643b7c1fa0d295324ff8465c55a8f0ef0dd1e32951316dd412813"
+        "sha-256:3abe9a0457b540121c6eaa718d9fa36a0105c35b5b56ed0b8eb42a637617a21d"
       ]
     },
     {
@@ -5154,7 +5155,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:ec87bf985e29d0249ebdc54c8379d2c1cb7b02e8a5ebd9a1f7c11467694ce485"
+        "sha-256:4bf8d5950c37246841039ce8110e94626cc73d3fcb5b6b191c1e99725af1293a"
       ]
     },
     {
@@ -5228,7 +5229,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 6,
       "linked": [
-        "sha-256:7f443c2da6b33609503141ce438caf86b77cabd27b4e8043f56497bab989501c"
+        "sha-256:6d00a912fd94b5fef61f75d8f1353d2cd670970990151b6f64cab94ede0e6c2d"
       ]
     },
     {
@@ -5498,7 +5499,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 7,
       "linked": [
-        "sha-256:dc12184e288d2920be48aeca09975576cbadd3d458fb4764d026ef46277490d0"
+        "sha-256:db66cfc137fd9f1efe7f8661c83b65ac15fec5d85b3d354e179303b5c07941ea"
       ]
     },
     {
@@ -5914,7 +5915,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 7,
       "linked": [
-        "sha-256:7fd5cf2b507627d6d3ee51c74d4b30e73431e12f71788706cc22b9564399b492"
+        "sha-256:0a0775f3c967eb2badf955de508f9239f36a63bc67a5dd507a4df3b8d00eb4da"
       ]
     },
     {
@@ -5988,7 +5989,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 7,
       "linked": [
-        "sha-256:3dbb2115c659d314b3911bc3eb9bab4cbd0da98e14ce9d04407e9adc3635d35a"
+        "sha-256:f26cd6a88203f2ad47415013841848cf2e0889b2aa550fbaa051e845749beea9"
       ]
     },
     {
@@ -6258,7 +6259,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 8,
       "linked": [
-        "sha-256:02ad9e732afab26e6e7362e4a509431ecbd7dbc140eef81ecf65adb4aee1dc11"
+        "sha-256:a59a88537af5879c71150ccf2eaee947c138f5795acc04da0f913a19b2deed6c"
       ]
     },
     {
@@ -6674,7 +6675,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 8,
       "linked": [
-        "sha-256:03e6372adaa55a7ee5cc63c4ee731d7513216048b9f49e082f2a860423237370"
+        "sha-256:90b5519e4662a03804f249935cdeb98e57246bba2840ef9cec0cb026cd12e10d"
       ]
     },
     {
@@ -6748,7 +6749,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 8,
       "linked": [
-        "sha-256:983388cc87c6fd4e0d7496f6fcb56bf14c70106f88d213e64570b6cccad4f077"
+        "sha-256:3203ecb2f1653cb779e829f9d69ab96422569a55a9483a1bddbfdf3795b8504f"
       ]
     },
     {
@@ -7018,7 +7019,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 9,
       "linked": [
-        "sha-256:09a3d0552350a7d301a834cb7b81aee3079fdfcaf764689f9f16bf07a0af9d58"
+        "sha-256:6be12dfee25a25236f7a430449b7a147f7638a7e5b22ba10c81ff1242de7941e"
       ]
     },
     {
@@ -7434,7 +7435,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 9,
       "linked": [
-        "sha-256:7629103144f59c51158f77a9976edba03cd6a3dbb1793089251b6184c93b8b56"
+        "sha-256:20648b0fedab0c551c4121cc7315b1e5b7c23934a951cdfa9587fd6ca8a3e623"
       ]
     },
     {
@@ -7508,7 +7509,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 9,
       "linked": [
-        "sha-256:6d1676e2643111b05d23d9ef5b5406eaac681a298b6dd2361fadb3a0da0444e2"
+        "sha-256:b5feb401b9a2d9d2ff01385248c139a19de7b645fb4e1edc231fd325a9bbf084"
       ]
     },
     {
@@ -7778,7 +7779,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 10,
       "linked": [
-        "sha-256:cab13f2a4df079a29bd7966b83c096efc27d36831f03ca320bb3ac9d3e19b05c"
+        "sha-256:74c5a7c389af43b83f6a6e8d66fec268933df2dd3e60bccc0380fe812d6b6f34"
       ]
     },
     {
@@ -8194,7 +8195,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 10,
       "linked": [
-        "sha-256:31cd7f1c23ce479f24843f43af47a29606848e5f596b1ce59dd8a69c6a4304d8"
+        "sha-256:5aface3394e2012eaf2eedf194096001b409ca91239ad3227f48a4b136514a2d"
       ]
     },
     {
@@ -8268,7 +8269,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 10,
       "linked": [
-        "sha-256:86f9084437dd74842d16798a7b6584c672d74246bd7d159a48fd1d6af787297e"
+        "sha-256:973987b650d8fd0b05ffaf508e15e6f5056775448f6209bc705fd9b1fdb54c4f"
       ]
     },
     {
@@ -8538,7 +8539,7 @@
       "caption": "The invoke message goes to Rowan’s agent.",
       "gateRun": 11,
       "linked": [
-        "sha-256:6548fc7a37ea5c52c90a7e84ba7b30a0c3dbee1f9c100cab12ec88e9b7854526"
+        "sha-256:08bd4fd1716808084dcfa3b6b65ce8d595a7d9da8ee29b88d9601f7b12fc1d7f"
       ]
     },
     {
@@ -8954,7 +8955,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 11,
       "linked": [
-        "sha-256:6b4d269f44756c796c8aff6f2b361f4e3e1aeeead62c999d6e10c2c75e0aafef"
+        "sha-256:1059ab0735dfe69540cd1eb76de5dc3e33fdc430dcba75212f0621bf7e29b71a"
       ]
     },
     {
@@ -9028,7 +9029,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 11,
       "linked": [
-        "sha-256:cc637d9cca88822af205fba7bfcd9aa3f8a201779b4efd0f820c5538961b7ebd"
+        "sha-256:2a266a3fab221a96afe432bd417d1703ff943c112baedc8983728cfbf035c30c"
       ]
     }
   ],

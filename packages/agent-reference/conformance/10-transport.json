@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)",
   "schema": "agent-conformance/0.1",
   "document": "10-transport.md",
   "requirements": [
@@ -89,11 +89,12 @@
         "test/runtime-graph-ingress.test.ts",
         "test/durable-capabilities.test.ts",
         "test/direct-http-adversarial.test.ts",
-        "test/direct-http-sockets.test.ts"
+        "test/direct-http-sockets.test.ts",
+        "test/scenario-runs.test.ts"
       ],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": [],
-      "note": "The lost-response test in direct-http-adversarial.test.ts verifies byte-identical retry, replay of the recorded reply and one durable effect. The socket tests check the retry limit across resets, truncation and timeouts. Live retry evidence for other transports remains incomplete."
+      "traces": ["mortgage-main--baseline.json", "mortgage-replay--baseline.json"],
+      "reasons": ["replay-conflict"],
+      "note": "Direct-local reuses the recorded response on an identical resend and rejects changed content under the same identifier. The lost-response test in direct-http-adversarial.test.ts verifies byte-identical retry, replay of the recorded reply and one durable effect over direct HTTP. The socket tests check the retry limit across resets, truncation and timeouts. Live retry evidence for other transports remains incomplete."
     },
     {
       "id": "TR-6",

@@ -118,8 +118,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:5ad10a83995b69ab334c4b93afccba9001824c240feaa7a518b37d016cf5d091"
   },
   "standIns": [
     {
@@ -377,7 +378,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c7c2ac8adaeda07a802dd36575acf9a4443babcf66007fec91ab711db33f70ea"
+        "sha-256:f80b771a731f2e5a7bc777391fa50ac577dcf3c81bd169ea2e8ac7fb7cd08dcd"
       ]
     },
     {
@@ -682,7 +683,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ad49ad2bcf119c6c795bf898ac9c5ae57549bae5f5d8cb871e0e471bf6c6f96"
+        "sha-256:ddc4703196c94acded1d8143dfb67c74aa487ace1b0654f46061c0da32eb18b2"
       ]
     },
     {
@@ -987,7 +988,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:08df92950a47b50d726636480085a091186fb20396af11ba53f600c8b2fb8a77"
+        "sha-256:5dec9483feac86ff0c3e123818cfa03f6cb8ebff3b8a1815de0fcfb960f90862"
       ]
     },
     {
@@ -1292,7 +1293,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 2,
       "linked": [
-        "sha-256:61525beb9ed68d8d710dec4a2f6e3824fe17281e6dc1f36d3d42e29fc4ae8f9a"
+        "sha-256:e92fabf99c7d24585e30249ae9edf5154f3de361e3e6bc1a73134d3b82f2b41c"
       ]
     },
     {
@@ -1597,7 +1598,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ec963044925f4093d1b76653054e5827fb3f11b7584be64742442d2b6abddcec"
+        "sha-256:2eab16cf6204d8a5688cb9027c5d41a8a6b3ccac52b736a0e8d04245d6199818"
       ]
     },
     {
@@ -1968,7 +1969,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6d8f3c385d01a90188d2619b5322f07b6a529ec2181f64b961efe1979a06fd99"
+        "sha-256:0f38e3af00d3dd7092b244051f74588373dc18f5744cd0dec5525da067b30bb6"
       ]
     },
     {
@@ -2273,7 +2274,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e579891bbd346e68e65f3cb7c1b9e42cc8f710d4e98a38e8bbec010753716b2b"
+        "sha-256:debb0f4f6ced236b6bf865d41e96f23b68876c0548a3e338ad9331a3a908399b"
       ]
     },
     {
@@ -2578,7 +2579,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 4,
       "linked": [
-        "sha-256:104cf17562118033dac7fef8ba2ef6d174e3fe55d54d8a202e7eaeb94058aad2"
+        "sha-256:a5bad58c81e3a868ede86a4211456a3a84e758c50ff3a00a5e8995037ff970f3"
       ]
     },
     {
@@ -2883,7 +2884,7 @@
       "caption": "The action goes: share Accepting the same agreement terms with The publishing platform.",
       "gateRun": 3,
       "linked": [
-        "sha-256:2bd9ee8eca1dfd3ddea3531898a1e7ace2458e08769e1b0c567f9626cb7da282"
+        "sha-256:fdf4882ca83396b5362b5c265e09231ffae4ae93310e49b65b1a8d62a359b6b5"
       ]
     },
     {

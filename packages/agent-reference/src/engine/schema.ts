@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
@@ -559,6 +560,7 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({
     ...base,
     type: z.literal("receive"),
+    redeliver: slug.optional(),
     from: slug.optional(),
     stripSignature: z.boolean().optional(),
     reply: object.optional(),
@@ -568,6 +570,7 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({
     ...base,
     type: z.literal("approve"),
+    step: slug.optional(),
     decision: z.enum(["approve", "deny"]),
     note: z.string(),
     evidence: strings.default([]),
@@ -576,7 +579,7 @@ const step = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("message"),
     conversation: json,
-    kind: z.enum(["invoke", "deliver", "receipt"]),
+    kind: z.enum(["invoke", "deliver", "receipt", "accept"]),
     body: object,
     intent: object.optional(),
     evidence: strings.default([]),
@@ -650,6 +653,11 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("duties") }),
   z.strictObject({ ...base, type: z.literal("show-mandate") }),
   z.strictObject({ ...base, type: z.literal("revoke-mandate") }),
+  z.strictObject({
+    ...base,
+    type: z.literal("principal-stop"),
+    sequence: z.number().int().positive(),
+  }),
   z.strictObject({ ...base, type: z.literal("mint") }),
   z.strictObject({ ...base, type: z.literal("pending") }),
   z.strictObject({ ...base, type: z.literal("conversation"), conversation: json }),
@@ -672,7 +680,13 @@ const step = z.discriminatedUnion("type", [
     observed: object,
     final: z.boolean(),
   }),
-  z.strictObject({ ...base, type: z.literal("issue"), issuer: slug, value: object }),
+  z.strictObject({
+    ...base,
+    type: z.literal("issue"),
+    issuer: slug,
+    signer: z.literal("unregistered").optional(),
+    value: object,
+  }),
   z.strictObject({
     ...base,
     type: z.literal("underwriting-handover"),

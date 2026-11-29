@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -83,6 +84,8 @@ export interface ConversationState {
         readonly basis: Basis;
         readonly by: Side;
         readonly delivered?: boolean;
+        readonly delivery?: Iri;
+        readonly replacementUntil?: string;
         readonly digest?: string;
       }
     >
@@ -304,6 +307,33 @@ export function transition(
       break;
     }
     case "challenge": {
+      if (phase === "agreed" && state.agreement && "claim" in message.body.needs) {
+        const id = state.agreement;
+        const request = state.requests?.[id];
+        // Only the requester can reopen the negotiated evidence delivery, and the
+        // signed challenge must answer the particular delivery it wants replaced.
+        if (
+          request?.delivered &&
+          request.delivery === message.body.ref &&
+          request.by === by &&
+          message.inReplyTo === message.body.ref
+        ) {
+          if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
+            return fail("expired", "challenge expired");
+          next = {
+            ...base,
+            requests: {
+              ...state.requests,
+              [id]: {
+                ...request,
+                delivered: false,
+                replacementUntil: message.body.needs.expiresAt,
+              },
+            },
+          };
+          break;
+        }
+      }
       if (!state.invocation || message.body.ref !== state.invocation)
         return fail("protocol-violation", "challenge must refer to the current invocation");
       if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
@@ -404,6 +434,8 @@ export function transition(
       if (!request || request.by === by || request.delivered) {
         return fail("protocol-violation", "delivery does not answer an outstanding peer request");
       }
+      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
+        return fail("expired", "delivery replacement window expired");
       if (
         request.operation.id !== message.body.operation.id ||
         request.operation.version !== message.body.operation.version
@@ -429,9 +461,17 @@ export function transition(
       } else {
         return fail("protocol-violation", `cannot deliver in ${phase}`);
       }
+      const { replacementUntil: _replacementUntil, ...fulfilled } = request;
       next = {
         ...next,
-        requests: { ...state.requests, [message.body.ref]: { ...request, delivered: true } },
+        requests: {
+          ...state.requests,
+          [message.body.ref]: {
+            ...fulfilled,
+            delivered: true,
+            ...(message.body.ref === state.agreement ? { delivery: message.id } : {}),
+          },
+        },
       };
       break;
     }

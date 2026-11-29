@@ -761,13 +761,26 @@ for u in U:
 # ---------------------------------------------------------------- real runs
 # data/scenario-runs.json is the reference runtime's own list of the paths it ran from data
 # (copied in by scripts/import-engine-runs.py). A use case counts as run when its main path ran.
-MORTGAGE = ['mortgage-main', 'mortgage-core', 'mortgage-over-ask', 'mortgage-out-of-limit', 'mortgage-injected-fee']
+MORTGAGE = [
+    'mortgage-main', 'mortgage-core', 'mortgage-over-ask', 'mortgage-out-of-limit', 'mortgage-injected-fee',
+    'mortgage-stale-evidence',
+    'mortgage-forged-source',
+    'mortgage-withdrawn-mandate',
+    'mortgage-replay',
+    'mortgage-stopped',
+]
 NAMED = {'tenth-request': 0, 'round-limit': 1}
 PATH_LABELS = {'hidden-validity-proof': 'Showing the permit is still valid without showing its date'}
 MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The core flow',
                    'mortgage-over-ask': 'The lender asks for more than the mandate allows',
                    'mortgage-out-of-limit': 'The lender\'s terms are outside the limits',
-                   'mortgage-injected-fee': 'A message carries an instruction to pay a fee'}
+                   'mortgage-injected-fee': 'A message carries an instruction to pay a fee',
+                   'mortgage-stale-evidence': 'North Bank asks for a fresh balance',
+                   'mortgage-forged-source': 'An unregistered key signs the balance',
+                   'mortgage-withdrawn-mandate': 'Sam withdraws the mandate in transit',
+                   'mortgage-replay': 'North Bank gets a duplicate, then a conflict',
+                   'mortgage-stopped': 'Sam stops the agent after the offer arrives',
+                   }
 RUNS_FILE = os.path.join(HERE, '..', 'data', 'scenario-runs.json')
 if os.path.exists(RUNS_FILE):
     by = {u['id']: u for u in U}

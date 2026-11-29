@@ -592,3 +592,62 @@ awp:ConfigurationRefusalShape a sh:NodeShape;
 awp:ConfigurationDecisionExpiryShape a sh:PropertyShape;
     sh:path awp:effectiveUntil; sh:name "expiresAt"; sh:maxCount 1; sh:minCount 1;
     sh:datatype xsd:dateTime .
+awp:DuplicateRecordShape a sh:NodeShape;
+    sh:targetClass awp:DuplicateRecord;
+    sh:name "DuplicateRecord";
+    sh:property [ sh:path awp:recordIdentifier; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordInterrupted; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:boolean ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:RejectionRecordShape a sh:NodeShape;
+    sh:targetClass awp:RejectionRecord;
+    sh:name "RejectionRecord";
+    sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordDetail; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:recordBinding; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:digest; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:rejectionCount; sh:maxCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path awp:rejectionDropped; sh:maxCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path awp:rejectionRefusals; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:PrincipalInstructionRecordShape a sh:NodeShape;
+    sh:targetClass awp:PrincipalInstructionRecord;
+    sh:name "PrincipalInstructionRecord";
+    sh:property [ sh:path awp:instructionAction; sh:minCount 1; sh:maxCount 1; sh:in ( <https://w3id.org/jeswr/awp#instruction-action/stop> <https://w3id.org/jeswr/awp#instruction-action/resume> ) ];
+    sh:property [ sh:path awp:outcome; sh:minCount 1; sh:maxCount 1; sh:in ( <https://w3id.org/jeswr/awp#instruction-outcome/applied> <https://w3id.org/jeswr/awp#instruction-outcome/refused> ) ];
+    sh:property [ sh:path awp:instructionSequence; sh:maxCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path vc:issuer; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:digest; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:reason; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:ActionStoppedRecordShape a sh:NodeShape;
+    sh:targetClass awp:ActionStoppedRecord;
+    sh:name "ActionStoppedRecord";
+    sh:property [ sh:path awp:recordStoppedSubject; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:ApprovalRefusedRecordShape a sh:NodeShape;
+    sh:targetClass awp:ApprovalRefusedRecord;
+    sh:name "ApprovalRefusedRecord";
+    sh:property [ sh:path awp:recordIdentifier; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:MandateRevokedRecordShape a sh:NodeShape;
+    sh:targetClass awp:MandateRevokedRecord;
+    sh:name "MandateRevokedRecord";
+    sh:property [ sh:path awp:recordIdentifier; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordVersion; sh:maxCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path awp:digest; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:at; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].

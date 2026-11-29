@@ -84,8 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:0e0545f53a414317f1c58e0a31fe96827183d79264033b075de3d392f02608cb"
   },
   "standIns": [
     {
@@ -259,7 +260,7 @@
       "caption": "The accounting platform's business accounts statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:42e332342e657956a2e40aee318d15036fe7bd1e087add9b6474da0fe63bf9cc"
+        "sha-256:c0f5ce46c6ac6141e685262059038f43eea3e03d9dd94922316c178d66b1e707"
       ]
     },
     {
@@ -449,7 +450,7 @@
       "caption": "The fictional tax authority's business tax filing statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bdd596dc61eb1e7ff7ac65dfbec99e94081a4d74d911d765558a18ceb814081e"
+        "sha-256:8b8c2020a89646764e411bff1dfe03b7545f5a96e26b7381e7950c6ab082a9f7"
       ]
     },
     {
@@ -639,7 +640,7 @@
       "caption": "The company register's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:82e03975d07ffff0876c22300c495b50e039124ccf9b92e11d802a02bd7b531f"
+        "sha-256:1e5a7f087743985b862a56a8e12ec895c1ca729fbcb75f73fd5b58350d4770d5"
       ]
     },
     {
@@ -881,7 +882,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9bc32faa370f22811dde6c1e207463bb89599160bdb7815ed0a724e733de93f6"
+        "sha-256:f31b8bfdf75a61d6a941eebd220934f68c71185da77a3cfb1817991f981282dd"
       ]
     },
     {
@@ -1477,7 +1478,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f2f8b611fd5b58cb7863a70d033b5283de7f2c56dbd718357331899d8ce8109d"
+        "sha-256:6b4304b54becbdf059cd5213e879c142451c57bb3f13656a92ee1ce5764901dc"
       ]
     },
     {
@@ -2279,7 +2280,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aa09f96f8f65da8a2ab4c37dcaf59bf9e9b8284915cd11b22a35414d85b96340"
+        "sha-256:9a302ed411cb0e72a8f33b5ca1f97229c16cb62f6db82714d5187b832b3640bd"
       ]
     },
     {
@@ -2564,7 +2565,7 @@
       "caption": "The deliver message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dd196f4a62cbbfa5a3254fb8f70087df885721e08e2bb725e3d567d40caf1ce9"
+        "sha-256:42c9186d15b0a36654611f1a6525642004cdc24f1c3b2bbe988716c5e944045e"
       ]
     },
     {
@@ -2940,7 +2941,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:8a9631fd7dbf96e27bd1b6e73ef386d0b09da0aa4e64a1f408272d3e915356d0"
+        "sha-256:c2612c8ecdfd6ec457afbe10749e5936eccecfa6b152956c1a7c9cc1eb82b683"
       ]
     }
   ],

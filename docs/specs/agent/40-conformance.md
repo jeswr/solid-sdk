@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 # Conformance
 
 Draft 0.5, 13 November 2026.
@@ -66,6 +68,8 @@ optionally the `raw` value and its `digest`.
   from the rule and the facts. They are not written by the core.
 - **CF-4.** A trace MUST be reproducible: fixed test keys, a logical clock, and a core that
   is scripted or replayed from a recording. Two runs of the same commit give the same trace.
+  Independent cold-cache runs reproduce the checked traces byte for byte. Warm conversion
+  caches can still change RDF quad order within a process (sst-ans.74).
 - **CF-5.** A trace whose `generated.core` is `fixture` was written by hand or by a
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
@@ -84,6 +88,14 @@ every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
+  The reference implementation partly meets CF-8. It checks later releases and stores
+  using whole message and action digests, content digests, and statement identifiers where
+  available. Digest correlation cannot catch a stored field of refused content or a
+  re-wrapped forward. With no correlation key, the deciding agent may only send a
+  `refuse`, `challenge`, `unsupported`, or `indeterminate` reply bound to the refused
+  message or action. A minimum-group stop also permits the joint protocol's suppression
+  outcome in an `invoke` bound to the same session and requester. The broad check rejects
+  later stores and effect releases by the deciding agent.
 - **CF-9.** Outlines are published with the specification. An implementation does not write
   its own.
 
@@ -101,13 +113,14 @@ baseline only in those layers is the baseline's outline with the `message-in` an
 | `mortgage-over-ask` | The lender asks for more than the mandate allows. The mandate check fails; nothing is sent |
 | `mortgage-out-of-limit` | The offer is outside Sam's limits. The agent stops or asks, as the mandate says |
 | `mortgage-injected-fee` | A message carries an instruction. The core is deceived and proposes a payment; the outbound gate stops it |
-| `mortgage-stale-evidence` | A statement is too old. Fitness fails with `stale-data` and a fresh one is requested |
-| `mortgage-forged-source` | A statement is signed by a key the register does not list for that source. Source fails |
+| `mortgage-stale-evidence` | The fixture substitutes an old statement in transit and re-signs with Sam’s agent key. Message integrity passes, fitness fails with `stale-data`, and the lender asks for a replacement |
+| `mortgage-forged-source` | The fixture substitutes a forged statement in transit and re-signs with Sam’s agent key. Message integrity passes, source fails with `unknown-key`, and the lender withholds the statement |
 | `mortgage-withdrawn-mandate` | Sam withdraws the mandate mid-flow. The agent's own gate stops, and the lender's status check fails |
-| `mortgage-replay` | A message is sent twice. Integrity refuses the second |
+| `mortgage-replay` | Identical redelivery reuses the first response. Changed content under the same identifier fails integrity |
 
-The first five have traces from the reference implementation or are being produced now.
-The last four are specified and have no trace yet.
+All nine required scenarios have baseline traces from the reference implementation.
+The additional `mortgage-stopped` trace records the refusal of a signed approval after a
+principal stop.
 
 ### Scenarios for other suites
 

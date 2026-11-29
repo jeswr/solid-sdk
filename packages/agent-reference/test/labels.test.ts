@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
@@ -62,7 +63,18 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   const baseline = manifest.paths.filter((path) => !path.configuration);
   const alternatives = manifest.paths.filter((path) => path.configuration);
   const registry = await availableAdapters();
-  const missingPaths = registry.proofSystems.has(SPARQ_ZK_RESULT.method) ? [] : resultProofPaths;
+  // A checkout includes the proof recordings even when the local adapter is absent.
+  // A fresh adapter-free build removes those files and reports the five paths blocked.
+  const proofRecordings = resultProofPaths.filter((entry) => {
+    const [scenario, path] = entry.split("/");
+    const stem = path === "main" ? scenario : `${scenario}--${path}`;
+    return existsSync(join(root, "traces", `${stem}--baseline.json`));
+  });
+  const hasProofRuns =
+    registry.proofSystems.has(SPARQ_ZK_RESULT.method) ||
+    proofRecordings.length === resultProofPaths.length;
+  if (!hasProofRuns) expect(proofRecordings).toEqual([]);
+  const missingPaths = hasProofRuns ? [] : resultProofPaths;
   const blocked = manifest.paths.filter((path) => path.status === "blocked");
   expect(
     blocked
@@ -80,16 +92,18 @@ it("keeps generated captions and rule explanations free of identifiers in every 
       ...missingPaths,
     ].sort(),
   );
-  // 284 rows and 279 traces: brief 60-09 added the mortgage-core transport-direct-http-live run.
-  expect(manifest.paths).toHaveLength(284);
-  expect(traces).toBe(279 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(168 - missingPaths.length);
+  // Brief 60-03 adds five runnable scenarios in baseline and data integrity, ten runs in all;
+  // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
+  // mortgage-main step-down-refused run.
+  expect(manifest.paths).toHaveLength(295);
+  expect(traces).toBe(290 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(173 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
   );
-  expect(alternatives).toHaveLength(111);
-  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(111);
+  expect(alternatives).toHaveLength(117);
+  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(117);
   expect(alternatives.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(
     alternatives.find(
@@ -103,11 +117,11 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(
-    11,
+    12,
   );
   expect(
     alternatives.filter((path) => path.configuration === "authenticity-data-integrity"),
-  ).toHaveLength(6);
+  ).toHaveLength(11);
 });
 
 it("preserves exact original content in principal review even when it contains a URI", () => {

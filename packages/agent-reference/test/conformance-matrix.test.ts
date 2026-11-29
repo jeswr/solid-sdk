@@ -51,7 +51,6 @@ const unproduced = new Set([
   "insufficient-scope",
   "partial-result",
   "rule-unbounded",
-  "stopped-by-principal",
   "unsupported-kind",
 ]);
 const registry = new Set<string>(CORE_REASON_CODES);

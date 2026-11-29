@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -81,6 +82,23 @@ it("confines every scenario configuration (brief 31 C1 to C5) and preserves the 
   // This runs every scenario configuration end to end; on CI runners under the parallel Turbo gate it
   // takes about 13 to 15 minutes. A hang still fails, at this budget.
 }, 1_800_000);
+
+it("confines the withdrawn mandate's authenticity configuration", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-withdrawn-mandate");
+  const entry = scenario.configurations.find(({ id }) => id === "authenticity-data-integrity");
+  if (!entry) throw new Error("Missing data integrity configuration");
+  const baseline = (await runScenario(profile, scenario)).find(
+    ({ path }) => path === "main",
+  )?.trace;
+  const changed = (await runScenario(profile, scenario, { configuration: entry.id })).find(
+    ({ path }) => path === "main",
+  )?.trace;
+  if (!baseline || !changed)
+    throw new Error("The baseline and data integrity runs must produce traces");
+  expect(patchDifferences(scenario, entry, profile)).toEqual([]);
+  expect(confinementDifferences(baseline, changed, "authenticity")).toEqual([]);
+  expect(addedSegmentDifferences(changed, entry, matrixWorld(scenario, entry).parties)).toEqual([]);
+});
 
 it("refuses a transport configuration that adds a step, inside an added segment or not", async () => {
   const { profile, scenario } = loadCase(root, "mortgage-main");
