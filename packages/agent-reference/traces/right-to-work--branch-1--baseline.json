@@ -74,8 +74,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "146e94ae400e2ec6c98c6a24b099243a5c0d4bc7",
+    "core": "scripted",
+    "statement": "sha-256:582255cf20fb4ccc2cde691c10d4ae41fb23d95b1d2c8aec4a23fa029480d91a"
   },
   "standIns": [
     {
@@ -355,7 +356,7 @@
       "caption": "The invoke message goes to The candidate’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:11c9610a9b41ba9d335b412377cb57fc888a84f49484ccc93f854f8d154d3237"
+        "sha-256:7d15ec540aae5f2eddafe55f051197aad99b080acbe65224d80c824bc099fe90"
       ]
     },
     {
@@ -783,7 +784,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a03083b7d5ddebaa7ee4a55f6880abb19cc5a2cfcc8e06e2c627358dad7a0c46"
+        "sha-256:e9b7985faf20f06d5194ff6a35067df007599158874e8cd7c0e894e109921dcb"
       ]
     },
     {
@@ -947,7 +948,7 @@
       "caption": "The fictional immigration office's work entitled statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bdafa7dce56b0e13953d525b3238017e42c174b025b4625ed74f556da41d7795"
+        "sha-256:02da9ffc2d2c83aa3fb82dbb8b01b8b910fb88d0e2020cd1895b600617383c89"
       ]
     },
     {
@@ -1137,7 +1138,7 @@
       "caption": "The fictional university's degree statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:706c696e90f4dc0d494be825eceee14e7a841ca6077f98e3a4fa7a8281c5e3c2"
+        "sha-256:c371d019704f9831b0035812cfec114e189197f7e3b91c32520e8d718b87340a"
       ]
     },
     {
@@ -1327,7 +1328,7 @@
       "caption": "The fictional immigration office's passport scan statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:5648945423b385c5d70fb8a3e71c4d8d96c734a02bf8583470c67673f2d22aa2"
+        "sha-256:6852498623ec745ab20cad2b98e77a9d7c5016f1053ee3ea595c7ccff471caf6"
       ]
     },
     {
@@ -1719,7 +1720,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0acaf4db013f1dcee4c0051408c9d00b10315c04d9f2d48e849e70b37dc62126"
+        "sha-256:549a007ec61ca126fe254d47fd15b86a75601ed1914cacdd0fddaa4c207dda27"
       ]
     }
   ],

@@ -69,8 +69,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "146e94ae400e2ec6c98c6a24b099243a5c0d4bc7",
+    "core": "scripted",
+    "statement": "sha-256:a5069dff2106bb46552dab699eed8227d950b9d5edca24f41fd9a772ed8a1882"
   },
   "standIns": [
     {
@@ -354,7 +355,7 @@
       "caption": "The invoke message goes to The second person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1001a85fd80c4037beaf635cde1a257aee3b7b2f4a92c261f71f2016dafd46ca"
+        "sha-256:875a774a5b703120f6a4d490a619091447078832c1f1fb2ab4a35ffad54e6e44"
       ]
     },
     {
@@ -850,7 +851,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c602cc8dd5a17ec1394f2ea99419de70ea1d7f073325d67527bd70d7087a2fbb"
+        "sha-256:dd7d3eab071534b18baf8fec260a03f7f0f97f9fc40e7b92898284ce680c8884"
       ]
     },
     {
@@ -1036,7 +1037,7 @@
       "caption": "The gate holds this exact action for the person's decision.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e76cdd20877ba4351d0407858244f3081f49893844a5eeb2d39c41406a2e81a3"
+        "sha-256:81472a0beaa816a4780c9dfc2220fce00dc573707e1e7df75d1b98bdb8f55f3f"
       ]
     },
     {

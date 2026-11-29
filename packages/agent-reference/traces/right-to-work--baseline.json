@@ -71,8 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "146e94ae400e2ec6c98c6a24b099243a5c0d4bc7",
+    "core": "scripted",
+    "statement": "sha-256:075d4da55cc9c4d0500d0e727f9da04896cc6e5ea0e86047f61ca753e962a957"
   },
   "standIns": [
     {
@@ -246,7 +247,7 @@
       "caption": "The fictional immigration office's work entitled statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3847d7b0a67f25ba38cb9bf60341822f5112d14385ba5f67c023447f8ca0ff73"
+        "sha-256:200dfa4070a1ddd3e326cd0ddd2a57cb768db1f0333c247c0a41e84a297b5505"
       ]
     },
     {
@@ -436,7 +437,7 @@
       "caption": "The fictional university's degree statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:885de584247bb2ace669ed015fabc135bf57b50702d3abf2f18abbc16e6d7ad9"
+        "sha-256:f7a4fa0f42b97cc08f0b8a4c1df2e2ba66895a522bc28dc8c5fbf6dfddac59e5"
       ]
     },
     {
@@ -867,7 +868,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6f8e8439a7c822419f918c6c6e8bcbf017aa0f18ebdce8011a3862b218846a2f"
+        "sha-256:e204ca7cd5ecf86f094b0445d6d823473359ab75bd112ce6ab790e31d4a60514"
       ]
     },
     {
@@ -1592,7 +1593,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c4cd838c15291efd57c4592b79132f7b47fddeab66de296025991c4f79d73f19"
+        "sha-256:2e5c0c5d83d3d3ffb8d41e717f382eac8c8759828b1aaa8dabcde3d2116d0473"
       ]
     },
     {
@@ -1655,7 +1656,7 @@
       "kind": "record",
       "caption": "21 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:8598800aa04a884b1d2763299b483fb94d0f255e517d53f7e1e301258808416d"
+        "sha-256:bf2e2271315a9804d7a2de37992135cf2d3ad78cab61ee7f27378784d0a41514"
       ]
     }
   ],

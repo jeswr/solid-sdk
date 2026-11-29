@@ -59,7 +59,9 @@ function wireIntent(intent: ActionProposal["intent"]) {
 }
 
 // Starts a real loopback CSS and replays the whole walkthrough: ~27 s locally, ~39 s on an
-// idle CI runner, and past 60 s when turbo runs it beside other suites on two vCPUs.
+// idle CI runner, and past 60 s when turbo runs it beside other suites on two vCPUs. After the
+// 29 Nov trace regeneration (#705) the agent-reference suite running beside it on the gate pushed
+// it from 69 s to past 120 s, with the test itself unchanged (still ~27 s locally).
 it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain executor-gated", async () => {
   const css = await startD2Css();
   try {
@@ -459,7 +461,7 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
   } finally {
     await css.close();
   }
-}, 120000);
+}, 300_000);
 
 it.each([
   { args: [] },

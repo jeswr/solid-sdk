@@ -70,8 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "146e94ae400e2ec6c98c6a24b099243a5c0d4bc7",
+    "core": "scripted",
+    "statement": "sha-256:b6a12296967c02dce3322689bedf6c2fd562eb261289584a7283c18372fd9834"
   },
   "standIns": [
     {
@@ -249,7 +250,7 @@
       "caption": "The identity issuer's identity document statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:027724ec51a3ebebfe212f0d088a4a14729df55584d3adc68be57f243343788c"
+        "sha-256:b5da09e268faeb5a937e49f0ab7772bf13243ba34bdb1ffa265e4d7581a5a70d"
       ]
     },
     {
@@ -545,7 +546,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6df493036883a4cecc2115cd9c9de5567e1297a1ead81fcdba4d0a4d47c63290"
+        "sha-256:b90628ba35752e1161b7a537dff0798d44705484048111ce88093ff563859032"
       ]
     },
     {
@@ -965,7 +966,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b25b6478ed20abea043865ef517b3ffa8544a9641806261fb9dfa92cc72489c6"
+        "sha-256:c9e8d8d94f91cc7d2d9880ebade4f666ea2921f5b2202a96a02688965d3e88a9"
       ]
     },
     {
@@ -1196,7 +1197,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c755e2043f5c6d779cebe93d3bc9cd543242a062bf52e71bb978d6cd40b2e17"
+        "sha-256:bb01f59675346a4a6f99ad1ac305823f25375de0bb2ae7b7550cc7ff848b7733"
       ]
     }
   ],
