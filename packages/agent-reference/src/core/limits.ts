@@ -111,10 +111,11 @@ export function jointLimits(
   });
 }
 
-/** Merge overrides and refuse non-positive / non-finite bounds (fail closed). */
+/** Merge overrides and refuse invalid bounds (fail closed). Zero clock skew is valid. */
 export function resolveLimits(overrides: Partial<PilotLimits> = {}): PilotLimits {
   const merged = { ...DEFAULT_LIMITS, ...overrides };
   for (const [name, value] of Object.entries(merged)) {
+    if (name === "maxClockSkewMs" && value === 0) continue;
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
       throw new RangeError(`limit ${name} must be a positive finite number`);
     }

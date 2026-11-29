@@ -31,7 +31,7 @@ import { Store } from "n3";
 import { z } from "zod";
 import { digestOf, isIri } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
-import { isIsoInstant } from "../core/schema.js";
+import { instantClockTick, isIsoInstant } from "../core/schema.js";
 import type {
   ActionIntent,
   AuthorisationDecision,
@@ -583,10 +583,16 @@ export async function verifyApproval(
       verification: check.verification,
     };
   }
-  if (Date.parse(a.issuedAt) > Date.parse(options.at)) {
+  const now = Date.parse(options.at);
+  const issued = instantClockTick(a.issuedAt);
+  const expires = instantClockTick(a.validUntil);
+  if (!Number.isFinite(now) || !Number.isFinite(issued) || !Number.isFinite(expires)) {
+    return { ok: false, reason: "malformed", verification: check.verification };
+  }
+  if (issued > now) {
     return { ok: false, reason: "approval not yet issued", verification: check.verification };
   }
-  if (Date.parse(a.validUntil) <= Date.parse(options.at)) {
+  if (expires <= now) {
     return {
       ok: false,
       reason: "approval expired",

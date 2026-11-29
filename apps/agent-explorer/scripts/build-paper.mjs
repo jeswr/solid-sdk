@@ -1,18 +1,22 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // Builds paper/index.html, the public pre-publication page of the paper, from paper/paper.md
 // and paper/template.html. Needs pandoc on the PATH; the output is committed, so the public
 // build (scripts/build-public.mjs) does not. Usage: node scripts/build-paper.mjs
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'paper');
 const md = readFileSync(join(dir, 'paper.md'), 'utf8');
-let html = execFileSync('pandoc', ['--from=markdown', '--to=html5', '--wrap=none'], {
-  input: md,
-  encoding: 'utf8',
-});
+const draft = /^Draft:[ \t]*([^\r\n]*)\r?\n/.exec(md);
+const date = draft?.[1].trim();
+if (!date) throw new Error('paper.md needs a Draft: date on its first line');
+const conversion = promisify(execFile)('pandoc', ['--from=markdown', '--to=html5', '--wrap=none']);
+conversion.child.stdin.end(md.slice(draft[0].length));
+let { stdout: html } = await conversion;
 
 // Tables scroll sideways on a phone instead of widening the page; table 1's dots are centred.
 html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
@@ -31,7 +35,9 @@ if (supAt >= 0) refs = refs.slice(0, supAt);
 let n = 0;
 refs = refs.replace(/<li>/g, () => `<li id="ref-${++n}">`);
 const sources = new Set();
-supplement = supplement.replace(/<p>\[S(\d+)\]/g, (_, k) => {
+// The November draft's supplement preface contains a leftover note for the authors.
+supplement = supplement.replace(' A mark of the form `` is a detail for the authors to confirm.*', '');
+supplement = supplement.replace(/<p>\[S(\d+)\](?= )/g, (_, k) => {
   sources.add(k);
   return `<p class="supplement-entry" id="supp-${k}">[S${k}]`;
 });
@@ -47,9 +53,12 @@ body = body.replace(/\[(S?\d+(?:, S?\d+)*)\]/g, (_, list) =>
 refs += supplement;
 
 const template = readFileSync(join(dir, 'template.html'), 'utf8');
-if (template.split('{{BODY}}').length !== 2) throw new Error('template.html needs exactly one {{BODY}}');
+for (const slot of ['{{BODY}}', '{{DRAFT_DATE}}']) {
+  if (template.split(slot).length !== 2) throw new Error(`template.html needs exactly one ${slot}`);
+}
 // The source's own comments (authorship, provenance) stay in paper.md, not in the article.
 const article = (body + refs).replace(/<!--[\s\S]*?-->\n?/g, '');
-const out = template.replace('{{BODY}}', () => article);
+const dateHtml = date.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const out = template.replace(/\{\{(?:BODY|DRAFT_DATE)\}\}/g, (slot) => slot === '{{BODY}}' ? article : dateHtml);
 writeFileSync(join(dir, 'index.html'), out);
 console.log(`wrote paper/index.html (${out.length} bytes, ${n} references, ${sources.size} supplement sources)`);
