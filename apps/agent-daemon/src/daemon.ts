@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -108,6 +109,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
     ...o.proposerContext,
     memoryRecall: (query: string) => o.memory.recall(query),
   };
+  const proposerImplementation = o.proposerImplementation && { ...o.proposerImplementation };
   const now = o.now ?? Date.now;
   const timers = o.timers ?? systemTimers;
   const accounts = o.accounts.map((account) => ({ ...account }));
@@ -622,7 +624,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
     try {
       signal?.throwIfAborted();
       release = await o.lease.acquire();
-      gateSession = await o.gate.open?.({ actor: o.agentWebId, party: o.ownerWebId });
+      gateSession = await o.gate.open?.({
+        actor: o.agentWebId,
+        party: o.ownerWebId,
+        ...(proposerImplementation && { proposerImplementation }),
+      });
       const gate = gateSession ?? o.gate;
       if (!("head" in gate && "anchor" in gate && "release" in gate))
         throw new Error("Missing gate record capability");

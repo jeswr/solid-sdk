@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 import { AuditWriter, loadTrace, MemoryLedger, PodMirror } from "@jeswr/agent-audit";
 import type { BridgeMessage, ChannelBinding } from "@jeswr/agent-channels";
 import {
@@ -299,6 +300,7 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
       agentWebId: agent,
       executor,
       gateway,
+      proposerImplementation: { id: "urn:d2:scripted-proposer", version: "1", kind: "program" },
       now: () => Date.parse(AT),
       notifications: {
         subscribe: async () => {

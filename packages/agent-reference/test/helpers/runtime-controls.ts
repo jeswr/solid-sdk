@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import { vi } from "vitest";
 import type { ActionIntent } from "../../src/core/types.js";
 import { signPrincipalInstruction } from "../../src/mechanisms/statements.js";
@@ -83,6 +84,7 @@ export async function controlsFixture(withApproval = false, autonomous = true) {
       accepted: [CONFIG_ED25519, CONFIG_PUBLIC],
       trust: await TrustStore.load(cast.trust.get(principal.name)),
       handlers: [handler],
+      core: { id: "urn:test:controls", version: "1", kind: "scripted" },
       store,
       ledger,
       now,

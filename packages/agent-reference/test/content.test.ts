@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { digestOf } from "../src/core/canonical.js";
@@ -292,7 +293,7 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
     }),
   };
   const trust = await TrustStore.load(cast.trust.get("s"));
-  const create = () =>
+  const create = (declareCore = true) =>
     AgentRuntime.create({
       identity: { actor: SAM.actor, party: SAM.party },
       actorKeys: [cast.get("s").actorKey],
@@ -301,7 +302,9 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
       representationJws: cast.get("s").representationJws,
       accepted: [configuration],
       handlers: [handler],
-      core: { id: "urn:test:scripted-core", version: "1", kind: "scripted" },
+      ...(declareCore
+        ? { core: { id: "urn:test:scripted-core", version: "1", kind: "scripted" as const } }
+        : {}),
       store,
       ledger,
       now: () => new Date(AT),
@@ -403,6 +406,20 @@ it("holds before the outbox, survives restart, approves exact text once, and pre
       value: "x",
     }),
   ).rejects.toThrow("missing-context");
+});
+
+it("refuses to sign a reading of admitted data without a declared core", async () => {
+  const { create, claim } = await runtimeFixture();
+  const undeclared = await create(false);
+  await expect(
+    undeclared.recordReading({
+      task: "urn:test:task",
+      originalDigest: digestOf(claim),
+      claimType: "reading",
+      subject: SAM.party,
+      value: "balance appears high",
+    }),
+  ).rejects.toMatchObject({ reason: "missing-context" });
 });
 
 it.each(

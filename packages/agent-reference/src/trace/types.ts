@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Trace format `agent-trace/0.1`: the ordered events an agent emits as work crosses each part
  * of the architecture. The gates and the runtime emit these events themselves; a scenario
@@ -207,6 +208,8 @@ export interface TraceFile {
   readonly generated: {
     readonly commit: string;
     readonly core: "scripted" | "recorded-model";
+    /** Statement in force for the first runtime in the trace's agent order. */
+    readonly statement?: string;
     readonly method?: string;
     readonly package?: string;
     readonly packageCommit?: string;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * Helpers shared by the extension scenarios: provision parties/agents with bounded
  * mandates, perform the reviewed introductions, pin issuers and source rules, start
@@ -133,6 +134,7 @@ export class Cast {
       | "gates"
       | "core"
       | "conformance"
+      | "scenarioRuns"
       | "disclosureChecks"
       | "sourceKey"
       | "organizationMandateJws"
