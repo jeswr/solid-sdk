@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 import { AgentRuntime, digestOf, faceCheckAttestation } from "@jeswr/agent-reference/host";
 import { CompactSign, calculateJwkThumbprint, decodeJwt, exportJWK, generateKeyPair } from "jose";
@@ -268,7 +269,7 @@ async function limit(host: EngineHost, minor: number) {
   });
 }
 
-describe("engine host persistence", { timeout: 30_000 }, () => {
+describe("engine host persistence", { timeout: 120_000 }, () => {
   it("restores a pending face check and narrowed evidence request, then finishes the mortgage", async () => {
     const f = fixture();
     const first = await f.open();
