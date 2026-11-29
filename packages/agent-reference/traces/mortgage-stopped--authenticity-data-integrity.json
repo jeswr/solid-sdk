@@ -40,7 +40,8 @@
       "10": "Sam's agent checks the statements it holds.",
       "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
       "12": "Sam tells the agent to stop.",
-      "13": "The outbound gate checks a further attempt to accept the offer."
+      "13": "The outbound gate checks a further attempt to accept the offer.",
+      "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
     }
   },
   "configuration": {
@@ -75,7 +76,7 @@
     }
   ],
   "generated": {
-    "commit": "e387924944c441392408b8bf10523397c2fd7c49",
+    "commit": "0aa66dbcb65219b26db57b0aff85e4b916d6c905",
     "core": "scripted"
   },
   "standIns": [
@@ -4770,6 +4771,17 @@
       "linked": [
         "sha-256:49d0a6f3c72b2bc89de0e74cfc8ff2626d907452c31ce623f6aedf885394afb3"
       ]
+    },
+    {
+      "seq": 98,
+      "step": 14,
+      "agent": "sams-agent",
+      "part": "principal",
+      "kind": "record",
+      "outcome": "refuse",
+      "reason": "stopped-by-principal",
+      "actionDigest": "sha-256:7f6db24022be98079f4680acb538c3b5356d65a72021a4ace89818a3d855c3f1",
+      "caption": "The signed approval is refused because of the principal's stop."
     }
   ],
   "linkedTable": "linked/mortgage-stopped--authenticity-data-integrity.json"

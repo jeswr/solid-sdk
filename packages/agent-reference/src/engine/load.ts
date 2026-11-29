@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import jsonld from "jsonld";
 import { isIri } from "../core/canonical.js";
@@ -103,8 +104,8 @@ export async function readCaseGraph(path: string) {
     document["@id"] = root;
     document["@type"] = profile ? "DomainProfile" : "Scenario";
     checkDocumentTerms(document, { allowJson: true, resolveContext: scenarioContext });
-    linkActionClaimReferences(document);
     if (profile) {
+      linkActionClaimReferences(document);
       linkRuleInputs(document.rules);
     } else {
       // Check the trust shape before adding RDF types to the authored nodes.

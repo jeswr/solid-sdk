@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -153,6 +154,7 @@ import {
   type RefusedStatement,
   stoppedReleaseProblem,
   witnessedDecision,
+  witnessedStatementWithholding,
 } from "./compare.js";
 import { patchDifferences } from "./confinement.js";
 import { identityNameDifferences } from "./confinement-policy.js";
@@ -398,12 +400,13 @@ interface SolidStepFixture {
 const endsWithoutRelease = (outcome: string | undefined) =>
   outcome === "refuse" || outcome === "stop";
 
-/** CF-8: correlate refused material with releases and stores after the deciding event. */
-export function afterRefusalProblem(
+function refusalKeys(
   events: readonly TraceEvent[],
   decision: TraceEvent,
-  standalone?: RefusedStatement,
-): string | undefined {
+  standalone?: Pick<RefusedStatement, "id">,
+) {
+  if (standalone)
+    return { statementIds: new Set([standalone.id]), content: undefined, message: undefined };
   const received =
     decision.part === "inbound-gate" && decision.messageId !== undefined
       ? events.findLast(
@@ -418,32 +421,74 @@ export function afterRefusalProblem(
   const packet = decision.packet ?? received;
   const content = packet?.layers.content.digest;
   const message = decision.messageDigest ?? packet?.layers.header.digest;
-  const evidence = packet?.layers.evidence.raw;
-  const statementIds = new Set(
-    Array.isArray(evidence)
-      ? evidence.map((claim: { id?: string }) => claim?.id).filter(Boolean)
-      : [],
-  );
-  if (standalone) statementIds.add(standalone.id);
+  const statementIds = new Set(evidenceIds(packet));
+  return { content, message, statementIds };
+}
+
+export function hasRefusalCorrelation(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  statement?: Pick<RefusedStatement, "id">,
+): boolean {
+  const { content, message, statementIds } = refusalKeys(events, decision, statement);
+  return Boolean(decision.actionDigest || content || message || statementIds.size);
+}
+
+/**
+ * CF-8 checks whole digests and statement IDs. Digest correlation cannot catch
+ * a stored field of refused content or a re-wrapped forward.
+ */
+export function afterRefusalProblem(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  statement?: Pick<RefusedStatement, "id">,
+): string | undefined {
+  const { content, message, statementIds } = refusalKeys(events, decision, statement);
+  const keyless = !decision.actionDigest && !content && !message && !statementIds.size;
   for (const event of events) {
     if (event.seq <= decision.seq) continue;
+    const sameAgent = event.agent === decision.agent;
+    const sameAction = decision.actionDigest && event.actionDigest === decision.actionDigest;
+    if (sameAgent && event.effectRelease && (keyless || sameAction))
+      return `CF-8: effectRelease at event ${event.seq} follows the refusal at event ${decision.seq}`;
     if (
       event.kind === "message-out" &&
-      event.agent === decision.agent &&
-      ((decision.actionDigest && event.actionDigest === decision.actionDigest) ||
+      sameAgent &&
+      ((keyless && !refusalReply(event, decision)) ||
+        sameAction ||
         (message && (event.messageDigest ?? event.packet?.layers.header.digest) === message) ||
-        (content && event.packet?.layers.content.digest === content))
+        (content && event.packet?.layers.content.digest === content) ||
+        evidenceIds(event.packet).some((id) => statementIds.has(id)))
     )
       return `CF-8: message-out at event ${event.seq} carries material refused at event ${decision.seq}`;
     if (
       event.kind === "store" &&
-      ((message && event.messageDigest === message) ||
+      ((keyless && sameAgent) ||
         (content && event.fact && digestOf(event.fact.value) === content) ||
         (event.fact && statementIds.has(event.fact.id)))
     )
       return `CF-8: store at event ${event.seq} holds content refused at event ${decision.seq}`;
   }
   return undefined;
+}
+
+function evidenceIds(packet: TraceEvent["packet"]): string[] {
+  const evidence = packet?.layers.evidence.raw;
+  return Array.isArray(evidence)
+    ? evidence.flatMap((claim) => (typeof claim?.id === "string" ? [claim.id] : []))
+    : [];
+}
+
+function refusalReply(event: TraceEvent, decision: TraceEvent): boolean {
+  const packet = event.packet;
+  if (!packet || !["refuse", "challenge", "unsupported", "indeterminate"].includes(packet.kind))
+    return false;
+  const body = packet.layers.content.raw as JsonObject | undefined;
+  const provenance = packet.layers.provenance.raw as JsonObject | undefined;
+  return (
+    decision.messageId !== undefined &&
+    (body?.ref === decision.messageId || provenance?.inReplyTo === decision.messageId)
+  );
 }
 
 /** Run every path independently, including branches whose world changes affect setup. */
@@ -662,15 +707,25 @@ export async function runScenario(
         : undefined;
     const witness = path.expect;
     const statement = comparison?.judged?.kind === "check" ? comparison.judged : undefined;
+    const withholding =
+      path.kind === "main" && witness?.outcome === "admit"
+        ? witnessedStatementWithholding(run, witness)
+        : undefined;
+    const withheldDecision = withholding && {
+      ...withholding.check,
+      seq: withholding.admission.seq,
+      outcome: "admit" as const,
+    };
     // A2 can witness admission with a withheld statement. A go still needs W's release evidence.
     const witnessed =
       witness &&
-      (witness.outcome === "admit" &&
-      statement?.outcome === "admit" &&
-      statement.check === witness.check &&
-      statement.reason === witness.reason
-        ? statement
-        : witnessedDecision(run, witness, judgedAgent));
+      (withheldDecision ??
+        (witness.outcome === "admit" &&
+        statement?.outcome === "admit" &&
+        statement.check === witness.check &&
+        statement.reason === witness.reason
+          ? statement
+          : witnessedDecision(run, witness, judgedAgent)));
     let expectationProblem: string | undefined;
     if (witness && !witnessed) {
       expectationProblem = `expected ${witness.check}/${witness.reason} -> ${witness.outcome}`;
@@ -709,6 +764,11 @@ export async function runScenario(
         : (expectationProblem ??
           `CF-8: no deciding event for ${expected.outcome}/${expected.reason}`);
     }
+    if (withholding) {
+      const refused = required(run.withheldStatements?.get(withholding.check.seq));
+      expectationProblem =
+        afterRefusalProblem(trace.events, withholding.check, refused) ?? expectationProblem;
+    }
     if (expectationProblem && !options.reportExpectationFailures)
       throw new Error(`${scenario.id}/${path.id}: ${expectationProblem}`);
     const diff = difference(path.outline, outlineOf(trace));
@@ -718,7 +778,8 @@ export async function runScenario(
       );
     const firstDifference =
       path.kind === "main"
-        ? ((witness && (endsWithoutRelease(witness.outcome) || witness.outcome === "ask-more")
+        ? (withheldDecision ??
+          (witness && (endsWithoutRelease(witness.outcome) || witness.outcome === "ask-more")
             ? witnessed
             : undefined) ??
           decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? "")))
@@ -882,6 +943,7 @@ async function runPath(
   const now = () => new Date(clock);
   const ids = idSource(`engine-${scenario.id}-${path}`);
   const standaloneRefusals = new Map<number, RefusedStatement>();
+  const withheldStatements = new Map<number, RefusedStatement>();
   const admissions = new Map<number, Extract<TraceObservation, { kind: "admitted-statements" }>>();
   const payloads = new Map<number, unknown>();
   const releaseSupport = new Map<number, readonly string[]>();
@@ -908,13 +970,16 @@ async function runPath(
       }
     }
     if (typeof statement.id === "string")
-      standaloneRefusals.set(seq, {
-        id: statement.id,
-        claimDigest: digestOf(statement),
-        wireDigest: digestBytes(evidence.value),
-        wire: evidence.value,
-        statement,
-      });
+      (observation.kind === "withheld-statement" ? withheldStatements : standaloneRefusals).set(
+        seq,
+        {
+          id: statement.id,
+          claimDigest: digestOf(statement),
+          wireDigest: digestBytes(evidence.value),
+          wire: evidence.value,
+          statement,
+        },
+      );
   }, options.linked);
   const cast = new Cast(now, {
     keys: async (id) => ({
@@ -978,7 +1043,8 @@ async function runPath(
   }
   if (
     configuration.id === "authority-mandate-credential" ||
-    (configuration.id === "baseline" && scenario.mandateStatusFault?.purpose === "revocation")
+    (configuration.layers.authority === BASELINE.layers.authority &&
+      scenario.mandateStatusFault?.purpose === "revocation")
   ) {
     const sam = cast.get("sam-agent");
     mandateLists = new MandateStatusLists(sam.identity.party, sam.ownerKey, () =>
@@ -2017,6 +2083,14 @@ async function runPath(
     await accessPod.setup();
   }
   const outputs: Record<string, unknown> = {};
+  const approvalReferences = new Map<
+    string,
+    {
+      agent: string;
+      pending: ReturnType<AgentRuntime["pendingApprovals"]>[number];
+      payment: ReturnType<AgentRuntime["paymentApprovalBinding"]>;
+    }
+  >();
   const queue: Array<{ from: string; out: OutboundMessage }> = [];
   const redeliverySources = new Set(
     scenario.script.flatMap((step) =>
@@ -2467,7 +2541,7 @@ async function runPath(
       assessments: profile.assessments,
       personDecisions: profile.personDecisions,
       readings: profile.readings,
-      actionClaims: [...profile.actionClaims, ...(scenario.actionClaims ?? [])],
+      actionClaims: profile.actionClaims,
       termsAcceptance: profile.termsAcceptance[agent.actor ?? ""],
       personMayRelyOn: profile.personMayRelyOn,
       requester: scenario.requester[agent.id],
@@ -4073,7 +4147,10 @@ async function runPath(
         break;
       }
       case "approve": {
-        const pending = runtime.pendingApprovals()[0];
+        const reference = step.step && approvalReferences.get(step.step);
+        if (step.step && (!reference || reference.agent !== step.agent))
+          throw new Error(`${step.id}: no approval reference ${step.step} for ${step.agent}`);
+        const pending = reference ? reference.pending : runtime.pendingApprovals()[0];
         if (!pending) throw new Error(`${step.id}: no pending approval`);
         if (trackRefusedEffect) effectIntent = pending.intent;
         if (trackApprovals && step.decision === "approve") approvedDigest = pending.actionDigest;
@@ -4084,7 +4161,7 @@ async function runPath(
             pending.conversation,
             step.decision,
             step.note,
-            runtime.paymentApprovalBinding(pending.actionDigest),
+            reference ? reference.payment : runtime.paymentApprovalBinding(pending.actionDigest),
           ),
           { evidence: step.evidence.map((id) => required(signed[id]).evidence) },
         );
@@ -4233,9 +4310,16 @@ async function runPath(
       case "mint":
         result = await runtime.mintIdentifier();
         break;
-      case "pending":
-        result = required(runtime.pendingApprovals()[0]);
+      case "pending": {
+        const pending = required(runtime.pendingApprovals()[0]);
+        approvalReferences.set(step.id, {
+          agent: step.agent,
+          pending,
+          payment: runtime.paymentApprovalBinding(pending.actionDigest),
+        });
+        result = pending;
         break;
+      }
       case "conversation":
         result = required(runtime.conversation(template<string>(step.conversation)));
         break;
@@ -4724,6 +4808,7 @@ async function runPath(
     effectReleases,
     effectSupport,
     standaloneRefusals,
+    withheldStatements,
     admissions,
     payloads,
     releaseSupport,

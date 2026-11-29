@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 /**
  * The trace recorder: one per run. Each agent gets a sink bound to its party id; the
  * recorder stamps every event with the logical clock (`seq`) and the current worked-example
@@ -42,7 +43,7 @@ export type TraceObservation =
       readonly statements: readonly VerifiedStatement[];
     }
   | {
-      readonly kind: "refused-statement";
+      readonly kind: "refused-statement" | "withheld-statement";
       readonly evidence: EvidenceItem;
       readonly claim?: unknown;
     };

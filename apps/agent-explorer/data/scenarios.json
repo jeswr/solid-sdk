@@ -83,11 +83,9 @@
       "3": "Sam's agent looks North Bank up before contacting it.",
       "4": "The agents describe themselves and Sam's agent applies.",
       "5": "North Bank says what evidence it needs.",
-      "6": "North Bank checks an old Harbour Bank balance and asks for a fresh one.",
-      "7": "Sam’s agent obtains a current statement from Harbour Bank.",
       "10": "Sam's agent checks the statements it holds.",
       "11": "Sam is asked, and the agent shares the evidence.",
-      "12": "North Bank's gate checks the evidence.",
+      "12": "North Bank asks Sam for a replacement balance. Sam obtains a fresh Harbour Bank statement and approves sending the replacement.",
       "13": "North Bank returns a signed decision in principle.",
       "14": "Each side checks its own record."
     }
@@ -136,7 +134,8 @@
       "10": "Sam's agent checks the statements it holds.",
       "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
       "12": "Sam tells the agent to stop.",
-      "13": "The outbound gate checks a further attempt to accept the offer."
+      "13": "The outbound gate checks a further attempt to accept the offer.",
+      "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
     }
   }
 }

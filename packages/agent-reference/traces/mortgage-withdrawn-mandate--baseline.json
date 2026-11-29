@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "e387924944c441392408b8bf10523397c2fd7c49",
+    "commit": "0aa66dbcb65219b26db57b0aff85e4b916d6c905",
     "core": "scripted"
   },
   "standIns": [
@@ -2474,6 +2474,14 @@
     },
     {
       "seq": 42,
+      "step": 5,
+      "agent": "sams-agent",
+      "part": "principal",
+      "kind": "record",
+      "caption": "Sam withdraws the mandate. The principal signs and republishes the status list before the next action."
+    },
+    {
+      "seq": 43,
       "step": 6,
       "agent": "sams-agent",
       "part": "core",
@@ -2481,7 +2489,7 @@
       "caption": "The core proposes to take the next step in Mortgage decision in principle with The fictional lender."
     },
     {
-      "seq": 43,
+      "seq": 44,
       "step": 6,
       "agent": "sams-agent",
       "actionDigest": "sha-256:a2bc9e1ed7ca9025f4825b2725c15d8485108378c9bfae4e4fae024ef2f4962b",
@@ -2522,7 +2530,7 @@
       ]
     },
     {
-      "seq": 44,
+      "seq": 45,
       "step": 6,
       "agent": "sams-agent",
       "actionDigest": "sha-256:a2bc9e1ed7ca9025f4825b2725c15d8485108378c9bfae4e4fae024ef2f4962b",
@@ -2545,14 +2553,6 @@
       "linked": [
         "sha-256:fea98fee4a1cc7bcf9816d14fd27f98fbadbab3739de3cd0a64d7374f8adff62"
       ]
-    },
-    {
-      "seq": 45,
-      "step": 6,
-      "agent": "sams-agent",
-      "part": "principal",
-      "kind": "record",
-      "caption": "Sam withdraws the mandate. The principal signs and republishes the status list before the next action."
     },
     {
       "seq": 46,

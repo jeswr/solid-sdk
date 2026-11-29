@@ -330,38 +330,23 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "not-applicable",
-      "reason": "no-data"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
+      "verdict": "fail",
+      "reason": "mandate-withdrawn"
     },
     {
       "agent": "lender",
       "part": "inbound-gate",
       "kind": "decision",
-      "verdict": "pass"
+      "verdict": "fail",
+      "reason": "mandate-withdrawn"
     },
     {
       "agent": "lender",
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "pass",
-      "reason": "within-mandate"
+      "verdict": "not-applicable",
+      "reason": "no-action"
     },
     {
       "agent": "lender",
@@ -392,16 +377,8 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "limits-approval",
-      "verdict": "pass",
-      "reason": "within-limits"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "pass",
-      "reason": "minimal-disclosure"
+      "verdict": "not-applicable",
+      "reason": "no-action"
     },
     {
       "agent": "lender",

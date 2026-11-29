@@ -649,6 +649,15 @@
       "intent": {
         "$ref": "steps.held-acceptance.intent"
       }
+    },
+    {
+      "id": "late-approval",
+      "agent": "sam-agent",
+      "type": "approve",
+      "atStep": 14,
+      "step": "held-acceptance",
+      "decision": "approve",
+      "note": "I approve this offer."
     }
   ],
   "inject": [],
@@ -1406,7 +1415,8 @@
     "10": "Sam's agent checks the statements it holds.",
     "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
     "12": "Sam tells the agent to stop.",
-    "13": "The outbound gate checks a further attempt to accept the offer."
+    "13": "The outbound gate checks a further attempt to accept the offer.",
+    "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
   },
   "useCase": "mortgage-in-principle",
   "configurations": [

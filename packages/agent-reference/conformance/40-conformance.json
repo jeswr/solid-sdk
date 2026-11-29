@@ -47,7 +47,7 @@
       "tests": ["test/engine.test.ts", "test/traces.test.ts", "test/scenario-runs.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-replay--baseline.json"],
       "reasons": [],
-      "note": "Fixed fixture keys, a logical clock and a scripted core reproduce byte-identical traces across independent runs."
+      "note": "Fixed fixture keys, a logical clock and a scripted core reproduce byte-identical traces across independent cold-cache runs. A warm conversion cache can change RDF quad order within a process (sst-ans.74)."
     },
     {
       "id": "CF-5",
@@ -86,7 +86,7 @@
     },
     {
       "id": "CF-8",
-      "status": "met",
+      "status": "partly",
       "code": ["src/engine/run.ts", "src/engine/compare.ts", "src/engine/refused-values.ts"],
       "tests": [
         "test/after-refusal.test.ts",
@@ -95,13 +95,15 @@
       ],
       "traces": [
         "mortgage-injected-fee--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "cohort-count--branch-1--baseline.json",
         "probing-counterparty--round-limit--baseline.json",
         "mortgage-withdrawn-mandate--baseline.json",
         "mortgage-replay--baseline.json",
         "mortgage-stopped--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner checks later outbound messages and stores after an expected refusal or stop. The same check covers committed traces and synthetic violations."
+      "note": "The runner and corpus use a fail-closed rule for keyless decisions. The corpus flags a joint refusal carried in an invoke after a keyless stop. The runner also checks withheld statements for later stores. Whole-digest correlation cannot catch a stored field or a re-wrapped forward."
     },
     {
       "id": "CF-9",

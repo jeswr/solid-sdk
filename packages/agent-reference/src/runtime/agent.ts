@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -6323,7 +6324,7 @@ export class AgentRuntime {
   private async admitToCore(conv: ConversationState, msg: AnyMessage, entersCore = true) {
     const r = await this.admission?.complete(conv, msg);
     if (r && !r.ok) {
-      if (r.askMore) return this.replyClaimChallenge(conv, msg, r.reason, r.detail);
+      if (r.askMore) return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim);
       return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
     }
     if (!entersCore) return undefined;
@@ -8934,13 +8935,22 @@ export class AgentRuntime {
     }
     const a = v.approval;
     if (this.approvalBeforeStop(a.issuedAt)) {
+      const reason: ReasonCode = "stopped-by-principal";
       this.record({
         type: "approval-refused",
-        reason: "approval-denied",
+        reason,
         id: a.id,
         at: this.now(),
       });
       this.persist();
+      this.options.gates?.sink?.emit({
+        part: "principal",
+        kind: "record",
+        outcome: "refuse",
+        reason,
+        actionDigest: a.actionDigest,
+        caption: "The signed approval is refused because of the principal's stop.",
+      });
       return this.result("rejected", { reason: "approval-denied", outbound: [] });
     }
     if (this.state.usedApprovals[a.id])
@@ -10264,6 +10274,7 @@ export class AgentRuntime {
     msg: AnyMessage,
     reason: ReasonCode,
     detail: string,
+    claim?: string,
   ) {
     const out = await this.emit(
       conv.id,
@@ -10271,9 +10282,9 @@ export class AgentRuntime {
       {
         ref: msg.id,
         reason,
-        detail,
+        ...(claim === undefined ? { detail } : {}),
         needs: {
-          claim: detail,
+          claim: claim ?? detail,
           id: this.newId(),
           nonce: this.newId(),
           expiresAt: new Date(this.clock().getTime() + 5 * 60_000).toISOString(),

@@ -1814,5 +1814,14 @@
       },
       "world": {}
     }
-  ]
+  ],
+  "result": {
+    "outcome": "admit",
+    "check": "source",
+    "reason": "unknown-key"
+  },
+  "catalogueExpected": {
+    "outcome": "admit",
+    "reason": "unknown-key"
+  }
 }

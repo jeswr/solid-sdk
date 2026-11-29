@@ -5369,28 +5369,6 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$"
     },
-    "actionClaims": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string"
-          },
-          "claims": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "action",
-          "claims"
-        ],
-        "additionalProperties": false
-      }
-    },
     "parties": {
       "type": "array",
       "items": {
@@ -10464,6 +10442,10 @@
               "type": {
                 "type": "string",
                 "const": "approve"
+              },
+              "step": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
               },
               "decision": {
                 "type": "string",
