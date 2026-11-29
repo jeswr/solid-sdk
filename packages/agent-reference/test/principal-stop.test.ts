@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -202,10 +204,22 @@ it("persists stop, cancels a pending and unused grant, then permits a fresh appr
     });
     const fresh = required(reparked.pendingApproval);
     expect(fresh.actionDigest).toBe(first.actionDigest);
-    expect(await runtime.submitApproval(old)).toMatchObject({
+    const refused = await runtime.submitApproval(old);
+    // An approval issued before the stop is refused for the stop; caller and record agree (60-03-c).
+    expect(refused).toMatchObject({
       disposition: "rejected",
+      reason: "stopped-by-principal",
       outbound: [],
     });
+    expect(refused.detail).toBeUndefined();
+    expect(runtime.pendingApprovals()).toMatchObject([{ actionDigest: first.actionDigest }]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "approval-refused",
+        id: approval.id,
+        reason: "stopped-by-principal",
+      }),
+    );
     const signed = await f.cast.approval(
       principal.name,
       fresh.actionDigest,
@@ -316,4 +330,40 @@ it("enforces the configured stop skew and rejects unsafe sequence numbers", asyn
   f.advance(-10_001);
   expect((await runtime.stop(tooFar)).disposition).toBe("rejected");
   expect((await runtime.stop(boundary)).disposition).toBe("local");
+});
+
+it("clears trust holds and refuses a pre-stop trust decision for the same held message", async () => {
+  const f = await controlsFixture();
+  const purpose = "urn:purpose:fictional-catalogue";
+  const runtime = await f.make({
+    gates: {
+      purposes: { [purpose]: [] },
+      trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+    },
+  });
+  const { craftSigned } = await import("../src/scenarios/common.js");
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  const [id, hold] = required(Object.entries(runtime.pendingTrustRequests())[0]);
+  const sign = () => f.cast.approval(principal.name, hold.digest, hold.message.conversation);
+  const old = await sign();
+  f.advance(1);
+  expect(await runtime.stop(await f.instruction("stop", 1))).toMatchObject({
+    disposition: "local",
+  });
+  expect(f.store.load().trustHolds).toEqual({});
+  expect(await runtime.resume(await f.instruction("resume", 2))).toMatchObject({
+    disposition: "local",
+  });
+  f.advance(1);
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  expect(runtime.pendingTrustRequests()[id]).toEqual(hold);
+  expect(await runtime.submitTrustDecision(id, old)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(runtime.pendingTrustRequests()[id]).toEqual(hold);
+  expect((await runtime.submitTrustDecision(id, await sign())).outbound).toHaveLength(1);
 });

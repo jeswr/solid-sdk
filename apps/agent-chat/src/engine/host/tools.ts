@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 
 export interface ToolMoney {
   readonly minor: number;
@@ -35,8 +36,54 @@ export interface SpendingMeter {
   readonly resetsAt?: string;
 }
 
+export interface LenderProduct {
+  readonly id: string;
+  readonly lender: string;
+  readonly product: string;
+  readonly ratePercent: number;
+  readonly rateType: "fixed" | "tracker";
+  readonly fixedYears: number;
+  readonly maxLoanToValuePercent: number;
+}
+
+export interface DisclosureField {
+  readonly id: string;
+  readonly claimType: string;
+  readonly optional: boolean;
+}
+
+export interface MortgageDecision {
+  readonly lender: string;
+  readonly amount: number;
+  readonly currency: string;
+  readonly binding: false;
+  readonly validUntil: string;
+}
+
+export type MortgageProgress =
+  | { readonly status: "face-check" | "approval" }
+  | { readonly status: "blocked"; readonly reason: string }
+  | {
+      readonly status: "decided";
+      readonly decision: MortgageDecision;
+      readonly sent: readonly DisclosureField[];
+    };
+
+export interface GateStop {
+  readonly outcome: "stop";
+  readonly reason: string;
+  readonly ruleText: string;
+}
+
+export interface PurchaseProgress {
+  readonly status: "approval" | "trust" | "settled" | "blocked";
+  readonly intervention?: GateStop;
+}
+
 export interface ShoppingTools {
   searchProducts(query: string): Promise<readonly ShoppingProduct[]>;
-  buyProduct(productId: string): Promise<void>;
+  buyProduct(productId: string): Promise<PurchaseProgress>;
+  compareLenders(): Promise<readonly LenderProduct[]>;
+  applyForDecision(lenderId: string): Promise<MortgageProgress>;
   explainRules(): Promise<readonly SpendingMeter[]>;
 }

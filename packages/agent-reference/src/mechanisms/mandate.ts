@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 /**
  * The bounded OWNER MANDATE and the pilot ODRL adapter (framework A4/A5, profile C1 rules).
  *
@@ -553,7 +554,7 @@ export async function verifyApproval(
   options: { trust: TrustStore; actor: Iri; limits: PilotLimits; at: string },
 ): Promise<
   | { ok: true; approval: OwnerApproval; verification: VerificationResult }
-  | { ok: false; reason: string; verification: VerificationResult }
+  | { ok: false; reason: string; verification: VerificationResult; expiredApproval?: OwnerApproval }
 > {
   const check = await verifyStatement(jws, {
     trust: options.trust,
@@ -586,7 +587,12 @@ export async function verifyApproval(
     return { ok: false, reason: "approval not yet issued", verification: check.verification };
   }
   if (Date.parse(a.validUntil) <= Date.parse(options.at)) {
-    return { ok: false, reason: "approval expired", verification: check.verification };
+    return {
+      ok: false,
+      reason: "approval expired",
+      verification: check.verification,
+      expiredApproval: a,
+    };
   }
   return { ok: true, approval: a, verification: check.verification };
 }
