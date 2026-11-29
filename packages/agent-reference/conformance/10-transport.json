@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)",
   "schema": "agent-conformance/0.1",
   "document": "10-transport.md",
   "requirements": [
@@ -88,11 +88,12 @@
       "tests": [
         "test/runtime-graph-ingress.test.ts",
         "test/durable-capabilities.test.ts",
-        "test/direct-http-adversarial.test.ts"
+        "test/direct-http-adversarial.test.ts",
+        "test/direct-http-sockets.test.ts"
       ],
-      "traces": ["mortgage-main--baseline.json", "mortgage-core--transport-direct-http-live.json"],
+      "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Direct HTTP retries an interrupted delivery with identical bytes and the receiver reuses its recorded reply. Live retry evidence for other transports remains incomplete."
+      "note": "The lost-response test in direct-http-adversarial.test.ts verifies byte-identical retry, replay of the recorded reply and one durable effect. The socket tests check the retry limit across resets, truncation and timeouts. Live retry evidence for other transports remains incomplete."
     },
     {
       "id": "TR-6",
@@ -136,7 +137,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "Direct HTTP status and A2A task states carry no gate verdict. Live A2A and MCP sends in the daemon remain outstanding.",
+      "note": "In direct-http-adversarial.test.ts the signed-refusal test verifies an HTTP 200 carrying a refusal, and the signed-reply tests verify admission on both HTTP 200 and 500. The live Direct HTTP trace shows deferred 202 exchanges and untrusted HTTP metadata. A2A task states likewise carry no gate verdict. Live A2A and MCP sends in the daemon remain outstanding.",
       "bead": "sst-ans.30"
     }
   ]

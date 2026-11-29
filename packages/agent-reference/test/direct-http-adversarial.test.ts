@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)
 import { describe, expect, it, vi } from "vitest";
 import {
   DIRECT_HTTP_PATH,
@@ -176,6 +177,35 @@ describe("request framing", () => {
       await vi.advanceTimersByTimeAsync(21);
       expect(await slow).toMatchObject({ status: 408, body: new Uint8Array() });
       expect(receive).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds the slot and returns the receive result after the body deadline", async () => {
+    const receive = vi.fn(async (): Promise<StepResult> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+      return { disposition: "accepted", outbound: [], decisions: [] };
+    });
+    const binding = new DirectHttpBinding(
+      {
+        receive,
+        endpointsFor: () => [],
+        disclosureHold: () => ({ protected: false, holds: true }),
+      },
+      { maxInProgress: 1, deadlineMs: 20 },
+    );
+    vi.useFakeTimers();
+    try {
+      const responded = vi.fn();
+      const delivery = binding.handle(request);
+      void delivery.then(responded);
+      await vi.advanceTimersByTimeAsync(21);
+      expect(receive).toHaveBeenCalledTimes(1);
+      expect(responded).not.toHaveBeenCalled();
+      expect(await binding.handle(request)).toMatchObject({ status: 503 });
+      await vi.advanceTimersByTimeAsync(40);
+      expect(await delivery).toMatchObject({ status: 202, body: new Uint8Array() });
     } finally {
       vi.useRealTimers();
     }

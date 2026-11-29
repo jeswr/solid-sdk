@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c) -->
 # Brief 60-09 report
 
 Implemented Direct HTTP for signed messages at `POST /awp/exchange`. The handler accepts plain requests and passes the original bytes to the runtime. The Node adapter enforces framing, size, concurrency and deadlines. The guarded client uses the runtime's pinned endpoints and retries an interrupted delivery once with the same bytes. The runtime verifies `inReplyTo` against the local outbox before dispatching a reply.
@@ -35,3 +37,57 @@ The first run of the two new test files failed before implementation. Both mortg
 - Run the mortgage loopback test on a CI worker that allows socket binds. The lane sandbox denied the bind before the socket exchange.
 - Make the engine catalogue count assertion account for the five recorded result-proof paths when the optional adapter is absent.
 - The workspace gate was omitted because it invokes the package build, which regenerates the trace corpus.
+
+## Review round 1 fixes (60-09-b)
+
+The earlier loopback verification had no passing result. Round 1 reproduced a failure after
+a successful bind on Node 24. The engine loaded a dependency that installed a global undici
+dispatcher, and the root guarded fetch refused the send. The binding now lazily creates a
+guarded fetch with its own DNS-pinning transport on Node. The browser bundle uses the browser
+platform implementation. The client requests identity encoding. No dependency or agent-layer
+allowlist change was needed.
+
+The inbound deadline now ends after the body is read. Once the runtime starts processing, the
+listener holds the work slot and returns the runtime's response when it completes. The listener
+caps header and keep-alive time at one second and reserves 32 connections above the in-progress
+cap. The regression test for slow runtime processing reproduced the premature 408 before the fix.
+
+The mortgage test and new socket regressions skip only when a standalone loopback bind probe
+returns `EPERM`. They cover engine-first sends, identity encoding, a 307, one byte-identical
+retry on resets, truncation and timeouts, response size bounds, request framing, slow request
+bodies and a burst of idle sockets. The sandbox denied both the standalone bind and the
+reviewer's probe, so real-socket verification remains outstanding here.
+
+TR-5 now cites the unit test for retry and one durable effect, along with the new socket cases.
+TR-8 cites the signed refusal and reply tests for the synchronous HTTP cases, and the live trace
+for deferred 202 exchanges and untrusted metadata. The authoring markers were corrected in the
+three conformance files. These files are authored evidence with no pinned digest.
+
+### Verification
+
+- `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` and `pnpm exec tsc -p tsconfig.json --noEmit` passed. The initial test typecheck caught use of `Promise.withResolvers` under the ES2023 target. The regression now uses fake timers with ordinary promises.
+- Vitest with `--maxWorkers=1` passed 79 tests across Direct HTTP, conformance, transport bindings, graph ingress, attachment carriage and the browser import graph. Eleven tests skipped on the `EPERM` probe. The final Direct HTTP and conformance rerun passed 37 tests with the same 11 skips.
+- `node scripts/check-no-trace-change.mjs` reported 279 runs, zero disagreements and five blocked paths for both scenarios. The traces, outlines and manifest rows were preserved.
+- `node scripts/check-agent-layers.mjs` from the repo root, `pnpm exec biome check --diagnostic-level=error src test` and `git diff --check` passed.
+- An esbuild smoke check confirmed the browser bundle includes the browser platform and excludes the Node guarded-fetch implementation. The first assertion matched a zero-byte disabled module from a dependency. Checking the included implementation files passed.
+
+## Platform seam (60-09-c)
+
+The listener now obtains its HTTP types and Node's original `createServer` through the
+platform module. The browser platform throws a clear error when asked to listen. The
+guarded client loads lazily on first use. The Node loader uses `@jeswr/guarded-fetch/node`,
+and the manifest and browser Vitest config resolve the browser loader to the root
+`createGuardedFetch`. The engine-first socket regression still exercises the real send path.
+
+The listener uses the same capped interval for its header timer and for the expiry
+carried into the body read. The socket suite now checks that a stalled body receives
+a 408 within the two-second probe window even with a ten-second configured deadline.
+
+- The platform seam and Direct HTTP suites passed 25 tests. Twelve tests skipped
+  on the existing loopback bind probe and remain to be run outside the sandbox.
+- The browser platform config passed 11 tests. The browser platform, static graph,
+  and usage tests passed another 15. An in-memory esbuild check of all three entry
+  points resolved the browser platform and browser guarded-fetch loader.
+- The no-trace compile, typecheck, agent layer guard, and Biome check passed.
+- `check-no-trace-change` reported 279 runs, zero disagreements and five blocked
+  paths for each scenario. Both reruns preserved the traces, outlines, and manifest rows.

@@ -1,21 +1,25 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
 
-import { createGuardedFetch, ResponseBodyTooLargeError } from "@jeswr/guarded-fetch";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import type { IncomingMessage, Server, ServerResponse } from "http";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import type { Socket } from "net";
+import { ResponseBodyTooLargeError } from "@jeswr/guarded-fetch";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { createServer } from "../platform/index.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
 import { carriageBytes, DOCUMENT_MEDIA_TYPE, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
 import type { ByteMessage } from "./bytes.js";
+
+type IncomingMessage = import("../platform/index.js").IncomingMessage;
+type ServerResponse = import("../platform/index.js").ServerResponse;
 
 export const DIRECT_HTTP_BINDING = "direct-http/0.1";
 export const DIRECT_HTTP_PATH = "/awp/exchange";
 
 const LOOPBACK = ["127.0.0.1", "::1"];
 const DEFAULT_DEADLINE_MS = 10_000;
+const MAX_HEADER_MS = 1_000;
+const CONNECTION_MARGIN = 32;
 
 type HeadersMap = Readonly<Record<string, string | readonly string[] | undefined>>;
 type RequestHead = { readonly method: string; readonly path: string; readonly headers: HeadersMap };
@@ -120,7 +124,7 @@ export interface DirectHttpOptions {
   readonly deadlineMs?: number;
   /** Permit pinned literal loopback endpoints over plain HTTP for local runs. */
   readonly allowLoopback?: boolean;
-  /** Leave replies in the runtime outbox for later transmission with send(). */
+  /** Send replies later to the pinned peer via send(). Synchronous replies are also returned to identical retries. */
   readonly deferReplies?: boolean;
   /** Trusted host hook for observing the local runtime result and scheduling its outbound work. */
   readonly onReceive?: (result: StepResult) => void;
@@ -131,7 +135,7 @@ export interface DirectHttpOptions {
 export interface DirectHttpListenOptions {
   readonly port?: number;
   readonly host?: string;
-  /** The operator terminates HTTPS before forwarding to this listener. */
+  /** The operator terminates HTTPS and enforces public connection limits before forwarding. */
   readonly httpsTermination?: true;
 }
 
@@ -166,7 +170,7 @@ export class DirectHttpBinding {
     return this.handleBody(request, async () => request.body);
   }
 
-  /** Shared framing and deadline for materialized and streaming request bodies. */
+  /** Shared framing and pre-dispatch deadline for materialized and streaming request bodies. */
   async handleBody(
     head: RequestHead,
     read: (length: number, signal: AbortSignal) => Promise<Uint8Array>,
@@ -179,29 +183,31 @@ export class DirectHttpBinding {
     this.inProgress++;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<DirectHttpResponse>((resolve) => {
+    const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        resolve(empty(408));
+        reject(controller.signal.reason);
       }, remainingMs);
     });
-    const work = (async () => {
+    try {
       let bytes: Uint8Array;
       try {
-        bytes = await read(frame.length, controller.signal);
+        bytes = await Promise.race([deadline, read(frame.length, controller.signal)]);
       } catch {
         return empty(controller.signal.aborted ? 408 : 400);
+      } finally {
+        clearTimeout(timer);
       }
       if (controller.signal.aborted) return empty(408);
       if (bytes.byteLength > this.maxEnvelopeBytes) return empty(413);
       if (bytes.byteLength !== frame.length) return empty(400);
+      // Once dispatched, the runtime may act on the message. Return its completed result.
       const result = await this.runtime.receive(
         { bytes, mediaType: frame.mediaType } satisfies ByteMessage,
         { binding: DIRECT_HTTP_BINDING, directHttp: {} },
       );
       this.options.onReceive?.(result);
       if (result.malformedCarriage) return empty(400);
-      if (controller.signal.aborted) return empty(408);
       if (this.options.deferReplies || !result.messageId) return empty(202);
       const reply = result.outbound.find((out) => out.message.inReplyTo === result.messageId);
       if (!reply || !this.runtime.disclosureHold(reply.id).holds) return empty(202);
@@ -212,13 +218,11 @@ export class DirectHttpBinding {
         headers: bodyHeaders(message.bytes, message.mediaType),
         body: new Uint8Array(message.bytes),
       };
-    })()
-      .catch(() => empty(500))
-      .finally(() => {
-        this.inProgress--;
-        clearTimeout(timer);
-      });
-    return Promise.race([work, deadline]);
+    } catch {
+      return empty(500);
+    } finally {
+      this.inProgress--;
+    }
   }
 
   async send(out: OutboundMessage): Promise<{ response: DirectHttpResponse; reply?: StepResult }> {
@@ -273,8 +277,9 @@ export class DirectHttpBinding {
     endpoint: URL,
     request: DirectHttpRequest,
   ): Promise<DirectHttpResponse> {
+    const { createDirectHttpGuardedFetch } = await import("./direct-http-guarded-fetch.js");
     let attempted = false;
-    const guardedFetch = createGuardedFetch({
+    const guardedFetch = createDirectHttpGuardedFetch({
       allowLoopback: this.allowLoopback,
       maxBytes: this.maxEnvelopeBytes,
       timeoutMs: this.deadlineMs,
@@ -287,7 +292,7 @@ export class DirectHttpBinding {
     try {
       response = await guardedFetch(endpoint, {
         method: request.method,
-        headers: request.headers,
+        headers: { ...request.headers, "accept-encoding": "identity" },
         body: request.body,
         credentials: "omit",
         redirect: "manual",
@@ -350,10 +355,8 @@ async function listen(
 ): Promise<DirectHttpListener> {
   if (!LOOPBACK.includes(host) && httpsTermination !== true)
     throw new Error("Non-loopback direct HTTP requires declared HTTPS termination");
-  // Load the Node adapter only when listening; the handler also runs in the browser engine.
-  const { createServer } = process.getBuiltinModule("http") as typeof import("http");
   const pendingHeaders = new WeakMap<
-    Socket,
+    IncomingMessage["socket"],
     { timer: ReturnType<typeof setTimeout>; expires: number }
   >();
   const incoming = async (req: IncomingMessage, res: ServerResponse) => {
@@ -372,16 +375,20 @@ async function listen(
         .writeHead(response.status, { ...response.headers, connection: "close" })
         .end(response.body);
   };
-  const server: Server = createServer({ headersTimeout: deadlineMs, requestTimeout: 0 }, incoming);
-  // Incomplete headers also consume sockets. Leave room to answer overload with 503.
-  server.maxConnections = maxInProgress * 2;
+  const headerTimeoutMs = Math.min(deadlineMs, MAX_HEADER_MS);
+  const server = createServer(
+    { headersTimeout: headerTimeoutMs, keepAliveTimeout: headerTimeoutMs, requestTimeout: 0 },
+    incoming,
+  );
+  // Short-lived connections awaiting headers have their own margin above the work limit.
+  server.maxConnections = maxInProgress + CONNECTION_MARGIN;
   server.maxRequestsPerSocket = 1;
   server.on("checkContinue", incoming);
   server.on("checkExpectation", incoming);
   server.on("connection", (socket) => {
     // Start the header deadline at accept, including connections that send nothing.
-    const timer = setTimeout(() => socket.destroy(), deadlineMs);
-    pendingHeaders.set(socket, { timer, expires: performance.now() + deadlineMs });
+    const timer = setTimeout(() => socket.destroy(), headerTimeoutMs);
+    pendingHeaders.set(socket, { timer, expires: performance.now() + headerTimeoutMs });
     socket.once("close", () => clearTimeout(timer));
   });
   server.on("clientError", (_error, socket) => {

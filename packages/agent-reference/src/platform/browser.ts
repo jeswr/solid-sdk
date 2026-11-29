@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
 import { Buffer } from "./browser-buffer.js";
 import { packageFiles } from "./package-files.js";
 
@@ -61,6 +63,10 @@ export function isDeepStrictEqual(a: unknown, b: unknown): boolean {
 
 export const process = { env: {}, pid: 0 };
 export const sep = "/";
+
+export function createServer(): never {
+  throw new Error("Direct HTTP listening is not available in a browser");
+}
 
 function unavailable(..._args: unknown[]): never {
   throw new Error("not available in a browser");

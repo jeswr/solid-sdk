@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -8,6 +9,7 @@ import { expect, it } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { type OutlineEntry, outlineOf } from "../src/trace/types.js";
+import { requireLoopback } from "./helpers/direct-http-loopback.js";
 
 const root = join(import.meta.dirname, "..");
 const configuration = "transport-direct-http-live";
@@ -44,10 +46,6 @@ it("keeps the published mortgage-core outline through two separate HTTP handlers
 });
 
 it("keeps the mortgage-core outline over real loopback sockets", async (context) => {
-  try {
-    await mortgage(true);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
-    context.skip("The sandbox denies listen on loopback");
-  }
+  await requireLoopback(context);
+  await mortgage(true);
 });
