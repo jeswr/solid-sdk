@@ -82,9 +82,8 @@
     }
   ],
   "generated": {
-    "commit": "146e94ae400e2ec6c98c6a24b099243a5c0d4bc7",
-    "core": "scripted",
-    "statement": "sha-256:d3cb264b8b5dd9e46726c293b796389e53ac9b3546402af267a978e28aa6aaf4"
+    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
+    "core": "scripted"
   },
   "standIns": [
     {
@@ -266,7 +265,7 @@
       "caption": "The tenant’s bank's bank full statements statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6fc9b1565121758e3013c6903ed1e4980f612f011d02664e682eae8c61384eb2"
+        "sha-256:7d4c77a959fe7d062a4558809c307a8f5afdba44a0822c2e6bcd9217005e4f22"
       ]
     },
     {
@@ -562,7 +561,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:118ec2a8f6263ca48d2c0ad5fe533287df81830e2a1fc6c5b9acf138598be50c"
+        "sha-256:41387b448016e8a2f2549cfd32ad651aecd1241cb1feabee6387b7337764bdc3"
       ]
     },
     {
@@ -986,7 +985,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3b2f877d734233fe1f08e10bd5f35399d02f79aa6f4cbc13dd25a20fee57756a"
+        "sha-256:265c2b7a88888d3e4102386be410bd665dda9a50c15d551961977e87b5d310d1"
       ]
     },
     {
@@ -1060,7 +1059,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:59b05c7ee65e8c680a9e105bbd2d883df399e6123a2b4e47e2273e378a14d5e5"
+        "sha-256:234887087aaf260f8674628c96b26ae7d86516d3f15a7ec7f7b896fb7975eb70"
       ]
     }
   ],

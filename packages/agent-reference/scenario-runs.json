@@ -7,8 +7,14 @@
       "useCase": "age-check",
       "path": "main",
       "settlement": "rdf-order",
-      "status": "blocked",
-      "reason": "needs a proof system: needs the sparq-zk-result/5 package, which is not installed"
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "age-check--baseline.json"
     },
     {
       "scenario": "age-check",
@@ -1549,8 +1555,14 @@
       "useCase": "introduction",
       "path": "main",
       "settlement": "rdf-order",
-      "status": "blocked",
-      "reason": "needs a proof system: needs the sparq-zk-result/5 package, which is not installed"
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "introduction--baseline.json"
     },
     {
       "scenario": "introduction",
@@ -2765,27 +2777,6 @@
       ],
       "addedExchanges": 0,
       "trace": "mortgage-main--transport-email.json"
-    },
-    {
-      "scenario": "mortgage-main",
-      "useCase": "mortgage-in-principle",
-      "path": "step-down-refused",
-      "settlement": "rdf-order",
-      "configuration": "transport-email",
-      "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "configuration-mismatch",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "configuration-mismatch"
-      },
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-main--step-down-refused--transport-email.json"
     },
     {
       "scenario": "mortgage-main",
@@ -16433,8 +16424,18 @@
       "path": "hidden-validity-proof",
       "settlement": "rdf-order",
       "what": "Show valid until at least a date while hiding the actual date",
-      "status": "blocked",
-      "reason": "needs a proof system: needs the sparq-zk-result/5 package, which is not installed"
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "expected": {
+        "outcome": "admit",
+        "reason": "fit-for-use"
+      },
+      "consequences": [],
+      "trace": "right-to-work--hidden-validity-proof--baseline.json"
     },
     {
       "scenario": "salary-account-change",
@@ -16992,8 +16993,14 @@
       "useCase": "tenancy-application",
       "path": "main",
       "settlement": "rdf-order",
-      "status": "blocked",
-      "reason": "needs a proof system: needs the sparq-zk-result/5 package, which is not installed"
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "tenancy-application--baseline.json"
     },
     {
       "scenario": "tenancy-application",
@@ -17140,8 +17147,14 @@
       "useCase": "visa-application",
       "path": "main",
       "settlement": "rdf-order",
-      "status": "blocked",
-      "reason": "needs a proof system: needs the sparq-zk-result/5 package, which is not installed"
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "visa-application--baseline.json"
     },
     {
       "scenario": "visa-application",
@@ -17200,6 +17213,27 @@
         }
       ],
       "trace": "wearable-data--branch-1--baseline.json"
+    },
+    {
+      "scenario": "mortgage-main",
+      "useCase": "mortgage-in-principle",
+      "path": "step-down-refused",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "configuration-mismatch",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "configuration-mismatch"
+      },
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-main--step-down-refused--transport-email.json"
     }
   ]
 }
