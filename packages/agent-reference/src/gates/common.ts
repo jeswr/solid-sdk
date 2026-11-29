@@ -259,6 +259,15 @@ export class GateMemory {
 }
 
 export interface GateContext {
+  /** Current verified mandate for a peer, supplied by its authority resolver. */
+  readonly representationMandate?: (
+    party: string,
+    actor: string,
+    mandate: string | undefined,
+  ) =>
+    | { readonly version: number; readonly validFrom: string; readonly validUntil: string }
+    | undefined;
+
   readonly accessPod?: import("../standins/pod-access.js").EvidencePod;
   readonly referenceResource?: (resource: string) => string;
   readonly translateAccess?: (

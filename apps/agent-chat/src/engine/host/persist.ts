@@ -38,6 +38,12 @@ export async function signingChallenge(bytes: Uint8Array<ArrayBuffer>): Promise<
   return base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 }
 
+export type Authorize = (
+  bytes: Uint8Array<ArrayBuffer>,
+  kind: SignedKind,
+  challenge: string,
+) => Promise<AuthorizationResult>;
+
 export interface EngineOpenOptions {
   readonly commit: string;
   readonly demoMode?: boolean;
@@ -45,11 +51,7 @@ export interface EngineOpenOptions {
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
   /** Verify the digest of these draft bytes. Mandate bytes encode the two base64url drafts. */
-  readonly authorize?: (
-    bytes: Uint8Array<ArrayBuffer>,
-    kind: SignedKind,
-    challenge: string,
-  ) => Promise<AuthorizationResult>;
+  readonly authorize?: Authorize;
 }
 
 export interface RuntimeCheckpoint {
@@ -63,6 +65,7 @@ export interface RuntimeCheckpoint {
 
 export interface PausedPurchase {
   readonly productId: string;
+  readonly variant?: string;
   readonly checkout: string;
   readonly invoice: string;
   readonly payment?: string;
@@ -89,6 +92,7 @@ interface MortgageCheckpoint {
 
 interface CheckpointData {
   readonly principal: DeviceKey;
+  readonly principalRecords?: readonly string[];
   readonly trace: TraceCheckpoint;
   readonly payments: PaymentLedger["entries"];
   readonly purchase?: PausedPurchase;
@@ -99,7 +103,6 @@ interface CheckpointData {
       {
         chatText: string;
         ruleText?: string;
-        disclosure?: { offered: readonly DisclosureField[]; withheld: readonly string[] };
       }
     >
   >;

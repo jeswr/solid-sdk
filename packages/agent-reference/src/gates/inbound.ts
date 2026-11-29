@@ -844,6 +844,22 @@ export class InboundGate {
         reason: "representation-invalid",
       });
     }
+    const mandate = this.deps.gate.representationMandate?.(s.party, s.actor, s.mandateId);
+    if (
+      (mandate !== undefined || s.mandateId !== undefined || s.mandateVersion !== undefined) &&
+      (!mandate ||
+        s.mandateId === undefined ||
+        s.mandateVersion !== mandate.version ||
+        Date.parse(s.validFrom) < Date.parse(mandate.validFrom) ||
+        Date.parse(s.validUntil) > Date.parse(mandate.validUntil))
+    )
+      return done({
+        ...base,
+        party: s.party,
+        statement: s.id,
+        outcome: "not-accepted",
+        reason: "representation-invalid",
+      });
     const now = Date.parse(at);
     if (now < Date.parse(s.validFrom) || now >= Date.parse(s.validUntil)) {
       return done({

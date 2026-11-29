@@ -2,7 +2,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { isMoney, periodEnd } from "@jeswr/agent-consent";
 import type { OwnerMandate, RuntimeState } from "@jeswr/agent-reference/host";
-import { storeById } from "../world.js";
 import type { SpendingLimit, SpendingMeter } from "./tools.js";
 
 export const PURPOSE = "urn:purpose:shopping-agent";
@@ -32,7 +31,6 @@ function ruleId(store: string): string {
 }
 
 export function spendingRule(limit: SpendingLimit): Rule {
-  storeById(limit.store);
   if (limit.kind !== "monthly" && limit.kind !== "per-purchase")
     throw new TypeError("Expected a per-purchase or monthly limit");
   const { minor, currency } = limit.limit;
@@ -95,9 +93,8 @@ export function changeMandate(
   change: MandateChange,
   version = current.version + 1,
 ): OwnerMandate {
-  const store = storeById(change.store);
   const permissions = (current.autonomous.permissions ?? []).filter(
-    ({ id }) => id !== ruleId(store.id),
+    ({ id }) => id !== ruleId(change.store),
   );
   if (change.kind !== "off") permissions.push(spendingRule(change));
   return {
@@ -123,6 +120,9 @@ export function readMeters(
         store: limit.store,
         kind: limit.kind,
         limit: limit.limit,
+        ...(limit.kind === "monthly" && limit.perPurchaseMax
+          ? { perPurchaseMax: limit.perPurchaseMax }
+          : {}),
         used: { currency, minor: used },
         remaining: { currency, minor: Math.max(0, minor - used) },
         ...(limit.kind === "monthly"

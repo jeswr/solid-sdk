@@ -1,10 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type { ProductView } from "../engine/types.js";
-import { AGENT_NAME, PERSONAS } from "../engine/world.js";
-import { ApprovalSheet, HoldToConfirm } from "./approval.js";
+import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
 import { Icon } from "./art.js";
 import { Composer, Conversation } from "./chat.js";
 import { Accounts, Activity, CanDo, Glance } from "./screens.js";
@@ -25,17 +24,19 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
   );
   const [view, setView] = useState<View>("chat");
   const [record, setRecord] = useState<string>();
-  const [sheetHidden, setSheetHidden] = useState(false);
+  const [hiddenRequest, setHiddenRequest] = useState<string>();
+  const resume = useSigning(engine.demoMode);
   const [resuming, setResuming] = useState(false);
+  const [opened, setOpened] = useState(false);
   const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
-  const products: ProductView[] = state.chats.flatMap((c) =>
-    c.messages.flatMap((m) => (m.type === "products" ? m.items : [])),
-  );
   const pending = state.pending;
   const showSheet =
-    pending && !sheetHidden && pending.chatId === state.activeChat && view === "chat";
+    pending &&
+    pending.request.id !== hiddenRequest &&
+    pending.chatId === state.activeChat &&
+    view === "chat";
   const openRecord = (id?: string) => {
     setRecord(id);
     setView("activity");
@@ -47,7 +48,18 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
   const title =
     view === "chat" ? (chat?.title ?? "New chat") : NAV.find((n) => n.id === view)?.label;
 
-  if (!state.deviceKid)
+  useEffect(() => {
+    void engine.ready.then(() => setOpened(true));
+  }, [engine]);
+
+  if (state.startupError)
+    return (
+      <p className="column muted" role="alert">
+        {state.startupError}
+      </p>
+    );
+
+  if (!opened)
     return (
       <p className="column muted" role="status">
         Opening Errand…
@@ -130,7 +142,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         <button
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
-          onClick={() => engine.stop()}
+          onClick={() => void engine.stop()}
           disabled={state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
         >
@@ -161,21 +173,28 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
             </span>
             {!state.readOnly &&
               !state.resumeBlocked &&
-              (resuming ? (
+              (resuming && !resume.locked ? (
                 <div style={{ width: 170 }}>
                   <HoldToConfirm
                     label="Hold to resume"
                     onConfirm={() => {
-                      setResuming(false);
-                      engine.resume();
+                      void resume
+                        .sign((authorize) => engine.resume(authorize))
+                        .then(() => setResuming(false));
                     }}
                   />
                 </div>
               ) : (
-                <button type="button" className="btn" onClick={() => setResuming(true)}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={resume.locked}
+                  onClick={() => setResuming(true)}
+                >
                   Resume
                 </button>
               ))}
+            {resume.error && <span role="alert">{resume.error}</span>}
           </div>
         )}
         {view === "chat" && !state.resetting && (
@@ -184,7 +203,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
               session={session}
               state={state}
               onWhy={openRecord}
-              onOpenApproval={() => setSheetHidden(false)}
+              onOpenApproval={() => setHiddenRequest(undefined)}
             />
             <Composer session={session} state={state} />
           </>
@@ -215,13 +234,14 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         ))}
       </nav>
 
+      {resume.dialog}
+      {state.needsSetup && view === "chat" && <SetupSheet engine={engine} />}
       {showSheet && pending && (
         <ApprovalSheet
           key={pending.request.id}
           request={pending.request}
           engine={engine}
-          products={products}
-          onClose={() => setSheetHidden(true)}
+          onClose={() => setHiddenRequest(pending.request.id)}
         />
       )}
     </div>

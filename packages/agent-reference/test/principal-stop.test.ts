@@ -335,9 +335,43 @@ it("clears trust holds and refuses a pre-stop trust decision for the same held m
   expect(runtime.pendingTrustRequests()[id]).toEqual(hold);
   expect(await runtime.submitTrustDecision(id, old)).toMatchObject({
     disposition: "rejected",
-    reason: "approval-denied",
+    reason: "stopped-by-principal",
     outbound: [],
   });
   expect(runtime.pendingTrustRequests()[id]).toEqual(hold);
   expect((await runtime.submitTrustDecision(id, await sign())).outbound).toHaveLength(1);
+});
+
+it("records the same stop reason returned for a pre-stop trust approval", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const id = "urn:approval:pre-stop-trust";
+  const proof = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id,
+    issuer: principal.party,
+    actor: principal.actor,
+    actionDigest: "sha-256:pre-stop-trust",
+    conversation: "urn:conversation:trust",
+    decision: "approve",
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+  });
+  f.advance(1);
+  await runtime.stop(await f.instruction("stop", 1));
+  f.advance(1);
+  await runtime.resume(await f.instruction("resume", 2));
+  expect(await runtime.submitTrustDecision("urn:hold:trust", proof)).toMatchObject({
+    reason: "stopped-by-principal",
+    outbound: [],
+  });
+  expect(f.ledger.entries()).toContainEqual(
+    expect.objectContaining({
+      record: expect.objectContaining({
+        type: "approval-refused",
+        id,
+        reason: "stopped-by-principal",
+      }),
+    }),
+  );
 });

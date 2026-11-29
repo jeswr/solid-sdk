@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex GPT-6
-import { webcrypto } from "node:crypto";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Engine } from "../src/engine/engine.js";
+// AUTHORED-BY Codex GPT-6.2 Sol
+import type { ApprovalView, Engine } from "../src/engine/engine.js";
 import { ApprovalSheet } from "../src/ui/approval.js";
 
 let container: HTMLDivElement;
@@ -12,7 +12,6 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("crypto", webcrypto);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -44,45 +43,60 @@ function hold(name: string) {
 
 describe("approval holds", () => {
   it.each([
-    { terms: "share selection", start: "Share 3", edit: "Share Employer", updated: "Share 2" },
+    {
+      terms: "share selection",
+      start: "Share 2",
+      edit: "Share Bank balance",
+      updated: "Propose sharing less",
+    },
     {
       terms: "limit draft",
       start: "Hold to set limit",
-      edit: "Allowance",
+      edit: "Each purchase",
       updated: "Hold to set limit",
     },
   ])("requires a fresh hold after the $terms changes", async ({ terms, start, edit, updated }) => {
-    const engine = new Engine({ pace: 0, demoMode: true });
-    await engine.ready;
-    const chatId = engine.getState().activeChat;
     const sharing = terms === "share selection";
-    const action = sharing ? engine.mortgageApply(chatId) : engine.buy(chatId, "p:socks");
-    try {
-      const request = await vi.waitFor(() => {
-        const request = engine.getState().pending?.request;
-        if (!request) throw new Error("Approval has not opened");
-        return request;
-      });
-      act(() =>
-        root.render(
-          createElement(ApprovalSheet, { request, engine, products: [], onClose: vi.fn() }),
-        ),
-      );
-      if (!sharing) act(() => button("Set a spending limit").click());
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      hold(start);
-      act(() => vi.advanceTimersByTime(600));
-      act(() => button(edit).click());
-      act(() => vi.advanceTimersByTime(1200));
-      expect(container.querySelector('[aria-label="Confirm it is you"]')).toBeNull();
-      expect(button(`${updated} (press and hold)`).textContent).toBe(updated);
-
-      hold(updated);
-      act(() => vi.advanceTimersByTime(1200));
-      expect(container.querySelector('[aria-label="Confirm it is you"]')).not.toBeNull();
-    } finally {
-      engine.stop();
-      await action.catch(() => undefined);
-    }
+    const request: ApprovalView = {
+      id: "urn:question:test",
+      title: "May I go ahead?",
+      kind: "approval",
+      facts: [{ label: "Recipient", value: "Fictional organisation" }],
+      ...(sharing
+        ? {
+            disclosure: {
+              offered: [
+                {
+                  id: "urn:claim:income",
+                  claimType: "income.gross.monthly-series",
+                  optional: false,
+                },
+                { id: "urn:claim:balance", claimType: "deposit.balance", optional: true },
+              ],
+              withheld: [],
+            },
+          }
+        : { limit: { amount: 1200, store: "store:stride", raising: false } }),
+    };
+    const respond = vi.fn<Engine["respond"]>(async (_id, _selection, authorize) => {
+      await authorize(new Uint8Array(), "awp-approval+jws", "test-challenge");
+    });
+    const engine = { demoMode: true, respond };
+    act(() => root.render(createElement(ApprovalSheet, { request, engine, onClose: vi.fn() })));
+    if (!sharing) act(() => button("Set a spending limit").click());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    hold(start);
+    act(() => vi.advanceTimersByTime(600));
+    act(() => button(edit).click());
+    act(() => vi.advanceTimersByTime(1200));
+    expect(container.querySelector('[aria-label="Confirm it is you"]')).toBeNull();
+    expect(button(`${updated} (press and hold)`).textContent).toBe(updated);
+    hold(updated);
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    await vi.waitFor(() =>
+      expect(container.querySelector('[aria-label="Confirm it is you"]')).not.toBeNull(),
+    );
+    await act(async () => button("Cancel verification").click());
+    expect(respond).toHaveBeenCalledOnce();
   });
 });

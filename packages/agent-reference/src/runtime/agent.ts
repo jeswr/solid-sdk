@@ -1467,6 +1467,8 @@ export class AgentRuntime {
       !statement ||
       check.signer?.subject !== mandate.issuer ||
       statement.party !== mandate.issuer ||
+      statement.mandateId !== mandate.id ||
+      statement.mandateVersion !== mandate.version ||
       statement.actor !== this.identity.actor ||
       ![...this.keysByAlg.values()].some(({ kid }) => kid === statement.actorKid) ||
       Date.parse(statement.issuedAt) > Date.parse(at) ||
@@ -3149,10 +3151,19 @@ export class AgentRuntime {
         limits: this.limits,
         at: this.now(),
       });
+      if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
+        this.record({
+          type: "approval-refused",
+          reason: "stopped-by-principal",
+          id: approval.approval.id,
+          at: this.now(),
+        });
+        this.persist();
+        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+      }
       if (
         !hold ||
         !approval.ok ||
-        this.approvalBeforeStop(approval.approval.issuedAt) ||
         approval.approval.actionDigest !== hold.digest ||
         approval.approval.conversation !== hold.message.conversation ||
         this.state.usedApprovals[approval.approval.id] ||

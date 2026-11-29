@@ -360,7 +360,7 @@ export async function verifyUser(
   }
 }
 
-/** Use the host's draft digest as the input to the passkey ceremony. */
+/** Verify the host challenge for the exact submitted draft bytes. */
 export async function verifySigningChallenge(
   challenge: string,
   displayName: string,

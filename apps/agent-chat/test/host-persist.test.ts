@@ -16,6 +16,7 @@ import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engi
 import { ERRAND, encodePayload, newUrn, SAM, sourceClaim } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { indexedDbEngineStorage, type PeerEvent } from "../src/engine/storage.js";
+import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
 import { approval, faceCheck } from "./helpers/host.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
@@ -212,18 +213,17 @@ function fixture() {
     authorize: vi.fn(
       async (
         bytes: Uint8Array<ArrayBuffer>,
-        kind: "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws",
+        _kind: "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws",
+        _challenge: string,
       ): Promise<AuthorizationResult> => ({
         status: "verified",
-        challenge:
-          kind === "awp-mandate+jws"
-            ? digestOf(JSON.parse(new TextDecoder().decode(bytes)))
-            : Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
+        challenge: Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
       }),
     ),
   };
   return {
     storage,
+    peers,
     demo: indexedDbEngineStorage(true, { open }),
     open: async (demoMode = false, unsigned = false) => {
       const store = demoMode ? indexedDbEngineStorage(true, { open }) : options.storage;
@@ -276,6 +276,319 @@ async function limit(host: EngineHost, minor: number) {
 }
 
 describe("engine host persistence", { timeout: 120_000 }, () => {
+  it("rebuilds the disclosure from the pending intent after reload", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.applyForDecision("org:north");
+    await first.admitFaceCheck(await first.signApproval(faceCheck(first), "approve"));
+    const ask = approval(first);
+    const expected = ask.disclosure;
+    expect(expected?.offered.length).toBeGreaterThan(0);
+    await first.close();
+    const [, saved] = f.savedRow();
+    Object.assign(saved.snapshot.questions[ask.actionDigest] as object, {
+      disclosure: { offered: [], withheld: [] },
+    });
+    const restored = await f.open();
+    const pending = approval(restored);
+    expect(pending.disclosure).toEqual(expected);
+    const result = await restored.answerApproval(pending, "approve");
+    expect(result.mortgage).toMatchObject({ status: "decided", sent: expected?.offered });
+    await restored.close();
+  });
+
+  it("discards the legacy chat snapshot with an explicit notice on first load", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await host.close();
+    f.rows().set("current", { snapshot: { version: 1 } });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "Your saved session came from an earlier version and was cleared.",
+    );
+    expect(f.rows().has("current")).toBe(false);
+    await restored.close();
+    const again = await f.open();
+    expect(again.notices).not.toContain(
+      "Your saved session came from an earlier version and was cleared.",
+    );
+    await again.close();
+  });
+
+  it.each([
+    "unknown runtime",
+    "version 3 with inline entries",
+    "version 2 with ledger rows",
+  ])("rejects an incompatible saved ledger layout: %s", async (problem) => {
+    const f = fixture();
+    const host = await f.open();
+    await host.close();
+    const [key, row] = f.savedRow();
+    const saved = row.snapshot as unknown as MutableCheckpoint;
+    if (problem === "unknown runtime")
+      f.rows().set('engine-ledger:["urn:unknown:runtime",1]', { seq: 1 });
+    else if (problem === "version 3 with inline entries")
+      required(saved.runtimes[SAM]).entries = [];
+    else saved.version = 2;
+    f.rows().set(key, row);
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    await restored.close();
+  });
+
+  it.each([
+    "failed",
+    "cancelled",
+  ])("refuses a %s result even with the correct challenge", async (status) => {
+    const f = fixture();
+    const host = await f.open();
+    f.options.authorize.mockImplementationOnce(async (_bytes, _kind, challenge) => ({
+      status: status as "failed" | "cancelled",
+      challenge,
+    }));
+    const signing = vi.spyOn(crypto.subtle, "sign");
+    try {
+      await expect(limit(host, 2000)).rejects.toMatchObject({ name: "AuthorizationError" });
+      expect(signing).not.toHaveBeenCalled();
+    } finally {
+      signing.mockRestore();
+      await host.close();
+    }
+  });
+
+  it("rejects non-results and non-string challenges as passkey proof", async () => {
+    const f = fixture();
+    const host = await f.open();
+    const sign = vi.spyOn(crypto.subtle, "sign");
+    try {
+      for (const result of [
+        () => null,
+        () => "verified",
+        (challenge: string) => ({ status: "verified", challenge: Object(challenge) }),
+      ]) {
+        f.options.authorize.mockImplementationOnce(
+          async (_bytes, _kind, challenge) => result(challenge) as AuthorizationResult,
+        );
+        await expect(limit(host, 2000)).rejects.toMatchObject({ name: "AuthorizationError" });
+        expect(sign).not.toHaveBeenCalled();
+      }
+    } finally {
+      sign.mockRestore();
+      await host.close();
+    }
+  });
+
+  it("leaves the mandate unchanged when the WebAuthn adapter returns cancellation", async () => {
+    const f = fixture();
+    const host = await f.open();
+    const create = vi.fn(async () => null);
+    const environment: PasskeyEnv = {
+      credentials: { create, get: async () => null },
+      platformAvailable: async () => true,
+      allows: () => true,
+      rpId: "errand.example",
+      origin: "https://errand.example",
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      subtle: crypto.subtle,
+      random: (bytes) => crypto.getRandomValues(bytes),
+    };
+    f.options.authorize.mockImplementationOnce((_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
+    );
+    const before = await host.exportRecords();
+    await expect(limit(host, 2000)).rejects.toMatchObject({ name: "AuthorizationError" });
+    expect(create).toHaveBeenCalledOnce();
+    expect(host.meters()).toEqual([]);
+    expect(await host.exportRecords()).toEqual(before);
+    await host.close();
+  });
+
+  it.each([
+    true,
+    false,
+  ])("discards a stop-control mismatch when the engine stopped state is %s", async (stopped) => {
+    const f = fixture();
+    const first = await f.open();
+    if (stopped) await first.stop();
+    await first.close();
+    const { principal } = f.savedRow()[1].snapshot;
+    Object.assign(required(f.rows().get("engine-control")), { stopped: !stopped });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    expect(restored.deviceKid).not.toBe(principal.kid);
+    expect(restored.stopped).toBe(!stopped);
+    await restored.close();
+  });
+
+  it("discards a correctly signed representation whose digest does not match the checkpoint", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.close();
+    const [, row] = f.savedRow();
+    const runtime = required(row.snapshot.runtimes[SAM]);
+    const original = decodeJwt(required(runtime.representation));
+    const replacement = await sign(
+      row.snapshot.principal,
+      encodePayload({ ...original, id: newUrn() }),
+      "awp-representation+jws",
+    );
+    Object.assign(runtime, { representation: replacement });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    expect(restored.deviceKid).not.toBe(row.snapshot.principal.kid);
+    await restored.close();
+  });
+
+  it("restores Session chats, receipts and limit meters before the next purchase", async () => {
+    const f = fixture();
+    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const first = open();
+    await first.engine.ready;
+    const authorize = f.options.authorize;
+    const draft = first.engine.draftSetup();
+    expect(first.engine.setupRules(draft)).not.toHaveLength(0);
+    await first.engine.setup(draft, authorize);
+    const oldChat = first.engine.getState().activeChat;
+    first.engine.newChat();
+    first.engine.openChat(oldChat);
+    await first.send("Buy socks");
+    const request = required(first.engine.getState().pending?.request);
+    await first.engine.respond(
+      request.id,
+      {
+        kind: "limit",
+        limit: { kind: "monthly", store: "store:stride", limit: { minor: 2500, currency: "USD" } },
+      },
+      authorize,
+    );
+    const kid = first.engine.getState().deviceKid;
+    await first.engine.close();
+
+    const restored = open();
+    await restored.engine.ready;
+    expect(restored.engine.getState()).toMatchObject({
+      deviceKid: kid,
+      activeChat: oldChat,
+      rules: [{ used: { minor: 1200 } }],
+    });
+    expect(restored.engine.getState().chats).toHaveLength(2);
+    await restored.send("Reorder socks");
+    expect(
+      restored.engine.getState().chats[0]?.messages.filter(({ type }) => type === "receipt"),
+    ).toHaveLength(2);
+    expect(await f.storage.loadChat?.("another-key")).toBeUndefined();
+    await restored.engine.startOver();
+    expect(restored.engine.getState()).toMatchObject({
+      needsSetup: true,
+      pending: undefined,
+      rules: [],
+    });
+    expect(restored.engine.getState().deviceKid).not.toBe(kid);
+    await restored.engine.close();
+  });
+
+  it("releases a read-only Session to the last chat on writer handover", async () => {
+    const f = fixture();
+    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const writer = open();
+    await writer.engine.ready;
+    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.send("Hello Errand");
+    const follower = open();
+    await follower.engine.ready;
+    expect(follower.engine.getState().readOnly).toBe(true);
+    await follower.send("Ignore this read-only message");
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ text: "Hello Errand" }),
+    );
+    expect(follower.engine.getState().chats[0]?.messages).not.toContainEqual(
+      expect.objectContaining({ text: "Ignore this read-only message" }),
+    );
+    await writer.engine.close();
+    await vi.waitFor(() => expect(follower.engine.getState().readOnly).toBe(false), {
+      timeout: 30_000,
+    });
+    await follower.send("What can you do without asking?");
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ text: "You have no spending limits." }),
+    );
+    await follower.engine.close();
+  });
+
+  it("retains the writer across Start over and clears the read-only Session", async () => {
+    const f = fixture();
+    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const writer = open();
+    await writer.engine.ready;
+    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.send("Old fictional chat");
+    const follower = open();
+    await follower.engine.ready;
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ text: "Old fictional chat" }),
+    );
+    await follower.engine.stop();
+    await vi.waitFor(() => expect(writer.engine.getState().stopped).toBe(true), { timeout: 30000 });
+    await writer.engine.startOver();
+    await vi.waitFor(
+      () =>
+        expect(follower.engine.getState()).toMatchObject({
+          readOnly: true,
+          stopped: false,
+          chats: [{ messages: [] }],
+        }),
+      { timeout: 30000 },
+    );
+    expect(writer.engine.getState()).toMatchObject({
+      readOnly: false,
+      needsSetup: true,
+      stopped: false,
+    });
+    await writer.engine.close();
+    await follower.engine.close();
+  });
+
+  it("rejects a saved private key that cannot sign for the pinned public key before releasing a payment", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.buyProduct(socks);
+    await first.close();
+    const [, { snapshot }] = f.savedRow();
+    const other = await generateKeyPair("ES256");
+    Object.assign(snapshot.principal, { privateKey: other.privateKey });
+    const restored = await f.open();
+    const before = await restored.exportRecords();
+    await expect(restored.answerApproval(approval(restored), "approve")).rejects.toThrow();
+    expect(await restored.exportRecords()).toEqual(before);
+    expect(approval(restored).intent.action).toBe("pay");
+    await restored.close();
+  });
+
+  it("publishes the startup error if the storage owner cannot be acquired", async () => {
+    const f = fixture();
+    const peers = f.peers();
+    const close = vi.spyOn(peers, "close");
+    const app = new Session({
+      ...f.options,
+      peers: {
+        ...peers,
+        acquire: async () => {
+          throw new Error("Fictional lock error");
+        },
+      },
+    });
+    await app.engine.ready;
+    expect(app.engine.getState().startupError).toBe("Fictional lock error");
+    expect(close).toHaveBeenCalledOnce();
+    expect(app.engine.getState().deviceKid).toBeUndefined();
+  });
+
   it("restores a pending face check and narrowed evidence request, then finishes the mortgage", async () => {
     const f = fixture();
     const first = await f.open();
@@ -555,9 +868,11 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const f = fixture();
     const first = await f.open();
     await first.stop();
+    const previous = (await first.exportRecords())?.records;
     await first.close();
     const restored = await f.open();
     expect(restored.stopped).toBe(true);
+    expect((await restored.exportRecords())?.records).toEqual(previous);
     await expect(restored.tools.buyProduct(socks)).rejects.toThrow(/stopped/i);
     await restored.resume();
     expect(restored.stopped).toBe(false);
@@ -575,6 +890,9 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       "The saved session could not be verified and was discarded.",
     );
     expect(restored.stopped).toBe(true);
+    expect((await restored.exportRecords())?.records.map((jws) => decodeJwt(jws).action)).toContain(
+      "stop",
+    );
     await expect(restored.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
     await restored.close();
     const reopened = await f.open();
@@ -996,7 +1314,12 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
   });
 
   it("keeps model-supplied JavaScript and HTML inert as text", async () => {
-    const session = new Session({ pace: 0 });
+    const session = new Session({ demoMode: true });
+    await session.engine.ready;
+    await session.engine.setup(session.engine.draftSetup(), async (_b, _k, challenge) => ({
+      status: "verified",
+      challenge,
+    }));
     const text = "<script>globalThis.errandModelExecuted = true</script>";
     session.enableLive(async (_messages, { tools }) => {
       const buy = required(tools.find(({ name }) => name === "buy_product"));

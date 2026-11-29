@@ -1,14 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import type {
-  ApprovalRequest,
-  CheckLine,
-  Fact,
-  Money,
-  Outcome,
-  SpendingRule,
-} from "@jeswr/agent-consent";
+import type { CheckLine, Fact, Money, Outcome } from "@jeswr/agent-consent";
+import type { ApprovalView, LimitView, MandateRuleView } from "./engine.js";
 
 export interface ProductView {
   readonly id: string;
@@ -99,13 +93,13 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
       readonly title: string;
       readonly quoted?: string;
       readonly source: string;
-      readonly notDone: string;
-      readonly checks: readonly CheckLine[];
+      readonly reason: string;
+      readonly ruleText: string;
       readonly recordId: string;
     }
   | {
       readonly type: "rule-change";
-      readonly rule: SpendingRule;
+      readonly rule: LimitView;
       readonly summary: string;
       readonly change: "created" | "raised" | "revoked";
       readonly undoUntil?: string;
@@ -143,26 +137,19 @@ export interface ActivityEntry {
   readonly receiptJws?: string;
 }
 
-export interface RuleView {
-  readonly rule: SpendingRule;
-  readonly jws: string;
-  readonly label: string;
-  readonly summary: string;
-  readonly used: Money;
-  readonly remaining: Money;
-  readonly resetsAt?: string;
-}
-
 export interface PendingApproval {
   readonly chatId: string;
-  readonly request: ApprovalRequest;
+  readonly request: ApprovalView;
 }
 
 export interface EngineState {
   readonly chats: readonly Chat[];
   readonly activeChat: string;
   readonly pending?: PendingApproval;
-  readonly rules: readonly RuleView[];
+  readonly rules: readonly LimitView[];
+  readonly mandateRules: readonly MandateRuleView[];
+  readonly needsSetup: boolean;
+  readonly startupError?: string;
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
   readonly readOnly: boolean;

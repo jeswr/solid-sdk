@@ -2,6 +2,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { expect, it, vi } from "vitest";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { GateMemory } from "../src/gates/common.js";
+import { InboundGate } from "../src/gates/inbound.js";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -10,7 +13,13 @@ import { testKey } from "../src/reference/keys.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { op, paymentFixture } from "./helpers/payment.js";
-import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 it.each([
   ["urn:payee", "completed"],
@@ -257,6 +266,8 @@ it("installs a representation with its mandate only for covered operations and d
     party: principal.party,
     actor: principal.actor,
     actorKid: f.receiver.actorKey.kid,
+    mandateId: mandate.id,
+    mandateVersion: 2,
     operations: [operation.id],
     validFrom: mandate.validFrom,
     validUntil: new Date(f.now().getTime() + 1_000).toISOString(),
@@ -265,6 +276,8 @@ it("installs a representation with its mandate only for covered operations and d
   const sign = (draft: typeof representation, key = f.receiver.ownerKey) =>
     signStatement(key, TYP.representation, draft);
   const invalid = [
+    await sign({ ...representation, mandateVersion: mandate.version }),
+    await sign({ ...representation, mandateId: "urn:mandate:other" }),
     await sign({ ...representation, operations: ["urn:op:outside-mandate"] }),
     await sign({
       ...representation,
@@ -289,4 +302,86 @@ it("installs a representation with its mandate only for covered operations and d
   });
   f.advance(1_000);
   expect(required((await f.start(runtime)).outbound[0]).message.evidence ?? []).toEqual([]);
+});
+
+it("refuses a superseded paired representation at startup", async () => {
+  const f = await controlsFixture();
+  const mandate = decodeMandate(f.receiver.mandateJws);
+  const next = { ...mandate, version: mandate.version + 1 };
+  const proof = await signStatement(f.receiver.ownerKey, TYP.representation, {
+    type: "RepresentationStatement",
+    id: "urn:representation:saved",
+    party: principal.party,
+    actor: principal.actor,
+    actorKid: f.receiver.actorKey.kid,
+    mandateId: mandate.id,
+    mandateVersion: mandate.version,
+    operations: [operation.id],
+    validFrom: mandate.validFrom,
+    validUntil: mandate.validUntil,
+    issuedAt: f.now().toISOString(),
+  });
+  const runtime = await f.make({
+    mandateJws: await signMandate(f.receiver.ownerKey, next),
+    mandateRepresentationJws: proof,
+  });
+  expect(runtime.activeMandateDigest()).toBeUndefined();
+  expect(f.ledger.entries().map(({ record }) => record)).not.toContainEqual(
+    expect.objectContaining({ type: "grant", kind: "owner-mandate" }),
+  );
+});
+
+function decodeMandate(jws: string): OwnerMandate {
+  return JSON.parse(Buffer.from(required(jws.split(".")[1]), "base64url").toString());
+}
+
+it("admits a version-bound representation only while the peer's verified mandate version matches", async () => {
+  const f = await controlsFixture();
+  f.cast.introduce(sender.name, principal.name);
+  const mandate = decodeMandate(f.receiver.mandateJws);
+  const binding = {
+    type: "RepresentationStatement",
+    id: "urn:representation:current",
+    party: principal.party,
+    actor: principal.actor,
+    actorKid: f.receiver.actorKey.kid,
+    mandateId: mandate.id,
+    mandateVersion: mandate.version,
+    operations: [operation.id],
+    validFrom: mandate.validFrom,
+    validUntil: mandate.validUntil,
+    issuedAt: f.now().toISOString(),
+  };
+  const proof = await signStatement(f.receiver.ownerKey, TYP.representation, binding);
+  let version = mandate.version;
+  const peer = new InboundGate({
+    identity: sender,
+    trust: await TrustStore.load(f.cast.trust.get(sender.name)),
+    limits: DEFAULT_LIMITS,
+    now: () => f.now().toISOString(),
+    record: () => {},
+    memory: new GateMemory(),
+    agreementTerms: () => undefined,
+    gate: {
+      representationMandate: (party, actor, id) =>
+        party === principal.party && actor === principal.actor && id === mandate.id
+          ? { ...mandate, version }
+          : undefined,
+    },
+  });
+  const expected = { actor: principal.actor, party: principal.party, operation: operation.id };
+  expect(await peer.assessRepresentation(proof, expected)).toMatchObject({ outcome: "accepted" });
+  const overlong = await signStatement(f.receiver.ownerKey, TYP.representation, {
+    ...binding,
+    validUntil: new Date(Date.parse(mandate.validUntil) + 1000).toISOString(),
+  });
+  expect(await peer.assessRepresentation(overlong, expected)).toMatchObject({
+    outcome: "not-accepted",
+    reason: "representation-invalid",
+  });
+  version++;
+  expect(await peer.assessRepresentation(proof, expected)).toMatchObject({
+    outcome: "not-accepted",
+    reason: "representation-invalid",
+  });
 });
