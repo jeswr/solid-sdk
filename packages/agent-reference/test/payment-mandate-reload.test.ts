@@ -385,3 +385,50 @@ it("admits a version-bound representation only while the peer's verified mandate
     reason: "representation-invalid",
   });
 });
+
+it("consumes a verified answer after host rollback without releasing the held action", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  expect(await f.start(runtime)).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  const { actionDigest, conversation } = required(runtime.pendingApprovals()[0]);
+  const id = "urn:test:failed-exchange:approval";
+  const answer = {
+    type: "OwnerApproval",
+    id,
+    issuer: principal.party,
+    actor: principal.actor,
+    actionDigest,
+    conversation,
+    decision: "approve",
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+  };
+  const foreign = await signStatement(
+    await testKey("failed-exchange/foreign"),
+    TYP.approval,
+    answer,
+  );
+  expect(await runtime.submitApproval(foreign, { consumeOnly: true })).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  expect(runtime.pendingApprovals()).toHaveLength(1);
+  const signed = await signStatement(f.receiver.ownerKey, TYP.approval, answer);
+  const before = structuredClone(f.store.load().outbox);
+  expect(await runtime.submitApproval(signed, { consumeOnly: true })).toMatchObject({
+    disposition: "local",
+    reason: "execution-failed",
+    outbound: [],
+  });
+  expect(f.store.load().outbox).toEqual(before);
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "approval-consumed", id, actionDigest }),
+  );
+  const restored = await f.make();
+  expect(await restored.submitApproval(signed)).toMatchObject({
+    reason: "approval-denied",
+    detail: "approval already used",
+    outbound: [],
+  });
+});

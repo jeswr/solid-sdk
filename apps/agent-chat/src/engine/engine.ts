@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney } from "@jeswr/agent-consent";
 import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
-import type { Authorize, EngineOpenOptions } from "./host/persist.js";
+import type { Authorize, EngineOpenOptions, SettledPurchase } from "./host/persist.js";
 import type {
   GateStop,
   MortgageProgress,
@@ -146,15 +146,26 @@ export class Engine {
       !saved.chats.some((chat) => chat?.id === saved.activeChat)
     )
       return;
-    this.#update(saved);
+    const activity = saved.activity.map((entry) =>
+      entry.authority === "You completed a face check"
+        ? { ...entry, authority: "Simulated face check" }
+        : entry,
+    );
+    this.#update({ ...saved, activity });
+    if (
+      activity.some((entry, index) => entry !== saved.activity[index]) &&
+      kid &&
+      !this.#getHost().readOnly
+    )
+      this.#saveChat(kid);
   }
 
-  #saveChat(): void {
-    const { deviceKid, readOnly, chats, activeChat, activity } = this.#state;
-    if (!deviceKid || readOnly || !this.#storage.saveChat) return;
+  #saveChat(kid = this.#state.deviceKid): void {
+    const { chats, activeChat, activity } = this.#state;
+    if (!kid || this.#host?.readOnly !== false || !this.#storage.saveChat) return;
     const chat: SavedChat = { chats, activeChat, activity };
     this.#writes = this.#writes
-      .then(() => this.#storage.saveChat?.(deviceKid, chat))
+      .then(() => this.#storage.saveChat?.(kid, chat))
       .catch(() => undefined);
   }
 
@@ -163,6 +174,7 @@ export class Engine {
   }
 
   #sync() {
+    if (this.#closed) return;
     const host = this.#getHost();
     const { deviceKid, halted, notices, readOnly, stopped } = host;
     if (deviceKid !== this.#sessionKid) {
@@ -211,6 +223,7 @@ export class Engine {
       pending: ask ? { chatId, request: this.#approval(ask) } : undefined,
       storageNotice: this.#actionError ?? notices.join(" "),
     });
+    for (const receipt of host.receipts()) this.#projectReceipt(receipt);
     if (previous && (stopped || host.remainingTime(previous.ask) <= 0))
       this.#resolve(previous.chatId, previous.ask.actionDigest, stopped ? "cancelled" : "expired");
     if (ask && ask.actionDigest !== previous?.ask.actionDigest && !savedChat) {
@@ -420,11 +433,19 @@ export class Engine {
   }
 
   async startOver() {
-    if (!this.#host || this.#state.resetting) return;
+    if (!this.#host || this.#state.resetting || this.#state.readOnly) return;
     this.#cancelRun();
     this.#update({ resetting: true });
+    clearTimeout(this.#expiry);
     try {
       await this.#writes;
+      this.#update({
+        ...initialState(),
+        resetting: true,
+        pending: undefined,
+        deviceKid: undefined,
+        liveAvailable: this.#state.liveAvailable,
+      });
       this.#current = undefined;
       this.#questionChat = undefined;
       this.#actionError = undefined;
@@ -556,21 +577,46 @@ export class Engine {
 
   #purchase(chatId: string, progress: PurchaseProgress) {
     if (progress.intervention) this.#blocked(chatId, progress.intervention);
-    const receipt = progress.receipt;
-    if (!receipt) return;
-    const recordId = this.#activity({
+  }
+
+  #projectReceipt({ receipt, receiptJws, chatId, at }: SettledPurchase) {
+    if (this.#state.activity.some(({ orderRef }) => orderRef === receipt.orderRef)) return;
+    const target =
+      this.#state.chats.find(({ id }) => id === chatId) ??
+      this.#state.chats.find(({ id }) => id === this.#state.activeChat);
+    if (!target) return;
+    const recordId = receipt.orderRef;
+    const entry: ActivityEntry = {
+      id: recordId,
+      at,
       outcome: "go",
       filter: "purchases",
+      checks: [],
       summary: `Bought ${receipt.items[0]?.name ?? "item"} at ${receipt.store}`,
       detail: formatMoney(receipt.total),
       orderRef: receipt.orderRef,
+      receiptJws,
+    };
+    const line = {
+      type: "receipt" as const,
+      ...receipt,
+      authority: "",
+      recordId,
+      id: recordId,
+      at,
+    };
+    this.#update({
+      activity: [entry, ...this.#state.activity],
+      chats: this.#state.chats.map((chat) =>
+        chat === target ? { ...chat, messages: [...chat.messages, line] } : chat,
+      ),
     });
-    this.push(chatId, { type: "receipt", ...receipt, authority: "", recordId });
+    this.#saveChat();
     const limit = this.#state.rules.find(
       ({ store, kind }) => receipt.storeId === store && kind === "monthly",
     );
     if (limit)
-      this.push(chatId, {
+      this.push(target.id, {
         type: "limit-chip",
         ruleId: limit.store,
         label: limit.label,
@@ -590,6 +636,7 @@ export class Engine {
       filter: "shared",
       summary: headline,
       detail: party,
+      authority: "Simulated face check",
     });
     this.push(chatId, {
       type: "offer",
@@ -655,7 +702,7 @@ export class Engine {
         const result = await this.#progress(
           chatId,
           "Checking the purchase",
-          () => host.tools.buyProduct(productId, variant),
+          () => host.tools.buyProduct(productId, variant, chatId),
           signal,
         );
         this.#purchase(chatId, result);

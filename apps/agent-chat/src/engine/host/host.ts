@@ -53,6 +53,7 @@ import {
   type EngineSnapshot,
   readSnapshot,
   SAVE_FAILED,
+  type SettledPurchase,
   sessionPrincipal,
   sign,
   signingChallenge,
@@ -171,6 +172,16 @@ const rejected = (reason: string): StepResult => ({
 const blocked = (reason: string): MortgageProgress => ({ status: "blocked", reason });
 const stopped = () =>
   Object.assign(new Error("stopped-by-principal"), { reason: "stopped-by-principal" });
+class MandateChanged extends Error {
+  constructor() {
+    super("The spending mandate changed before the purchase completed.");
+  }
+}
+class ExchangeFailed extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
 
 interface Application {
   readonly lender: (typeof lenders)[number];
@@ -221,6 +232,9 @@ export class EngineHost {
   #control?: Promise<StepResult>;
   #epoch = 0;
   #stepEpoch = 0;
+  #mandateRevision = 0;
+  #stepMandateRevision = 0;
+  #buying = false;
   #application?: Application;
 
   get #world(): World {
@@ -238,11 +252,14 @@ export class EngineHost {
     return this.#currentMandate;
   }
   #draft?: MandateDrafts;
+  #receipts: readonly SettledPurchase[] = [];
+  #newReceipt?: SettledPurchase;
   #purchase?: {
     readonly product: ReturnType<typeof productById>;
     readonly variant?: string;
     readonly checkout: string;
     readonly invoice: string;
+    readonly chatId?: string;
     payment?: string;
   };
 
@@ -253,8 +270,8 @@ export class EngineHost {
     const tools: ShoppingTools = {
       searchProducts: (query: string | ProductQuery) =>
         this.#tool("Search products", () => this.#search(query)),
-      buyProduct: (productId: string, variant?: string) =>
-        this.#tool("Buy a product", () => this.#buy(productId, variant)),
+      buyProduct: (productId: string, variant?: string, chatId?: string) =>
+        this.#tool("Buy a product", () => this.#buy(productId, variant, chatId)),
       explainRules: () =>
         this.#tool(
           "Explain spending rules",
@@ -336,6 +353,10 @@ export class EngineHost {
     return this.#active && this.#installedMandate
       ? readMeters(this.#mandate, this.#world.shopperState.load().paymentTotals, this.#now())
       : [];
+  }
+
+  receipts(): readonly SettledPurchase[] {
+    return this.#receipts;
   }
 
   mandateRules() {
@@ -428,8 +449,15 @@ export class EngineHost {
       if (restart && !this.#writer) throw new Error(READ_ONLY);
       this.#discard();
       if (this.#storage) {
-        this.#generation = await this.#storage.clear();
-        await this.#storage.clearOtherMode();
+        try {
+          this.#generation = await this.#storage.clear();
+          await this.#storage.clearOtherMode();
+        } catch (error) {
+          this.#kid = undefined;
+          this.#halted = this.#stopped = true;
+          this.#publish();
+          throw error;
+        }
         this.#peers?.publish("reset", true);
       }
       if (restart) {
@@ -714,79 +742,112 @@ export class EngineHost {
   }
 
   answer(ask: PrincipalAsk, jws: string): Promise<AnswerResult> {
-    return this.#step("Answer the engine’s question", async () => {
-      await this.#guard();
-      const { shopper } = this.#world;
-      const application = this.#application;
-      if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
-        return rejected("assurance-insufficient");
-      const before = this.#recorder.events().at(-1)?.seq ?? 0;
-      const result =
-        ask.kind === "trust"
-          ? await shopper.submitTrustDecision(ask.requestId, jws)
-          : await shopper.submitApproval(jws);
-      const decision = this.#answersAsk(ask, jws, "deny")
-        ? "deny"
-        : this.#answersAsk(ask, jws, "approve")
-          ? "approve"
-          : undefined;
-      const recorded =
-        ask.kind === "trust"
-          ? decision === "approve"
-            ? result.admitted === true
-            : result.reason === "source-unknown" && !shopper.pendingTrustRequests()[ask.requestId]
-          : this.#recorder
-              .events()
-              .some(
-                (event) =>
-                  event.seq > before &&
-                  event.agent === "errand" &&
-                  event.actionDigest === ask.actionDigest &&
-                  event.approvalDecision === decision,
-              );
-      const answered: AnswerResult =
-        recorded && decision ? { ...result, signedDecision: decision } : result;
-      if (recorded && decision) this.#principalRecords.push(jws);
-      const deliveries = await this.#deliver(shopper, result);
-      if (
-        application?.bank === ask.conversation &&
-        ask.kind === "face-check" &&
-        (result.disposition === "accepted" || result.reason === "expired")
-      )
-        this.#application = undefined;
-      if (application && ask.conversation === application.conversation) {
-        const release = result.outbound.find(({ kind }) => kind === "deliver");
+    return this.#step<AnswerResult>(
+      "Answer the engine’s question",
+      async () => {
+        await this.#guard();
+        const { shopper } = this.#world;
+        const application = this.#application;
+        this.#buying = this.#matchesPurchase(ask);
+        if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
+          return rejected("assurance-insufficient");
+        const before = this.#recorder.events().at(-1)?.seq ?? 0;
+        const result =
+          ask.kind === "trust"
+            ? await shopper.submitTrustDecision(ask.requestId, jws)
+            : await shopper.submitApproval(jws);
+        const decision = this.#answersAsk(ask, jws, "deny")
+          ? "deny"
+          : this.#answersAsk(ask, jws, "approve")
+            ? "approve"
+            : undefined;
+        const recorded =
+          ask.kind === "trust"
+            ? decision === "approve"
+              ? result.admitted === true
+              : result.reason === "source-unknown" && !shopper.pendingTrustRequests()[ask.requestId]
+            : this.#recorder
+                .events()
+                .some(
+                  (event) =>
+                    event.seq > before &&
+                    event.agent === "errand" &&
+                    event.actionDigest === ask.actionDigest &&
+                    event.approvalDecision === decision,
+                );
+        const answered: AnswerResult =
+          recorded && decision ? { ...result, signedDecision: decision } : result;
+        if (recorded && decision) this.#principalRecords.push(jws);
+        const deliveries = await this.#deliver(shopper, result);
+        await this.#guard();
         if (
-          release &&
-          deliveries.some(({ messageId, admitted }) => messageId === release.id && admitted)
-        ) {
-          const sent = this.#releasedFields(application.conversation, release.id);
-          const mortgage = await this.#requestDecision(application, sent);
-          if (this.#application === application) this.#application = undefined;
-          return { ...answered, mortgage };
-        }
-        if (!this.#waiting() && this.#application === application) this.#application = undefined;
-      }
-      if (this.#purchase && this.#matchesPurchase(ask)) {
-        if (this.#purchase.payment) {
-          const settled = result.outbound.length ? await this.#settle(deliveries) : undefined;
-          if (result.outbound.length || !this.#waiting()) this.#purchase = undefined;
-          if (settled) return { ...answered, purchase: { status: "settled", receipt: settled } };
-        } else if (!this.#waiting()) {
-          if (result.admitted) {
-            const receipt = await this.#invoiceAndPay();
-            return {
-              ...answered,
-              purchase: receipt
-                ? { status: "settled", receipt }
-                : { status: this.#waiting() ? "approval" : "blocked" },
-            };
+          application?.bank === ask.conversation &&
+          ask.kind === "face-check" &&
+          (result.disposition === "accepted" || result.reason === "expired")
+        )
+          this.#application = undefined;
+        if (application && ask.conversation === application.conversation) {
+          const release = result.outbound.find(({ kind }) => kind === "deliver");
+          if (
+            release &&
+            deliveries.some(({ messageId, admitted }) => messageId === release.id && admitted)
+          ) {
+            const sent = this.#releasedFields(application.conversation, release.id);
+            const mortgage = await this.#requestDecision(application, sent);
+            if (this.#application === application) this.#application = undefined;
+            if (mortgage.status === "blocked") throw new ExchangeFailed(mortgage.reason);
+            return { ...answered, mortgage };
           }
-          this.#purchase = undefined;
+          if (decision === "approve" && recorded)
+            throw new ExchangeFailed(
+              deliveries.find(({ reason }) => reason)?.reason ??
+                result.reason ??
+                "execution-failed",
+            );
+          if (!this.#waiting() && this.#application === application) this.#application = undefined;
         }
-      }
-      return answered;
-    });
+        if (this.#purchase && this.#matchesPurchase(ask)) {
+          if (this.#purchase.payment) {
+            const settled = result.outbound.length ? await this.#settle(deliveries) : undefined;
+            if (result.outbound.length || !this.#waiting()) this.#purchase = undefined;
+            if (settled) return { ...answered, purchase: { status: "settled", receipt: settled } };
+            if (decision === "approve" && recorded)
+              throw new ExchangeFailed(
+                deliveries.find(({ reason }) => reason)?.reason ??
+                  result.reason ??
+                  "execution-failed",
+              );
+          } else if (!this.#waiting()) {
+            if (result.admitted) {
+              const receipt = await this.#invoiceAndPay();
+              return {
+                ...answered,
+                purchase: receipt
+                  ? { status: "settled", receipt }
+                  : { status: this.#waiting() ? "approval" : "blocked" },
+              };
+            }
+            this.#purchase = undefined;
+          }
+        }
+        return answered;
+      },
+      false,
+      async (error) => {
+        if (ask.kind !== "approval" || !this.#answersAsk(ask, jws, "approve")) return undefined;
+        const consumed = await this.#world.shopper.submitApproval(jws, { consumeOnly: true });
+        if (consumed.disposition !== "local") return undefined;
+        this.#principalRecords.push(jws);
+        this.#application = undefined;
+        this.#purchase = undefined;
+        const reason = error instanceof ExchangeFailed ? error.reason : "execution-failed";
+        return {
+          ...rejected(reason),
+          signedDecision: "approve",
+          ...(ask.disclosure ? { mortgage: blocked(reason) } : { purchase: { status: "blocked" } }),
+        };
+      },
+    );
   }
 
   shareLess(
@@ -898,7 +959,11 @@ export class EngineHost {
       const result = await shopper.submitApproval(approvalJws, { evidence: [evidence] });
       const deliveries = await this.#deliver(shopper, result);
       if (!deliveries.some(({ admitted, kind }) => admitted && kind === "deliver")) {
-        return blocked(result.reason ?? "assurance-insufficient");
+        return blocked(
+          deliveries.find(({ reason }) => reason)?.reason ??
+            result.reason ??
+            "assurance-insufficient",
+        );
       }
       this.#principalRecords.push(approvalJws);
       application.bank = undefined;
@@ -907,7 +972,7 @@ export class EngineHost {
   }
 
   mandateDraft(change?: MandateChange, replace?: PrincipalAsk): MandateDrafts {
-    if (this.#options) this.#assertReady(change?.kind === "off");
+    if (this.#options) this.#assertReady(change?.kind === "off", !!change && !replace);
     if (change) storeById(change.store);
     if (this.#installedMandate && !change) throw new Error("A mandate change is required");
     const mandate = change
@@ -961,32 +1026,38 @@ export class EngineHost {
       await signingChallenge(challengeBytes),
       authorize,
     );
+    const assertDraft = async () => {
+      this.#assertReady(this.#isStopped() && !draft.replacement, !draft.replacement);
+      if (epoch !== this.#epoch) throw stopped();
+      if (draft.replacement) this.#pendingAsk(draft.replacement.ask);
+      if (draft !== this.#draft || principal !== this.#principal)
+        throw new Error("The mandate draft changed during verification");
+    };
+    await assertDraft();
+    const mandateJws = await signer.sign(mandateBytes, "awp-mandate+jws");
+    if (mandateJws.split(".")[1] !== payloads[0])
+      throw new TypeError("The signature must cover the exact mandate draft");
+    await assertDraft();
+    const representationJws = await signer.sign(representationBytes, "awp-representation+jws");
+    if (representationJws.split(".")[1] !== payloads[1])
+      throw new TypeError("The signature must cover the exact representation draft");
+    await assertDraft();
+    const replacement = draft.replacement;
+    const denial =
+      replacement && (await signer.sign(encodePayload(replacement.denial), "awp-approval+jws"));
+    if (denial && denial.split(".")[1] !== payloads[2])
+      throw new TypeError("The signature must cover the exact approval draft");
+    await assertDraft();
+    const revision = ++this.#mandateRevision;
     return this.#step(
       this.#installedMandate ? "Change the spending mandate" : "Set the mandate",
       async () => {
-        const assertDraft = async () => {
-          await this.#guard(this.#isStopped() && !draft.replacement);
-          if (epoch !== this.#epoch) throw stopped();
-          if (draft.replacement) this.#pendingAsk(draft.replacement.ask);
-          if (draft !== this.#draft || principal !== this.#principal)
-            throw new Error("The mandate draft changed during verification");
-        };
-        await assertDraft();
-        const mandateJws = await signer.sign(mandateBytes, "awp-mandate+jws");
-        if (mandateJws.split(".")[1] !== payloads[0])
-          throw new TypeError("The signature must cover the exact mandate draft");
-        await assertDraft();
-        const representationJws = await signer.sign(representationBytes, "awp-representation+jws");
-        if (representationJws.split(".")[1] !== payloads[1])
-          throw new TypeError("The signature must cover the exact representation draft");
-        await assertDraft();
-        const replacement = draft.replacement;
+        await this.#guard(this.#isStopped() && !replacement);
+        if (epoch !== this.#epoch) throw stopped();
+        if (revision !== this.#mandateRevision || principal?.kid !== this.#principal?.kid)
+          throw new Error("The mandate draft changed during verification");
+        if (replacement) this.#pendingAsk(replacement.ask);
         const purchase = replacement && this.#purchase;
-        const denial =
-          replacement && (await signer.sign(encodePayload(replacement.denial), "awp-approval+jws"));
-        if (denial && denial.split(".")[1] !== payloads[2])
-          throw new TypeError("The signature must cover the exact approval draft");
-        await assertDraft();
         const result = await this.#world.shopper.reloadMandate(mandateJws, representationJws);
         if (!result.ok) throw new Error(result.reason);
         this.#currentMandate = result.mandate;
@@ -1011,7 +1082,7 @@ export class EngineHost {
             throw new Error(denied.reason ?? "The previous question is still open");
           this.#principalRecords.push(denial);
           this.#purchase = undefined;
-          return this.#buy(purchase.product.id, purchase.variant);
+          return this.#buy(purchase.product.id, purchase.variant, purchase.chatId);
         }
       },
       this.#isStopped() && !draft.replacement,
@@ -1065,12 +1136,22 @@ export class EngineHost {
     return result;
   }
 
-  #step<T>(title: string, run: () => Promise<T>, whileStopped = false): Promise<T> {
+  #step<T>(
+    title: string,
+    run: () => Promise<T>,
+    whileStopped = false,
+    onFailure?: (error: unknown) => Promise<T | undefined>,
+  ): Promise<T> {
     return this.#serial(async () => {
       this.#stepEpoch = this.#epoch;
+      this.#stepMandateRevision = this.#mandateRevision;
       if (!this.#options) {
         this.#recorder.step(this.#steps.push(title));
-        return run();
+        try {
+          return await run();
+        } finally {
+          this.#buying = false;
+        }
       }
       this.#assertReady(whileStopped);
       this.#busy = true;
@@ -1087,14 +1168,28 @@ export class EngineHost {
         let result: T;
         try {
           result = await run();
+          this.#checkPurchaseMandate();
         } catch (error) {
-          if (this.#storage) await this.#refresh(true, false);
+          this.#buying = false;
+          if (error instanceof GenerationConflict) return await this.#writeError(error);
+          if (!this.#storage) throw error;
+          let recovered: T | undefined;
+          await this.#refresh(true, false, false, async () => {
+            if (onFailure && !this.stopped && !(error instanceof MandateChanged))
+              recovered = await onFailure(error);
+          });
+          if (recovered !== undefined && !this.stopped) return recovered;
           throw error;
         }
         let current: boolean;
         try {
           current = await this.#checkpoint(step, title);
         } catch (error) {
+          if (error instanceof MandateChanged && this.#storage) {
+            this.#buying = false;
+            await this.#refresh(true, false);
+            throw error;
+          }
           return await this.#writeError(error);
         }
         // A superseded step still committed. Refresh so subscribers see the new control first.
@@ -1105,16 +1200,17 @@ export class EngineHost {
         return result;
       } finally {
         this.#busy = false;
+        this.#buying = false;
       }
     });
   }
 
-  #assertReady(whileStopped = false): void {
+  #assertReady(whileStopped = false, allowBusy = false): void {
     if (this.#closed) throw new Error("The shopping session is closed.");
     if (this.#halted) throw new Error(SAVE_FAILED);
     if (this.readOnly) throw new Error(READ_ONLY);
     if (this.stopped && !whileStopped) throw stopped();
-    if (this.#busy) throw new Error("The shopping session is busy.");
+    if (this.#busy && !allowBusy) throw new Error("The shopping session is busy.");
   }
 
   #publish(): void {
@@ -1195,7 +1291,13 @@ export class EngineHost {
     if (epoch !== this.#epoch || principal !== this.#principal || this.#halted || this.#closed)
       throw new Error("The shopping session changed.");
     recheck?.();
-    return sign(principal, bytes, kind);
+    const jws = await sign(principal, bytes, kind);
+    if (this.#storage && (await this.#storage.loadControl()).generation !== generation)
+      throw new Error("The shopping session changed.");
+    if (epoch !== this.#epoch || principal !== this.#principal || this.#halted || this.#closed)
+      throw new Error("The shopping session changed.");
+    recheck?.();
+    return jws;
   }
 
   #discard(): void {
@@ -1212,6 +1314,8 @@ export class EngineHost {
     this.#published = [];
     this.#questionWords = {};
     this.#archive = EMPTY_TRACE;
+    this.#receipts = [];
+    this.#newReceipt = undefined;
     this.#recorder = new TraceRecorder();
   }
 
@@ -1223,7 +1327,12 @@ export class EngineHost {
     if (saved.halted) this.#notices.add(SAVE_FAILED);
   }
 
-  async #refresh(force = false, reportInterrupted = true, opening = false): Promise<void> {
+  async #refresh(
+    force = false,
+    reportInterrupted = true,
+    opening = false,
+    afterRollback?: () => Promise<void>,
+  ): Promise<void> {
     if (this.#closed || !this.#storage) return;
     for (;;) {
       let saved: StoredEngine;
@@ -1259,7 +1368,7 @@ export class EngineHost {
         return;
       }
       try {
-        await this.#restore(saved, reportInterrupted);
+        await this.#restore(saved, reportInterrupted, afterRollback);
         this.#publish();
         return;
       } catch (error) {
@@ -1288,7 +1397,11 @@ export class EngineHost {
     }
   }
 
-  async #restore(saved?: StoredEngine, reportInterrupted = true): Promise<void> {
+  async #restore(
+    saved?: StoredEngine,
+    reportInterrupted = true,
+    afterRollback?: () => Promise<void>,
+  ): Promise<void> {
     let snapshot: EngineSnapshot | undefined;
     try {
       snapshot = saved && readSnapshot(saved);
@@ -1322,6 +1435,7 @@ export class EngineHost {
     }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
     this.#archive = snapshot?.trace ?? EMPTY_TRACE;
+    this.#receipts = snapshot?.receipts ?? [];
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
     if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
@@ -1337,6 +1451,7 @@ export class EngineHost {
     }
     this.#stepEpoch = this.#epoch;
     await this.#recover();
+    await afterRollback?.();
     if (
       !(await this.#checkpoint(
         step,
@@ -1402,6 +1517,7 @@ export class EngineHost {
       ]),
     );
     const stopped = this.#world.shopperState.load().principalControl?.stopped === true;
+    const receipts = this.#newReceipt ? [...this.#receipts, this.#newReceipt] : this.#receipts;
     if (this.#storage) {
       const { checkpoints, paymentLedger } = this.#world;
       const principal = this.#principal;
@@ -1448,6 +1564,7 @@ export class EngineHost {
               },
             }
           : undefined;
+      this.#checkPurchaseMandate();
       this.#generation = await this.#storage.commit(
         {
           principal,
@@ -1456,6 +1573,7 @@ export class EngineHost {
           runtimes,
           trace,
           payments: paymentLedger.entries,
+          ...(receipts.length ? { receipts } : {}),
           questions,
           ...(mortgage ? { mortgage } : {}),
           ...(purchase
@@ -1465,6 +1583,7 @@ export class EngineHost {
                   ...(purchase.variant ? { variant: purchase.variant } : {}),
                   checkout: purchase.checkout,
                   invoice: purchase.invoice,
+                  ...(purchase.chatId ? { chatId: purchase.chatId } : {}),
                   ...(purchase.payment ? { payment: purchase.payment } : {}),
                 },
               }
@@ -1477,6 +1596,8 @@ export class EngineHost {
     }
     this.#stopped = stopped;
     this.#archive = trace;
+    this.#receipts = receipts;
+    this.#newReceipt = undefined;
     this.#published = pending;
     this.#questionWords = questions;
     this.#ready = true;
@@ -1524,6 +1645,7 @@ export class EngineHost {
   async #guard(allowStopped = false): Promise<void> {
     while (this.#control) await this.#control;
     if ((!allowStopped && this.#isStopped()) || this.#epoch !== this.#stepEpoch) throw stopped();
+    this.#checkPurchaseMandate();
     if (this.#storage) {
       const control = await this.#storage.loadControl();
       if (control.generation !== this.#generation) {
@@ -1531,6 +1653,11 @@ export class EngineHost {
         throw new GenerationConflict();
       }
     }
+  }
+
+  #checkPurchaseMandate() {
+    if (this.#buying && this.#stepMandateRevision !== this.#mandateRevision)
+      throw new MandateChanged();
   }
 
   #tool<T>(title: string, run: () => Promise<T>, requiresMandate = true): Promise<T> {
@@ -1554,6 +1681,7 @@ export class EngineHost {
     let cleared: string | undefined;
     let failure: { cause: unknown } | undefined;
     const { bounded } = await bus.run(undefined, ({ from, to, out }) => {
+      this.#checkPurchaseMandate();
       if (this.#control) return this.#control;
       if (epoch !== this.#epoch || this.#isStopped()) return false;
       if (!this.#storage || (from !== shopper && to !== shopper)) return true;
@@ -1994,8 +2122,9 @@ export class EngineHost {
       : undefined;
   }
 
-  async #buy(productId: string, variant?: string): Promise<PurchaseProgress> {
+  async #buy(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress> {
     if (this.#waiting()) throw new Error("The shopping session is waiting for the principal");
+    this.#buying = true;
     const product = productById(productId);
     this.chooseVariant(productId, variant);
     const intervention = await this.#readStorePage(product);
@@ -2004,7 +2133,8 @@ export class EngineHost {
     const checkout = newUrn();
     const at = this.#now();
     const invoice = await merchant.mintIdentifier();
-    this.#purchase = { product, variant, checkout, invoice };
+    await this.#guard();
+    this.#purchase = { product, variant, checkout, invoice, chatId };
     const result = await merchant.startNegotiation({
       peer: actorPeer(this.#world.shopper),
       operation: operation(CHECKOUT),
@@ -2150,16 +2280,18 @@ export class EngineHost {
   async #settle(deliveries: readonly StepResult[]) {
     const order = deliveries.find((item) => item.admitted && item.kind === "invoke");
     if (!order?.messageId || !order.conversation) return undefined;
-    const reply = await this.#world.settleOrder(order.messageId, order.conversation);
-    if (!reply) return undefined;
-    const receipts = await this.#deliver(this.#world.party(PROVIDER).runtime, reply);
+    await this.#guard();
+    const settled = await this.#world.settleOrder(order.messageId, order.conversation);
+    if (!settled) return undefined;
+    const receipts = await this.#deliver(this.#world.party(PROVIDER).runtime, settled.reply);
+    await this.#guard();
     const purchase = this.#purchase;
     if (!purchase || !receipts.some(({ admitted, kind }) => admitted && kind === "deliver"))
       return undefined;
     const product = purchase.product;
     const store = storeById(product.store);
     const fees = feesFor(store);
-    return {
+    const receipt = {
       orderRef: purchase.invoice,
       store: store.name,
       storeId: store.id,
@@ -2172,5 +2304,12 @@ export class EngineHost {
       ],
       total: { currency: product.price.currency, minor: product.price.minor + fees.minor },
     };
+    this.#newReceipt = {
+      receipt,
+      receiptJws: settled.receiptJws,
+      chatId: purchase.chatId,
+      at: this.#now().toISOString(),
+    };
+    return receipt;
   }
 }

@@ -51,7 +51,6 @@ import {
   productRecord,
   RdfOrderSuite,
   type SigningKey,
-  type StepResult,
   signMandate,
   type TraceRecorder,
   TrustResolver,
@@ -999,6 +998,9 @@ export async function createWorld(
           settlement,
           gates,
           now,
+          // These peers share one clock in the browser.
+          limits: { maxClockSkewMs: 0 },
+          messageLifetimeMs: 15 * 60_000,
           newId: newUrn,
           effects: effects.get(id) ?? [],
         });
@@ -1021,10 +1023,7 @@ export async function createWorld(
     if (!member) throw new Error(`Unknown demo party ${id}`);
     return member;
   }
-  async function settleOrder(
-    message: string,
-    conversation: string,
-  ): Promise<StepResult | undefined> {
+  async function settleOrder(message: string, conversation: string) {
     const { runtime, sourceKey } = party(PROVIDER);
     const order = await runtime.receivedPaymentOrder(message);
     if (!sourceKey) throw new Error("The admitted payment cannot be addressed");
@@ -1060,7 +1059,7 @@ export async function createWorld(
         asOf: now().toISOString(),
         payment: receipt.objects[0]?.shown,
       });
-      return runtime.sendMessage(conversation, {
+      const reply = await runtime.sendMessage(conversation, {
         kind: "deliver",
         body: {
           ref: message,
@@ -1070,6 +1069,7 @@ export async function createWorld(
         },
         evidence: [proof],
       });
+      return { reply, receiptJws: proof.value };
     } finally {
       orders.delete(message);
       receipts.delete(message);

@@ -16,7 +16,7 @@ import {
 } from "@jeswr/agent-reference/host";
 import { base64url, CompactSign, calculateJwkThumbprint, compactVerify, importJWK } from "jose";
 import type { EngineStorage, SessionPeers, StoredEngine } from "../storage.js";
-import type { DisclosureField } from "./tools.js";
+import type { DisclosureField, PurchaseReceipt } from "./tools.js";
 import type { PrincipalSignKind } from "./world.js";
 
 export const SAVE_FAILED = "This session could not be saved. The agent has stopped.";
@@ -69,6 +69,14 @@ export interface PausedPurchase {
   readonly checkout: string;
   readonly invoice: string;
   readonly payment?: string;
+  readonly chatId?: string;
+}
+
+export interface SettledPurchase {
+  readonly receipt: PurchaseReceipt;
+  readonly receiptJws: string;
+  readonly chatId?: string;
+  readonly at: string;
 }
 
 export interface TraceCheckpoint {
@@ -96,6 +104,7 @@ interface CheckpointData {
   readonly trace: TraceCheckpoint;
   readonly payments: PaymentLedger["entries"];
   readonly purchase?: PausedPurchase;
+  readonly receipts?: readonly SettledPurchase[];
   readonly mortgage?: MortgageCheckpoint;
   readonly questions: Readonly<
     Record<

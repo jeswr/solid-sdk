@@ -99,7 +99,7 @@ export interface ProductQuery {
 
 export interface ShoppingTools {
   searchProducts(query: string | ProductQuery): Promise<readonly ShoppingProduct[]>;
-  buyProduct(productId: string, variant?: string): Promise<PurchaseProgress>;
+  buyProduct(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress>;
   compareLenders(): Promise<readonly LenderProduct[]>;
   applyForDecision(lenderId: string): Promise<MortgageProgress>;
   explainRules(): Promise<readonly SpendingMeter[]>;

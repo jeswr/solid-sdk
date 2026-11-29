@@ -66,7 +66,7 @@ import { z } from "zod";
 import { digestBytes, digestContent, digestOf } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
 import { BoundsError, jointLimits, type PilotLimits, parseBoundedJson } from "../core/limits.js";
-import { validateMessage } from "../core/schema.js";
+import { instantClockTick, validateMessage } from "../core/schema.js";
 import type {
   AnyMessage,
   EvidenceItem,
@@ -764,11 +764,17 @@ export class InboundGate {
 
     // Time window.
     const now = Date.parse(at);
-    const created = Date.parse(envelope.createdAt ?? "");
-    const expires = Date.parse(envelope.expiresAt ?? "");
-    if (created > now + limits.maxClockSkewMs)
+    // Keep the signed lexical form for compact messages. The RDF envelope view
+    // normalizes dateTime values to the millisecond precision of a Date.
+    const timestamps = msg instanceof MessageNode ? envelope : msg;
+    const createdAt = timestamps.createdAt ?? "";
+    const expiresAt = timestamps.expiresAt ?? "";
+    const created = Date.parse(createdAt);
+    const expires = Date.parse(expiresAt);
+    if (instantClockTick(createdAt) > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
-    if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
+    if (instantClockTick(expiresAt) <= now - limits.maxClockSkewMs)
+      return fail("expired", "message expired");
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }

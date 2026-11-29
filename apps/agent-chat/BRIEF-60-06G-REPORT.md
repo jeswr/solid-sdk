@@ -68,91 +68,93 @@ the reference gate.
 
 ## Proposed follow-up beads
 
-- Restore one-to-one regression coverage for the legacy cases marked as partial in the
-  inventory. In particular, add a test that interrupts the browser between the durable
-  engine checkpoint and the chat receipt projection.
 - Connect the Activity detail checks to the reference gate events in 60-06h.
   This cutover preserves the screen and records download, with brief host-backed
   entries for asks, purchases, blocks and mortgage decisions.
 - Resolve weekly or allowance periods through the mandate vocabulary decision.
 
-## Replaced tests
+## Coverage restoration (60-06g-b)
+
+The inventory retains the design removals for weekly and allowance limits, rule
+ancestry, and writing without Web Locks.
+
+### Replaced tests
 
 The inventory uses base file names and line numbers. Parameterized cases are grouped
 under their original test name. Existing protocol coverage is identified separately
-from a new app test. “Partial” marks a case without a one-for-one replacement.
+from a new app test.
 
 | Base test | Replacement or coverage note |
 | --- | --- |
-| `engine.test.ts:65` refuses a signed message with reason %s (%j) | Existing reference `runtime-graph-ingress.test.ts` and `runtime-packets.test.ts`. Partial for exact legacy JWS timestamp fixtures. |
-| `engine.test.ts:82` admits timestamps with offsets and checks freshness against their instants | Existing reference `runtime-graph-ingress.test.ts` and `runtime-packets.test.ts`. Partial for exact legacy JWS timestamp fixtures. |
-| `engine.test.ts:94` refuses the same message id across deliveries, including changed signed content | Existing reference `runtime-graph-ingress.test.ts` and `runtime-packets.test.ts`. Partial for exact legacy JWS timestamp fixtures. |
+| `engine.test.ts:65` refuses a signed message with reason %s (%j) | Reference `runtime-graph-ingress.test.ts` “refuses the legacy signed envelope with %s (%j)”. |
+| `engine.test.ts:82` admits timestamps with offsets and checks freshness against their instants | Reference `runtime-graph-ingress.test.ts` “uses the instants of the exact legacy offsets, including fractional expiry”. |
+| `engine.test.ts:94` refuses the same message id across deliveries, including changed signed content | Reference `runtime-graph-ingress.test.ts` “deduplicates the legacy delivery and refuses changed signed price content”. |
 | `engine.test.ts:111` admits a receipt for the matching order after refusing it for a different order | Existing reference `settlement/receipt-admission.test.ts` and `settlement/replay.test.ts`. |
-| `engine.test.ts:130` tracks the same message id independently for two pinned senders | Existing reference `runtime-graph-ingress.test.ts` and `runtime-packets.test.ts`. Partial for exact legacy JWS timestamp fixtures. |
+| `engine.test.ts:130` tracks the same message id independently for two pinned senders | Reference `runtime-graph-ingress.test.ts` “verifies two pinned senders independently and detects reuse of a protocol message IRI”. Reference messages identify themselves with globally scoped IRIs. Both pinned senders can deliver their own scoped message ID once. Runtime admission refuses reuse of the same full IRI. |
 | `engine.test.ts:149` reports pass only for the checks that ran | Existing reference `runtime-graph-ingress.test.ts` and App `host-shopping.test.ts` trace assertions. |
-| `engine.test.ts:170` signs fresh ids, the intended audience and a window from the engine clock | Existing reference `runtime-graph-ingress.test.ts` and `runtime-packets.test.ts`. Partial for exact legacy JWS timestamp fixtures. |
+| `engine.test.ts:170` signs fresh ids, the intended audience and a window from the engine clock | Reference `runtime-graph-ingress.test.ts` “signs fresh message IDs, the exact audience and a 15-minute clock window”. |
 | `engine.test.ts:229` (a)-(d): refuses the injected upsell, sets a limit, buys within it, asks over it | App `engine.test.ts` “runs the four shopping flows through Session.” |
 | `engine.test.ts:276` (e): shares less with the lender, asks for a face check, gets a signed decision in principle | App `engine.test.ts` “runs the mortgage flow through Session and signs the narrower proposal separately.” |
 | `engine.test.ts:306` stop cancels a pending approval and refuses further work | App `engine.test.ts` “accepts Stop without a passkey…” and `host-stop.test.ts` “voids a waiting approval…” |
 | `engine.test.ts:320` an unconfirmed store gets approve-once only | App `engine.test.ts` “refuses unoffered responses…” and `host-shopping.test.ts` Fleet trust tests. |
 | `engine.test.ts:412` restores %s usage before gating another purchase | App `host-persist.test.ts` “restores Session chats, receipts and limit meters before the next purchase.” Weekly and allowance paths were removed. |
-| `engine.test.ts:431` refuses a stale tab's purchase and reloads the winning spend | App `host-persist.test.ts` “releases a read-only Session…” and “applies a non-writing tab’s signed stop…” Partial for the old optimistic generation conflict. |
+| `engine.test.ts:431` refuses a stale tab's purchase and reloads the winning spend | App `host-persist.test.ts` “rejects a stale optimistic generation and reloads the winning spend”. |
 | `engine.test.ts:450` preserves Stop and a reset when tabs have no Web Locks | App `storage.test.ts` “stays read-only when the browser offers no Web Locks.” The engine host requires a writing lock. |
 | `engine.test.ts:474` retries a stale tab's Stop and cancels a run without Web Locks | App `storage.test.ts` “stays read-only when the browser offers no Web Locks.” The engine host requires a writing lock. |
 | `engine.test.ts:505` lets a read-only page stop the owner and reflects reset in both modes | App `host-persist.test.ts` “retains the writer across Start over and clears the read-only Session” and “applies a non-writing tab’s signed stop…”. |
 | `engine.test.ts:599` reloads the latest snapshot before enabling a queued tab after the owner closes | App `host-persist.test.ts` “releases a read-only Session…” and “applies a non-writing tab’s signed stop…” |
 | `engine.test.ts:640` keeps Stop and removes spending rules on disk after a failed save | App `host-persist.test.ts` “retains the last checkpoint and durably halts…” |
-| `engine.test.ts:657` saves a spend reservation before asking the store to place the order | App `host-persist.test.ts` “publishes neither a result nor a subscriber update before the checkpoint.” Partial for the chat and Activity projection. |
-| `engine.test.ts:675` rolls back the durable reservation when Stop cancels an unconfirmed order | App `host-stop.test.ts` “applies Stop before the next bus release” and `host-persist.test.ts` “applies a non-writing tab’s signed stop…” Partial for the original timing probe. |
-| `engine.test.ts:698` rolls back an unconfirmed order after another tab saves its reservation | App `host-stop.test.ts` “applies Stop before the next bus release” and `host-persist.test.ts` “applies a non-writing tab’s signed stop…” Partial for the original timing probe. |
+| `engine.test.ts:657` saves a spend reservation before asking the store to place the order | App `host-persist.test.ts` “recovers a committed receipt in its chat and Activity exactly once after interruption”. |
+| `engine.test.ts:675` rolls back the durable reservation when Stop cancels an unconfirmed order | App `host-persist.test.ts` “rolls back an unconfirmed order on Stop during %s (receipt creation)”. |
+| `engine.test.ts:698` rolls back an unconfirmed order after another tab saves its reservation | App `host-persist.test.ts` “rolls back an unconfirmed order on Stop during %s (Stop from a read-only tab during receipt creation)”. |
 | `engine.test.ts:738` does not send an order if the reservation write fails | App `host-persist.test.ts` “retains the last checkpoint and durably halts…” |
-| `engine.test.ts:759` records a completed simulated face check as simulated in the saved activity | Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. Partial for the previous Activity label. |
+| `engine.test.ts:759` records a completed simulated face check as simulated in the saved activity | App `host-persist.test.ts` “stores the simulated face-check Activity label across reload”. |
 | `engine.test.ts:788` exports verifiable consumed approvals and signed rule history without chats | App `engine.test.ts` “runs the four shopping flows through Session.” The same test verifies each exported JWS. |
 | `engine.test.ts:817` drops a pending request and records the interruption in its chat | App `host-persist.test.ts` “reports a reload during work…” and “restores a pending payment approval…” Pending asks now recover. |
 | `engine.test.ts:844` drops an unused $field entry before reloading | App `host-persist.test.ts` “discards the entire checkpoint after … tampering.” |
 | `engine.test.ts:918` warns about bad records and clears an unsupported snapshot | App `host-persist.test.ts` “discards the entire checkpoint after … tampering.” |
 | `engine.test.ts:938` stops after the first save fails and can reset during a later approval | App `host-persist.test.ts` “retains the last checkpoint and durably halts…” App `engine.test.ts` “clears chats, rule state, signed records and device identity on Start over.” |
 | `engine.test.ts:958` warns and prevents resume when it cannot clear a failed save | App `host-persist.test.ts` “retains the last checkpoint and durably halts…” |
-| `engine.test.ts:972` reports a failed disk reset while clearing the in-memory session | App `host-persist.test.ts` “retains the last checkpoint and durably halts…” Partial for disk-reset failure. |
+| `engine.test.ts:972` reports a failed disk reset while clearing the in-memory session | App `host-persist.test.ts` “clears the in-memory session and reports a failed disk reset”. |
 | `engine.test.ts:985` keeps Stop across reload and clears state and key on Start over | App `engine.test.ts` “clears chats, rule state, signed records and device identity on Start over.” |
-| `engine.test.ts:1054` a revoke during the raise's %s signature prevents replacement activation | Mandate versions replace legacy rule ancestry. App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” Partial for the original in-flight race. |
+| `engine.test.ts:1054` a revoke during the raise's %s signature prevents replacement activation | App `host-persist.test.ts` “refuses a superseded raise while its %s signature is in flight”. Monotonic mandate versions replaced legacy rule ancestry. |
 | `engine.test.ts:1087` revoking the original after two raises immediately removes the active descendant | Mandate versions replace legacy rule ancestry. App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” |
 | `engine.test.ts:1103` follows transitive ancestry even when signed rules list only their direct predecessor | Mandate versions replace legacy rule ancestry. App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” |
-| `engine.test.ts:1149` rechecks a revoked ancestor after receipt signing and before committing the effect | Mandate versions replace legacy rule ancestry. App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” Partial for the original receipt-signing race. |
-| `engine.test.ts:1176` revocation immediately disables a rule behind an approval and persists across Stop | App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” Partial for the original concurrent rule change. |
+| `engine.test.ts:1149` rechecks a revoked ancestor after receipt signing and before committing the effect | App `host-persist.test.ts` “aborts an old-version purchase when turn-off is signed %s (during receipt signing)”. Monotonic mandate versions replaced legacy rule ancestry. |
+| `engine.test.ts:1176` revocation immediately disables a rule behind an approval and persists across Stop | App `host-persist.test.ts` “aborts an old-version purchase when turn-off is signed %s (during payment authorisation)”. |
 | `engine.test.ts:1204` can revoke while already stopped without a new action run | App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” |
-| `engine.test.ts:1214` rechecks a rule revoked after authorization but before the purchase starts | App `engine.test.ts` “applies a per-purchase limit and signs a turn-off while stopped.” Partial for the original interleaving. |
-| `engine.test.ts:1242` compares signed approval timestamps as instants, including at expiry | App `engine.test.ts` “settles an expired question…” and `passkey.test.ts` “writes no approval if the sheet closes…” Partial for the prior offset fixture. |
+| `engine.test.ts:1214` rechecks a rule revoked after authorization but before the purchase starts | App `host-persist.test.ts` “aborts an old-version purchase when turn-off is signed %s (before checkout starts)”. |
+| `engine.test.ts:1242` compares signed approval timestamps as instants, including at expiry | App `host-persist.test.ts` “compares the exact legacy signed approval times as instants at expiry”. |
 | `engine.test.ts:1274` closes retained callbacks on sampling %s before draining or fallback | App `engine.test.ts` “rejects invalid live arguments and closes tool dispatch after sampling.” |
 | `engine.test.ts:1295` drains accepted tools after sampling settles while rejecting new dispatch | App `engine.test.ts` “drains accepted live tools after the model returns and blocks retained callbacks.” |
 | `engine.test.ts:1330` normalizes defaults before deduplication and rejects invalid or unknown arguments | App `engine.test.ts` “serializes live proposals and deduplicates retries within a request.” App `engine.test.ts` “rejects invalid live arguments and closes tool dispatch after sampling.” |
 | `engine.test.ts:1360` validates every live tool before accepting an operation | App `engine.test.ts` “rejects invalid live arguments and closes tool dispatch after sampling.” |
 | `engine.test.ts:1402` automatically settles approval expiry and releases queued actions | App `engine.test.ts` “settles an expired question…” and `passkey.test.ts` “writes no approval if the sheet closes…” |
 | `engine.test.ts:1430` settles a stale sheet on %s even before its timer fires | App `engine.test.ts` “settles an expired question…” and `passkey.test.ts` “writes no approval if the sheet closes…” |
-| `engine.test.ts:1455` discards the %s signature when signing reaches the approval deadline | App `engine.test.ts` “settles an expired question…” and `passkey.test.ts` “writes no approval if the sheet closes…” Partial for the post-sign deadline. |
+| `engine.test.ts:1455` discards the %s signature when signing reaches the approval deadline | App `host-persist.test.ts` “discards a %s signature completed exactly at the approval deadline”. |
 | `engine.test.ts:1503` rejects a validly signed receipt with a different %s | Existing reference `settlement/receipt-admission.test.ts` and `settlement/replay.test.ts`. |
 | `engine.test.ts:1534` rejects a replayed signed receipt for a second purchase | Existing reference `settlement/receipt-admission.test.ts` and `settlement/replay.test.ts`. |
-| `engine.test.ts:1557` commits Activity and its receipt with the ledger before cancellable rule refresh | App `host-persist.test.ts` “publishes neither a result nor a subscriber update before the checkpoint.” Partial for the chat and Activity projection. |
+| `engine.test.ts:1557` commits Activity and its receipt with the ledger before cancellable rule refresh | App `host-persist.test.ts` “recovers a committed receipt in its chat and Activity exactly once after interruption”. |
 | `engine.test.ts:1617` binds answers to the displayed request and digest and accepts one answer only | App `passkey.test.ts` “uses a verified passkey result once and refuses it for any other payload.” |
 | `engine.test.ts:1651` serializes concurrent purchases against the same budget | App `engine.test.ts` “serializes live proposals and deduplicates retries within a request.” App `engine.test.ts` “runs the four shopping flows through Session.” |
-| `engine.test.ts:1664` consumes a purchase approval before a failed store exchange can reuse it | App `host-persist.test.ts` “rejects a signed approval in the engine after … and reload.” Partial for failure after submission. |
-| `engine.test.ts:1676` consumes sharing approval even when the application pauses: %s | App `engine.test.ts` “runs the mortgage flow through Session and signs the narrower proposal separately.” Partial for the three failed exchange paths. |
+| `engine.test.ts:1664` consumes a purchase approval before a failed store exchange can reuse it | App `host-persist.test.ts` “consumes the exact signed approval after failed %s (payment submission)”. |
+| `engine.test.ts:1676` consumes sharing approval even when the application pauses: %s | App `host-persist.test.ts` “consumes the exact signed approval after failed %s (lender acceptance, evidence delivery, decision reply)”. |
 | `engine.test.ts:1686` preserves %s usage and lifetime across two raises | App `engine.test.ts` “runs the four shopping flows through Session.” Weekly and allowance paths were removed. |
 | `engine.test.ts:1712` fresh applications require fresh face checks after %i ms | Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. |
 | `engine.test.ts:1724` an expired signed face check does not authorize release | Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. |
-| `engine.test.ts:1749` pauses the mortgage application when the signed bank reply is refused (%s) | Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. Partial for the original bank reply fixtures. |
+| `engine.test.ts:1749` pauses the mortgage application when the signed bank reply is refused (%s) | App `host-persist.test.ts` “pauses the mortgage after the exact legacy %s bank reply”. The exact legacy expiry and future-issued face-check cases also run in “refuses the exact legacy %s face-check timestamp”. |
 | `engine.test.ts:1804` rejects a signed attestation with the wrong %s | Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. |
-| `engine.test.ts:1833` Stop during receipt creation permanently cancels the purchase across resume | App `host-stop.test.ts` “applies Stop before the next bus release” and `host-persist.test.ts` “applies a non-writing tab’s signed stop…” Partial for the original timing probe. |
-| `engine.test.ts:1851` Stop during a lender reply prevents the decision workflow continuing | App `host-stop.test.ts` “applies Stop before the next bus release” and `host-persist.test.ts` “applies a non-writing tab’s signed stop…” Partial for the original timing probe. |
+| `engine.test.ts:1833` Stop during receipt creation permanently cancels the purchase across resume | App `host-persist.test.ts` “rolls back an unconfirmed order on Stop during %s (receipt creation)”. |
+| `engine.test.ts:1851` Stop during a lender reply prevents the decision workflow continuing | App `host-persist.test.ts` “stops the mortgage flow %s and stays stopped after reload (during lender reply verification)”. |
 | `engine.test.ts:1871` serializes live tools and does not restart purchases after a sampling failure | App `engine.test.ts` “serializes live proposals and deduplicates retries within a request.” |
 | `engine.test.ts:1889` deduplicates retries of the same live tool call within one request | App `engine.test.ts` “serializes live proposals and deduplicates retries within a request.” |
 | `engine.test.ts:1906` allows one purchase from an unestablished store without establishing trust | App `host-shopping.test.ts` “continues the held Fleet checkout after a signed trust answer.” |
 | `engine.test.ts:1922` one approval cannot authorize concurrent copies of a purchase | App `passkey.test.ts` “uses a verified passkey result once and refuses it for any other payload.” |
-| `engine.test.ts:1940` sharing consent is spent even if the evidence exchange fails | App `engine.test.ts` “runs the mortgage flow through Session and signs the narrower proposal separately.” Partial for failure after release. |
+| `engine.test.ts:1940` sharing consent is spent even if the evidence exchange fails | App `host-persist.test.ts` “consumes the exact signed approval after failed %s (evidence release)”. |
 | `engine.test.ts:1952` rejects a face check issued in the future | Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. |
 | `engine.test.ts:1974` Stop invalidates queued tasks as well as an in-flight receipt | App `engine.test.ts` “invalidates a live callback and queued task when Stop interrupts sampling.” |
-| `engine.test.ts:1996` Stop before bank release prevents submission and uses up sharing consent | App `host-stop.test.ts` “applies Stop before the next bus release” and `host-persist.test.ts` “applies a non-writing tab’s signed stop…” Partial for the original timing probe. Existing reference `challenge-approval.test.ts` and App `host-mortgage.test.ts` face check tests. |
-| `engine.test.ts:2012` Stop during receipt verification prevents a ledger write | App `host-stop.test.ts` “applies Stop before the next bus release” and `host-persist.test.ts` “applies a non-writing tab’s signed stop…” Partial for the original timing probe. Existing reference `settlement/receipt-admission.test.ts` and `settlement/replay.test.ts`. |
+| `engine.test.ts:1996` Stop before bank release prevents submission and uses up sharing consent | App `host-persist.test.ts` “stops the mortgage flow %s and stays stopped after reload (before bank release)”. |
+| `engine.test.ts:2012` Stop during receipt verification prevents a ledger write | App `host-persist.test.ts` “rolls back an unconfirmed order on Stop during %s (receipt verification)”. |
 | `engine.test.ts:2039` falls back safely when sampling fails before any tool executes | App `engine.test.ts` “falls back to scripted tools only when sampling failed before dispatch.” |
 | `engine.test.ts:2050` live search, explanation and application use the gated engine | App `engine.test.ts` “presents the host’s spending rules when a live tool explains them” and “drains accepted live tools…”. |
 | `engine.test.ts:2079` a late live tool cannot act after Stop and resume | App `engine.test.ts` “invalidates a live callback and queued task when Stop interrupts sampling.” |
@@ -169,3 +171,40 @@ from a new app test. “Partial” marks a case without a one-for-one replacemen
 | `passkey.test.ts:955` rejects a superseded check, a copied result, and a successful check replayed on a later request | App `passkey.test.ts` “uses a verified passkey result once and refuses it for any other payload.” |
 | `passkey.test.ts:990` refuses verification that resolves after expiry | App `engine.test.ts` “settles an expired question…” and `passkey.test.ts` “writes no approval if the sheet closes…” |
 | `passkey.test.ts:1011` challenges and signs the exact %s, refusing a post-check edit | App `passkey.test.ts` “uses the verified edited limit bytes…” and App `engine.test.ts` “runs the mortgage flow through Session and signs the narrower proposal separately.” |
+
+
+### Defects found
+
+- A browser interruption after settlement could leave the debit with no chat receipt or
+  purchase Activity. The same engine checkpoint now holds the receipt and its projection
+  metadata. The app links both projections by order reference and recovers them on reload.
+- Failed exchanges could restore an unanswered approval. The rollback checkpoint now
+  consumes the verified answer without transmitting the failed release or reserving spend.
+- A purchase could run under the old mandate while a signed change waited on the host queue.
+  The host checks for a newer signed version before releasing or checkpointing an in-flight
+  purchase.
+- The host checked the deadline before signing but could return a signature completed at
+  expiry. It now rechecks the pending question and session after signing.
+- A failed disk clear could leave the old chat visible in memory. Start over now clears
+  the in-memory session and reports the disk failure.
+- Reference ingress accepted calendar dates that JavaScript normalized and could truncate
+  fractional expiry during compact envelope verification. It now checks the written
+  calendar time and compares the signed timestamps with the receiving clock.
+- The mortgage flow lost the simulated face-check Activity label and hid a refused bank
+  reply behind a generic reason. It now persists the label and reports the ingress reason.
+
+### Verification
+
+- App tests grew from 190 to 217. All 217 passed in 11 files with the requested
+  memory limit and one worker. Coverage cleared every threshold at 95.45% lines,
+  91.63% statements, 85.56% branches, and 96.31% functions. The brief records
+  79.24% branch coverage before restoration. The focused reset test also checks
+  that Start over preserves the live-core connection.
+- The three focused reference files grew from 34 to 47 tests. All 47 passed
+  with one worker.
+- Agent-reference compiled with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
+  The trace checker reported the same six content differences against committed
+  traces in a clean HEAD copy and in the changed worktree. Tracked traces, outlines,
+  and `scenario-runs.json` have no diff.
+- App typecheck, Biome, RDF discipline, app duplication, and `git diff --check`
+  passed. Playwright and loopback socket tests were outside the sandbox verification.
