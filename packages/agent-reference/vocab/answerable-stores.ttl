@@ -1,6 +1,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
@@ -1011,6 +1012,10 @@ awp:ConfigurationHold a owl:Class;
     rdfs:label "Configuration hold";
     rdfs:comment "An inbound message awaiting the principal's decision on a weaker configuration." .
 
+awp:ConfigurationMemoryEviction a owl:Class;
+    rdfs:label "Configuration memory eviction";
+    rdfs:comment "Records the party, last qualifying contact and time its configuration floor was evicted." .
+
 awp:ConfigurationRefusal a owl:Class;
     rdfs:label "Configuration refusal";
     rdfs:comment "The expiry of a principal refusal for one held message digest." .
@@ -1023,7 +1028,7 @@ awp:rememberedConfiguration a rdf:Property;
 awp:configurationLastSeenAt a rdf:Property;
     rdfs:label "Configuration memory last seen";
     rdfs:comment "When a message from the verified party last qualified for configuration memory.";
-    rdfs:domain awp:RememberedConfiguration; rdfs:range xsd:dateTime .
+    rdfs:domain rdfs:Resource; rdfs:range xsd:dateTime .
 
 awp:configurationHoldSettlement a rdf:Property;
     rdfs:label "Configuration hold for settlement ingress";

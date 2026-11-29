@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c) -->
 
 # Brief 60-11 — configuration step-down
 
@@ -215,3 +216,50 @@ non-peer signer, restart expiry, the second unbound agent, signed refusal lists,
 L5 remains with its existing bead. The two known offline catalogue assertions in
 `test/engine.test.ts` and `test/labels.test.ts` were left for an environment with the optional
 result-proof adapter.
+
+## Review round 2 fixes (60-11-c)
+
+- **M-1 and L-2.** The runtime keeps each verified party's floor across idle periods and
+  restarts. At the replay-set capacity, a qualifying new party takes the slot of the
+  least recently seen party older than the replay window. If every entry is within the
+  window, the runtime refuses with `capacity`. The runtime appends a typed
+  `ConfigurationMemoryEviction` to the evidence ledger with the party, last-seen time
+  and eviction time. The generated model supplies the RDF predicates, and the ledger
+  codec preserves the exact timestamp strings used by its seal.
+- **L-1.** A verified key without a party binding requires approval only when an accepted
+  configuration is declared stronger than the offer. The first-contact request identifies
+  that stronger option. The request reports a previously used configuration when the
+  runtime has a remembered floor. The signed refusal lists the other accepted configurations
+  for the operation in preference order.
+- BL-9 now specifies the memory bound, eligibility for eviction, audit record and rule
+  for first contact through an unbound key.
+
+The regression run before the fix had 9 failures and 41 passes. The failures covered idle
+retention, one-at-a-time eviction, unordered unbound first contacts, first-contact approval
+wording, and the RDF type of the eviction record.
+
+- The final one-worker focused run passed 87 tests across `no-step-down`, 18 corrected
+  round-2 probes from a scratch copy, `state-rdf`, `record-rdf`, `store-vocabulary`,
+  `codegen`, `fixtures-jsonld` and settlement `source-admission`. The first post-fix
+  run compared a live RDF wrapper to a plain object. The final run checks the exact
+  decoded signed body as a plain object.
+- Agent Chat passed all 215 tests with a 3 GiB heap and one worker.
+- The trace guard passed with 278 runs, zero disagreements and five baseline blocks.
+  Its two scenario runs wrote only to its temporary copy. Git verified that the
+  worktree's traces, outlines and `scenario-runs.json` match HEAD.
+- The RDF pipeline reported zero failures and 216 existing classified violations.
+- The broader focused run, including all of `configuration-matrix.test.ts`, passed
+  130 tests. The scratch mortgage matrix matched every committed comparison across
+  all 38 selections, including the unconfigured selection.
+- The baseline sweep matched 65 scenarios, and the mortgage-core data-integrity
+  comparison also passed. Eight baseline comparisons remain blocked by offline
+  dependencies. `sparq-zk-result/5` is missing for age-check, introduction,
+  right-to-work (hidden-validity-proof), tenancy-application and visa-application.
+  `sparq-aggregate/1` is missing for cohort-count, platform-income and salary-benchmark.
+  No loopback failures occurred in the tests run. The scratch probes were removed.
+- Compilation with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`,
+  the final package typecheck, and `pnpm exec biome check --diagnostic-level=error src test`
+  passed.
+
+The branch advanced during verification to `53b504267` through an unrelated cherry-pick
+in `apps/suite/test/tasks/tasks-reminders.test.ts`. The 60-11-c changes are uncommitted.

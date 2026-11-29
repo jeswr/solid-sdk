@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -358,7 +359,7 @@ interface ReceiveMetadata {
 interface ConfigurationDecision {
   readonly digest: string;
   readonly approve: boolean;
-  readonly previous: string;
+  readonly previous?: string;
 }
 
 interface ConfigurationIngress {
@@ -1183,7 +1184,7 @@ export class AgentRuntime {
         })
       : options.trust;
     const rt = new AgentRuntime({ ...options, trust });
-    // Give undated legacy entries a full replay window from their first load.
+    // Use first load as the last-seen time for undated legacy entries.
     let datedConfigurationMemory = false;
     const configurationMemory = rt.state.strongestConfigurations;
     if (configurationMemory) {
@@ -5958,33 +5959,46 @@ export class AgentRuntime {
     return conv?.configuration;
   }
 
-  private pruneConfigurationMemory(now: number): void {
-    const memory = this.state.strongestConfigurations;
-    if (!memory) return;
-    // A message can be created one skew window in the future and replay until
-    // one skew window beyond expiry. Retain the floor for that entire window.
-    const retention = this.limits.maxMessageLifetimeMs + 2 * this.limits.maxClockSkewMs;
-    for (const [party, entry] of Object.entries(memory))
-      if (entry.lastSeenAt && Date.parse(entry.lastSeenAt) + retention < now) delete memory[party];
-  }
-
-  private guardConfigurationMemory(party: Iri, admission?: Admission): void {
+  private configurationMemorySlot(
+    party: Iri,
+    at: string,
+    admission?: Admission,
+  ): { party: Iri; lastSeenAt: string } | undefined {
     const memory = this.state.strongestConfigurations ?? {};
     if (Object.hasOwn(memory, party) || Object.keys(memory).length < this.limits.maxSeenMessages)
-      return;
+      return undefined;
+
+    // The replay window covers a clock-skew allowance at both ends of a message's lifetime.
+    const replayWindow = this.limits.maxMessageLifetimeMs + 2 * this.limits.maxClockSkewMs;
+    let oldestTime = Date.parse(at) - replayWindow;
+    let oldest: { party: Iri; lastSeenAt: string } | undefined;
+    for (const [candidate, { lastSeenAt }] of Object.entries(memory)) {
+      if (!lastSeenAt) continue;
+      const time = Date.parse(lastSeenAt);
+      if (time < oldestTime) {
+        oldestTime = time;
+        oldest = { party: candidate, lastSeenAt };
+      }
+    }
+    if (oldest) return oldest;
+
     const detail = "sender configuration memory is full";
     admission?.refuse("capacity", detail);
-    this.record({ type: "rejection", reason: "capacity", detail, at: this.now() });
+    this.record({ type: "rejection", reason: "capacity", detail, at });
     throw new RejectError("capacity", detail);
   }
 
   private rememberConfiguration(party: Iri, configuration: string): void {
     if (!this.options.accepted.includes(configuration)) return;
     const at = this.now();
-    this.pruneConfigurationMemory(Date.parse(at));
-    this.guardConfigurationMemory(party);
+    const eviction = this.configurationMemorySlot(party, at);
     this.state.strongestConfigurations ??= {};
     const memory = this.state.strongestConfigurations;
+    // Claim the slot only once the new party has passed the authority check.
+    if (eviction) {
+      this.record({ type: "configuration-memory-evicted", ...eviction, at });
+      delete memory[eviction.party];
+    }
     const previous = memory[party]?.configuration;
     memory[party] = {
       configuration:
@@ -6007,25 +6021,28 @@ export class AgentRuntime {
       this.isUnsupportedClosingNotice(msg)
     )
       return undefined;
-    const now = Date.parse(this.now());
-    this.pruneConfigurationMemory(now);
+    const at = this.now();
     const { party, subject } = sender;
-    if (party) this.guardConfigurationMemory(party, ingress.admission);
+    if (party) this.configurationMemorySlot(party, at, ingress.admission);
     const previous = party
-      ? this.state.strongestConfigurations?.[party]?.configuration
-      : // With no party binding, a single greatest configuration is safe to admit
-        // without approval. An unordered maximum cannot establish that guarantee.
-        this.acceptedConfigurationList().find((id) => !configurationAtLeast(msg.configuration, id));
+      ? (this.state.strongestConfigurations?.[party]?.configuration ?? decision?.previous)
+      : undefined;
     const refused = this.state.configurationRefusals?.[messageDigest];
-    if (decision?.approve === false || (refused && Date.parse(refused) > now)) {
+    if (decision?.approve === false || (refused && Date.parse(refused) > Date.parse(at))) {
       this.state.configurationRefusals ??= {};
       this.state.configurationRefusals[messageDigest] = msg.expiresAt;
-      return this.refuseConfigurationStepDown(msg, ingress, party, previous ?? decision?.previous);
+      return this.refuseConfigurationStepDown(msg, ingress, party);
     }
     const conv = this.state.conversations[msg.conversation];
     if (conv && (conv.peer.actor !== subject || conv.history.some((h) => h.direction === "in")))
       return undefined;
-    const floor = previous ?? decision?.previous;
+    const floor = party
+      ? previous
+      : this.acceptedConfigurationList().find(
+          (id) =>
+            configurationAtLeast(id, msg.configuration) &&
+            !configurationAtLeast(msg.configuration, id),
+        );
     if (!floor || configurationAtLeast(msg.configuration, floor)) return undefined;
     return this.checkConfigurationStepDown(
       msg,
@@ -6034,6 +6051,7 @@ export class AgentRuntime {
       ingress,
       sender,
       floor,
+      previous,
       decision,
     );
   }
@@ -6044,7 +6062,8 @@ export class AgentRuntime {
     wire: WireMessage,
     ingress: ConfigurationIngress,
     sender: { party?: Iri; subject: Iri },
-    previous: string,
+    floor: string,
+    previous: string | undefined,
     decision?: ConfigurationDecision,
   ): Promise<StepResult | undefined> {
     const now = Date.parse(this.now());
@@ -6059,13 +6078,13 @@ export class AgentRuntime {
 
     const { gate, meta } = ingress;
     const identity = sender.party ?? sender.subject;
-    const intent = gate.configurationDecision(msg, messageDigest, identity, previous);
+    const intent = gate.configurationDecision(msg, messageDigest, identity, floor, previous);
     const digest = actionDigest(intent);
     const allowed =
       !this.stopped &&
       Date.parse(msg.expiresAt) > now &&
       this.mandateDecision(intent, this.now(), new Map()).outcome === "approval-required";
-    if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
+    if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party);
     if (decision?.digest === digest && decision.approve) return undefined;
     const prior = Object.values(holds).find((hold) => hold.messageId === msg.id);
     if (prior && prior.intent.parameters.message !== messageDigest)
@@ -6075,7 +6094,7 @@ export class AgentRuntime {
         Object.keys(holds).length >= this.limits.maxOpenConversations ||
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
       )
-        return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
+        return this.refuseConfigurationStepDown(msg, ingress, sender.party);
       holds[digest] = {
         intent,
         messageId: msg.id,
@@ -6091,7 +6110,7 @@ export class AgentRuntime {
         actionDigest: digest,
         conversation: msg.conversation,
         party: identity,
-        previous,
+        ...(previous ? { previous } : { stronger: floor }),
         offered: msg.configuration,
         at: this.now(),
       });
@@ -6109,13 +6128,8 @@ export class AgentRuntime {
     msg: AnyMessage,
     ingress: ConfigurationIngress,
     party?: Iri,
-    floor?: string,
   ): Promise<StepResult> {
-    if (!ingress.settlement)
-      return this.refuseConfiguration(msg, party, {
-        offered: msg.configuration,
-        floor,
-      });
+    if (!ingress.settlement) return this.refuseConfiguration(msg, party, msg.configuration);
     const reason = "unsupported-configuration";
     ingress.admission.refuse(
       reason,
@@ -6128,7 +6142,7 @@ export class AgentRuntime {
   private async refuseConfiguration(
     msg: AnyMessage,
     party?: Iri,
-    stepDown?: { offered: string; floor?: string },
+    refusedConfiguration?: string,
   ): Promise<StepResult> {
     const reason = "unsupported-configuration";
     this.admission?.refuse(
@@ -6178,7 +6192,7 @@ export class AgentRuntime {
             inReplyTo: msg.id,
             force: true,
             refusalOperation: interactionOperation(msg),
-            refusedStepDown: stepDown,
+            refusedConfiguration,
           },
         ),
       );
@@ -9532,10 +9546,11 @@ export class AgentRuntime {
     this.state.usedApprovals[approval.id] = true;
     delete this.state.configurationHolds?.[approval.actionDigest];
     this.persist();
+    const previous = hold.intent.parameters.previous;
     const decision = {
       digest: approval.actionDigest,
       approve: approval.decision === "approve",
-      previous: String(hold.intent.parameters.previous),
+      previous: typeof previous === "string" ? previous : undefined,
     };
     if (hold.settlement) {
       try {
@@ -9987,7 +10002,7 @@ export class AgentRuntime {
       content?: readonly import("../core/types.js").ContentPart[];
       configuration?: string;
       refusalOperation?: OperationRef;
-      refusedStepDown?: { offered: string; floor?: string };
+      refusedConfiguration?: string;
       force?: boolean;
       /** The action authorised for this message; re-authorised at provider transmission. */
       intent?: ActionIntent;
@@ -10049,11 +10064,7 @@ export class AgentRuntime {
         ref: (body as { ref: Iri }).ref,
         reason: "unsupported-configuration",
         accepted: this.acceptedConfigurationList(opts.refusalOperation ?? operation).filter(
-          (id) =>
-            !opts.refusedStepDown ||
-            (id !== opts.refusedStepDown.offered &&
-              (!opts.refusedStepDown.floor ||
-                configurationAtLeast(id, opts.refusedStepDown.floor))),
+          (id) => id !== opts.refusedConfiguration,
         ),
       };
     }

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 import { parseRdf } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
@@ -7,6 +8,7 @@ import { DataFactory, Store } from "n3";
 import ShaclValidator from "rdf-validate-shacl";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import { entities } from "../src/generated/model.js";
 import { StoreNode } from "../src/model/store/common.js";
 import {
   REQUIRED_TYPED_RECORDS,
@@ -142,6 +144,37 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
     report.conforms,
     report.results.map((result) => result.message.map((term) => term.value).join(" ")).join("\n"),
   ).toBe(true);
+});
+
+it("writes configuration memory evictions as typed RDF with both times", async () => {
+  const record = {
+    type: "configuration-memory-evicted",
+    party: "urn:party:fictional",
+    lastSeenAt: "2026-11-18T08:00:00.000Z",
+    at,
+  };
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
+  expect(dataset.getObjects(payload, rdfType, graph)).toEqual([
+    namedNode(awp + "ConfigurationMemoryEviction"),
+  ]);
+  expect(dataset.getObjects(payload, awp + "party", graph)).toEqual([namedNode(record.party)]);
+  expect(dataset.getObjects(payload, awp + "configurationLastSeenAt", graph)).toEqual([
+    literal(record.lastSeenAt, namedNode("http://www.w3.org/2001/XMLSchema#dateTime")),
+  ]);
+  expect(dataset.getObjects(payload, awp + "at", graph)).toEqual([
+    literal(record.at, namedNode("http://www.w3.org/2001/XMLSchema#dateTime")),
+  ]);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  const projection = storeProjection(dataset, graph);
+  expect(entities.ConfigurationMemoryEviction.parse(payload.value, projection)).toEqual({
+    party: record.party,
+    lastSeenAt: new Date(record.lastSeenAt),
+    at: new Date(record.at),
+  });
+  expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
 });
 
 it("falls back to a shape-valid untyped record when the payload timestamp is invalid", async () => {

@@ -1,6 +1,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
@@ -575,6 +576,13 @@ awp:ConfigurationHoldReceiptShape a sh:PropertyShape;
 awp:ConfigurationHoldMessageShape a sh:PropertyShape;
     sh:path awp:configurationHoldMessage; sh:name "messageId"; sh:maxCount 1; sh:minCount 1;
     sh:nodeKind sh:IRI .
+
+awp:ConfigurationMemoryEvictionShape a sh:NodeShape;
+    sh:targetClass awp:ConfigurationMemoryEviction;
+    sh:name "ConfigurationMemoryEviction";
+    sh:property [ sh:path awp:party; sh:name "party"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:configurationLastSeenAt; sh:name "lastSeenAt"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:at; sh:name "at"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:dateTime ] .
 
 awp:ConfigurationRefusalShape a sh:NodeShape;
     sh:targetClass awp:ConfigurationRefusal;

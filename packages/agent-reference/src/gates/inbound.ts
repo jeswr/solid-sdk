@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 
 import {
   type AccessPointer,
@@ -816,7 +817,8 @@ export class InboundGate {
     message: AnyMessage,
     digest: string,
     party: Iri,
-    previous: string,
+    comparison: string,
+    previous?: string,
   ): ActionIntent {
     const stack = (id: string) => {
       const gate = this.deps.gate;
@@ -836,25 +838,37 @@ export class InboundGate {
         layers.authenticity = `${integrity.mechanism}/${integrity.alg}`;
       return layers;
     };
-    const before = stack(previous);
+    const before = stack(comparison);
     const after = stack(message.configuration);
     const layers = (Object.keys(before) as (keyof typeof before)[])
       .filter((layer) => before[layer] !== after[layer])
-      .map((layer) => ({ layer, previous: before[layer], offered: after[layer] }));
+      .map((layer) => ({
+        layer,
+        ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
+        offered: after[layer],
+      }));
     return {
       action: "use",
       target: CONFIGURATION_STEP_DOWN,
       operation: CONFIGURATION_STEP_DOWN,
       recipient: party,
       conversation: message.conversation,
-      parameters: { party, previous, offered: message.configuration, layers, message: digest },
+      parameters: {
+        party,
+        ...(previous ? { previous } : { stronger: comparison }),
+        offered: message.configuration,
+        layers,
+        message: digest,
+      },
     };
   }
 
   askConfigurationDecision(intent: ActionIntent, digest: string): void {
-    const { party, previous, offered, layers } = intent.parameters;
-    const changes = (layers as { layer: string; previous: string; offered: string }[])
-      .map((change) => `${change.layer}: ${change.previous} → ${change.offered}`)
+    const { party, previous, stronger, offered, layers } = intent.parameters;
+    const changes = (
+      layers as { layer: string; previous?: string; stronger?: string; offered: string }[]
+    )
+      .map((change) => `${change.layer}: ${change.previous ?? change.stronger} → ${change.offered}`)
       .join(", ");
     const rule = {
       id: CONFIGURATION_STEP_DOWN,
@@ -870,7 +884,9 @@ export class InboundGate {
       rule,
       chat: {
         who: "agent",
-        text: `Allow ${party} to use ${offered} after ${previous}? ${changes}`,
+        text: previous
+          ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
+          : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
       },
       caption: rule.text,
     });

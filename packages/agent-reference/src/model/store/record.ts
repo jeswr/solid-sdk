@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -6,7 +7,7 @@ import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf } from "../../core/canonical.js";
 import { assertJsonBounds, resolveLimits } from "../../core/limits.js";
 import { type Json, type JsonObject, REASON_CODES } from "../../core/types.js";
-import { entities } from "../../generated/model.js";
+import model, { entities } from "../../generated/model.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
 import type { LedgerEntry, LedgerRangeEntry } from "../../store/ledger.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
@@ -139,6 +140,18 @@ const approval: PayloadSpec = {
   },
 };
 
+const evictionEntity = entities.ConfigurationMemoryEviction;
+const evictionShape = model.manifest.entities.find(({ name }) => name === evictionEntity.name);
+if (!evictionShape || evictionShape.kind === "composite")
+  throw new TypeError("Expected a flat configuration memory eviction model");
+// The ledger codec uses the generated predicates and preserves the sealed date-time spelling.
+const evictionFields = Object.fromEntries(
+  evictionShape.fields.map(({ name, predicate, kind }) => [
+    name,
+    field(kind === "iri" ? "iri" : "time", predicate),
+  ]),
+);
+
 const payloads: Readonly<Record<string, PayloadSpec>> = {
   "gate-check": {
     className: "GateCheckRecord",
@@ -262,6 +275,10 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   "message-out": message,
   "item-received": transfer,
   "item-released": transfer,
+  "configuration-memory-evicted": {
+    className: evictionEntity.name,
+    fields: evictionFields,
+  },
   "approval-requested": approval,
   approval,
   "ledger-checkpoint": {
