@@ -114,3 +114,9 @@ comparison of the saved state head with the ledger head.
   optional SPARQ result-proof adapter.
 - `node scripts/check-no-trace-change.mjs` passed. The mortgage and payment runs
   preserved their traces, outlines, and manifest rows. `git diff --check` passed.
+
+## Review (Claude, round 2)
+
+PASS. Lows filed as sst-ans.73 for the host persistence step (60-06f): the head check covers only
+reloaded ledgers, so a stale state with a fresh `MemoryLedger` still starts; the check uses
+`instanceof MemoryLedger`; a just-created runtime has no saved head until its first step.
