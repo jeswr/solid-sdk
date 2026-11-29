@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 
 # @jeswr/agent-reference
 
@@ -378,6 +379,19 @@ one host transaction. Use `LEDGER_GENESIS` as the cursor before the first save.
 `state.revision` starts at zero on construction or load and increases
 on every save, even when the JSON text is identical. Compare it with the value
 at the previous checkpoint to decide whether the snapshot needs writing.
+
+A successful mandate reload checkpoints its version and policy digest. At startup,
+the same mandate id must present the saved version and digest or a newer version.
+The authorization-server grant loader runs at startup. A runtime using this loader
+returns `authorization-grant-reload-unsupported` from `reloadMandate`.
+
+The mandate adapter uses the shared ODRL constraint comparator to apply `pay`
+recipient constraints to the payee established by the signed offer. The selected
+policy engine receives the scoped policy.
+An unknown payee satisfies the recipient part of a prohibition and cannot satisfy
+the recipient part of a permission. The built-in ODRL engine uses the first
+matching permission in the selected policy, in mandate order. Put a store rule
+ahead of overlapping general pay rules if its limits should govern the payment.
 
 The hash chain is unkeyed. It detects corruption. Someone with write access to
 storage can deliberately change the data and recompute the hashes. Detecting the

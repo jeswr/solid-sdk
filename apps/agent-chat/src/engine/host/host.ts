@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Claude Opus 5.5
 import type { DeviceKey } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
@@ -63,7 +65,7 @@ type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 interface Question {
   readonly actionDigest: string;
   readonly conversation: string;
-  readonly ruleText: string;
+  readonly ruleText?: string;
   readonly chatText: string;
 }
 
@@ -361,12 +363,14 @@ export class EngineHost {
         return { chatText: event.chat.text, ruleText: event.rule.text };
       const remembered = previous[digest];
       if (
-        !remembered ||
-        typeof remembered.chatText !== "string" ||
-        typeof remembered.ruleText !== "string"
+        remembered &&
+        typeof remembered.chatText === "string" &&
+        (remembered.ruleText === undefined || typeof remembered.ruleText === "string")
       )
-        throw new Error("The engine did not record the pending question");
-      return remembered;
+        return remembered;
+      // A question with no rule (a trust or evidence ask) shows the gate's chat text alone.
+      if (!event?.chat) throw new Error("The engine did not record the pending question");
+      return { chatText: event.chat.text };
     };
     return [
       ...shopper.pendingApprovals().map(
@@ -718,7 +722,10 @@ export class EngineHost {
     };
     const pending = this.#readPending(newEvents, this.#questionWords);
     const questions = Object.fromEntries(
-      pending.map(({ actionDigest, ruleText, chatText }) => [actionDigest, { ruleText, chatText }]),
+      pending.map(({ actionDigest, ruleText, chatText }) => [
+        actionDigest,
+        { chatText, ...(ruleText === undefined ? {} : { ruleText }) },
+      ]),
     );
     if (this.#storage) {
       const { checkpoints, paymentLedger } = this.#world;

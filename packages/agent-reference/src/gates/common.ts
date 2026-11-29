@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
@@ -489,7 +490,10 @@ export interface GateContext {
     readonly action: string;
     readonly claims: readonly string[];
   }[];
-  readonly trust?: { readonly levels: readonly ["own-list"]; readonly onUnknown: "ask-principal" };
+  readonly trust?: {
+    readonly levels: readonly ("own-list" | "register")[];
+    readonly onUnknown: "ask-principal";
+  };
   readonly pins?: readonly {
     readonly kid: string;
     readonly party: string;

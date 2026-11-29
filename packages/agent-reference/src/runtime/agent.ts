@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -73,6 +74,7 @@ import {
   type ContextItem,
   type GateContext,
   GateMemory,
+  resolutionTrace,
 } from "../gates/common.js";
 import {
   type Admission,
@@ -348,7 +350,11 @@ export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-appro
 
 export type MandateReloadResult =
   | { readonly ok: true; readonly mandate: OwnerMandate }
-  | { readonly ok: false; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly code?: "authorization-grant-reload-unsupported";
+    };
 
 export interface StepResult {
   readonly disposition: Disposition;
@@ -1159,7 +1165,9 @@ export class AgentRuntime {
     // Establish the recovery anchor before startup appends its first mandate records.
     if (rt.ledger.requiresTrustedCheckpoint && rt.ledgerAuditTrusted && !rt.state.ledgerAuditHead)
       rt.persist();
-    await rt.loadInitialMandate(!rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix);
+    const learnedMandateVersion = await rt.loadInitialMandate(
+      !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix,
+    );
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
         const message = await inspectMessagePacket(entry.wire);
@@ -1196,7 +1204,9 @@ export class AgentRuntime {
     if (
       rt.ledger.requiresTrustedCheckpoint
         ? rt.ledgerAuditTrusted
-        : rt.descriptionRegistryChanged || rt.ledger.reloaded !== undefined
+        : learnedMandateVersion ||
+          rt.descriptionRegistryChanged ||
+          rt.ledger.reloaded !== undefined
     )
       rt.persist();
     return rt;
@@ -1292,6 +1302,12 @@ export class AgentRuntime {
   /** Install a newer, currently valid mandate signed by the pinned principal. */
   reloadMandate(jws?: string): Promise<MandateReloadResult> {
     return this.exclusive(async () => {
+      if (this.options.gates?.authorizationGrant?.load)
+        return {
+          ok: false,
+          code: "authorization-grant-reload-unsupported",
+          reason: "authorization-server grants must be installed at startup",
+        };
       const source = jws ?? this.options.mandateJws;
       if (!source) return { ok: false, reason: "no mandate configured" };
       const at = this.now();
@@ -1306,14 +1322,30 @@ export class AgentRuntime {
       const { mandate } = loaded;
       const invalid = mandateWindowFailure(mandate, this.now());
       if (invalid) return { ok: false, reason: invalid };
-      if (this.mandate && mandate.version <= this.mandate.mandate.version)
+      if (
+        mandate.version <= (this.mandate?.mandate.version ?? 0) ||
+        mandate.version <= (this.state.mandateVersions?.[mandate.id]?.version ?? 0)
+      )
         return { ok: false, reason: "mandate version must increase" };
       if (this.isRevoked(loaded)) return { ok: false, reason: "mandate-withdrawn" };
       try {
-        this.record(loaded.verification);
         this.record(this.mandateGrant(loaded));
+        // A failed second append must never leave a valid verification for this attempt.
+        this.record(loaded.verification);
       } catch {
         return { ok: false, reason: "could not record the mandate" };
+      }
+      const previousVersions = this.state.mandateVersions;
+      const previousHead = this.state.ledgerAuditHead;
+      this.rememberMandateVersion(loaded);
+      try {
+        this.persist();
+      } catch {
+        if (previousVersions) this.state.mandateVersions = previousVersions;
+        else delete this.state.mandateVersions;
+        if (previousHead) this.state.ledgerAuditHead = previousHead;
+        else delete this.state.ledgerAuditHead;
+        return { ok: false, reason: "could not save the mandate version" };
       }
       this.installMandate(loaded);
       return { ok: true, mandate: copyData(mandate) };
@@ -1339,11 +1371,18 @@ export class AgentRuntime {
     this.mandateFailure = undefined;
   }
 
-  private async loadInitialMandate(deferRecord: boolean): Promise<void> {
+  private rememberMandateVersion({ mandate, digest }: LoadedMandate): void {
+    this.state.mandateVersions = {
+      ...this.state.mandateVersions,
+      [mandate.id]: { version: mandate.version, digest },
+    };
+  }
+
+  private async loadInitialMandate(deferRecord: boolean): Promise<boolean> {
     const source = this.options.mandateJws;
     if (!source) {
       this.mandateFailure = "no mandate configured";
-      return;
+      return false;
     }
     const grant = this.options.gates?.authorizationGrant;
     const result = grant?.load
@@ -1364,17 +1403,37 @@ export class AgentRuntime {
         onRecorded?.(entry);
       }
     };
-    recordMandate(result.ok ? result.loaded.verification : result.verification);
-    if (result.ok) {
-      this.installMandate({ ...result.loaded, jws: source });
-      const onGrantRecorded = grant?.load && grant.onGrantRecorded;
-      recordMandate(
-        this.mandateGrant(result.loaded),
-        onGrantRecorded && ((entry) => onGrantRecorded(result.loaded, entry)),
-      );
-    } else {
+    if (!result.ok) {
+      recordMandate(result.verification);
       this.mandateFailure = result.reason;
+      return false;
     }
+    const { loaded } = result;
+    const { mandate, digest } = loaded;
+    const floor = this.state.mandateVersions?.[mandate.id];
+    if (floor && mandate.version < floor.version) {
+      this.mandateFailure = "mandate version is below the saved version";
+      return false;
+    }
+    if (floor && mandate.version === floor.version && digest !== floor.digest) {
+      this.mandateFailure = "mandate version differs from the saved mandate";
+      return false;
+    }
+    recordMandate(loaded.verification);
+    this.installMandate({ ...loaded, jws: source });
+    const onGrantRecorded = grant?.load && grant.onGrantRecorded;
+    recordMandate(
+      this.mandateGrant(loaded),
+      onGrantRecorded && ((entry) => onGrantRecorded(loaded, entry)),
+    );
+    if (
+      floor?.version === mandate.version ||
+      mandateWindowFailure(mandate, this.now()) ||
+      this.isRevoked(loaded)
+    )
+      return false;
+    this.rememberMandateVersion(loaded);
+    return true;
   }
 
   private get stopped(): boolean {
@@ -2826,6 +2885,41 @@ export class AgentRuntime {
         (!kid || pin.kid === kid) &&
         Date.parse(pin.expiresAt) > Date.parse(this.now()),
     );
+  }
+
+  private acceptRegisteredSender(
+    message: AnyMessage,
+    party: Iri,
+    kid: string,
+    at: string,
+  ): boolean {
+    const gates = this.options.gates;
+    if (
+      !gates?.trust?.levels.includes("register") ||
+      !gates.resolver ||
+      this.trust.resolver("actor")(kid)?.party !== party
+    )
+      return false;
+    const conversation = this.state.conversations[message.conversation];
+    const operation =
+      message.kind === "propose" || message.kind === "invoke" || message.kind === "deliver"
+        ? message.body.operation.id
+        : conversation && this.operationOf(conversation);
+    if (!operation) return false;
+    const resolution = gates.resolver.resolveRecipient({
+      party,
+      task: operation,
+      taskLabel: gates.taskLabel?.(operation) ?? operation,
+      registeredRole: true,
+      incoming: true,
+      at,
+    });
+    if (resolution.outcome !== "accepted") return false;
+    this.inbound.verdictEvent("source", "pass", resolution.answer, {
+      ...resolutionTrace(resolution, gates, resolution.rule?.id),
+      reason: "source-accepted",
+    });
+    return true;
   }
   pendingTrustRequests() {
     return copyData(this.state.trustHolds);
@@ -5502,11 +5596,12 @@ export class AgentRuntime {
         (msg.body as JsonObject).purpose ??
         (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
         this.purposeOf(msg.conversation);
-      const scoped = this.hasTrustPin(
-        party,
-        typeof purpose === "string" ? purpose : undefined,
-        checked.signedBy.kid,
-      );
+      const scoped =
+        this.hasTrustPin(
+          party,
+          typeof purpose === "string" ? purpose : undefined,
+          checked.signedBy.kid,
+        ) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
       if (!scoped) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(

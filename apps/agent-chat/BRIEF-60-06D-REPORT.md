@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 # Brief 60-06d — Errand engine host
 
 ## Changes
@@ -117,3 +118,73 @@ and the first held purchase blocked the monthly-budget test.
 
 The headless host still has the previously reported live trace retention follow-up.
 Playwright requires loopback and the full Turbo gate would regenerate reference traces.
+
+## Review round 1 fixes (60-06d-c)
+
+- A recipient-constrained pay prohibition applies when the payee is unverified.
+  A constrained permission requires a verified offeror matching the order and
+  compensation duty. P3 enforces that requirement on scoped releases.
+  The reference README documents the shared payee adapter and first-match
+  permission order in the built-in evaluator.
+- Baseline mandate reload checkpoints the highest installed version and digest per
+  mandate id. A durable reopen refuses a lower version or changed content at the
+  saved version. The writer appends the grant before the valid verification, so a
+  failed second append leaves the old policy active and no valid verification for
+  that attempt. The authorization-server loader is startup-only and reload returns
+  the typed `authorization-grant-reload-unsupported` refusal.
+- Store-limit exceptions record CM-12 `limit-exceeded` at P5. P6 asks for approval
+  of the exact order and records `approval-given` when the approval is used.
+  The host outline snapshots pin those codes. Payment approval scope comes from
+  the RDF intent view.
+- Store status controls startup pins. Peak's first inbound offer and its ensuing
+  exchange use the retail register for the relevant operation and the actor key's
+  installed party binding. Fleet still reaches a trust question.
+- Live gate questions include their action digest. `pending()` returns the gate's
+  chat text and includes rule text when supplied. The scenario exporter preserves
+  the existing published question metadata.
+
+Before the fixes, four reference regression tests failed. A held agreement paying
+a third party bypassed its recipient prohibition, an owner-signed replacement
+displaced an authorization-server grant, a durable reopen accepted a stale mandate,
+and a failed second append left a valid verification. Four host regressions also
+failed. P5 and P6 used the wrong codes, Peak's first inbound admission lacked a
+register decision, and a question without rule text threw. The companion
+recipient-permission test already denied the unverified payee and was retained.
+
+### Verification
+
+- Reference compile with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
+  Reference and app typechecks and lints passed. The reference RDF pipeline reported
+  0 failures and 216 existing allowances. App lint reported six existing CSS warnings.
+- The reviewer's prohibition probe now returns `prohibited` for an unknown payee
+  or Fleet and `permit` for Stride. The scoped `neq` permission still requires a
+  verified payee and excludes Fleet.
+- Reference `pnpm exec vitest run --maxWorkers=2` over
+  `payment-mandate-reload.test.ts`, `authorization-grant.test.ts`,
+  `settlement/payment-checks.test.ts`, `loadable-stores.test.ts`,
+  `state-rdf.test.ts` and `state-file-format.test.ts` passed all 105 tests.
+- Reference `pnpm exec vitest run test/trace-linked.test.ts test/scenario-runs.test.ts
+  --maxWorkers=1` passed all 11 tests. An earlier run caught a mismatch between
+  the raw linked-scenario events and the published question fields. Applying
+  compatibility at scenario trace assembly resolved the mismatch.
+- `pnpm exec vitest run --config vitest.browser-platform.config.ts` passed 11 tests.
+  `pnpm exec vitest run --config eval/e0/vitest.config.ts` passed 17 tests.
+- `pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1` passed all 202 tests
+  across six files and met the coverage thresholds with 96.91% lines and 88.40% branches.
+- `pnpm --filter @jeswr/personal-agent exec vitest run src/pilot/review-fixes.test.ts`
+  passed all 17 tests. `pnpm --filter @jeswr/app-agent-daemon test test/outbound.test.ts`
+  passed all 24 tests in an isolated offline copy using the current reference build.
+  The worktree's direct daemon run could not resolve `@jeswr/agent-audit`.
+- `node scripts/check-no-trace-change.mjs` passed. The Git diff for all committed
+  reference traces, outlines and `scenario-runs.json` is empty. The agent-layer,
+  RDF-discipline and app-duplication guards and `git diff --check` passed.
+
+The full reference `pnpm run test` attempt ended before a clean result. The
+catalogue test reported 163 live or authenticated recorded paths against 168 in
+the manifest. The five missing paths require the optional `sparq-zk-result/5`
+adapter. A diagnostic run matched every runnable path, and the untouched HEAD
+reproduced the same five blocked paths. The focused rerun resolved the
+linked-trace failures from the broad attempt.
+
+Playwright requires a loopback server. The full workspace Turbo gate includes the
+reference build that regenerates traces. The changes are uncommitted.

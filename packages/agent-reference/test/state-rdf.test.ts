@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { parseRdfSync } from "@jeswr/fetch-rdf";
@@ -19,6 +20,7 @@ it("round-trips a populated real state across every section, including native or
   state.principalControl = { stopped: true, sequence: 1, stoppedAt: "2026-11-13T09:00:00.000Z" };
   state.senderWindows = { unattributed: [1794560400000] };
   state.taskBudgets = { "task:urn:task:fictional": { steps: 3, actions: [1794560400000] } };
+  state.mandateVersions = { "urn:mandate:fictional": { version: 3, digest: digestOf("mandate") } };
   for (const [section, value] of Object.entries(state))
     if (section !== "version") expect(Object.keys(value), section).not.toHaveLength(0);
   expect(Object.keys(state.ledgerAuditHead!)).not.toHaveLength(0);

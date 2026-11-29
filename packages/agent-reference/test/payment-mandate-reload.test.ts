@@ -1,9 +1,13 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { expect, it } from "vitest";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+import { expect, it, vi } from "vitest";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
-import { paymentFixture } from "./helpers/payment.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore } from "../src/store/state.js";
+import { op, paymentFixture } from "./helpers/payment.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
 it.each([
@@ -17,10 +21,63 @@ it.each([
 
 it("does not match a payee claimed only by the payment proposal", async () => {
   const f = await paymentFixture("pay", false, {}, false, ["urn:payee"]);
-  const result = await f.pay(f.rt, "unverified", 500, undefined, undefined, "payee", true);
+  const result = await f.pay(f.rt, "unverified", 500, undefined, undefined, "payee", {
+    unverified: true,
+  });
   expect(result.effect?.conclusion).toBe("not-executed");
   expect(result.decisions.at(-1)).toMatchObject({ outcome: "deny", reason: "no-agreement" });
   expect(result.decisions.at(-1)?.matchedRule).toBeUndefined();
+});
+
+it.each([
+  "permission",
+  "prohibition",
+] as const)("fails closed on an unverified payee for a recipient-constrained %s", async (type) => {
+  const f = await paymentFixture("pay", false, {}, false, ["urn:payee", "urn:other-payee"]);
+  const current = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const next: OwnerMandate =
+    type === "permission"
+      ? { ...current, version: 2 }
+      : {
+          ...current,
+          version: 2,
+          autonomous: {
+            ...current.autonomous,
+            permissions: [
+              ...(current.autonomous.permissions ?? []).filter((rule) => rule.target !== op),
+              { id: "urn:rule:any-pay", type: "permission", action: "pay", target: op },
+            ] as OwnerMandate["autonomous"]["permissions"],
+            prohibitions: [
+              {
+                id: "urn:rule:never-fleet",
+                type: "prohibition",
+                action: "pay",
+                target: op,
+                constraints: [
+                  { leftOperand: "recipient", operator: "eq", rightOperand: "urn:payee" },
+                ],
+              },
+            ] as unknown as OwnerMandate["autonomous"]["prohibitions"],
+          },
+        };
+  expect(await f.rt.reloadMandate(await signMandate(f.payer.ownerKey, next))).toMatchObject({
+    ok: true,
+  });
+  const result = await f.pay(f.rt, "third-party-payee", 500, undefined, undefined, "payee", {
+    offeror: "other-payee",
+  });
+  expect(f.rt.agreements().at(-1)).toMatchObject({
+    offeror: { onBehalfOf: "urn:other-payee" },
+    terms: { compensation: { payee: "urn:payee" } },
+  });
+  expect(result.effect?.conclusion).toBe("not-executed");
+  expect(result.decisions.at(-1)).toMatchObject({
+    outcome: "deny",
+    reason: "not-authorised",
+  });
+  expect(f.effects()).toBe(0);
 });
 
 it("reserves spend independently and shows the matched store rule when it asks", async () => {
@@ -85,6 +142,73 @@ it("refuses foreign, stale, wrong-actor and expired mandates and cites the curre
   expect(f.acceptances[0]?.evidence?.some(({ value }) => value === original)).toBe(false);
 });
 
+it("refuses an older mandate after reopening from a durable snapshot", async () => {
+  const f = await paymentFixture();
+  const original = f.payer.mandateJws;
+  const current = JSON.parse(
+    Buffer.from(required(original.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
+  const digest = f.rt.activeMandateDigest();
+  const snapshot = readStateSnapshot(new SnapshotMemo().write(f.store.load()));
+  f.replaceStore(MemoryStateStore.from(snapshot));
+  f.replaceLedger(
+    MemoryLedger.from(f.ledger.entries(), {
+      expectedHead: required(snapshot.ledgerAuditHead),
+    }),
+  );
+  const stale = await f.make();
+  expect(stale.activeMandateDigest()).toBeUndefined();
+  expect(stale.mandateStatus()).toMatchObject({
+    loaded: false,
+    failure: expect.stringContaining("version"),
+  });
+  expect(await stale.reloadMandate(original)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("version"),
+  });
+  const rewritten = await signMandate(f.payer.ownerKey, {
+    ...current,
+    version: 2,
+    note: "Rewritten",
+  });
+  expect((await f.make({ mandateJws: rewritten })).activeMandateDigest()).toBeUndefined();
+  const currentAgain = await f.make({ mandateJws: revised });
+  expect(currentAgain.activeMandateDigest()).toBe(digest);
+});
+
+it("leaves no valid verification when the second ledger append fails during reload", async () => {
+  const f = await paymentFixture();
+  const current = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const before = f.ledger.entries().length;
+  const digest = f.rt.activeMandateDigest();
+  const append = f.ledger.append.bind(f.ledger);
+  const writes = vi
+    .spyOn(f.ledger, "append")
+    .mockImplementationOnce(append)
+    .mockImplementationOnce(() => {
+      throw new Error("second append failed");
+    });
+  try {
+    expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: false });
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(f.rt.activeMandateDigest()).toBe(digest);
+    expect(
+      f.ledger
+        .entries()
+        .slice(before)
+        .map(({ record }) => record),
+    ).not.toContainEqual(expect.objectContaining({ type: "verification", outcome: "valid" }));
+  } finally {
+    writes.mockRestore();
+  }
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
+});
+
 it("records a trust question with the gate's rule text and request digest", async () => {
   const f = await controlsFixture();
   const rt = await f.make({
@@ -101,4 +225,18 @@ it("records a trust question with the gate's rule text and request digest", asyn
     rule: { text: "The sender's key is in no own list accepted for this purpose." },
     chat: { text: expect.stringContaining(hold?.digest ?? "missing digest") },
   });
+});
+
+it("correlates a ruleless approval question with the held action", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  await f.start(runtime);
+  const pending = runtime.pendingApprovals();
+  expect(pending).toHaveLength(1);
+  const question = f.trace.events().find((event) => event.kind === "ask-principal");
+  expect(question).toMatchObject({
+    actionDigest: required(pending[0]).actionDigest,
+    chat: { text: expect.any(String) },
+  });
+  expect(question).not.toHaveProperty("rule");
 });

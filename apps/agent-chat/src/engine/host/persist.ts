@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5
 import { createDeviceKey, type DeviceKey } from "@jeswr/agent-consent";
 import {
   LEDGER_GENESIS,
@@ -56,7 +57,7 @@ interface CheckpointData {
   readonly trace: TraceCheckpoint;
   readonly payments: PaymentLedger["entries"];
   readonly purchase?: PausedPurchase;
-  readonly questions: Readonly<Record<string, { chatText: string; ruleText: string }>>;
+  readonly questions: Readonly<Record<string, { chatText: string; ruleText?: string }>>;
 }
 
 export interface EngineSnapshot extends CheckpointData {

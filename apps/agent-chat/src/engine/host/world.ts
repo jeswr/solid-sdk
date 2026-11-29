@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import {
   AgentRuntime,
   BASELINE,
@@ -432,9 +433,9 @@ export async function createWorld(
           }),
           ...(id === SAM
             ? {
-                trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+                trust: { levels: ["own-list", "register"], onUnknown: "ask-principal" },
                 pins: people
-                  .filter((p) => p.id !== "store:fleet")
+                  .filter((p) => !("established" in p) || p.established === "own-list")
                   .map((p) => ({
                     party: p.id,
                     kid: p.actorKey.kid,
