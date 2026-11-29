@@ -36,3 +36,11 @@ The initial focused run had 9 failures and 35 passes. The four bead regressions 
 - Proposed bead to persist an independent purpose-store head. Startup verifies the retained chain. An independent checkpoint would also make full-chain rewrites and tail truncation detectable.
 
 The full workspace gate was omitted because it would run the trace-generating package build.
+
+## Review (Claude, round 1)
+
+PASS (`reviews/60-12-claude-review-1.md`). The duplicate-key scanner agreed with a reference
+parser on 200,000 random documents and is linear. Lows filed as sst-ans.75: re-sealed
+purpose-store edits need an independent head; `-0` makes `verifyLedgerRange` throw rather than
+return a failure; `verifyLedgerRange` does not refuse unsealed fields; other spellings of one
+number still verify; N-Quads comment lines; missing edge-case tests.
