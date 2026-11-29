@@ -150,6 +150,9 @@ Every message has one kind. The kinds below are the core set. A profile MAY add 
   terms that have since changed is not acceptance.
 - **CORE-M-8.** A `challenge` MUST say what would satisfy it, in terms the sender can act on,
   such as "an approval of this mandate with a certified face check".
+- **CORE-M-11.** A `deliver` MUST name the request it answers, in `inReplyTo` and in its body.
+  A sender MUST NOT deliver in answer to a message it did not admit, to a message from another
+  conversation, or to a request it has already answered.
 
 ### 4.3 How content can travel
 

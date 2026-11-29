@@ -109,6 +109,20 @@ export interface OutboundPlan {
   readonly evidence?: readonly EvidenceItem[];
 }
 
+/** A prose answer to one admitted peer request in its own conversation. */
+export interface ReplyPlan {
+  readonly kind: "reply";
+  readonly inReplyTo: Iri;
+  /** The digest recorded when the engine admitted the request. */
+  readonly digest: string;
+  readonly text: string;
+  readonly intent: ActionIntent;
+  readonly evidence?: readonly EvidenceItem[];
+  readonly conditions?: readonly DisclosureCondition[];
+}
+
+export type FollowUpPlan = OutboundPlan | ReplyPlan;
+
 export interface AgreementPlan {
   readonly requiredOutcomes: readonly Side[];
   readonly effects?: readonly EffectPlan[];

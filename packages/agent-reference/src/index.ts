@@ -141,9 +141,11 @@ export {
 export type {
   EffectAdapter,
   EffectPlan,
+  FollowUpPlan,
   HandlerContext,
   HandlerReply,
   OperationHandler,
+  ReplyPlan,
 } from "./runtime/operations.js";
 export { compactState, DEFAULT_RETENTION, type RetentionPolicy } from "./runtime/retention.js";
 export {
