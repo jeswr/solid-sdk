@@ -163,8 +163,8 @@ import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
 import {
   alternativeWireId,
   CONFIG_ENTRY_EMAIL,
-  CONFIGURATION_PREFERENCE,
   CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
+  CONFIGURATION_PREFERENCE,
   CONFIGURATIONS,
   configurationAtLeast,
   configurationById,
