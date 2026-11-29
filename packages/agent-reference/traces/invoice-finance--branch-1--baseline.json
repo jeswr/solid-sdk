@@ -88,8 +88,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:330b4a933b34b7d35dee155e49da7d4e9ab4d4904211f6befe67b6b2cdd0bb36"
   },
   "standIns": [
     {
@@ -259,7 +260,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d07d6fca84f4921f340d4a538308bcd0fbcf860396e3ebb373683ec1d35e5aff"
+        "sha-256:2ee71c9e89fe8bf9b6e300a75f47c3e5b56a44ab622c36f48704d9e4d1b24d31"
       ]
     },
     {
@@ -667,7 +668,7 @@
       "caption": "The action goes: take the next step in Financing an invoice once with The first financier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eccb4bdabbbddb4c6adbe57e9dc6ef0f1fe3b09d6b046ebb3921c6637d2d33a5"
+        "sha-256:d41e7ed32b9873f030680c08017dd6721929cdcf5f5e37501242996588a53425"
       ]
     },
     {
@@ -831,7 +832,7 @@
       "caption": "The buyer's invoice valid statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f973d539976918347f001729e8197f09f299504a922edc4a42954dc72a9196c4"
+        "sha-256:03c132404667692b410ab4bea11582c8c74d167dfb6bf14d06772316977d7e7f"
       ]
     },
     {
@@ -1164,7 +1165,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4b161c5156d03b6ac69cf8245672cb7b4a72a25c86d9033599759901fbba1cbd"
+        "sha-256:56b5bdc09ba29393a725b48e46a145a86968ea4508fa1e048969b47452751f96"
       ]
     }
   ],

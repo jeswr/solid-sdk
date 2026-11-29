@@ -79,8 +79,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:6803a16dfbb3a741f00c7826456ddaf82df17e04ca5e8bab57427b474829bd1f"
   },
   "standIns": [
     {
@@ -264,7 +265,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db94940a46c2bf0c6471f5df31e64caabfb5e2a42ce39848b36ce6aad20975f6"
+        "sha-256:aab552a81779e5f240eb3e3df03edbf6d3bfcb4839a46740b19d35e5150e4edf"
       ]
     },
     {
@@ -464,7 +465,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:316a5026fc77f157fbfe5a2947a18a54ebcdb47fa26258865c7a9705f869bf6f"
+        "sha-256:efbce94b1497895eaff0e10e212bfc2fc07a665961bfb223dd8aa20fbae51138"
       ]
     },
     {
@@ -659,7 +660,7 @@
       "caption": "The unaccepted repair garage's repair estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:c2965c82f17b8162ff6e5b89c476b6664dfae27e5db96089df0f32ac1026ce6c"
+        "sha-256:5001f27fb12c935d07af6d385f7964f8342e623dc9e524f2ae8d0c06a9c021ff"
       ]
     },
     {
@@ -955,7 +956,7 @@
       "caption": "The invoke message goes to The policyholder’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f6a2d3ecb017584413c0c875132b09ae0272ac02a05916a3c4c8b54923df2812"
+        "sha-256:2f07aea9cb3035139b180bfe2cde47df5a4115170f6b59e9c2a3e211f081f311"
       ]
     },
     {
@@ -1373,7 +1374,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ac7629db562aa6c86b6e2c86b95e3263cfa50dff5849c5e92129a3b14ebb0d0a"
+        "sha-256:a743cd6af448b717cb9c3ceb8a283caaee4cc5c0b25238921448ffb3e6215777"
       ]
     },
     {
@@ -2061,7 +2062,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91015161275c953204586483461742d78e7196bf9fc87c35daed806edcc77795"
+        "sha-256:ffadc8bee04405952d998fa3d76bfc316722e35a9f7b2d0724ae90e0fcf31968"
       ]
     },
     {
@@ -2865,7 +2866,7 @@
       "caption": "The invoke message goes to The insurer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6729d3869499603d4d2ca7ffe1d7b80308dbbd28b5285097c461935b10385013"
+        "sha-256:343751855a0bf0d5a01c210102561649c9b680b296a6385163a66fdd62e83996"
       ]
     },
     {
@@ -4012,7 +4013,7 @@
         }
       ],
       "linked": [
-        "sha-256:e5cdac11bf6574ab068f56aa9e1a241ad9c5ab8a5a136701178cf3a19a847b8f"
+        "sha-256:c9c974020b7661d3683fd45d318d2a00164cdf6c225ffa2573b72d9225cffb8a"
       ]
     },
     {
@@ -4313,7 +4314,7 @@
       "caption": "The challenge message goes to The policyholder’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:862d3e91f662faa06885872bdf94de9c789fdda88efbed3083880b8b61187de8"
+        "sha-256:0643f0ea9e16ee0ecf66a606852956eb470e535d8565343dde7d373553677eff"
       ]
     },
     {
@@ -4533,7 +4534,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ebf55501c2a1016ee404025bfb93b96a9335aa427593dcef71685c616ab3cbc2"
+        "sha-256:a990dea4957a93a7b821f30e697a52f763c29056f2b51da86d32ffac41e543e4"
       ]
     }
   ],

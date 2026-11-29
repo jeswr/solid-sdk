@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
@@ -46,7 +48,7 @@ import {
   RECORD_PROOF_GRANT_TYP,
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
-import { JOINT_OPERATIONS, JointParty } from "../mechanisms/joint.js";
+import { JOINT_OPERATIONS, JointParty, jointPayloadSchema } from "../mechanisms/joint.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import {
   actionDigest,
@@ -65,6 +67,7 @@ import {
 import { LocalSingleUseRegister, type SingleUseItem } from "../mechanisms/single-use.js";
 import {
   representationSchema,
+  signPrincipalInstruction,
   signStatement,
   TYP,
   verifyStatement,
@@ -156,6 +159,7 @@ import {
   type RefusedStatement,
   stoppedReleaseProblem,
   witnessedDecision,
+  witnessedStatementWithholding,
 } from "./compare.js";
 import { patchDifferences } from "./confinement.js";
 import { identityNameDifferences } from "./confinement-policy.js";
@@ -399,6 +403,198 @@ interface SolidStepFixture {
   advance(milliseconds: number): void;
 }
 
+const endsWithoutRelease = (outcome: string | undefined) =>
+  outcome === "refuse" || outcome === "stop";
+
+function refusalKeys(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  standalone?: Pick<RefusedStatement, "id">,
+) {
+  if (standalone)
+    return { statementIds: new Set([standalone.id]), content: undefined, message: undefined };
+  const received =
+    decision.part === "inbound-gate" && decision.messageId !== undefined
+      ? events.findLast(
+          (event) =>
+            event.seq < decision.seq &&
+            event.agent === decision.agent &&
+            event.kind === "message-in" &&
+            event.messageId === decision.messageId &&
+            (decision.gateRun === undefined || event.gateRun === decision.gateRun),
+        )?.packet
+      : undefined;
+  const packet = decision.packet ?? received;
+  const content = packet?.layers.content.digest;
+  const message = decision.messageDigest ?? packet?.layers.header.digest;
+  const statementIds = new Set(evidenceIds(packet));
+  return { content, message, statementIds };
+}
+
+export function hasRefusalCorrelation(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  statement?: Pick<RefusedStatement, "id">,
+): boolean {
+  const { content, message, statementIds } = refusalKeys(events, decision, statement);
+  return Boolean(decision.actionDigest || content || message || statementIds.size);
+}
+
+/**
+ * CF-8 checks whole digests and statement IDs. Digest correlation cannot catch
+ * a stored field of refused content or a re-wrapped forward.
+ */
+export function afterRefusalProblem(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  statement?: Pick<RefusedStatement, "id">,
+): string | undefined {
+  const { content, message, statementIds } = refusalKeys(events, decision, statement);
+  const keyless = !decision.actionDigest && !content && !message && !statementIds.size;
+  for (const event of events) {
+    if (event.seq <= decision.seq) continue;
+    const sameAgent = event.agent === decision.agent;
+    const sameAction = decision.actionDigest && event.actionDigest === decision.actionDigest;
+    if (sameAgent && event.effectRelease && (keyless || sameAction))
+      return `CF-8: effectRelease at event ${event.seq} follows the refusal at event ${decision.seq}`;
+    if (
+      event.kind === "message-out" &&
+      sameAgent &&
+      ((keyless && !refusalReply(event, decision, events)) ||
+        sameAction ||
+        (message && (event.messageDigest ?? event.packet?.layers.header.digest) === message) ||
+        (content && event.packet?.layers.content.digest === content) ||
+        evidenceIds(event.packet).some((id) => statementIds.has(id)))
+    )
+      return `CF-8: message-out at event ${event.seq} carries material refused at event ${decision.seq}`;
+    if (
+      event.kind === "store" &&
+      ((keyless && sameAgent) ||
+        (content && event.fact && digestOf(event.fact.value) === content) ||
+        (event.fact && statementIds.has(event.fact.id)))
+    )
+      return `CF-8: store at event ${event.seq} holds content refused at event ${decision.seq}`;
+  }
+  return undefined;
+}
+
+function evidenceIds(packet: TraceEvent["packet"]): string[] {
+  const evidence = packet?.layers.evidence.raw;
+  return Array.isArray(evidence)
+    ? evidence.flatMap((claim) => (typeof claim?.id === "string" ? [claim.id] : []))
+    : [];
+}
+
+function refusalReply(
+  event: TraceEvent,
+  decision: TraceEvent,
+  events: readonly TraceEvent[],
+): boolean {
+  const packet = event.packet;
+  if (packet?.kind === "invoke") return jointRefusalReply(packet, decision, events);
+  if (!packet || !["refuse", "challenge", "unsupported", "indeterminate"].includes(packet.kind))
+    return false;
+  const body = packet.layers.content.raw as JsonObject | undefined;
+  const provenance = packet.layers.provenance.raw as JsonObject | undefined;
+  return (
+    decision.messageId !== undefined &&
+    (body?.ref === decision.messageId || provenance?.inReplyTo === decision.messageId)
+  );
+}
+
+function jointInvocation(packet: TraceEvent["packet"], operation: "open" | "outcome") {
+  if (packet?.kind !== "invoke") return;
+  const body = packet.layers.content.raw as JsonObject | undefined;
+  const evidence = packet.layers.evidence.raw;
+  if (
+    (body?.operation as JsonObject | undefined)?.id !== `urn:op:joint:${operation}` ||
+    !Array.isArray(evidence) ||
+    evidence.length !== 1 ||
+    evidence[0]?.claimType !== "joint.message"
+  )
+    return;
+  const parsed = jointPayloadSchema.safeParse(evidence[0].value);
+  if (parsed.success) return { body, claim: evidence[0], payload: parsed.data };
+}
+
+function jointRefusalReply(
+  packet: NonNullable<TraceEvent["packet"]>,
+  stop: TraceEvent,
+  events: readonly TraceEvent[],
+): boolean {
+  if (stop.part !== "outbound-gate" || stop.outcome !== "stop" || stop.reason !== "prohibited")
+    return false;
+  const check = events.findLast(
+    (event) =>
+      event.seq < stop.seq &&
+      event.step === stop.step &&
+      event.agent === stop.agent &&
+      event.part === stop.part &&
+      event.kind === "check",
+  );
+  // Archived stops identify the minimum-group check by its rule and carry no action digest.
+  if (
+    check?.verdict !== "fail" ||
+    check.check !== "data-terms" ||
+    check.rule?.id !== "DER-22" ||
+    check.rule.text !== "Minimum group size is a term of the data."
+  )
+    return false;
+  const reply = jointInvocation(packet, "outcome");
+  if (
+    !reply ||
+    !("outcome" in reply.payload) ||
+    !["below-minimum-group", "too-few-contributors"].includes(reply.payload.outcome.type)
+  )
+    return false;
+
+  const opens = events.filter(
+    (event) =>
+      event.seq < stop.seq &&
+      event.agent === stop.agent &&
+      event.kind === "message-in" &&
+      jointInvocation(event.packet, "open") !== undefined,
+  );
+  // A keyless stop cannot disambiguate multiple sessions. Require one observed opening.
+  const openingPacket = opens.length === 1 ? opens[0]?.packet : undefined;
+  const opening = jointInvocation(openingPacket, "open");
+  if (
+    !opening ||
+    !("session" in opening.payload) ||
+    opening.payload.sessionId !== reply.payload.sessionId
+  )
+    return false;
+  const original = openingPacket?.layers.header.raw as JsonObject | undefined;
+  const header = packet.layers.header.raw as JsonObject | undefined;
+  const requester = original?.from as JsonObject | undefined;
+  const recipient = header?.to as JsonObject | undefined;
+  const computer = original?.to as JsonObject | undefined;
+  const sender = header?.from as JsonObject | undefined;
+  if (
+    typeof requester?.actor !== "string" ||
+    recipient?.actor !== requester.actor ||
+    typeof requester.onBehalfOf !== "string" ||
+    recipient.party !== requester.onBehalfOf ||
+    typeof computer?.actor !== "string" ||
+    sender?.actor !== computer.actor ||
+    typeof computer.party !== "string" ||
+    sender.onBehalfOf !== computer.party
+  )
+    return false;
+
+  return (
+    typeof opening.body?.purpose === "string" &&
+    typeof reply.claim.id === "string" &&
+    digestOf(reply.body) ===
+      digestOf({
+        operation: { id: "urn:op:joint:outcome", version: "0.1" },
+        input: { items: [reply.claim.id] },
+        basis: { kind: "represented" },
+        purpose: opening.body.purpose,
+      })
+  );
+}
+
 /** Run every path independently, including branches whose world changes affect setup. */
 export async function runScenario(
   profileInput: unknown,
@@ -604,7 +800,7 @@ export async function runScenario(
       world.requiredMethods.some((method) => !configured.requiredMethods.includes(method));
     const expected =
       path.catalogueExpected ??
-      (path.kind === "branch" && path.expect
+      (path.expect && (path.kind === "branch" || endsWithoutRelease(path.expect.outcome))
         ? { outcome: path.expect.outcome, reason: path.expect.reason }
         : undefined);
     const comparison =
@@ -618,15 +814,25 @@ export async function runScenario(
         : undefined;
     const witness = path.expect;
     const statement = comparison?.judged?.kind === "check" ? comparison.judged : undefined;
+    const withholding =
+      path.kind === "main" && witness?.outcome === "admit"
+        ? witnessedStatementWithholding(run, witness)
+        : undefined;
+    const withheldDecision = withholding && {
+      ...withholding.check,
+      seq: withholding.admission.seq,
+      outcome: "admit" as const,
+    };
     // A2 can witness admission with a withheld statement. A go still needs W's release evidence.
     const witnessed =
       witness &&
-      (witness.outcome === "admit" &&
-      statement?.outcome === "admit" &&
-      statement.check === witness.check &&
-      statement.reason === witness.reason
-        ? statement
-        : witnessedDecision(run, witness, judgedAgent));
+      (withheldDecision ??
+        (witness.outcome === "admit" &&
+        statement?.outcome === "admit" &&
+        statement.check === witness.check &&
+        statement.reason === witness.reason
+          ? statement
+          : witnessedDecision(run, witness, judgedAgent)));
     let expectationProblem: string | undefined;
     if (witness && !witnessed) {
       expectationProblem = `expected ${witness.check}/${witness.reason} -> ${witness.outcome}`;
@@ -648,6 +854,28 @@ export async function runScenario(
         expectationProblem = "an effect followed a stop";
       }
     }
+    const decisions = decisionsOf(trace.events);
+    if (expected && endsWithoutRelease(expected.outcome)) {
+      const decision =
+        witnessed && endsWithoutRelease(witnessed.outcome) && witness?.reason === expected.reason
+          ? witnessed
+          : decisions.find(
+              (event) =>
+                (!judgedAgent || event.agent === judgedAgent) &&
+                endsWithoutRelease(event.outcome) &&
+                event.reason === expected.reason,
+            );
+      expectationProblem = decision
+        ? (afterRefusalProblem(trace.events, decision, run.standaloneRefusals?.get(decision.seq)) ??
+          expectationProblem)
+        : (expectationProblem ??
+          `CF-8: no deciding event for ${expected.outcome}/${expected.reason}`);
+    }
+    if (withholding) {
+      const refused = required(run.withheldStatements?.get(withholding.check.seq));
+      expectationProblem =
+        afterRefusalProblem(trace.events, withholding.check, refused) ?? expectationProblem;
+    }
     if (expectationProblem && !options.reportExpectationFailures)
       throw new Error(`${scenario.id}/${path.id}: ${expectationProblem}`);
     const diff = difference(path.outline, outlineOf(trace));
@@ -655,10 +883,13 @@ export async function runScenario(
       throw new Error(
         `${scenario.id}/${path.id}: outline differs at ${diff.index}: ${JSON.stringify(diff)}`,
       );
-    const decisions = decisionsOf(trace.events);
     const firstDifference =
       path.kind === "main"
-        ? decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? ""))
+        ? (withheldDecision ??
+          (witness && (endsWithoutRelease(witness.outcome) || witness.outcome === "ask-more")
+            ? witnessed
+            : undefined) ??
+          decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? "")))
         : comparison?.judged;
     const guardFailure = comparison?.failure;
     const noDivergence = !proofVariant && !!mainRun && comparison?.diverges === false;
@@ -679,7 +910,9 @@ export async function runScenario(
           )
         : undefined;
     const judgedReason = judged?.reason ?? proofCheck?.reason;
-    const check = judged?.check ?? proofCheck?.check;
+    const check =
+      judged?.check ??
+      (witnessed && judged?.seq === witnessed.seq ? witness?.check : proofCheck?.check);
     const actual =
       !guardFailure && !firstDifference && witness && witnessed
         ? { outcome: witness.outcome, reason: witness.reason, check: witness.check }
@@ -818,6 +1051,7 @@ async function runPath(
   const now = () => new Date(clock);
   const ids = idSource(`engine-${scenario.id}-${path}`);
   const standaloneRefusals = new Map<number, RefusedStatement>();
+  const withheldStatements = new Map<number, RefusedStatement>();
   const admissions = new Map<number, Extract<TraceObservation, { kind: "admitted-statements" }>>();
   const payloads = new Map<number, unknown>();
   const releaseSupport = new Map<number, readonly string[]>();
@@ -844,13 +1078,16 @@ async function runPath(
       }
     }
     if (typeof statement.id === "string")
-      standaloneRefusals.set(seq, {
-        id: statement.id,
-        claimDigest: digestOf(statement),
-        wireDigest: digestBytes(evidence.value),
-        wire: evidence.value,
-        statement,
-      });
+      (observation.kind === "withheld-statement" ? withheldStatements : standaloneRefusals).set(
+        seq,
+        {
+          id: statement.id,
+          claimDigest: digestOf(statement),
+          wireDigest: digestBytes(evidence.value),
+          wire: evidence.value,
+          statement,
+        },
+      );
   }, options.linked);
   const cast = new Cast(now, {
     keys: async (id) => ({
@@ -930,7 +1167,11 @@ async function runPath(
     );
     await agreementStatus.setup();
   }
-  if (configuration.id === "authority-mandate-credential") {
+  if (
+    configuration.id === "authority-mandate-credential" ||
+    (configuration.layers.authority === BASELINE.layers.authority &&
+      scenario.mandateStatusFault?.purpose === "revocation")
+  ) {
     const sam = cast.get("sam-agent");
     mandateLists = new MandateStatusLists(sam.identity.party, sam.ownerKey, () =>
       now().toISOString(),
@@ -1967,7 +2208,21 @@ async function runPath(
     await accessPod.setup();
   }
   const outputs: Record<string, unknown> = {};
+  const approvalReferences = new Map<
+    string,
+    {
+      agent: string;
+      pending: ReturnType<AgentRuntime["pendingApprovals"]>[number];
+      payment: ReturnType<AgentRuntime["paymentApprovalBinding"]>;
+    }
+  >();
   const queue: Array<{ from: string; out: OutboundMessage }> = [];
+  const redeliverySources = new Set(
+    scenario.script.flatMap((step) =>
+      step.type === "receive" && step.redeliver ? [step.redeliver] : [],
+    ),
+  );
+  const deliveries = new Map<string, { from: string; out: OutboundMessage; to: string }>();
   const openings = new Map<string, unknown>();
   const responses = new Map<string, { reply?: unknown; agreementPlan?: unknown }>();
   const partyName = (party: Scenario["parties"][number]) => profile.parties[party.id] ?? party.name;
@@ -3054,8 +3309,7 @@ async function runPath(
         recorder.sink(parties.get("sam-agent")?.traceId ?? "sam-agent").emit({
           part: "principal",
           kind: "record",
-          caption:
-            "Sam suspends the mandate. The principal signs and republishes the status list before the next action.",
+          caption: `Sam ${scenario.mandateStatusFault.purpose === "revocation" ? "withdraws" : "suspends"} the mandate. The principal signs and republishes the status list before the next action.`,
         });
         if (scenario.mandateStatusFault.attempt) {
           const attempted = resolveTemplate(
@@ -3849,6 +4103,21 @@ async function runPath(
       case "revoke-mandate":
         result = await runtime.revokeMandate();
         break;
+      case "principal-stop": {
+        const principal = cast.get(step.agent);
+        result = await runtime.stop(
+          await signPrincipalInstruction(principal.ownerKey, {
+            type: "PrincipalInstruction",
+            action: "stop",
+            sequence: step.sequence,
+            issuer: principal.identity.party,
+            actor: principal.identity.actor,
+            issuedAt: now().toISOString(),
+            validUntil: new Date(clock + 3_600_000).toISOString(),
+          }),
+        );
+        break;
+      }
       case "admit":
         result = await runtime.admitStatements(
           step.statements.map((id) => required(signed[id])),
@@ -3901,20 +4170,28 @@ async function runPath(
         break;
       }
       case "receive": {
-        const position = queue.findIndex(
-          (item) =>
-            (item.out.toActor === required(parties.get(step.agent)).actor ||
-              (!item.out.toActor && !!step.from && item.from === step.from)) &&
-            (!step.from || item.from === step.from),
-        );
-        if (position < 0)
-          throw new Error(
-            `${step.id}: no queued message to ${step.agent}; last decision ${recorder.events().findLast((e) => e.kind === "decision")?.reason ?? "none"}`,
+        let item: { from: string; out: OutboundMessage };
+        if (step.redeliver) {
+          const previous = deliveries.get(step.redeliver);
+          if (!previous || previous.to !== step.agent || (step.from && step.from !== previous.from))
+            throw new Error(`${step.id}: no earlier delivery ${step.redeliver} to ${step.agent}`);
+          item = previous;
+        } else {
+          const position = queue.findIndex(
+            (item) =>
+              (item.out.toActor === required(parties.get(step.agent)).actor ||
+                (!item.out.toActor && !!step.from && item.from === step.from)) &&
+              (!step.from || item.from === step.from),
           );
-        const item = required(queue.splice(position, 1)[0]);
-        const disclosure = required(runtimes.get(item.from)).disclosureHold(item.out.id);
-        if (disclosure.protected && !disclosure.holds)
-          throw new Error(`local transmission refused: ${disclosure.reason}`);
+          if (position < 0)
+            throw new Error(
+              `${step.id}: no queued message to ${step.agent}; last decision ${recorder.events().findLast((e) => e.kind === "decision")?.reason ?? "none"}`,
+            );
+          item = required(queue.splice(position, 1)[0]);
+          const disclosure = required(runtimes.get(item.from)).disclosureHold(item.out.id);
+          if (disclosure.protected && !disclosure.holds)
+            throw new Error(`local transmission refused: ${disclosure.reason}`);
+        }
         responses.set(step.agent, { reply: step.reply, agreementPlan: step.agreementPlan });
         let wire = structuredClone(item.out.wire);
         let hostileMessage = structuredClone(item.out.message);
@@ -3976,6 +4253,12 @@ async function runPath(
         }
         if (step.stripSignature)
           wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), { unsigned: true });
+        if (redeliverySources.has(step.id))
+          deliveries.set(step.id, {
+            from: item.from,
+            to: step.agent,
+            out: { ...item.out, wire, message: hostileMessage },
+          });
         if (step.outboundAtStep)
           recorder.label((who, event, current) =>
             who === (required(parties.get(step.agent)).traceId ?? step.agent) &&
@@ -3996,7 +4279,10 @@ async function runPath(
         break;
       }
       case "approve": {
-        const pending = runtime.pendingApprovals()[0];
+        const reference = step.step && approvalReferences.get(step.step);
+        if (step.step && (!reference || reference.agent !== step.agent))
+          throw new Error(`${step.id}: no approval reference ${step.step} for ${step.agent}`);
+        const pending = reference ? reference.pending : runtime.pendingApprovals()[0];
         if (!pending) throw new Error(`${step.id}: no pending approval`);
         if (trackRefusedEffect) effectIntent = pending.intent;
         if (trackApprovals && step.decision === "approve") approvedDigest = pending.actionDigest;
@@ -4007,7 +4293,7 @@ async function runPath(
             pending.conversation,
             step.decision,
             step.note,
-            runtime.paymentApprovalBinding(pending.actionDigest),
+            reference ? reference.payment : runtime.paymentApprovalBinding(pending.actionDigest),
           ),
           { evidence: step.evidence.map((id) => required(signed[id]).evidence) },
         );
@@ -4015,13 +4301,24 @@ async function runPath(
         break;
       }
       case "message":
-        result = await runtime.sendMessage(template<Iri>(step.conversation), {
-          kind: step.kind,
-          body: template<JsonObject>(step.body),
-          ...(step.intent ? { intent: template<ActionIntent>(step.intent) } : {}),
-          evidence: step.evidence.map((id) => required(signed[id]).evidence),
-        } as OutboundPlan);
-        enqueue(step.agent, result as StepResult);
+        try {
+          result = await runtime.sendMessage(template<Iri>(step.conversation), {
+            kind: step.kind,
+            body: template<JsonObject>(step.body),
+            ...(step.intent ? { intent: template<ActionIntent>(step.intent) } : {}),
+            evidence: step.evidence.map((id) => required(signed[id]).evidence),
+          } as OutboundPlan);
+          enqueue(step.agent, result as StepResult);
+        } catch (error) {
+          // sendMessage throws on a principal stop, after recording the actual gate decision.
+          if (
+            step.kind !== "accept" ||
+            !(error instanceof Error) ||
+            error.message !== "stopped-by-principal"
+          )
+            throw error;
+          result = { disposition: "rejected", reason: error.message, outbound: [] };
+        }
         break;
       case "effect":
         effectIntent = template<ActionIntent>(step.intent);
@@ -4145,9 +4442,16 @@ async function runPath(
       case "mint":
         result = await runtime.mintIdentifier();
         break;
-      case "pending":
-        result = required(runtime.pendingApprovals()[0]);
+      case "pending": {
+        const pending = required(runtime.pendingApprovals()[0]);
+        approvalReferences.set(step.id, {
+          agent: step.agent,
+          pending,
+          payment: runtime.paymentApprovalBinding(pending.actionDigest),
+        });
+        result = pending;
         break;
+      }
       case "conversation":
         result = required(runtime.conversation(template<string>(step.conversation)));
         break;
@@ -4184,9 +4488,12 @@ async function runPath(
           : issuer.identity;
         if (value.issuer !== identity)
           throw new Error("issuer-only source cannot sign for another organization");
-        const key = cast.agents.has(issuer.id)
-          ? cast.get(issuer.id).ownerKey
-          : required(sourceKeys.get(issuer.id));
+        const key =
+          step.signer === "unregistered"
+            ? await testKey(`engine/${scenario.id}/unregistered/${step.id}`)
+            : cast.agents.has(issuer.id)
+              ? cast.get(issuer.id).ownerKey
+              : required(sourceKeys.get(issuer.id));
         const jws = await signClaim(key, value);
         const item = {
           jws,
@@ -4644,6 +4951,7 @@ async function runPath(
     effectReleases,
     effectSupport,
     standaloneRefusals,
+    withheldStatements,
     admissions,
     payloads,
     releaseSupport,

@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -203,9 +205,10 @@ it("persists stop, cancels a pending and unused grant, then permits a fresh appr
     const fresh = required(reparked.pendingApproval);
     expect(fresh.actionDigest).toBe(first.actionDigest);
     const refused = await runtime.submitApproval(old);
+    // An approval issued before the stop is refused for the stop; caller and record agree (60-03-c).
     expect(refused).toMatchObject({
       disposition: "rejected",
-      reason: "approval-denied",
+      reason: "stopped-by-principal",
       outbound: [],
     });
     expect(refused.detail).toBeUndefined();
@@ -214,7 +217,7 @@ it("persists stop, cancels a pending and unused grant, then permits a fresh appr
       expect.objectContaining({
         type: "approval-refused",
         id: approval.id,
-        reason: "approval-denied",
+        reason: "stopped-by-principal",
       }),
     );
     const signed = await f.cast.approval(
@@ -262,6 +265,29 @@ it("holds an already signed outbox entry and suppresses replayed replies until r
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+it("returns the recorded stop reason for an approval refused after a stop", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const pending = required((await f.start(runtime)).pendingApproval);
+  expect(await runtime.stop(await f.instruction("stop", 1))).toMatchObject({
+    disposition: "local",
+  });
+  const approval = await f.cast.approval(
+    principal.name,
+    pending.actionDigest,
+    pending.intent.conversation,
+  );
+  expect(f.ledger.entries().some(({ record }) => record.type === "approval-refused")).toBe(false);
+  expect(await runtime.submitApproval(approval)).toMatchObject({
+    disposition: "rejected",
+    reason: "stopped-by-principal",
+    outbound: [],
+  });
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "approval-refused", reason: "stopped-by-principal" }),
+  );
+});
+
 it("accepts a slightly future stop and cuts off older approvals on the principal's clock", async () => {
   const f = await controlsFixture(true, false);
   const runtime = await f.make();
@@ -281,7 +307,7 @@ it("accepts a slightly future stop and cuts off older approvals on the principal
   });
   const fresh = required(reparked.pendingApproval);
   expect(fresh.actionDigest).toBe(first.actionDigest);
-  expect((await runtime.submitApproval(old)).reason).toBe("approval-denied");
+  expect((await runtime.submitApproval(old)).reason).toBe("stopped-by-principal");
   expect(
     (
       await runtime.submitApproval(

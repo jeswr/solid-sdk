@@ -131,7 +131,7 @@
     "id": "baseline",
     "layers": {
       "transport": "direct-http",
-      "data-access": "aggregate-mpc",
+      "data-access": "by-value",
       "identity": "pinned-key",
       "meaning": "fixed-vocabulary",
       "authority": "mandate-signed",
@@ -159,13 +159,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
     "core": "scripted",
-    "method": "sparq-aggregate/1",
-    "package": "sparq-verifiable-aggregate",
-    "packageCommit": "61989f5",
-    "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-    "notice": "Research-grade and unaudited."
+    "statement": "sha-256:b066f69c4252ba762323090766aabf233c4bb2a90a94c5b9d093bfd463da0897"
   },
   "standIns": [
     {
@@ -177,10 +173,6 @@
       "replacedBy": "Contributing organisations are fictional local parties with their own identity and aggregate keys. Real cryptographic evidence is checked by the research-grade, unaudited sparq-verifiable-aggregate package (61989f5)."
     }
   ],
-  "assurance": {
-    "kind": "joint",
-    "assumption": "Research-grade and unaudited. An input stays hidden from a coalition missing at least one other party, beyond what totals and its own inputs reveal; contributors can reconstruct both totals, including on refusal or a threshold verdict."
-  },
   "events": [
     {
       "seq": 1,
@@ -363,7 +355,7 @@
       "caption": "The self-employed worker's income platform list statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1ef066a6eb3d19e83fb76ec909b4adaff61e739add9dc719075765626ee84f73"
+        "sha-256:419fe9275325af4523e7dc72aa95c3236a8868a1e90e24be4ae9716439852be0"
       ]
     }
   ],

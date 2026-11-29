@@ -2448,3 +2448,13 @@ awps:world a rdf:Property;
     rdfs:comment "Carries the JSON patch applied to the world for a selected configuration.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdf:JSON.
+
+awps:PrincipalStopStep a owl:Class;
+  rdfs:subClassOf awps:Step;
+  rdfs:label "Principal stop step".
+
+awps:redeliver a rdf:Property;
+  rdfs:label "Earlier delivery to repeat".
+
+awps:sequence a rdf:Property;
+  rdfs:label "Principal instruction sequence".

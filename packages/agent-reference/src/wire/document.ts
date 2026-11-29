@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { digestQuads } from "@jeswr/solid-vc";
@@ -205,6 +206,16 @@ export async function validateRoot(dataset: Store, root: string): Promise<void> 
 }
 
 const admittedDocuments = new Map<string, { dataset: Store; root: string }>();
+
+/**
+ * Empties the conversion caches, so the next run starts cold. A cache hit can iterate quads
+ * in a different order from a fresh parse (bead sst-ans.74); scenario runs compared for
+ * byte identity start from this state. AUTHORED-BY Claude Opus 5.5
+ */
+export function clearDocumentCaches(): void {
+  convertedDocuments.clear();
+  admittedDocuments.clear();
+}
 /** The sole public bytes-to-dataset boundary. No remote I/O and no object leaves it. */
 export async function readDocument(
   bytes: string | Uint8Array,

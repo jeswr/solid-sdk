@@ -41,6 +41,30 @@ awp:ApprovalRecord a owl:Class;
     rdfs:label "Approval record";
     rdfs:comment "A request for approval or a principal’s answer.".
 
+awp:DuplicateRecord a owl:Class;
+    rdfs:label "Duplicate message record";
+    rdfs:comment "A redelivery recognized as a message that was already received.".
+
+awp:RejectionRecord a owl:Class;
+    rdfs:label "Rejection record";
+    rdfs:comment "Rejection of an inbound message or a batch of rate-limited messages.".
+
+awp:PrincipalInstructionRecord a owl:Class;
+    rdfs:label "Principal instruction record";
+    rdfs:comment "An applied or refused instruction to stop or resume an agent.".
+
+awp:ActionStoppedRecord a owl:Class;
+    rdfs:label "Action stopped record";
+    rdfs:comment "An outbound action stopped by the principal.".
+
+awp:ApprovalRefusedRecord a owl:Class;
+    rdfs:label "Approval refused record";
+    rdfs:comment "Refusal to apply a principal’s signed approval.".
+
+awp:MandateRevokedRecord a owl:Class;
+    rdfs:label "Mandate revoked record";
+    rdfs:comment "The recording of a mandate revocation.".
+
 awp:RecordCheckpoint a owl:Class;
     rdfs:label "Record checkpoint";
     rdfs:comment "An attestation of the ledger prefix removed under a retention bound.".
@@ -108,6 +132,61 @@ awp:recordIdentifier a rdf:Property;
     rdfs:comment "The original identifier of the grant, message or approval described by the payload.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
+
+awp:recordInterrupted a rdf:Property;
+    rdfs:label "Processing interrupted";
+    rdfs:comment "Whether processing of the recorded message was interrupted before it completed.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:boolean.
+
+awp:recordDetail a rdf:Property;
+    rdfs:label "Record detail";
+    rdfs:comment "A detail that explains the rejection.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:rejectionCount a rdf:Property;
+    rdfs:label "Rejection count";
+    rdfs:comment "The number of inbound messages the rejection record covers.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awp:rejectionDropped a rdf:Property;
+    rdfs:label "Omitted rejection details";
+    rdfs:comment "The number of rejected messages whose details were not retained.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awp:rejectionRefusals a rdf:Property;
+    rdfs:label "Retained rejection details";
+    rdfs:comment "The retained details of the rejected messages, in order.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range schema:ItemList.
+
+awp:instructionAction a rdf:Property;
+    rdfs:label "Instruction action";
+    rdfs:comment "The stop or resume action the principal instructed.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:instructionSequence a rdf:Property;
+    rdfs:label "Instruction sequence";
+    rdfs:comment "The sequence number of the principal's instruction.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awp:recordStoppedSubject a rdf:Property;
+    rdfs:label "Stopped action subject";
+    rdfs:comment "The subject of the outbound action the principal stopped.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:recordVersion a rdf:Property;
+    rdfs:label "Recorded version";
+    rdfs:comment "The version of the mandate named by the record.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
 
 awp:recordAgent a rdf:Property;
     rdfs:label "Recording agent";
