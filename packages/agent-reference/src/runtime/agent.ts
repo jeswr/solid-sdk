@@ -1204,9 +1204,7 @@ export class AgentRuntime {
     if (
       rt.ledger.requiresTrustedCheckpoint
         ? rt.ledgerAuditTrusted
-        : learnedMandateVersion ||
-          rt.descriptionRegistryChanged ||
-          rt.ledger.reloaded !== undefined
+        : learnedMandateVersion || rt.descriptionRegistryChanged || rt.ledger.reloaded !== undefined
     )
       rt.persist();
     return rt;
