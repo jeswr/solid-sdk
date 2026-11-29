@@ -22,6 +22,7 @@ export class Session {
     chatId: string,
     signal: AbortSignal,
     task: (tools: ReturnType<Engine["tools"]>) => Promise<unknown>,
+    takeInstruction?: () => string | undefined,
   ): Promise<void> {
     const { engine } = this;
     const run = this.#queue.then(async () => {
@@ -37,7 +38,7 @@ export class Session {
         });
         signal.addEventListener("abort", complete, { once: true });
         try {
-          await Promise.race([task(engine.tools(chatId, signal)), stopped]);
+          await Promise.race([task(engine.tools(chatId, signal, takeInstruction)), stopped]);
         } finally {
           signal.removeEventListener("abort", complete);
         }
@@ -59,35 +60,54 @@ export class Session {
     const signal = engine.signal;
     await engine.ready;
     const { activeChat, core } = engine.getState();
-    await this.#run(activeChat, signal, async (tools) => {
-      const history = (engine.getState().chats.find(({ id }) => id === activeChat)?.messages ?? [])
-        .flatMap((message) =>
-          message.type === "text"
-            ? [
-                {
-                  role: message.role === "agent" ? ("assistant" as const) : ("user" as const),
-                  content: message.text,
-                },
-              ]
-            : [],
+    const live = core === "live" ? this.#live : undefined;
+    let instruction = live ? undefined : text;
+    const takeInstruction = () => {
+      const pending = instruction;
+      instruction = undefined;
+      return pending;
+    };
+    await this.#run(
+      activeChat,
+      signal,
+      async (tools) => {
+        const history = (
+          engine.getState().chats.find(({ id }) => id === activeChat)?.messages ?? []
         )
-        .slice(-12);
-      engine.push(activeChat, { type: "text", role: "user", text });
-      engine.rename(activeChat, text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text);
-      const plan = core === "live" && this.#live ? this.#live : scriptedCore;
-      await plan(
-        {
-          tools,
-          signal,
-          history,
-          say: (answer) => {
-            if (!signal.aborted) engine.say(activeChat, answer);
+          .flatMap((message) =>
+            message.type === "text"
+              ? [
+                  {
+                    role: message.role === "agent" ? ("assistant" as const) : ("user" as const),
+                    content: message.text,
+                  },
+                ]
+              : [],
+          )
+          .slice(-12);
+        if (live) await engine.markLiveUsed();
+        if (signal.aborted) return;
+        engine.push(activeChat, { type: "text", role: "user", text });
+        engine.rename(activeChat, text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text);
+        const plan = live ?? scriptedCore;
+        await plan(
+          {
+            tools,
+            signal,
+            history,
+            say: (answer) => {
+              if (!signal.aborted) engine.say(activeChat, answer);
+            },
+            fallback: () => engine.setCore("scripted"),
           },
-          fallback: () => engine.setCore("scripted"),
-        },
-        text,
-      );
-    });
+          text,
+        );
+        // A text-only reply still has a principal instruction to record.
+        if (instruction !== undefined && !signal.aborted)
+          await engine.recordInstruction(instruction);
+      },
+      takeInstruction,
+    );
   }
 
   async choose(productId: string, variant: string, label: string): Promise<void> {

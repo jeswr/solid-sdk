@@ -340,3 +340,55 @@ test("a denied frame policy fails closed and the explorer demo requires opt-in",
   await prompt.getByRole("button", { name: "Confirm simulated Face ID" }).click();
   await expect(frame.locator(".receipt-head")).toHaveCount(1);
 });
+
+test("paints before loading the host, retries, and hands over the downloaded trace", async ({
+  page,
+}) => {
+  let allowHost!: () => void;
+  const held = new Promise<void>((resolve) => {
+    allowHost = resolve;
+  });
+  let rejected = false;
+  await page.route("**/src/engine/host/host.ts*", async (route) => {
+    if (rejected) {
+      await route.continue();
+    } else {
+      await held;
+      rejected = true;
+      await route.abort();
+    }
+  });
+  await page.goto("/app/?demo=1", { waitUntil: "domcontentloaded" });
+  try {
+    await expect(page.getByText("Starting the agent", { exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message Errand" })).toBeDisabled();
+  } finally {
+    allowHost();
+  }
+  await expect(page.getByRole("alert")).toContainText("Could not start the agent.");
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm setup" }).click();
+  await confirmDemo(page);
+
+  const text = "What can you do without asking me?";
+  await send(page, text);
+  await expect(page.getByText("You have no spending limits.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download this session as a trace" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("errand-session.json");
+  const json = await readFile(await download.path(), "utf8");
+  const trace = JSON.parse(json);
+  expect(trace.schema).toBe("agent-trace/0.1");
+  expect(trace.events).toContainEqual(
+    expect.objectContaining({ chat: { who: "principal", text } }),
+  );
+  const explorer = page.getByRole("link", { name: "Open in the explorer" });
+  await expect(explorer).toHaveAttribute("href", "../#/explore?local=session");
+  await explorer.click();
+  await expect(page).toHaveURL(/\/#\/explore\?local=session$/);
+  expect(await page.evaluate(() => sessionStorage.getItem("agent-explorer:local-trace"))).toBe(
+    json,
+  );
+});

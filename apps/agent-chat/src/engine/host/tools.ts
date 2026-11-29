@@ -98,11 +98,19 @@ export interface ProductQuery {
 }
 
 export interface ShoppingTools {
-  searchProducts(query: string | ProductQuery): Promise<readonly ShoppingProduct[]>;
-  buyProduct(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress>;
-  compareLenders(): Promise<readonly LenderProduct[]>;
-  applyForDecision(lenderId: string): Promise<MortgageProgress>;
-  explainRules(): Promise<readonly SpendingMeter[]>;
+  searchProducts(
+    query: string | ProductQuery,
+    instruction?: string,
+  ): Promise<readonly ShoppingProduct[]>;
+  buyProduct(
+    productId: string,
+    variant?: string,
+    chatId?: string,
+    instruction?: string,
+  ): Promise<PurchaseProgress>;
+  compareLenders(instruction?: string): Promise<readonly LenderProduct[]>;
+  applyForDecision(lenderId: string, instruction?: string): Promise<MortgageProgress>;
+  explainRules(instruction?: string): Promise<readonly SpendingMeter[]>;
 }
 
 export interface CoreTools {

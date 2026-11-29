@@ -161,6 +161,7 @@ export interface SavedChat {
   readonly chats: readonly Chat[];
   readonly activity: readonly ActivityEntry[];
   readonly activeChat: string;
+  readonly usedLive?: boolean;
 }
 
 export interface EngineStorage {

@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import type { CheckLine, Fact, Money, Outcome } from "@jeswr/agent-consent";
+import type { Fact, Money, Outcome } from "@jeswr/agent-consent";
+import type { TraceEvent } from "@jeswr/agent-reference/host";
 import type { ApprovalView, LimitView, MandateRuleView } from "./engine.js";
 
 export interface ProductView {
@@ -119,6 +120,14 @@ export interface Chat {
   readonly messages: readonly ChatMessage[];
 }
 
+export type ActivityCheck = Pick<TraceEvent, "seq" | "caption"> &
+  Required<Pick<TraceEvent, "check" | "verdict" | "reason">>;
+
+export interface ActivityChecks {
+  readonly outbound: readonly ActivityCheck[];
+  readonly inbound: readonly ActivityCheck[];
+}
+
 export interface ActivityEntry {
   readonly id: string;
   readonly at: string;
@@ -126,8 +135,8 @@ export interface ActivityEntry {
   readonly filter: "purchases" | "shared" | "asked" | "blocked" | "sign-ins";
   readonly summary: string;
   readonly detail?: string;
-  readonly checks: readonly CheckLine[];
-  readonly inbound?: readonly CheckLine[];
+  /** The recorded stop decision for a blocked card. */
+  readonly traceSeq?: number;
   readonly digest?: string;
   readonly authority?: string;
   /** Compact JWS of the principal's consent record behind it, when there is one. */
@@ -154,8 +163,10 @@ export interface EngineState {
   readonly stopped: boolean;
   readonly readOnly: boolean;
   readonly working: boolean;
+  readonly traceRevision: number;
   readonly core: "scripted" | "live";
   readonly liveAvailable: boolean;
+  readonly usedLive?: boolean;
   readonly deviceKid?: string;
   readonly storageNotice?: string;
   readonly resumeBlocked?: boolean;

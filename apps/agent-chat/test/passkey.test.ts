@@ -891,6 +891,44 @@ it.each([
   expect(engine.getState().pending?.request).toEqual(request);
 });
 
+it("keeps the verified passkey credential and assertion out of the session trace", async () => {
+  const { engine, request } = await askForSocks();
+  const get = assertion();
+  const proof: ArrayBuffer[] = [];
+  const environment = env({
+    create: registration(),
+    get: async (options) => {
+      const response = await get(options);
+      const { clientDataJSON, authenticatorData, signature } = response.response;
+      if (!signature) throw new Error("Expected a signed assertion");
+      proof.push(clientDataJSON, authenticatorData, signature);
+      return response;
+    },
+  });
+  try {
+    await engine.respond(request.id, { kind: "deny" }, (_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
+    );
+    expect(environment.calls).toEqual(["create", "get"]);
+    expect(proof).toHaveLength(3);
+    const trace = await engine.sessionTrace();
+    expect(trace?.events.some(({ approvalDecision }) => approvalDecision === "deny")).toBe(true);
+    expect(trace?.standIns).not.toContainEqual({
+      what: "Device verification",
+      replacedBy: "Simulated passkey",
+    });
+    const json = JSON.stringify(trace);
+    expect(json).not.toMatch(/"d"\s*:|"credentialId"|"authenticatorData"|"clientDataJSON"/);
+    expect(json).not.toContain(`"${b64url(RAW)}"`);
+    for (const bytes of proof) {
+      expect(json).not.toContain(Buffer.from(bytes).toString("base64url"));
+      expect(json).not.toContain(Buffer.from(bytes).toString("base64"));
+    }
+  } finally {
+    await engine.close();
+  }
+});
+
 it("changes the WebAuthn prefix when any draft byte changes", async () => {
   const draft = new TextEncoder().encode('{"amount":20}');
   const prefixes = new Set<string>();

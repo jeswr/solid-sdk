@@ -1,10 +1,17 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { type CheckLine, formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
+import { formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
 import { AGENT_NAME, PRINCIPAL } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type { ChatMessage, EngineState, ProductView } from "../engine/types.js";
+import type {
+  ActivityCheck,
+  ActivityChecks,
+  ActivityEntry,
+  ChatMessage,
+  EngineState,
+  ProductView,
+} from "../engine/types.js";
 import { useSigning } from "./approval.js";
 import { Icon, ProductArt, Seal } from "./art.js";
 
@@ -15,42 +22,81 @@ export const STARTERS = [
   "What can you do without asking me?",
 ];
 
-const CHECK_WORDS: Record<string, string> = {
-  "limits-and-approval": "Limits and approval",
-  "data-terms": "Data terms",
-};
-const RESULT_WORDS: Record<CheckLine["result"], string> = {
-  pass: "Passed",
-  ask: "Ask the principal",
-  fail: "Stop",
-  pending: "",
-  "not-applicable": "Not applicable",
-};
-const GLYPH: Record<CheckLine["result"], string> = {
+const CHECK_MARK: Record<ActivityCheck["verdict"], string> = {
   pass: "✓",
-  ask: "?",
   fail: "✕",
-  pending: "·",
+  "ask-more": "?",
+  "ask-principal": "?",
   "not-applicable": "–",
+  indeterminate: "·",
 };
 
-export function CheckList({ checks }: { checks: readonly CheckLine[] }) {
+export function CheckList({ checks }: { checks: readonly ActivityCheck[] }) {
   return (
     <ul className="checklist">
-      {checks.map((c) => (
-        <li key={c.check} className={c.result}>
-          <span className={`glyph ${c.result}`} aria-hidden="true">
-            {GLYPH[c.result]}
-          </span>
-          <span>
-            <span className="cname">{CHECK_WORDS[c.check] ?? c.check}</span>
-            {RESULT_WORDS[c.result] && <span className="res">{RESULT_WORDS[c.result]}</span>}
-            <br />
-            <span className="muted">{c.plain}</span>
-          </span>
-        </li>
-      ))}
+      {checks.map((check) => {
+        const tone =
+          check.verdict === "ask-principal" || check.verdict === "ask-more" ? "ask" : check.verdict;
+        return (
+          <li key={check.seq} className={tone}>
+            <span className={`glyph ${tone}`} aria-hidden="true">
+              {CHECK_MARK[check.verdict]}
+            </span>
+            <span>
+              <strong>{check.caption}</strong>
+              <span className="res">{check.verdict}</span>
+              <br />
+              <code>
+                {check.check} · {check.reason}
+              </code>
+            </span>
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+export function useActivityChecks(session: Session, entry: ActivityEntry | undefined) {
+  const [result, setResult] = useState<ActivityChecks>();
+  useEffect(() => {
+    if (!entry) return;
+    let current = true;
+    void session.engine.activityChecks(entry).then(
+      (checks) => {
+        if (current) setResult(checks);
+      },
+      () => {
+        if (current) setResult({ outbound: [], inbound: [] });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [session, entry]);
+  return result;
+}
+
+function CardChecks({ session, entry }: { session: Session; entry: ActivityEntry | undefined }) {
+  const [open, setOpen] = useState(false);
+  const checks = useActivityChecks(session, open ? entry : undefined);
+  if (!entry) return null;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Gate checks</summary>
+      {open &&
+        (checks ? (
+          <>
+            {checks.outbound.length > 0 && <CheckList checks={checks.outbound} />}
+            {checks.inbound.length > 0 && <CheckList checks={checks.inbound} />}
+            {!checks.outbound.length && !checks.inbound.length && (
+              <p>Gate checks are unavailable.</p>
+            )}
+          </>
+        ) : (
+          <p role="status">Loading gate checks…</p>
+        ))}
+    </details>
   );
 }
 
@@ -166,6 +212,13 @@ function Message({
 }) {
   const [chosen, setChosen] = useState<string>();
   const signing = useSigning(session.engine.demoMode);
+  const record =
+    "recordId" in m
+      ? state.activity.find(({ id }) => id === m.recordId)
+      : m.type === "approval"
+        ? state.activity.find(({ digest, filter }) => filter === "asked" && digest === m.requestId)
+        : undefined;
+  const checks = <CardChecks session={session} entry={record} />;
   switch (m.type) {
     case "text":
       return m.role === "user" ? (
@@ -281,6 +334,7 @@ function Message({
                 <FactRow key={r.label} label={r.label} value={r.value} />
               ))}
             </dl>
+            {checks}
             <div className="authority">
               <Seal size={16} /> {m.sourceLine}
               <span className="links">
@@ -309,6 +363,7 @@ function Message({
               <dt className="total">Total</dt>
               <dd className="total">{formatMoney(m.total)}</dd>
             </dl>
+            {checks}
             <div className="authority">
               <Icon name="check" size={16} /> {m.authority}
               <span className="links">
@@ -399,6 +454,7 @@ function Message({
               ? ` · ${new Date(m.resolvedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
               : ""}
           </button>
+          {checks}
         </div>
       );
     }
@@ -413,6 +469,7 @@ function Message({
             {m.quoted && <blockquote>“{m.quoted}”</blockquote>}
             <p>{m.ruleText}</p>
             <p className="muted">{m.reason}</p>
+            {checks}
             <div className="authority">
               Outcome: stop
               <span className="links">
@@ -483,10 +540,19 @@ export function FactRow({
   );
 }
 
-export function Composer({ session, state }: { session: Session; state: EngineState }) {
+export function Composer({
+  session,
+  state,
+  starting,
+}: {
+  session: Session;
+  state: EngineState;
+  starting: boolean;
+}) {
   const [text, setText] = useState("");
+  const disabled = starting || state.stopped || state.readOnly || state.needsSetup;
   const send = () => {
-    if (!text.trim() || state.stopped || state.readOnly || state.needsSetup) return;
+    if (!text.trim() || disabled) return;
     void session.send(text);
     setText("");
   };
@@ -507,13 +573,15 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           rows={1}
           value={text}
           placeholder={
-            state.readOnly
-              ? "Read-only in this tab"
-              : state.stopped
-                ? `${AGENT_NAME} is stopped`
-                : `Ask ${AGENT_NAME} to find, buy, book or apply`
+            starting
+              ? ""
+              : state.readOnly
+                ? "Read-only in this tab"
+                : state.stopped
+                  ? `${AGENT_NAME} is stopped`
+                  : `Ask ${AGENT_NAME} to find, buy, book or apply`
           }
-          disabled={state.stopped || state.readOnly || state.needsSetup}
+          disabled={disabled}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -526,7 +594,7 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           type="submit"
           className="send"
           aria-label="Send"
-          disabled={!text.trim() || state.stopped || state.readOnly || state.needsSetup}
+          disabled={!text.trim() || disabled}
         >
           <Icon name="send" />
         </button>

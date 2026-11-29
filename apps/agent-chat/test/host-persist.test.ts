@@ -1552,6 +1552,17 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     expect((await restored.trace()).generated.notice).toContain(
       `${latest.dropped} earlier events were omitted.`,
     );
+    await restored.close();
+    const { engine } = new Session({ ...f.options, peers: f.peers() });
+    await engine.ready;
+    try {
+      const exported = required(await engine.sessionTrace());
+      expect(exported.events).toHaveLength(10_000);
+      expect(exported.droppedEvents).toBe(latest.dropped);
+      expect(exported.generated.notice).toContain(`${latest.dropped} earlier events were omitted.`);
+    } finally {
+      await engine.close();
+    }
   });
 
   it("keeps model-supplied JavaScript and HTML inert as text", async () => {
