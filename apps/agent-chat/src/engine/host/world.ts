@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import {
   AgentRuntime,
   BALANCE_OP,
@@ -32,6 +33,7 @@ import {
   mandateOf,
   NORTH,
   type OperationHandler,
+  type OwnerMandate,
   PAYWELL,
   PaymentLedger,
   type PinnedKey,
@@ -54,14 +56,7 @@ import {
   TrustStore,
   type WalletItem,
 } from "@jeswr/agent-reference/host";
-import {
-  base64url,
-  CompactSign,
-  calculateJwkThumbprint,
-  exportJWK,
-  generateKeyPair,
-  type JWK,
-} from "jose";
+import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK } from "jose";
 import { AGENT_NAME, feesFor, MORTGAGE, PRINCIPAL, PRODUCTS, STORES, storeById } from "../world.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
 
@@ -260,14 +255,9 @@ export function newUrn(): string {
   return `urn:uuid:${crypto.randomUUID()}`;
 }
 
-export async function createWorld(
-  principal: PrincipalSigner,
-  recorder: TraceRecorder,
-  now: () => Date,
-) {
-  if (principal.publicKey.d !== undefined)
-    throw new TypeError("The host requires a public principal key");
-  const { kty, crv, x, y } = principal.publicKey;
+export async function createWorld(publicJwk: JWK, recorder: TraceRecorder, now: () => Date) {
+  if (publicJwk.d !== undefined) throw new TypeError("The host requires a public principal key");
+  const { kty, crv, x, y } = publicJwk;
   const principalJwk = { kty, crv, x, ...(y ? { y } : {}) };
   const principalKey: PinnedKey = {
     kid: await calculateJwkThumbprint(principalJwk),
@@ -308,6 +298,20 @@ export async function createWorld(
             authorizedFor: shopOperations,
             status: "authorized",
           })),
+      },
+      {
+        id: "urn:errand:merchant-publishers",
+        name: "Registered merchant websites",
+        answersFor: "merchant websites",
+        answerTtlMs: HOUR,
+        entries: [
+          {
+            id: `${PAGE_PUBLISHER}:registration`,
+            party: PAGE_PUBLISHER,
+            authorizedFor: [PAGE],
+            status: "authorized",
+          },
+        ],
       },
     ],
   };
@@ -461,31 +465,24 @@ export async function createWorld(
     ],
   )({ owner: SAM, actor: ERRAND, validFrom, validUntil });
 
-  const initialBytes = encodePayload(initialMandate);
-  const expectedPayload = base64url.encode(initialBytes);
-  const initialJws = await principal.sign(initialBytes, "awp-mandate+jws");
-  if (initialJws.split(".")[1] !== expectedPayload)
-    throw new TypeError("The signature must cover the exact mandate draft");
   const borrower = people.find(({ id }) => id === SAM);
   if (!borrower) throw new Error("Missing the principal's actor");
-  const representationBytes = encodePayload({
-    type: "RepresentationStatement",
+  const actorKid = borrower.actorKey.kid;
+  const representationDraft = (mandate: OwnerMandate, issuedAt: string) => ({
+    type: "RepresentationStatement" as const,
     id: newUrn(),
     party: SAM,
     actor: ERRAND,
-    actorKid: borrower.actorKey.kid,
-    operations: mortgageOperations,
-    validFrom,
-    validUntil,
-    issuedAt: validFrom,
+    actorKid,
+    operations: mortgageOperations.filter((operation) =>
+      mandate.autonomous.permissions?.some(
+        ({ action, target }) => action === "use" && target === operation,
+      ),
+    ),
+    validFrom: mandate.validFrom,
+    validUntil: mandate.validUntil,
+    issuedAt,
   });
-  const expectedRepresentation = base64url.encode(representationBytes);
-  const borrowerRepresentation = await principal.sign(
-    representationBytes,
-    "awp-representation+jws",
-  );
-  if (borrowerRepresentation.split(".")[1] !== expectedRepresentation)
-    throw new TypeError("The signature must cover the exact representation draft");
   const settlement = new RdfOrderSuite();
   const paymentLedger = new PaymentLedger();
   paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
@@ -558,6 +555,20 @@ export async function createWorld(
     [IDP, [identityProvider]],
   ]);
 
+  const pinPurposes = new Map([
+    [SAM, PURPOSE],
+    ...stores
+      .filter(({ established }) => established === "own-list")
+      .map(({ id }) => [id, PURPOSE] as const),
+    [PROVIDER, PURPOSE],
+    [HARBOUR, mortgageApplication],
+    [INDEX.party, productSearch],
+  ]);
+  const pins = people.flatMap(({ id, actorKey }) => {
+    const purpose = pinPurposes.get(id);
+    return purpose ? [{ party: id, purpose, kid: actorKey.kid, expiresAt: validUntil }] : [];
+  });
+
   const runtimes = new Map(
     await Promise.all(
       people.map(async ({ id, actor, ownerKey, actorKey }) => {
@@ -575,9 +586,6 @@ export async function createWorld(
           ownList.push(
             { party: INDEX.party, tasks: [PRODUCT_SEARCH_OP.id] },
             { party: HARBOUR, tasks: [BALANCE_OP.id] },
-            { party: IDP, tasks: [BALANCE_OP.id] },
-            { party: PAGE_PUBLISHER, tasks: [PAGE] },
-            ...lenders.map(({ party }) => ({ party, tasks: [PREQUAL_OP.id] })),
           );
         }
         const isLender = lenders.some(({ party }) => party === id);
@@ -626,7 +634,7 @@ export async function createWorld(
                 validUntil,
               }),
             )
-          : initialJws;
+          : undefined;
         const representation = {
           type: "RepresentationStatement",
           id: newUrn(),
@@ -640,7 +648,7 @@ export async function createWorld(
         };
         const representationJws = ownerKey
           ? await localSign(ownerKey, "awp-representation+jws", representation)
-          : borrowerRepresentation;
+          : undefined;
         const gates: GateContext = {
           name,
           sink: recorder.sink(id === SAM ? "errand" : id),
@@ -728,26 +736,7 @@ export async function createWorld(
           ...(id === SAM
             ? {
                 trust: { levels: ["own-list", "register"], onUnknown: "ask-principal" },
-                pins: people
-                  .filter((p) => !("established" in p) || p.established === "own-list")
-                  .map((p) => ({
-                    party: p.id,
-                    kid: p.actorKey.kid,
-                    purpose: PURPOSE,
-                    expiresAt: validUntil,
-                  }))
-                  .concat(
-                    people
-                      .filter((p) => mortgageCast.some(({ id }) => id === p.id))
-                      .flatMap((p) =>
-                        [mortgageApplication, creditAssessment, productSearch].map((purpose) => ({
-                          party: p.id,
-                          kid: p.actorKey.kid,
-                          purpose,
-                          expiresAt: validUntil,
-                        })),
-                      ),
-                  ),
+                pins,
               }
             : {}),
         };
@@ -755,7 +744,7 @@ export async function createWorld(
           identity: { actor, party: id },
           actorKeys: [actorKey],
           trust,
-          mandateJws,
+          ...(mandateJws ? { mandateJws } : {}),
           ...(representationJws ? { representationJws } : {}),
           accepted: [BASELINE.pilotConfiguration, PUBLIC_READ.pilotConfiguration],
           handlers: [
@@ -919,7 +908,6 @@ export async function createWorld(
       faceChecks.delete(taskId);
     }
   }
-  if (!shopper.activeMandateDigest()) throw new Error("The initial shopping mandate was refused");
   return {
     party,
     settleOrder,
@@ -931,6 +919,7 @@ export async function createWorld(
     returnedProducts: () => productSearchHandler.returned.splice(0),
     shopper,
     initialMandate,
+    representationDraft,
     shopperState,
     stores,
     settlement,

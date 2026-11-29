@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { expect, test } from "@playwright/test";
 
 test("the browser host verifies mortgage evidence, blocks the add-on, and stops", async ({
@@ -34,12 +35,17 @@ test("the browser host verifies mortgage evidence, blocks the add-on, and stops"
       );
       return `${payload}.${base64url(signature)}`;
     };
-    const host = await EngineHost.create({ publicKey, sign, commit: "playwright" });
+    const host = await EngineHost.create({ publicKey, sign, commit: "playwright", demoMode: true });
+    await host.setMandate(host.mandateDraft());
     const sealed = (payload: object, typ: string) =>
       sign(encoder.encode(JSON.stringify(payload)), typ);
     const offers = await host.tools.compareLenders();
     const application = await host.tools.applyForDecision("org:north");
-    const face = await host.admitFaceCheck();
+    const [faceAsk] = host.pending();
+    if (faceAsk?.kind !== "face-check") throw new Error("Missing the face check approval");
+    const face = await host.admitFaceCheck(
+      await sealed(host.approvalDraft(faceAsk, "approve"), "awp-approval+jws"),
+    );
     const [disclosure] = host.pending();
     if (disclosure?.kind !== "approval") throw new Error("Missing the evidence approval");
     const answer = await host.answer(

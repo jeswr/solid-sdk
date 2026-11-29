@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import {
   type AgentRuntime,
   applicationTermsFor,
@@ -9,6 +10,7 @@ import {
   BASELINE,
   DECISION_CLAIM,
   DirectBus,
+  digestOf,
   HARBOUR,
   INDEX,
   MODEL_MONTHLY,
@@ -26,7 +28,16 @@ import {
   TraceRecorder,
 } from "@jeswr/agent-reference/host";
 import { base64url, decodeJwt } from "jose";
-import { feesFor, MORTGAGE, PRODUCTS, PROTECTION_PLAN, productById, storeById } from "../world.js";
+import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
+import {
+  feesFor,
+  MORTGAGE,
+  PRINCIPAL,
+  PRODUCTS,
+  PROTECTION_PLAN,
+  productById,
+  storeById,
+} from "../world.js";
 import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
 import type {
   DisclosureField,
@@ -97,6 +108,13 @@ export type PrincipalAsk =
 export interface EngineHostOptions extends PrincipalSigner {
   readonly now?: () => Date;
   readonly commit: string;
+  readonly demoMode?: boolean;
+  readonly passkeyEnv?: () => PasskeyEnv;
+}
+
+export interface MandateDrafts {
+  readonly mandate: OwnerMandate;
+  readonly representation: ReturnType<World["representationDraft"]>;
 }
 
 const NOTICE =
@@ -134,9 +152,10 @@ export class EngineHost {
   #epoch = 0;
   #stepEpoch = 0;
   #application?: Application;
-  readonly #principal: PrincipalSigner;
+  readonly #principal: EngineHostOptions;
   #mandate: OwnerMandate;
-  #draft?: OwnerMandate;
+  #draft?: MandateDrafts;
+  #hasMandate = false;
   #purchase?: {
     readonly product: ReturnType<typeof productById>;
     readonly checkout: string;
@@ -177,7 +196,7 @@ export class EngineHost {
   static async create(options: EngineHostOptions): Promise<EngineHost> {
     const now = options.now ?? (() => new Date());
     const recorder = new TraceRecorder();
-    const world = await createWorld(options, recorder, now);
+    const world = await createWorld(options.publicKey, recorder, now);
     const host = new EngineHost(world, recorder, now, options);
     await host.#step("Open the shopping session", async () => {
       for (const runtime of world.runtimes) await host.#deliver(runtime, await runtime.recover());
@@ -281,12 +300,19 @@ export class EngineHost {
     return this.#step("Answer the engine’s question", async () => {
       const { shopper } = this.#world;
       const application = this.#application;
-      if (ask.kind === "face-check") return rejected("assurance-insufficient");
+      if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
+        return rejected("assurance-insufficient");
       const result =
         ask.kind === "trust"
           ? await shopper.submitTrustDecision(ask.requestId, jws)
           : await shopper.submitApproval(jws);
       const deliveries = await this.#deliver(shopper, result);
+      if (
+        application?.bank === ask.conversation &&
+        ask.kind === "face-check" &&
+        (result.disposition === "accepted" || result.reason === "expired")
+      )
+        this.#application = undefined;
       if (application && ask.conversation === application.conversation) {
         const release = result.outbound.find(({ kind }) => kind === "deliver");
         if (
@@ -411,12 +437,26 @@ export class EngineHost {
     });
   }
 
-  admitFaceCheck(attestationJws?: string): Promise<MortgageProgress> {
+  #answersAsk(ask: PrincipalAsk, jws: string, decision: OwnerApproval["decision"]): boolean {
+    try {
+      const approval = decodeJwt(jws);
+      return (
+        approval.decision === decision &&
+        approval.actionDigest === ask.actionDigest &&
+        approval.conversation === ask.conversation
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  admitFaceCheck(approvalJws: string, attestationJws?: string): Promise<MortgageProgress> {
     return this.#tool("Admit the simulated face check", async () => {
       const { shopper } = this.#world;
       const application = this.#application;
       const ask = this.pending().find((item) => item.kind === "face-check");
       if (!application || !ask || ask.kind !== "face-check") return blocked("missing-context");
+      if (!this.#answersAsk(ask, approvalJws, "approve")) return blocked("approval-mismatch");
       const now = this.#now();
       if (Date.parse(ask.expiresAt) <= now.getTime()) {
         // Let the engine record the expired challenge.
@@ -446,10 +486,7 @@ export class EngineHost {
       });
       if (!admit.admitted) return blocked(admit.reason ?? "evidence-invalid");
       await this.#checkpoint();
-      const draft = this.approvalDraft(ask, "approve");
-      const jws = await this.#principal.sign(encodePayload(draft), "awp-approval+jws");
-      await this.#checkpoint();
-      const result = await shopper.submitApproval(jws, { evidence: [evidence] });
+      const result = await shopper.submitApproval(approvalJws, { evidence: [evidence] });
       const deliveries = await this.#deliver(shopper, result);
       if (!deliveries.some(({ admitted, kind }) => admitted && kind === "deliver")) {
         return blocked(result.reason ?? "assurance-insufficient");
@@ -459,22 +496,64 @@ export class EngineHost {
     });
   }
 
-  mandateDraft(change: MandateChange): OwnerMandate {
-    this.#draft = changeMandate(this.#mandate, change);
+  mandateDraft(change?: MandateChange): MandateDrafts {
+    if (this.#hasMandate && !change) throw new Error("A mandate change is required");
+    const mandate = change
+      ? changeMandate(this.#mandate, change, this.#hasMandate ? undefined : 1)
+      : this.#mandate;
+    this.#draft = {
+      mandate,
+      representation: this.#world.representationDraft(mandate, this.#now().toISOString()),
+    };
     return structuredClone(this.#draft);
   }
 
-  setMandate(jws: string): Promise<void> {
+  setMandate(drafts: MandateDrafts): Promise<void> {
     const draft = this.#draft;
-    return this.#step("Change the spending mandate", async () => {
-      if (!draft || draft.version !== this.#mandate.version + 1)
-        throw new Error("There is no current mandate draft to sign");
-      if (jws.split(".")[1] !== base64url.encode(encodePayload(draft)))
-        throw new TypeError("The signature must cover the exact mandate draft");
-      const result = await this.#world.shopper.reloadMandate(jws);
-      if (!result.ok) throw new Error(result.reason);
-      this.#mandate = result.mandate;
-    });
+    const mandateBytes = encodePayload(drafts.mandate);
+    const representationBytes = encodePayload(drafts.representation);
+    const mandatePayload = base64url.encode(mandateBytes);
+    const representationPayload = base64url.encode(representationBytes);
+    return this.#step(
+      this.#hasMandate ? "Change the spending mandate" : "Set the mandate",
+      async () => {
+        if (!draft || draft !== this.#draft)
+          throw new Error("There is no current mandate draft to sign");
+        if (base64url.encode(encodePayload(draft.mandate)) !== mandatePayload)
+          throw new TypeError("The signature must cover the exact mandate draft");
+        if (base64url.encode(encodePayload(draft.representation)) !== representationPayload)
+          throw new TypeError("The signature must cover the exact representation draft");
+        await this.#checkpoint();
+        if (!this.#principal.demoMode) {
+          const check = await verifyUser(
+            digestOf([mandatePayload, representationPayload]),
+            PRINCIPAL.name,
+            this.#principal.passkeyEnv,
+          );
+          if (check.status !== "verified")
+            throw new Error(check.status === "failed" ? check.reason : "Passkey check cancelled");
+        }
+        await this.#checkpoint();
+        if (draft !== this.#draft) throw new Error("The mandate draft changed during verification");
+        const mandateJws = await this.#principal.sign(mandateBytes, "awp-mandate+jws");
+        if (mandateJws.split(".")[1] !== mandatePayload)
+          throw new TypeError("The signature must cover the exact mandate draft");
+        await this.#checkpoint();
+        const representationJws = await this.#principal.sign(
+          representationBytes,
+          "awp-representation+jws",
+        );
+        if (representationJws.split(".")[1] !== representationPayload)
+          throw new TypeError("The signature must cover the exact representation draft");
+        await this.#checkpoint();
+        if (draft !== this.#draft) throw new Error("The mandate draft changed during signing");
+        const result = await this.#world.shopper.reloadMandate(mandateJws, representationJws);
+        if (!result.ok) throw new Error(result.reason);
+        this.#mandate = result.mandate;
+        this.#hasMandate = true;
+        if (this.#draft === draft) this.#draft = undefined;
+      },
+    );
   }
 
   trace(): Promise<TraceFile> {
@@ -547,6 +626,7 @@ export class EngineHost {
     return this.#step(title, async () => {
       await this.#checkpoint();
       if (wasStopped || this.#epoch !== epoch) throw stopped();
+      if (!this.#hasMandate) throw new Error("Set the principal's mandate first");
       const result = await run();
       await this.#checkpoint();
       return result;

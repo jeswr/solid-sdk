@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b) -->
 
 # Brief 60-06e report
 
@@ -50,3 +51,63 @@ for this lane.
 
 The Playwright smoke test is written for the lead to run. This sandbox cannot bind the required
 loopback listener. No new tracker beads are proposed.
+
+## Review round 1 fixes (60-06e-b)
+
+- Opening the host performs no principal-key signing. `mandateDraft()` returns the mandate and
+  representation. `setMandate(drafts)` compares both exact payloads and, in standard mode, checks
+  one passkey challenge over the digest of both encoded payloads before signing either. Demo mode
+  signs the same pair in one explicit step. The runtime installs the pair after validating the
+  principal, actor key, operation scope and validity. It carries the representation on covered
+  mortgage messages, including acceptance of the lender's terms.
+- Face-check approval uses the existing `approvalDraft` and the caller's signed answer. The face
+  check step collects the simulated provider's evidence and submits it with that answer. A signed
+  denial goes through `answer`, is recorded, and releases no evidence.
+- Stop closes challenged conversations and cuts off earlier attestations. The Stop tests recreate
+  the exact held trust message or payment action before submitting the old signature. An expired
+  challenge records `approval-refused`, clears the pending action, saves, and returns `expired`
+  on retry or approval, including when the verified approval has also expired.
+- DirectBus checks the destination selected by the interceptor, refuses non-thenable results other
+  than `true`, and caps delivery checks at eight. Errand's shopping pins cover its local catalogue,
+  the directly trusted store and the payment provider. Peak, the page publisher and lenders use
+  their registers. Harbour and the index have purpose-specific pins.
+- The CPU-heavy mortgage and Stop cases have 60-second per-test timeouts. They drive multiple
+  signed and validated exchanges and preserve their release, trace and denial assertions.
+
+The baseline app tests failed on signatures at startup, the broad shopping pin list and the face
+check denial. The baseline bus tests delivered a redirected hop and looped on invalid results.
+The review probe reproduced retry of a pre-Stop challenge and the exception on late approval.
+A separate failing test showed that a signed approval expiring with its challenge returned
+`approval-denied` and left the pending action. The final tests assert the corrected behavior.
+
+### Engine mutation checks
+
+Each mutation was run against the named regression and then reverted.
+
+| Temporary mutation | Observed failure |
+| --- | --- |
+| Retain trust holds on Stop | The persisted hold survived Stop |
+| Bypass the cutoff in `submitTrustDecision` | The old decision released the replayed held message |
+| Check only current Stop state in `submitApprovalInner` | The old approval released the re-parked action after resume |
+| Omit pending-action deletion in expired-challenge cleanup | All three expiry cases retained a pending action |
+| Bypass `matchesApprovalAttestation` in approval submission | All nine refusal cases failed, including the individually changed binding fields and missing or unadmitted evidence |
+| Bypass the DirectBus delivery barrier | The suspended hop proceeded before the second permission check |
+| Leave challenged conversations open on Stop | The pre-Stop conversation could still be retried |
+| Remove the latest-Stop cutoff from attestation matching | A matching attestation issued by the Stop time passed on a live challenge |
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` in `packages/agent-reference` | Passed |
+| `pnpm --filter @jeswr/app-agent-chat test --maxWorkers=2` | 215 passed across 9 files under concurrent test load. All coverage thresholds passed with 96.81% line coverage. |
+| `npx vitest run test/{principal-stop,challenge-approval,direct-barrier,traces,approval-release,payment-mandate-reload,durable-capabilities,loadable-stores,oracle}.test.ts --maxWorkers=2` in `packages/agent-reference` | 102 passed. The mortgage-main trace hit the 60-second timeout during the concurrent app run. |
+| `npx vitest run test/traces.test.ts --maxWorkers=1 --testTimeout=120000` in `packages/agent-reference` | All 16 trace tests passed on rerun, including mortgage-main. |
+| `npx vitest run test/payment-mandate-reload.test.ts --maxWorkers=1` in `packages/agent-reference` | All 12 passed, including representation scope, signer and expiration checks. |
+| `npx vitest run --config vitest.browser-platform.config.ts --maxWorkers=2` in `packages/agent-reference` | All 11 passed. |
+| `node scripts/check-no-trace-change.mjs` in `packages/agent-reference` | Passed. Both scenario runs preserved the traces, outlines and manifest rows. A Git diff check confirmed the committed artifacts match HEAD. |
+| App and reference runtime type checks and lint, `pnpm run check:rdf-discipline`, `pnpm run check:app-duplication`, and `git diff --check` | Passed with existing lint warnings. |
+
+The updated Playwright smoke test awaits a loopback-capable environment. The worktree contains
+no commit for this lane. Proposed follow-up for the reviewer's informational note I2 is to retain
+the verified original attestation for forwarding and attach only evidence used for approval.

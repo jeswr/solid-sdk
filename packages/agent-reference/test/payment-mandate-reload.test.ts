@@ -1,14 +1,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { expect, it, vi } from "vitest";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { op, paymentFixture } from "./helpers/payment.js";
-import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
 it.each([
   ["urn:payee", "completed"],
@@ -239,4 +241,52 @@ it("correlates a ruleless approval question with the held action", async () => {
     chat: { text: expect.any(String) },
   });
   expect(question).not.toHaveProperty("rule");
+});
+
+it("installs a representation with its mandate only for covered operations and dates", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const initial = runtime.activeMandateDigest();
+  const mandate = JSON.parse(
+    Buffer.from(required(f.receiver.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const jws = await signMandate(f.receiver.ownerKey, { ...mandate, version: 2 });
+  const representation = {
+    type: "RepresentationStatement",
+    id: "urn:representation:catalogue",
+    party: principal.party,
+    actor: principal.actor,
+    actorKid: f.receiver.actorKey.kid,
+    operations: [operation.id],
+    validFrom: mandate.validFrom,
+    validUntil: new Date(f.now().getTime() + 1_000).toISOString(),
+    issuedAt: f.now().toISOString(),
+  };
+  const sign = (draft: typeof representation, key = f.receiver.ownerKey) =>
+    signStatement(key, TYP.representation, draft);
+  const invalid = [
+    await sign({ ...representation, operations: ["urn:op:outside-mandate"] }),
+    await sign({
+      ...representation,
+      validUntil: new Date(Date.parse(mandate.validUntil) + 1).toISOString(),
+    }),
+    await sign({ ...representation, actorKid: f.peer.actorKey.kid }),
+    await sign(representation, f.peer.ownerKey),
+  ];
+  for (const proof of invalid) {
+    expect(await runtime.reloadMandate(jws, proof)).toEqual({
+      ok: false,
+      reason: "representation does not match the mandate",
+    });
+    expect(runtime.activeMandateDigest()).toBe(initial);
+  }
+  const proof = await sign(representation);
+  expect(await runtime.reloadMandate(jws, proof)).toMatchObject({ ok: true });
+  expect(required((await f.start(runtime)).outbound[0]).message.evidence).toContainEqual({
+    role: "representation",
+    format: "jws-compact",
+    value: proof,
+  });
+  f.advance(1_000);
+  expect(required((await f.start(runtime)).outbound[0]).message.evidence ?? []).toEqual([]);
 });

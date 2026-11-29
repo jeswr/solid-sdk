@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import {
   EngineHost,
   type PrincipalAsk,
@@ -16,14 +17,18 @@ export async function session() {
   const kid = await calculateJwkThumbprint(jwk);
   const sign = (bytes: Uint8Array, typ: PrincipalSignKind) =>
     new CompactSign(bytes).setProtectedHeader({ alg: "ES256", kid, typ }).sign(privateKey);
+  const hostSign = vi.fn(sign);
   const host = await EngineHost.create({
     commit: "test",
     now: () => new Date(at),
     publicKey: jwk,
-    sign,
+    sign: hostSign,
+    demoMode: true,
   });
+  await host.setMandate(host.mandateDraft());
   return {
     host,
+    hostSign,
     sign: (payload: object, typ: PrincipalSignKind) =>
       sign(new TextEncoder().encode(JSON.stringify(payload)), typ),
     advance: (ms: number) => {
@@ -55,4 +60,19 @@ export function approval(host: EngineHost): Extract<PrincipalAsk, { kind: "appro
   const [ask] = host.pending();
   if (ask?.kind !== "approval") throw new Error("Expected an action approval");
   return ask;
+}
+
+export function faceCheck(host: EngineHost): Extract<PrincipalAsk, { kind: "face-check" }> {
+  const [ask] = host.pending();
+  if (ask?.kind !== "face-check") throw new Error("Expected a face-check approval");
+  return ask;
+}
+
+export async function approveFaceCheck(
+  host: EngineHost,
+  sign: Awaited<ReturnType<typeof session>>["sign"],
+  attestation?: string,
+) {
+  const draft = host.approvalDraft(faceCheck(host), "approve");
+  return host.admitFaceCheck(await sign(draft, "awp-approval+jws"), attestation);
 }

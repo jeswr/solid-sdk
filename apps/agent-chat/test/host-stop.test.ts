@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { AgentRuntime, MemoryStateStore } from "@jeswr/agent-reference/host";
+import { decodeJwt } from "jose";
 import { expect, it, vi } from "vitest";
+import { PAYMENT } from "../src/engine/host/mandate.js";
 import { approval, session } from "./helpers/host.js";
 
 const typ = "awp-principal-instruction+jws";
@@ -32,24 +35,53 @@ it("stops every tool while idle and refuses lower and repeated resume sequences"
 
 it("voids a waiting approval and refuses a pre-stop signature after resume", async () => {
   const { host, sign, advance } = await session();
-  await host.tools.buyProduct("p:socks");
+  const invoke = vi.spyOn(AgentRuntime.prototype, "startInvocation");
+  let request: Parameters<AgentRuntime["startInvocation"]>[0] | undefined;
+  let shopper: AgentRuntime | undefined;
+  try {
+    await host.tools.buyProduct("p:socks");
+    const index = invoke.mock.calls.findIndex(([input]) => input.operation.id === PAYMENT);
+    request = invoke.mock.calls[index]?.[0];
+    const runtime = invoke.mock.contexts[index];
+    if (runtime instanceof AgentRuntime) shopper = runtime;
+  } finally {
+    invoke.mockRestore();
+  }
+  if (!request || !shopper) throw new Error("Expected the shopper's payment invocation");
   const old = approval(host);
-  const signature = await sign(host.approvalDraft(old, "approve"), "awp-approval+jws");
+  const draft = host.approvalDraft(old, "approve");
+  const signature = await sign(draft, "awp-approval+jws");
   advance(1);
   await host.stop(await sign(host.instructionDraft("stop"), typ));
   expect(host.pending()).toEqual([]);
   await host.resume(await sign(host.instructionDraft("resume"), typ));
-  expect(await host.answer(old, signature)).toMatchObject({
-    reason: "approval-denied",
-    outbound: [],
-  });
+  advance(1);
+  expect(
+    await shopper.sendMessage(old.conversation, {
+      kind: "invoke",
+      body: {
+        operation: { ...request.operation },
+        input: request.input,
+        basis: request.basis,
+        ...(request.purpose ? { purpose: request.purpose } : {}),
+      },
+      intent: old.intent,
+    }),
+  ).toMatchObject({ pendingApproval: { actionDigest: old.actionDigest } });
+  const current = approval(host);
+  expect(current.actionDigest).toBe(old.actionDigest);
+  expect(shopper.paymentApprovalBinding(current.actionDigest)).toEqual(draft.payment);
+  const refusal = await host.answer(current, signature);
+  expect(refusal).toMatchObject({ reason: "approval-denied", outbound: [] });
+  expect(refusal.detail).toBeUndefined();
+  expect(approval(host).actionDigest).toBe(current.actionDigest);
   expect(
     (await host.trace()).events.some(
       ({ kind, settlement }) =>
         kind === "message-out" && settlement?.objects.some(({ name }) => name === "Payment order"),
     ),
   ).toBe(false);
-}, 30_000);
+}, 60_000);
 
 it.each([
   false,
@@ -92,11 +124,29 @@ it.each([
 }, 30_000);
 
 it("voids a merchant trust ask while the state store cannot be read", async () => {
-  const { host, sign } = await session();
-  expect(await host.tools.buyProduct("p:tempo")).toMatchObject({ status: "trust" });
+  const { host, sign, advance } = await session();
+  const receive = vi.spyOn(AgentRuntime.prototype, "receive");
+  let held: Parameters<AgentRuntime["receive"]> | undefined;
+  let shopper: AgentRuntime | undefined;
+  try {
+    expect(await host.tools.buyProduct("p:tempo")).toMatchObject({ status: "trust" });
+    for (const [index, call] of receive.mock.calls.entries()) {
+      const result = await receive.mock.results[index]?.value;
+      if (result?.reason === "source-unknown") {
+        held = call;
+        const runtime = receive.mock.contexts[index];
+        if (runtime instanceof AgentRuntime) shopper = runtime;
+        break;
+      }
+    }
+  } finally {
+    receive.mockRestore();
+  }
+  if (!held || !shopper) throw new Error("Expected the shopper's held message");
   const [ask] = host.pending();
   if (ask?.kind !== "trust") throw new Error("Expected a trust question");
   const old = await sign(host.approvalDraft(ask, "approve"), "awp-approval+jws");
+  advance(1);
   const load = vi.spyOn(MemoryStateStore.prototype, "load").mockImplementation(() => {
     throw new Error("The state store cannot be read");
   });
@@ -113,5 +163,15 @@ it("voids a merchant trust ask while the state store cannot be read", async () =
   }
   await host.resume(await sign(host.instructionDraft("resume"), typ));
   expect(host.pending()).toEqual([]);
-  expect(await host.answer(ask, old)).toMatchObject({ reason: "approval-denied", outbound: [] });
-}, 30_000);
+  advance(1);
+  expect(await shopper.receive(...held)).toMatchObject({ disposition: "pending-approval" });
+  const [live] = host.pending();
+  expect(live).toMatchObject({
+    kind: "trust",
+    requestId: ask.requestId,
+    actionDigest: decodeJwt(old).actionDigest,
+  });
+  if (live?.kind !== "trust") throw new Error("Expected the reopened trust question");
+  expect(await host.answer(live, old)).toMatchObject({ reason: "approval-denied", outbound: [] });
+  expect(host.pending()).toContainEqual(live);
+}, 60_000);
