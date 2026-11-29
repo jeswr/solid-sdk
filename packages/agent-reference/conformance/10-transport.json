@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)",
   "schema": "agent-conformance/0.1",
   "document": "10-transport.md",
   "requirements": [
@@ -9,19 +9,25 @@
       "code": [
         "src/engine/carriage.ts",
         "src/bindings/direct.ts",
+        "src/bindings/direct-http.ts",
         "src/bindings/email-mime.ts",
         "src/bindings/a2a.ts",
         "src/bindings/mcp.ts"
       ],
-      "tests": ["test/transport-bindings.test.ts", "test/solid-inbox.test.ts"],
+      "tests": [
+        "test/transport-bindings.test.ts",
+        "test/solid-inbox.test.ts",
+        "test/direct-http-adversarial.test.ts"
+      ],
       "traces": [
+        "mortgage-core--transport-direct-http-live.json",
         "mortgage-main--baseline.json",
         "mortgage-main--transport-email.json",
         "mortgage-main--transport-a2a.json",
         "mortgage-main--transport-mcp.json"
       ],
       "reasons": [],
-      "note": "Multipart and protocol carriage round-trip signed bytes, but direct HTTP uses a local bus and the daemon lacks real A2A and MCP send carriage.",
+      "note": "Direct HTTP, multipart and protocol carriage round-trip signed bytes. Live A2A and MCP sends in the daemon remain outstanding.",
       "bead": "sst-ans.30"
     },
     {
@@ -49,12 +55,25 @@
     },
     {
       "id": "TR-4",
-      "status": "document-only",
-      "code": ["src/core/conversation.ts", "src/bindings/a2a.ts", "src/bindings/mcp.ts"],
-      "tests": ["test/transport-bindings.test.ts", "test/runtime-packets.test.ts"],
-      "traces": ["mortgage-main--a2a-task-state-lies--transport-a2a.json"],
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/bindings/direct-http.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": [
+        "test/transport-bindings.test.ts",
+        "test/runtime-packets.test.ts",
+        "test/direct-http-adversarial.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--a2a-task-state-lies--transport-a2a.json",
+        "mortgage-core--transport-direct-http-live.json"
+      ],
       "reasons": [],
-      "note": "The binding describes correlation by signed references independently of the channel identifiers."
+      "note": "Direct HTTP checks signed inReplyTo against the local outbox for synchronous and deferred replies. Live correlation evidence for A2A and MCP remains outstanding."
     },
     {
       "id": "TR-5",
@@ -63,16 +82,19 @@
         "src/core/conversation.ts",
         "src/runtime/agent.ts",
         "src/engine/carriage.ts",
-        "src/bindings/direct.ts"
+        "src/bindings/direct.ts",
+        "src/bindings/direct-http.ts"
       ],
       "tests": [
         "test/runtime-graph-ingress.test.ts",
         "test/durable-capabilities.test.ts",
+        "test/direct-http-adversarial.test.ts",
+        "test/direct-http-sockets.test.ts",
         "test/scenario-runs.test.ts"
       ],
       "traces": ["mortgage-main--baseline.json", "mortgage-replay--baseline.json"],
       "reasons": ["replay-conflict"],
-      "note": "Direct-local reuses the recorded response on an identical resend and rejects changed content under the same identifier. Direct HTTP retry evidence is still open."
+      "note": "Direct-local reuses the recorded response on an identical resend and rejects changed content under the same identifier. The lost-response test in direct-http-adversarial.test.ts verifies byte-identical retry, replay of the recorded reply and one durable effect over direct HTTP. The socket tests check the retry limit across resets, truncation and timeouts. Live retry evidence for other transports remains incomplete."
     },
     {
       "id": "TR-6",
@@ -99,14 +121,24 @@
     {
       "id": "TR-8",
       "status": "partly",
-      "code": ["src/engine/carriage.ts", "src/bindings/a2a.ts", "src/bindings/mcp.ts"],
-      "tests": ["test/transport-bindings.test.ts", "test/engine.test.ts"],
+      "code": [
+        "src/engine/carriage.ts",
+        "src/bindings/direct-http.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": [
+        "test/transport-bindings.test.ts",
+        "test/engine.test.ts",
+        "test/direct-http-adversarial.test.ts"
+      ],
       "traces": [
         "mortgage-main--a2a-task-state-lies--transport-a2a.json",
-        "mortgage-main--baseline.json"
+        "mortgage-main--baseline.json",
+        "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "A2A task states are kept separate from gate verdicts, but direct HTTP has no implemented outcome mapping and the daemon lacks A2A and MCP sends.",
+      "note": "In direct-http-adversarial.test.ts the signed-refusal test verifies an HTTP 200 carrying a refusal, and the signed-reply tests verify admission on both HTTP 200 and 500. The live Direct HTTP trace shows deferred 202 exchanges and untrusted HTTP metadata. A2A task states likewise carry no gate verdict. Live A2A and MCP sends in the daemon remain outstanding.",
       "bead": "sst-ans.30"
     }
   ]

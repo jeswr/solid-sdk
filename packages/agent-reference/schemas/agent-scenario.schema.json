@@ -673,6 +673,107 @@
             "properties": {
               "id": {
                 "type": "string",
+                "const": "transport-direct-http-live"
+              },
+              "change": {
+                "type": "object",
+                "properties": {
+                  "transport": {
+                    "type": "string",
+                    "const": "direct-http"
+                  }
+                },
+                "required": [
+                  "transport"
+                ],
+                "additionalProperties": false
+              },
+              "world": {
+                "default": {},
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              },
+              "replaces": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(party|statement|step|mandate):[a-z0-9][a-z0-9-]*(#.+)?$"
+                }
+              },
+              "added": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "segment": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                    },
+                    "closes": {
+                      "type": "object",
+                      "properties": {
+                        "agent": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]*$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "agent",
+                        "kind",
+                        "outcome"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "segment"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "requires": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "extends": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "profileChange": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "change",
+              "world"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
                 "const": "transport-email"
               },
               "change": {
@@ -5410,6 +5511,7 @@
               "enum": [
                 "baseline",
                 "public-read",
+                "transport-direct-http-live",
                 "transport-direct-http",
                 "transport-email",
                 "transport-a2a",

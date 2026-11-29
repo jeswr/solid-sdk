@@ -95,6 +95,7 @@ import {
   CONFIG_REFERENCE_LOCAL,
   CONFIG_SELECTIVE_LOCAL,
   configurationById,
+  TRANSPORT_DIRECT_HTTP_LIVE,
 } from "../profile/configurations.js";
 import { idSource, testKey } from "../reference/keys.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
@@ -146,7 +147,7 @@ import { alterDocumentForTest, changeSelectiveSalt } from "../wire/document-faul
 import { decodeCompactPayload } from "../wire/inspect.js";
 import { writeMessagePacket } from "../wire/message-packet.js";
 import { paymentObjects, paymentTrace } from "../wire/payment.js";
-import { ScenarioCarriage } from "./carriage.js";
+import { directHttpAdvertisement, ScenarioCarriage, ScenarioDirectHttp } from "./carriage.js";
 import {
   type ComparisonRun,
   type ComparisonStep,
@@ -173,6 +174,7 @@ import { applyIdentityNames } from "./identity-names.js";
 import { validateReferences } from "./load.js";
 import {
   advertisedConfigurations,
+  directHttpTrace,
   matrixConfiguration,
   matrixExtended,
   matrixPrerequisite,
@@ -608,10 +610,13 @@ export async function runScenario(
     proofCache?: ProofCache;
     generateProofs?: boolean;
     linked?: boolean;
+    directHttpListen?: boolean;
   } = {},
 ): Promise<PathResult[]> {
   if (options.beforeSolidStep && !options.testOnly)
     throw new Error("Solid step fixtures are restricted to in-memory tests");
+  if (options.directHttpListen && !options.testOnly)
+    throw new Error("Loopback scenario hosting is restricted to tests");
   const profile = domainProfileSchema.parse(profileInput);
   const scenario = scenarioSchema.parse(scenarioInput);
   let optionalVerifiers: VerifierRegistry | undefined;
@@ -981,6 +986,7 @@ async function runPath(
     proofCache?: ProofCache;
     generateProofs?: boolean;
     linked?: boolean;
+    directHttpListen?: boolean;
     alternative?: Scenario["configurations"][number];
     onlyUnder?: string;
     pathKind: PathResult["pathKind"];
@@ -1092,6 +1098,9 @@ async function runPath(
   });
   const parties = new Map(scenario.parties.map((p) => [p.id, p]));
   const agents = scenario.parties.filter((p) => p.runs === "agent");
+  const runtimes = new Map<string, AgentRuntime>();
+  await using directHttp =
+    configuration.id === TRANSPORT_DIRECT_HTTP_LIVE ? new ScenarioDirectHttp() : undefined;
   for (const party of agents) {
     const principal = required(parties.get(required(party.actsFor)));
     const mandate = scenario.mandates.find((m) => m.agent === party.id);
@@ -1117,6 +1126,21 @@ async function runPath(
           ?.ownerKey,
       },
     );
+    if (directHttp) {
+      await directHttp.host(
+        party.id,
+        () => required(runtimes.get(party.id)),
+        options.directHttpListen ?? false,
+      );
+      const agent = cast.get(party.id);
+      cast.agents.set(party.id, {
+        ...agent,
+        card: {
+          ...agent.card,
+          endpoints: [...agent.card.endpoints, required(directHttp.endpoint(party.id))],
+        },
+      });
+    }
   }
   for (const [a, b] of scenario.trust.introductions) {
     if (!cast.agents.has(a) || !cast.agents.has(b)) throw new Error("introductions require agents");
@@ -2055,7 +2079,6 @@ async function runPath(
   const stores = new Map(
     scenario.stores.map((s) => [s.id, new PurposeBoundStore(s.organization, s.roles, now)]),
   );
-  const runtimes = new Map<string, AgentRuntime>();
   const jointParties = new Map<string, JointParty>();
   const jointKeys = new Map<
     string,
@@ -3167,9 +3190,11 @@ async function runPath(
                   : cast.get("payment-provider-agent").identity.party,
             }
           : {}),
-        ...(options.alternative && "transport" in options.alternative.change
-          ? { bindings: carriage.advertisements(agent.id) }
-          : {}),
+        ...(directHttp
+          ? { bindings: directHttpAdvertisement(required(directHttp.endpoint(agent.id))) }
+          : options.alternative && "transport" in options.alternative.change
+            ? { bindings: carriage.advertisements(agent.id) }
+            : {}),
         ...(profile.forum ? { limits: RECORD_LIMITS } : {}),
         ...(scenario.requiredMethods.length ? { limits: DERIVATION_LIMITS } : {}),
         disclosureChecks: Object.fromEntries(
@@ -4241,10 +4266,14 @@ async function runPath(
               ? required(step.outboundAtStep)
               : current,
           );
-        const carried = options.alternative
-          ? await carriage.carry(item.out, wire, item.from, step.agent, step.id)
-          : { input: wire, binding: "direct-local/0.1" };
-        result = await runtime.receive(carried.input, { binding: carried.binding });
+        if (directHttp) {
+          result = await directHttp.deliver(item.from, step.agent, { ...item.out, wire });
+        } else {
+          const carried = options.alternative
+            ? await carriage.carry(item.out, wire, item.from, step.agent, step.id)
+            : { input: wire, binding: "direct-local/0.1" };
+          result = await runtime.receive(carried.input, { binding: carried.binding });
+        }
         recorder.label(undefined);
         enqueue(step.agent, result as StepResult);
         break;
@@ -4901,15 +4930,17 @@ async function runPath(
           },
         }
       : {}),
-    events: recorder.events().map((event) => {
-      // Keep the scenario trace's question metadata stable. Embedded hosts use the
-      // recorder directly to correlate ruleless questions with their pending actions.
-      if (event.part === "principal" && event.kind === "ask-principal" && !event.rule) {
-        const { actionDigest: _digest, ...published } = event;
-        return published;
-      }
-      return event;
-    }),
+    events: ((events) => (directHttp ? directHttpTrace(events, directHttp.summaries) : events))(
+      recorder.events().map((event) => {
+        // Keep the scenario trace's question metadata stable. Embedded hosts use the
+        // recorder directly to correlate ruleless questions with their pending actions.
+        if (event.part === "principal" && event.kind === "ask-principal" && !event.rule) {
+          const { actionDigest: _digest, ...published } = event;
+          return published;
+        }
+        return event;
+      }),
+    ),
     ...(linked ? { linked } : {}),
   };
   return {

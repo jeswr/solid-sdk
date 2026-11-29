@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -10,6 +11,7 @@ import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
 import { datasetRowSchema, protocolSchema, queryGrantSchema } from "../mechanisms/dataset-query.js";
+import { TRANSPORT_DIRECT_HTTP_LIVE } from "../profile/configurations.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import { negotiatedMeaningSchema } from "../standins/deliberation.js";
 import { registryMeaningSchema } from "../suites/meaning-registry.js";
@@ -276,6 +278,7 @@ const party = z.strictObject({
       z.enum([
         "baseline",
         "public-read",
+        TRANSPORT_DIRECT_HTTP_LIVE,
         ...LAYER_IDS.flatMap((layer) =>
           scenarioRegistry()
             .suitesFor(layer)
@@ -729,10 +732,16 @@ const registry = scenarioRegistry();
 const configurationOptions = LAYER_IDS.flatMap((layer) =>
   registry
     .suitesFor(layer)
-    .filter((suite) => suite.id !== registry.configuration("baseline")?.layers[layer])
+    .filter(
+      (suite) =>
+        suite.id !== registry.configuration("baseline")?.layers[layer] ||
+        suite.id === "direct-http",
+    )
     .map((suite) =>
       z.strictObject({
-        id: z.literal(`${layer}-${suite.id}`),
+        id: z.literal(
+          suite.id === "direct-http" ? TRANSPORT_DIRECT_HTTP_LIVE : `${layer}-${suite.id}`,
+        ),
         change: z.strictObject({ [layer]: z.literal(suite.id) }),
         world: object.default({}),
         // Brief 31 §1 (C3): baseline items this layer replaces, as "<kind>:<id>".

@@ -1616,6 +1616,15 @@
     },
     {
      "path": "main",
+     "label": "The core flow (transport-direct-http-live)",
+     "status": "runs",
+     "configuration": "transport-direct-http-live",
+     "scenario": "mortgage-core",
+     "traceFile": "mortgage-core--transport-direct-http-live.json",
+     "mortgage": "mortgage-core"
+    },
+    {
+     "path": "main",
      "label": "The lender asks for more than the mandate allows",
      "status": "runs",
      "configuration": "baseline",
