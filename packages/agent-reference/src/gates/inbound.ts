@@ -316,7 +316,7 @@ export class InboundGate {
     return { signed: false };
   }
 
-  /** Recognize exact redeliveries for budgeting, while still verifying them at intake. */
+  /** Digest bounded wire bytes for exact redelivery budgeting and refusal audits. */
   replayDigest(wire: unknown): string | undefined {
     const limits = this.deps.limits;
     if (isMessagePacket(wire)) {
@@ -383,7 +383,7 @@ export class InboundGate {
   }
 
   rateRefused(sink: TraceSink | undefined): void {
-    // The runtime checkpoints a single aggregate record. Individual refusals are trace-only.
+    // The runtime checkpoints a single aggregate record with bounded refusal details.
     const caption = "Inbound rate limit exceeded.";
     sink?.emit({
       part: "inbound-gate",

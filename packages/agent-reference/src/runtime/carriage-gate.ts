@@ -131,7 +131,7 @@ export async function receiveCarriage(
   rate: {
     preflight: (wire: unknown) => Promise<StepResult | undefined>;
     check: (wire: unknown) => Promise<IntegrityResult>;
-    refuse: () => StepResult;
+    refuse: (wire: unknown) => StepResult;
     carriageRefused: () => void;
   },
 ): Promise<StepResult> {
@@ -202,7 +202,7 @@ export async function receiveCarriage(
     if (refused) return refused;
     if (readable !== undefined) {
       checked = await rate.check(wire);
-      if (!checked.ok && checked.rateRefused) return rate.refuse();
+      if (!checked.ok && checked.rateRefused) return rate.refuse(wire);
       // A failed signature is handled by the ordinary gate, with its original reason.
       if (!checked.ok) return accept(wire, checked);
       if (!checked.signedBy)

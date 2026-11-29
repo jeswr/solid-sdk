@@ -53,3 +53,17 @@ The pre-change run of `sender-rate`, `principal-stop` and `durable-capabilities`
 | `pnpm exec vitest run --maxWorkers=1 test/engine.test.ts`, split into the catalogue test and the other ten tests | Ten passed. The catalogue assertion still reports 163 of 168 paths, matching the baseline failure from the five result-proof paths that need the offline-unavailable `sparq-zk-result/5` adapter. |
 
 Deferred tracker items from the review are access withdrawal while stopped, recipient-bound statements still signed while stopped, and a stop waiting behind `exclusive()`.
+
+## Review round 2
+
+- Failed signature verification and duplicate redelivery now checkpoint their ledger entries before returning. File-backed recovery tests reopen the runtime without a graceful close, force suffix recovery, and check that the recorded entries survive. The failed signature test covers the verification result, integrity check, gate decision, and rejection.
+- Rate refusals stay in memory until the next checkpoint or normal close. The batch records the total, the number of details dropped, and the last 64 refusal times and wire digests. Address-only email uses the prose digest. Oversized or unrecognized input records a null digest when the bounded wire digest is unavailable.
+- Duplicate quotas are keyed by the verified signing thumbprint. The snapshot retains the thumbprint for exact redeliveries across restart. Each key gets up to four duplicates per window, capped by the configured sender limit. Pinned keys have reserved slots, and at most 256 discovered keys get active duplicate buckets. Unsigned traffic and exact replays from old snapshots without a saved thumbprint use the shared duplicate bucket.
+
+An abrupt crash can still lose the uncheckpointed refusal batch, including its total, dropped count and retained digests and times. It can also lose sender-window increments since the last checkpoint. A completed failed-verification or duplicate checkpoint survives suffix recovery.
+
+The baseline sender-rate run reproduced four failures. Another sender's recorded reply was blocked, both crash-recovery tests lost their audit entries, and the refusal batch lacked the bounded details. All four regressions pass with the fix.
+
+The 11 Vitest suites passed all 110 tests. The run covered `principal-stop`, `sender-rate`, `task-budget`, `durable-capabilities`, `state-rdf`, `state-file-format`, `scenario-runs`, `needed-claims-scenarios`, `seam-scenarios`, `oracle`, and `oracle-snapshot`. The oracle matched all 163 paths, including six SHA-verified aggregate recordings. The direct TypeScript compile and generated-file copy, package typecheck, Biome, RDF pipeline check, and `git diff --check` also passed.
+
+Deferred for the tracker are the per-message canonicalisation cost of the local Data Integrity proof check and the stop cutoff that can sit up to the configured skew in the future.

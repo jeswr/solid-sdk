@@ -61,6 +61,8 @@ export interface SeenEntry {
   readonly digest: string;
   /** Digest of the received wire bytes for replay budgeting. */
   readonly wireDigest?: string;
+  /** Verified signing key for budgeting exact redeliveries after a restart. */
+  readonly senderKid?: string;
   /** Selected suite digest of the complete admitted native document. */
   readonly documentDigest?: string;
   readonly expiresAt: string;

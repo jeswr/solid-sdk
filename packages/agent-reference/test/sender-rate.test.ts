@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { digestBytes } from "../src/core/canonical.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { peekHeader, signCompact } from "../src/mechanisms/jws.js";
 import { TYP } from "../src/mechanisms/statements.js";
@@ -15,7 +16,7 @@ import { testKey } from "../src/reference/keys.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
-import { controlsFixture, required } from "./helpers/runtime-controls.js";
+import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
 it("counts by verified key across carriage hints, short-circuits and slides the window across restart", async () => {
   const f = await controlsFixture();
@@ -154,6 +155,88 @@ it("uses a separate quota for replays instead of charging the verified sender", 
   }
 });
 
+it("keeps exact redelivery windows separate for different verified senders after restart", async () => {
+  const f = await controlsFixture();
+  const limits = { maxMessagesPerSenderWindow: 2 };
+  let runtime = await f.make({ limits });
+  const first = await f.signed(1);
+  const secondMessage = {
+    ...f.message(2),
+    from: { actor: principal.actor, onBehalfOf: principal.party },
+  };
+  const second = await compact(f.receiver.actorKey, secondMessage);
+  expect((await runtime.receive(first)).admitted).toBe(true);
+  const admitted = await runtime.receive(second);
+  expect(admitted.admitted).toBe(true);
+  expect(admitted.outbound).toHaveLength(1);
+  for (let i = 0; i < 2; i++) expect((await runtime.receive(first)).disposition).toBe("duplicate");
+  runtime.close();
+  runtime = await f.make({ limits });
+  expect((await runtime.receive(first)).reason).toBe("bounds-exceeded");
+  const redelivery = await runtime.receive(second);
+  expect(redelivery.disposition).toBe("duplicate");
+  expect(redelivery.outbound).toEqual(admitted.outbound);
+  const reencoded = await compact(
+    f.receiver.actorKey,
+    Object.fromEntries(Object.entries(secondMessage).reverse()),
+  );
+  expect(reencoded.jws).not.toBe(second.jws);
+  expect((await runtime.receive(reencoded)).disposition).toBe("duplicate");
+  expect((await runtime.receive(reencoded)).reason).toBe("bounds-exceeded");
+});
+
+it.each([
+  "failed verification",
+  "duplicate",
+] as const)("preserves %s ledger entries through crash recovery", async (kind) => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "sender-rate-recovery-"));
+  const statePath = join(dir, "state.nq");
+  const ledgerPath = join(dir, "ledger.nq");
+  let store = new FileStateStore(statePath);
+  let ledger = new FileLedger(ledgerPath);
+  try {
+    const runtime = await f.make({ store, ledger });
+    const first = await f.signed(1);
+    expect((await runtime.receive(first)).admitted).toBe(true);
+    const checkpoint = required(store.load().ledgerAuditHead);
+    const entriesSinceCheckpoint = () => ledger.entries().filter((e) => e.seq > checkpoint.seq);
+
+    if (kind === "failed verification") {
+      const key = { ...(await testKey("fictional-crash-test")), kid: f.peer.actorKey.kid };
+      const forged = await compact(key, f.message(2));
+      expect((await runtime.receive(forged)).reason).toBe("bad-signature");
+      expect(entriesSinceCheckpoint().map((e) => e.record)).toEqual([
+        expect.objectContaining({ type: "verification", outcome: "invalid" }),
+        expect.objectContaining({ type: "gate-check", check: "integrity", verdict: "fail" }),
+        expect.objectContaining({ type: "gate-decision", outcome: "refuse" }),
+        expect.objectContaining({ type: "rejection", reason: "bad-signature" }),
+      ]);
+    } else {
+      expect((await runtime.receive(first)).disposition).toBe("duplicate");
+      expect(entriesSinceCheckpoint().map((e) => e.record)).toContainEqual(
+        expect.objectContaining({ type: "duplicate", message: f.message(1).id }),
+      );
+    }
+    const expected = entriesSinceCheckpoint();
+    runtime.recordBindingEvent({ type: "uncommitted", binding: "urn:test:binding" });
+    // Release the file lock without the checkpoint that AgentRuntime.close() would take.
+    store.close();
+    store = new FileStateStore(statePath);
+    ledger = new FileLedger(ledgerPath);
+    const recover = vi.spyOn(ledger, "recoverUncommittedSuffix");
+    const reopened = await f.make({ store, ledger });
+    await reopened.commitBindingEvent({ type: "reopened", binding: "urn:test:binding" });
+    expect(recover).toHaveBeenCalledOnce();
+    expect(entriesSinceCheckpoint().slice(0, expected.length)).toEqual(expected);
+    expect(ledger.entries().some(({ record }) => record.type === "uncommitted")).toBe(false);
+    reopened.close();
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("does no writes on rate refusal and flushes unsaved counters on normal close", async () => {
   const f = await controlsFixture();
   const limits = { maxMessagesPerSenderWindow: 2, senderWindowMs: 1_000 };
@@ -172,20 +255,33 @@ it("does no writes on rate refusal and flushes unsaved counters on normal close"
     expect((await runtime.receiveEmail(mail)).reason).toBe("source-unknown");
     expect(save).not.toHaveBeenCalled();
     append.mockClear();
-    for (let i = 0; i < 10; i++)
-      expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
+    const refusals = [];
+    for (let i = 0; i < 70; i++) {
+      f.advance(1);
+      const text = `Hello ${i}`;
+      const wire = f.unsigned(i);
+      const result =
+        i % 2 ? await runtime.receive(wire) : await runtime.receiveEmail({ ...mail, text });
+      expect(result.reason).toBe("bounds-exceeded");
+      refusals.push({
+        wireDigest: digestBytes(i % 2 ? wire.payload : text),
+        at: f.now().toISOString(),
+      });
+    }
     expect(save).not.toHaveBeenCalled();
     expect(append).not.toHaveBeenCalled();
     runtime.close();
     expect(save).toHaveBeenCalledTimes(1);
     expect(append).toHaveBeenCalledTimes(1);
+    store = new FileStateStore(statePath);
+    ledger = new FileLedger(ledgerPath);
     expect(ledger.entries().at(-1)?.record).toMatchObject({
       type: "rejection",
       reason: "bounds-exceeded",
-      count: 10,
+      count: 70,
+      dropped: 6,
+      refusals: refusals.slice(-64),
     });
-    store = new FileStateStore(statePath);
-    ledger = new FileLedger(ledgerPath);
     runtime = await f.make(options());
     expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
     f.advance(1_000);
