@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-main",
   "title": "A mortgage in principle",
@@ -20713,6 +20713,46 @@
           }
         ],
         "branches": [
+          {
+            "id": "step-down-refused",
+            "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
+            "onlyUnder": "transport-email",
+            "change": {
+              "parties": {
+                "sam-agent": {
+                  "configurations": [
+                    "baseline",
+                    "entry-email",
+                    "public-read"
+                  ]
+                },
+                "north-agent": {
+                  "configurations": [
+                    "baseline",
+                    "entry-email"
+                  ]
+                }
+              },
+              "stopAfter": "terms-arrive",
+              "inject": [
+                {
+                  "step": "terms-arrive",
+                  "target": "message",
+                  "path": [
+                    "configuration"
+                  ],
+                  "value": "https://w3id.org/jeswr/awp#config/entry-email/0.1",
+                  "resign": true
+                }
+              ]
+            },
+            "expect": {
+              "outcome": "refuse",
+              "check": "integrity",
+              "reason": "configuration-mismatch"
+            },
+            "outline": []
+          },
           {
             "id": "email-readable-copy-differs",
             "what": "The readable email states a different loan amount.",

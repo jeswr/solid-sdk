@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /** Construction and persistence data only. Gates receive each wrapper's live facade. */
 import type {
   AudienceRef,
@@ -85,6 +86,7 @@ export interface RefuseBody {
   readonly ref: Iri;
   readonly reason: ReasonCode;
   readonly detail?: string;
+  readonly accepted?: readonly Iri[];
 }
 
 export interface InvokeBody {
@@ -115,12 +117,14 @@ export interface UnsupportedBody {
   readonly ref: Iri;
   readonly reason: ReasonCode;
   readonly detail?: string;
+  readonly accepted?: readonly Iri[];
 }
 
 export interface IndeterminateBody {
   readonly ref: Iri;
   readonly reason: ReasonCode;
   readonly detail?: string;
+  readonly accepted?: readonly Iri[];
 }
 
 export interface BodyByKind {

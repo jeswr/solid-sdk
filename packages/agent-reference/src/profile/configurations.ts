@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /**
  * Named, coherent mechanism configurations (framework parts C and D).
  *
@@ -118,6 +119,7 @@ export function alternativeWireId(id: string): string {
   return `${AWP}config/${id}/0.1`;
 }
 export const CONFIG_AUTHENTICITY_DI = alternativeWireId("authenticity-data-integrity");
+export const CONFIG_ENTRY_EMAIL = alternativeWireId("entry-email");
 export const CONFIG_TRANSPORT_EMAIL = alternativeWireId("transport-email");
 export const CONFIG_TRANSPORT_A2A = alternativeWireId("transport-a2a");
 export const CONFIG_TRANSPORT_MCP = alternativeWireId("transport-mcp");
@@ -270,6 +272,10 @@ export const CONFIGURATIONS: Readonly<Record<string, ConfigurationDefinition>> =
   },
   [CONFIG_TRANSPORT_EMAIL]: {
     ...localDefinition(CONFIG_TRANSPORT_EMAIL, "Signed messages by email"),
+    bindings: ["email-mime/0.1"],
+  },
+  [CONFIG_ENTRY_EMAIL]: {
+    ...localDefinition(CONFIG_ENTRY_EMAIL, "Signed entry-tier email"),
     bindings: ["email-mime/0.1"],
   },
   [CONFIG_TRANSPORT_A2A]: {
@@ -425,3 +431,83 @@ export function configurationById(id: string): ConfigurationDefinition | undefin
 export function isExecutable(id: string): boolean {
   return configurationById(id)?.status === "executable";
 }
+
+/** Local acceptance policy, from most preferred to least preferred. */
+export const CONFIGURATION_PREFERENCE: readonly string[] = Object.freeze([
+  ...[
+    "trust-reputation",
+    "trust-federation",
+    "trust-trusted-index",
+    "authenticity-origin-hosted",
+    "authenticity-selective-disclosure",
+    "trust-pinned-list",
+    "accountability-reputation-post",
+    "accountability-vendor-fault",
+    "usage-control-odrl-model-tighten",
+    "accountability-regulator-claim",
+    "commitments-agreement-credential",
+    "usage-control-human-approval",
+    "meaning-negotiated",
+    "reliance-quality-certificate",
+    "reliance-stated-confidence",
+    "reliance-corroboration",
+    "meaning-registry-lookup",
+    "meaning-plain-language-upgrade",
+    "authority-agent-registry",
+    "authority-authorization-server",
+    "identity-anonymous",
+    "identity-email-endpoint",
+    "identity-did",
+    "authority-mandate-credential",
+    "settlement-x402",
+    "settlement-mpp",
+    "settlement-ap2",
+    "settlement-acp",
+  ].map(alternativeWireId),
+  CONFIG_WEBID,
+  CONFIG_SOLID_ACCESS,
+  CONFIG_POD_MIRROR,
+  CONFIG_SOLID_INBOX,
+  CONFIG_SOLID_REFERENCE,
+  CONFIG_AUTHENTICITY_DI,
+  CONFIG_TRANSPORT_EMAIL,
+  CONFIG_TRANSPORT_A2A,
+  CONFIG_TRANSPORT_MCP,
+  CONFIG_MAPPING,
+  CONFIG_AGREEMENT,
+  CONFIG_QUERY,
+  CONFIG_FORUM,
+  CONFIG_PLAIN_LANGUAGE,
+  CONFIG_REFERENCE_LOCAL,
+  CONFIG_ORGANIZATIONS,
+  CONFIG_SELECTIVE_LOCAL,
+  CONFIG_PAYMENT,
+  CONFIG_CORROBORATION,
+  CONFIG_PINNED_LIST,
+  CONFIG_ED25519,
+  CONFIG_P256,
+  CONFIG_ENTRY_EMAIL,
+  CONFIG_PUBLIC,
+  CONFIG_EMAIL,
+]);
+
+const preference = new Map(CONFIGURATION_PREFERENCE.map((id, rank) => [id, rank]));
+
+/** Equal ids remain compatible; an unordered change cannot establish an upgrade. */
+export function configurationAtLeast(offered: string, previous: string): boolean {
+  if (offered === previous) return true;
+  const before = preference.get(previous);
+  const after = preference.get(offered);
+  return before !== undefined && after !== undefined && after < before;
+}
+
+export const CONFIGURATION_STEP_DOWN = "urn:awp:operation:accept-weaker-configuration";
+
+/** Entry email's differences from the baseline suites. */
+export const ENTRY_EMAIL_LAYERS = {
+  transport: "email",
+  identity: "email-endpoint",
+  meaning: "plain-language-upgrade",
+  trust: "pinned-list",
+  "usage-control": "human-approval",
+} as const;

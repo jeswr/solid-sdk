@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -12,6 +13,8 @@
  * open) → `agreed` (an accept referenced the exact offer digest) → per-side outcomes
  * recorded from receipts → `completed` / `failed` / `uncertain`.
  */
+
+import { configurationAtLeast } from "../profile/configurations.js";
 import { digestOf } from "./canonical.js";
 import type { PilotLimits } from "./limits.js";
 import type {
@@ -198,13 +201,20 @@ export function transition(
       message.body.reason === "unsupported-profile");
   if (
     state.configuration &&
-    message.configuration !== state.configuration &&
+    !configurationAtLeast(message.configuration, state.configuration) &&
     !configurationNotice
   ) {
     return fail("configuration-mismatch", "configuration changed within a conversation");
   }
 
-  const base = { ...state, messageCount: state.messageCount + 1, updatedAt: at };
+  const base = {
+    ...state,
+    ...(!configurationNotice && state.configuration
+      ? { configuration: message.configuration }
+      : {}),
+    messageCount: state.messageCount + 1,
+    updatedAt: at,
+  };
   let next: ConversationState;
   const phase = state.phase;
 

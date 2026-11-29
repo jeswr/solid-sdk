@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { digestQuads } from "@jeswr/solid-vc";
@@ -14,6 +15,7 @@ import { Buffer, packageText } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import {
   ANSWERABLE_CONTEXT,
+  ANSWERABLE_REFUSAL_CONTEXT,
   checkDocumentTerms,
   DocumentError,
   documentLoader,
@@ -290,9 +292,12 @@ export async function writeDocument(
     throw new DocumentError("invalid-root-iri");
   const dataset = new IndexedStore([...node.dataset]);
   const expanded = JSON.parse(await serialize([...dataset], { format: "application/ld+json" }));
+  const context = dataset.countQuads(null, namedNode(`${AWP}acceptedConfigurations`), null, null)
+    ? ANSWERABLE_REFUSAL_CONTEXT
+    : ANSWERABLE_CONTEXT;
   const compacted = await jsonld.compact(
     expanded,
-    ANSWERABLE_CONTEXT as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,
+    context as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,
     { documentLoader: jsonLdLoader, compactArrays: true },
   );
   // Framing reconnects the root to embedded nodes while retaining named proof graphs.
@@ -300,7 +305,7 @@ export async function writeDocument(
   const hasProof =
     dataset.countQuads(namedNode(id), namedNode("https://w3id.org/security#proof"), null, null) > 0;
   const frame = {
-    "@context": ANSWERABLE_CONTEXT,
+    "@context": context,
     "@id": id,
     "@embed": "@always",
     ...(hasProof ? { proof: { "@graph": {} } } : {}),
@@ -320,7 +325,7 @@ export async function writeDocument(
     const root = nodes.find((entry) => (entry.id ?? entry["@id"]) === id);
     if (!root) throw new DocumentError("missing-root-on-write");
     framed = {
-      "@context": ANSWERABLE_CONTEXT,
+      "@context": context,
       ...root,
       "@included": nodes
         .filter((entry) => entry !== root)

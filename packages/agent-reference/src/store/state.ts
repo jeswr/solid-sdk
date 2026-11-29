@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -173,10 +174,23 @@ export interface TaskBudget {
   actions: number[];
 }
 
+/** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
+export interface ConfigurationHold {
+  readonly intent: ActionIntent;
+  readonly wire: WireMessage;
+  readonly binding?: string;
+  readonly admissionReceipt?: string;
+  readonly messageId: Iri;
+  readonly expiresAt: string;
+}
+
 export interface RuntimeState {
   principalControl?: PrincipalControl;
   senderWindows?: Record<string, number[]>;
   taskBudgets?: Record<Iri, TaskBudget>;
+  strongestConfigurations?: Record<Iri, string>;
+  configurationHolds?: Record<string, ConfigurationHold>;
+  configurationRefusals?: Record<string, string>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;
   authoredProofs: Record<
     string,

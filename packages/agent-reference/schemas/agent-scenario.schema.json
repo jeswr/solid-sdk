@@ -5410,6 +5410,7 @@
               "enum": [
                 "baseline",
                 "public-read",
+                "entry-email",
                 "transport-direct-http",
                 "transport-email",
                 "transport-a2a",
@@ -13110,6 +13111,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)",
   "$id": "urn:agent-reference:schema:agent-scenario:0.2"
 }

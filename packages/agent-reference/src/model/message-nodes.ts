@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import "./evidence-item.js";
 /** Complete core object facades over live RDF datasets. Full admission diagnostics are generated. */
 import type { Term } from "@jeswr/fetch-rdf";
@@ -567,6 +568,11 @@ export const refuseBodySpec: ModelSpec = {
       values: REASON_CODES,
       prefix: "https://w3id.org/jeswr/awp#reason/",
     },
+    accepted: {
+      term: "https://w3id.org/jeswr/awp#acceptedConfigurations",
+      kind: "strings",
+      optional: true,
+    },
     detail: {
       term: "https://w3id.org/jeswr/awp#detail",
       kind: "text",
@@ -588,6 +594,11 @@ export const unsupportedBodySpec: ModelSpec = {
       values: REASON_CODES,
       prefix: "https://w3id.org/jeswr/awp#reason/",
     },
+    accepted: {
+      term: "https://w3id.org/jeswr/awp#acceptedConfigurations",
+      kind: "strings",
+      optional: true,
+    },
     detail: {
       term: "https://w3id.org/jeswr/awp#detail",
       kind: "text",
@@ -608,6 +619,11 @@ export const indeterminateBodySpec: ModelSpec = {
       kind: "enum",
       values: REASON_CODES,
       prefix: "https://w3id.org/jeswr/awp#reason/",
+    },
+    accepted: {
+      term: "https://w3id.org/jeswr/awp#acceptedConfigurations",
+      kind: "strings",
+      optional: true,
     },
     detail: {
       term: "https://w3id.org/jeswr/awp#detail",

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 
 import { alternativeWireId, CONFIG_PUBLIC } from "../profile/configurations.js";
 import { BASELINE } from "../suites/baseline.js";
@@ -195,8 +196,12 @@ export function matrixSink(
       if (!configuration.id.startsWith("transport-")) return sink.emit(event, payload);
       const raw = event.packet?.layers.header.raw as { configuration?: string } | undefined;
       if (!event.packet || !raw?.configuration) return sink.emit(event, payload);
-      const suite =
-        raw.configuration === configuration.pilotConfiguration
+      const arrivedByEmail =
+        event.kind === "message-in" &&
+        event.packet.carriage.summary.startsWith("Arrived over email-mime/0.1.");
+      const suite = arrivedByEmail
+        ? "email"
+        : raw.configuration === configuration.pilotConfiguration
           ? configuration.layers.transport
           : "direct-http";
       sink.emit(

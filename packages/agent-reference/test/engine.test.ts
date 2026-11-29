@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -227,7 +228,10 @@ describe("data contracts", () => {
           "@context": { type: "string", const: SCENARIO_CONTEXT },
         },
         required: [...(runtime.required ?? []), "@context"],
-        "x-authored-by": "Codex GPT-6",
+        "x-authored-by":
+          name === "agent-scenario"
+            ? "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)"
+            : "Codex GPT-6",
         ["$id"]: `urn:agent-reference:schema:${name}:0.2`,
       });
       expect(validator.shape.schema.value).toBe(`${schemaName}/0.1`);

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import type { Quad, Term } from "@jeswr/fetch-rdf";
 import { DataFactory, type Store } from "n3";
 import { digestBytes } from "../../core/canonical.js";
@@ -87,6 +88,9 @@ const typedSections = {
   trustPins: "TrustPin",
   trustHolds: "TrustHold",
   trustRefusals: "TrustRefusal",
+  strongestConfigurations: "RememberedConfiguration",
+  configurationHolds: "ConfigurationHold",
+  configurationRefusals: "ConfigurationRefusal",
   agreements: "Agreement",
   revokedMandates: "MandateRevocation",
   mandateVersions: "MandateVersionFloor",
@@ -113,6 +117,9 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "principalControl",
   "senderWindows",
   "taskBudgets",
+  "strongestConfigurations",
+  "configurationHolds",
+  "configurationRefusals",
   "mandateVersions",
 ]);
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
@@ -138,6 +145,16 @@ storeModel("TrustHold", {
   expiresAt: instant("effectiveUntil"),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
+storeModel("RememberedConfiguration", { value: iri("rememberedConfiguration") });
+storeModel("ConfigurationHold", {
+  intent: field("open", "configurationHoldIntent"),
+  wire: field("open", "configurationHoldWire"),
+  binding: text("configurationHoldBinding", true),
+  admissionReceipt: text("configurationHoldReceipt", true),
+  messageId: iri("configurationHoldMessage"),
+  expiresAt: instant("effectiveUntil"),
+});
+storeModel("ConfigurationRefusal", { value: instant("effectiveUntil") });
 storeModel("ApprovalGrant", {
   id: iri("recordIdentifier"),
   decision: text("approvalDecisionName"),
@@ -231,6 +248,8 @@ const wrappedScalars = new Set([
   "StatementRefusal",
   "RelianceBinding",
   "TrustRefusal",
+  "RememberedConfiguration",
+  "ConfigurationRefusal",
   "UsedApproval",
   "AuditApprovalProof",
   "DescriptionAddress",

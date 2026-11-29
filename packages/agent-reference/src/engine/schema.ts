@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -275,6 +276,7 @@ const party = z.strictObject({
       z.enum([
         "baseline",
         "public-read",
+        "entry-email",
         ...LAYER_IDS.flatMap((layer) =>
           scenarioRegistry()
             .suitesFor(layer)
