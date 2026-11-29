@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { describe, expect, it } from "vitest";
 import {
   checkPayment,
@@ -85,6 +86,7 @@ describe("one payment check over live RDF", () => {
     ["P1", "no-agreement", { proofsVerified: false }],
     ["P1", "no-agreement", { inEffect: false }],
     ["P1", "expired", { now: "2026-11-21T09:00:00.000Z" }],
+    ["P3", "payee-differs", { payeeScope: {} }],
     ["P4", "source-not-authoritative", { binding: () => "source-not-authoritative" }],
     ["P5", "not-authorised", { mandate: () => ({ reason: "not-authorised" }) }],
     ["P5", "limit-exceeded", { mandate: () => ({ reason: "limit-exceeded" }) }],

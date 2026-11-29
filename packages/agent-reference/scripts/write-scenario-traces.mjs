@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import {
   closeSync,
   lstatSync,
@@ -102,6 +103,19 @@ export class ScenarioTraceWriter {
       for (const key of keys) addView(this.#views, key, linked[key]);
       if (keys.size) plain.linkedTable = this.#reference;
     }
+    // Keep the published scenario corpus on its original question metadata. Live sinks retain
+    // the rule and action digest for payment and trust questions.
+    plain.events = plain.events.map((event) => {
+      if (
+        event.part !== "principal" ||
+        event.kind !== "ask-principal" ||
+        !event.actionDigest ||
+        !(event.reason === "source-unknown" || event.settlement)
+      )
+        return event;
+      const { actionDigest: _digest, rule: _rule, ...published } = event;
+      return published;
+    });
     const bytes = json(plain);
     writeFileSync(join(this.#stage, file), bytes);
     this.#files.add(file);

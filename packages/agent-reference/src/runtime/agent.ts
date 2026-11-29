@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -73,6 +75,7 @@ import {
   type ContextItem,
   type GateContext,
   GateMemory,
+  resolutionTrace,
 } from "../gates/common.js";
 import {
   type Admission,
@@ -105,6 +108,7 @@ import {
   type LoadedMandate,
   loadMandate,
   mandateWindowFailure,
+  type OwnerMandate,
   verifyApproval,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
@@ -346,6 +350,14 @@ interface ReceiveMetadata {
 
 export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-approval" | "local";
 
+export type MandateReloadResult =
+  | { readonly ok: true; readonly mandate: OwnerMandate }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly code?: "authorization-grant-reload-unsupported";
+    };
+
 export interface StepResult {
   readonly disposition: Disposition;
   /** Positive admission for this inbound message. Protocol dispositions also describe replies. */
@@ -474,7 +486,7 @@ export class AgentRuntime {
   private readonly effectAdapters = new Map<string, EffectAdapter>();
   private readonly keysByAlg = new Map<KeyAlg, SigningKey>();
   private state: RuntimeState;
-  private mandate: LoadedMandate | undefined;
+  private mandate: (LoadedMandate & { readonly jws: string }) | undefined;
   private mandateFailure: string | undefined;
   private decisions: AuthorisationDecision[] = [];
   private auditGateRun = 0;
@@ -975,6 +987,7 @@ export class AgentRuntime {
             }));
         return {
           agreement: node,
+          offeror: agreement?.offeror.onBehalfOf,
           proofsVerified:
             !!offer &&
             !!acceptance &&
@@ -1144,8 +1157,7 @@ export class AgentRuntime {
     // Establish the recovery anchor before startup appends its first mandate records.
     if (rt.ledger.requiresTrustedCheckpoint && rt.ledgerAuditTrusted && !rt.state.ledgerAuditHead)
       rt.persist();
-    await rt.loadMandateInto(
-      undefined,
+    const learnedMandateVersion = await rt.loadInitialMandate(
       !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix,
     );
     for (const entry of Object.values(rt.state.outbox))
@@ -1184,7 +1196,9 @@ export class AgentRuntime {
     if (
       rt.ledger.requiresTrustedCheckpoint
         ? rt.ledgerAuditTrusted
-        : rt.descriptionRegistryChanged || (rt.ledger instanceof MemoryLedger && rt.ledger.reloaded)
+        : learnedMandateVersion ||
+          rt.descriptionRegistryChanged ||
+          (rt.ledger instanceof MemoryLedger && rt.ledger.reloaded)
     )
       rt.persist();
     return rt;
@@ -1277,17 +1291,90 @@ export class AgentRuntime {
     return this.clock().toISOString();
   }
 
-  /** Reload (or replace) the owner mandate. Persisted revocations still apply to it. */
-  reloadMandate(jws?: string): Promise<void> {
-    return this.exclusive(() => this.loadMandateInto(jws));
+  /** Install a newer, currently valid mandate signed by the pinned principal. */
+  reloadMandate(jws?: string): Promise<MandateReloadResult> {
+    return this.exclusive(async () => {
+      if (this.options.gates?.authorizationGrant?.load)
+        return {
+          ok: false,
+          code: "authorization-grant-reload-unsupported",
+          reason: "authorization-server grants must be installed at startup",
+        };
+      const source = jws ?? this.options.mandateJws;
+      if (!source) return { ok: false, reason: "no mandate configured" };
+      const at = this.now();
+      const result = await loadMandate(source, {
+        trust: this.trust,
+        actor: this.identity.actor,
+        limits: this.limits,
+        at,
+      });
+      if (!result.ok) return { ok: false, reason: result.reason };
+      const loaded = { ...result.loaded, jws: source };
+      const { mandate } = loaded;
+      const invalid = mandateWindowFailure(mandate, this.now());
+      if (invalid) return { ok: false, reason: invalid };
+      if (
+        mandate.version <= (this.mandate?.mandate.version ?? 0) ||
+        mandate.version <= (this.state.mandateVersions?.[mandate.id]?.version ?? 0)
+      )
+        return { ok: false, reason: "mandate version must increase" };
+      if (this.isRevoked(loaded)) return { ok: false, reason: "mandate-withdrawn" };
+      try {
+        this.record(this.mandateGrant(loaded));
+        // A failed second append must never leave a valid verification for this attempt.
+        this.record(loaded.verification);
+      } catch {
+        return { ok: false, reason: "could not record the mandate" };
+      }
+      const previousVersions = this.state.mandateVersions;
+      const previousHead = this.state.ledgerAuditHead;
+      this.rememberMandateVersion(loaded);
+      try {
+        this.persist();
+      } catch {
+        if (previousVersions) this.state.mandateVersions = previousVersions;
+        else delete this.state.mandateVersions;
+        if (previousHead) this.state.ledgerAuditHead = previousHead;
+        else delete this.state.ledgerAuditHead;
+        return { ok: false, reason: "could not save the mandate version" };
+      }
+      this.installMandate(loaded);
+      return { ok: true, mandate: copyData(mandate) };
+    });
   }
 
-  private async loadMandateInto(jws?: string, deferRecord = false): Promise<void> {
-    const source = jws ?? this.options.mandateJws;
+  private mandateGrant({ mandate, digest }: LoadedMandate) {
+    return {
+      type: "grant",
+      id: mandate.id,
+      kind: "owner-mandate",
+      grantor: mandate.issuer,
+      grantee: mandate.subject,
+      digest,
+      validUntil: mandate.validUntil,
+      at: this.now(),
+    };
+  }
+
+  private installMandate(loaded: LoadedMandate & { readonly jws: string }): void {
+    this.gateMemory.rememberIdentifiers("*", loaded.mandate);
+    this.mandate = loaded;
+    this.mandateFailure = undefined;
+  }
+
+  private rememberMandateVersion({ mandate, digest }: LoadedMandate): void {
+    this.state.mandateVersions = {
+      ...this.state.mandateVersions,
+      [mandate.id]: { version: mandate.version, digest },
+    };
+  }
+
+  private async loadInitialMandate(deferRecord: boolean): Promise<boolean> {
+    const source = this.options.mandateJws;
     if (!source) {
-      this.mandate = undefined;
       this.mandateFailure = "no mandate configured";
-      return;
+      return false;
     }
     const grant = this.options.gates?.authorizationGrant;
     const result = grant?.load
@@ -1308,29 +1395,37 @@ export class AgentRuntime {
         onRecorded?.(entry);
       }
     };
-    recordMandate(result.ok ? result.loaded.verification : result.verification);
-    if (result.ok) {
-      this.mandate = result.loaded;
-      this.gateMemory.rememberIdentifiers("*", result.loaded.mandate);
-      this.mandateFailure = undefined;
-      const onGrantRecorded = grant?.load && grant.onGrantRecorded;
-      recordMandate(
-        {
-          type: "grant",
-          id: result.loaded.mandate.id,
-          kind: "owner-mandate",
-          grantor: result.loaded.mandate.issuer,
-          grantee: result.loaded.mandate.subject,
-          digest: result.loaded.digest,
-          validUntil: result.loaded.mandate.validUntil,
-          at: this.now(),
-        },
-        onGrantRecorded && ((entry) => onGrantRecorded(result.loaded, entry)),
-      );
-    } else {
-      this.mandate = undefined;
+    if (!result.ok) {
+      recordMandate(result.verification);
       this.mandateFailure = result.reason;
+      return false;
     }
+    const { loaded } = result;
+    const { mandate, digest } = loaded;
+    const floor = this.state.mandateVersions?.[mandate.id];
+    if (floor && mandate.version < floor.version) {
+      this.mandateFailure = "mandate version is below the saved version";
+      return false;
+    }
+    if (floor && mandate.version === floor.version && digest !== floor.digest) {
+      this.mandateFailure = "mandate version differs from the saved mandate";
+      return false;
+    }
+    recordMandate(loaded.verification);
+    this.installMandate({ ...loaded, jws: source });
+    const onGrantRecorded = grant?.load && grant.onGrantRecorded;
+    recordMandate(
+      this.mandateGrant(loaded),
+      onGrantRecorded && ((entry) => onGrantRecorded(loaded, entry)),
+    );
+    if (
+      floor?.version === mandate.version ||
+      mandateWindowFailure(mandate, this.now()) ||
+      this.isRevoked(loaded)
+    )
+      return false;
+    this.rememberMandateVersion(loaded);
+    return true;
   }
 
   private get stopped(): boolean {
@@ -2782,6 +2877,41 @@ export class AgentRuntime {
         (!kid || pin.kid === kid) &&
         Date.parse(pin.expiresAt) > Date.parse(this.now()),
     );
+  }
+
+  private acceptRegisteredSender(
+    message: AnyMessage,
+    party: Iri,
+    kid: string,
+    at: string,
+  ): boolean {
+    const gates = this.options.gates;
+    if (
+      !gates?.trust?.levels.includes("register") ||
+      !gates.resolver ||
+      this.trust.resolver("actor")(kid)?.party !== party
+    )
+      return false;
+    const conversation = this.state.conversations[message.conversation];
+    const operation =
+      message.kind === "propose" || message.kind === "invoke" || message.kind === "deliver"
+        ? message.body.operation.id
+        : conversation && this.operationOf(conversation);
+    if (!operation) return false;
+    const resolution = gates.resolver.resolveRecipient({
+      party,
+      task: operation,
+      taskLabel: gates.taskLabel?.(operation) ?? operation,
+      registeredRole: true,
+      incoming: true,
+      at,
+    });
+    if (resolution.outcome !== "accepted") return false;
+    this.inbound.verdictEvent("source", "pass", resolution.answer, {
+      ...resolutionTrace(resolution, gates, resolution.rule?.id),
+      reason: "source-accepted",
+    });
+    return true;
   }
   pendingTrustRequests() {
     return copyData(this.state.trustHolds);
@@ -5458,11 +5588,12 @@ export class AgentRuntime {
         (msg.body as JsonObject).purpose ??
         (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
         this.purposeOf(msg.conversation);
-      const scoped = this.hasTrustPin(
-        party,
-        typeof purpose === "string" ? purpose : undefined,
-        checked.signedBy.kid,
-      );
+      const scoped =
+        this.hasTrustPin(
+          party,
+          typeof purpose === "string" ? purpose : undefined,
+          checked.signedBy.kid,
+        ) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
       if (!scoped) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(
@@ -5511,12 +5642,10 @@ export class AgentRuntime {
           expiresAt: msg.expiresAt,
         };
         this.state.trustHolds[requestId] = hold;
-        this.inbound.verdictEvent(
-          "source",
-          "ask-principal",
-          "The sender's key is in no own list accepted for this purpose.",
-          { reason: "source-unknown" },
-        );
+        const trustRule = "The sender's key is in no own list accepted for this purpose.";
+        this.inbound.verdictEvent("source", "ask-principal", trustRule, {
+          reason: "source-unknown",
+        });
         this.inbound.decisionEvent(
           "ask-principal",
           "The runtime holds the message without showing it to the core.",
@@ -5526,6 +5655,8 @@ export class AgentRuntime {
           part: "principal",
           kind: "ask-principal",
           reason: "source-unknown",
+          actionDigest: hold.digest,
+          rule: { id: "urn:awp:rule:recipient-trust", text: trustRule },
           chat: {
             who: "agent",
             text: `Add key fingerprint ${hold.kid} for ${party}, purpose ${hold.purpose}, until ${hold.expiresAt}? Arrived through ${hold.binding}. Sender claims actor ${msg.from.actor ?? "none"}, party ${party}. Request digest ${hold.digest}.`,
@@ -6535,9 +6666,9 @@ export class AgentRuntime {
             : undefined;
         const acceptanceApproval = intent ? this.state.approvals[actionDigest(intent)] : undefined;
         const paymentEvidence: EvidenceItem[] =
-          terms.compensation && this.options.mandateJws && intent
+          terms.compensation && this.mandate && intent
             ? [
-                { role: "authorisation", format: "jws-compact", value: this.options.mandateJws },
+                { role: "authorisation", format: "jws-compact", value: this.mandate.jws },
                 {
                   role: "authorisation",
                   format: "awp-action-intent/0.1",
@@ -6905,6 +7036,7 @@ export class AgentRuntime {
       withdrawn: revoked,
       loadFailure: this.mandateFailure,
       intent,
+      verifiedPayee: this.outbound.paymentPayee(intent, at),
       decider: this.identity.actor,
       at,
       approvals,

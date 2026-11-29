@@ -19,6 +19,7 @@ import {
   FileLedger,
   LEDGER_GENESIS,
   type LedgerEntry,
+  LedgerRowError,
   MemoryLedger,
   readLedgerSegment,
   verifyLedgerAtHead,
@@ -122,7 +123,12 @@ it("keeps a legacy checkpointed segment in JSONL until rotation", () =>
       );
     const original = readFileSync(path, "utf8");
     const ledger = new FileLedger(path, { segmentMaxEntries: 3, maxSegments: 4 });
-    expect(verifyLedgerAtHead(ledger.entries(), ledger.head())).toMatchObject({
+    const fixtureHead = {
+      seq: 6,
+      hash: "sha-256:d3317aeb5064a90a6aaf96407217ba67da43fd6b2a3fac03aae7659cd2e5a58e",
+    };
+    expect(ledger.head()).toEqual(fixtureHead);
+    expect(verifyLedgerAtHead(ledger.entries(), fixtureHead)).toMatchObject({
       ok: true,
       prunedThroughSeq: 2,
     });
@@ -311,9 +317,9 @@ it("refuses an incomplete terminator, a malformed quad and a foreign graph", () 
     ledger.append({ type: "event" }, now);
     const complete = readFileSync(path, "utf8");
     writeFileSync(path, complete.slice(0, -1));
-    expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
-    writeFileSync(path, "broken quad\n" + complete);
-    expect(() => readLedgerSegment(path)).toThrow();
+    expect(() => readLedgerSegment(path)).toThrow(new LedgerRowError(0, "Incomplete record block"));
+    writeFileSync(path, `#\nprivate invalid quad\n${complete}`);
+    expect(() => readLedgerSegment(path)).toThrow(new LedgerRowError(0, "invalid N-Quads block"));
     writeFileSync(path, "<urn:x> <urn:y> <urn:z> <urn:foreign> .\n" + complete);
     expect(() => readLedgerSegment(path)).toThrow("another graph");
   }));

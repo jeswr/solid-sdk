@@ -31,7 +31,7 @@ import { evaluateGrantPolicy } from "../mechanisms/mandate.js";
 import type { PolicyEngine } from "../mechanisms/policy-engine.js";
 import { AWP } from "../profile/vocabulary.js";
 import type { DisclosureCheck } from "../runtime/operations.js";
-import { type EvidenceLedger, MemoryLedger } from "../store/ledger.js";
+import { type EvidenceLedger, MemoryLedger, readVerifiedLedger } from "../store/ledger.js";
 
 export interface InternalRole {
   readonly agent: Iri;
@@ -193,6 +193,7 @@ export class PurposeBoundStore {
     private readonly persist?: PurposeStorePersistence,
   ) {
     this.#ledger = persist?.ledger ?? new MemoryLedger();
+    const evidence = persist ? readVerifiedLedger(this.#ledger) : [];
     const saved = persist?.load();
     if (saved !== undefined) {
       const parsed = purposeStoreSnapshotSchema.safeParse(saved);
@@ -206,7 +207,7 @@ export class PurposeBoundStore {
       for (const item of parsed.data.items as unknown as StoredItem[])
         this.#items.set(item.id, item);
       this.#tombstones.push(...(parsed.data.tombstones ?? []));
-      for (const e of this.#ledger.entries()) {
+      for (const e of evidence) {
         if (e.record.type === "data-stored") this.#stored.add(revisionKey(e.record));
         if (e.record.type === "data-erased") this.#erased.add(revisionKey(e.record));
       }

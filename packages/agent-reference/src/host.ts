@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 
 export { DirectBus, type Interceptor, type TraceEntry } from "./bindings/direct.js";
 export {
@@ -67,6 +68,7 @@ export {
   AgentRuntime,
   type AgentRuntimeOptions,
   type Disposition,
+  type MandateReloadResult,
   type OutboundMessage,
   type RecordAuditResult,
   type StepResult,

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -220,6 +221,8 @@ export interface RuntimeState {
   domain: Record<string, Json>;
   /** Owner revocations of mandates (by id + version, and digest). Never dropped. */
   revokedMandates: MandateRevocation[];
+  /** Highest installed mandate version and its policy digest, by mandate id. */
+  mandateVersions?: Record<Iri, { version: number; digest: string }>;
   tasks: Record<Iri, TaskState>;
   /** Provider transmissions of outbound messages, keyed by message id (see transmission.ts). */
   transmissions: Record<Iri, TransmissionRecord>;
