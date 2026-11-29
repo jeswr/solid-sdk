@@ -1,11 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 
-import { loadProfile } from "../engine/load.js";
-import { fileURLToPath } from "../platform/index.js";
+import mortgageProfile from "../../profiles/mortgage.json" with { type: "json" };
+import { parseDomainProfile } from "../engine/schema.js";
 
-export const MORTGAGE_PROFILE = loadProfile(
-  fileURLToPath(new URL("../../profiles/mortgage.json", import.meta.url)),
-);
+export const MORTGAGE_PROFILE = parseDomainProfile(mortgageProfile, "profiles/mortgage.json");
 export const MORTGAGE_CONTENT = {
   vocabulary: MORTGAGE_PROFILE.vocabulary,
   reliance: {

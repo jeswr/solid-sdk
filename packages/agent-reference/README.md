@@ -332,6 +332,24 @@ are unsigned, fetched only at register-bound addresses and cannot be forwarded a
 The two recorded branch disagreements and the supported protocol subsets are explained in
 [ENGINE-REPORT.md](ENGINE-REPORT.md#brief-26d).
 
+## Embedding the runtime
+
+Import the runtime, memory stores, signing helpers, direct carriage, tracing,
+and scenario handlers from `@jeswr/agent-reference/host`.
+
+Before creating a runtime, load its saved JSON snapshot and ledger entries.
+Pass the snapshot to `MemoryStateStore.from(snapshot)` and the entries to
+`MemoryLedger.from(entries, { expectedHead: head })`. The ledger verifies the
+chain and compares its last entry with the saved head. On the first run,
+create empty stores with `new MemoryStateStore()` and `new MemoryLedger()`.
+
+After a step finishes, save the latest `state.snapshot()`, the new entries
+from `ledger.entriesSince(lastSavedHead)`, and `ledger.head()` together in one
+host transaction. Use `LEDGER_GENESIS` as the cursor before the first save.
+`state.revision` starts at zero on construction or load and increases
+on every save, even when the JSON text is identical. Compare it with the value
+at the previous checkpoint to decide whether the snapshot needs writing.
+
 ## Durable evidence ledger
 
 The runtime batches inbound rate-limit refusals for the next checkpoint or normal close.

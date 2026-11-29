@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The extra parties and fixtures of `mortgage-main`: the mortgage product index, Harbour Bank
  * running as an agent, a stand-in identity provider, the identity framework register, and the
@@ -8,12 +9,12 @@
  */
 import type { ActionIntent, DeliverBody, Iri, JsonObject } from "../core/types.js";
 import { PREQUAL_OP, VALUATION_OP } from "../domains/mortgage.js";
+import type { Ids } from "../fixtures/credentials.js";
+import { mandateOf, permit } from "../fixtures/credentials.js";
 import { NORTH, SAM, samMortgageMandate } from "../fixtures/mortgage.js";
 import type { OperationDescription } from "../profile/description.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../runtime/operations.js";
-import type { Ids } from "../scenarios/common.js";
-import { mandateOf, permit } from "../scenarios/common.js";
 import type { Register, RegisterEntry, TrustRoot } from "../trust/resolver.js";
 import { DECISION_CLAIM, HARBOUR } from "./fixtures.js";
 

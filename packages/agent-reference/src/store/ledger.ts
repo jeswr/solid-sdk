@@ -134,11 +134,34 @@ function validSeal(entry: LedgerRangeEntry): boolean {
   return record !== null && seal(seq, at, prev, record).hash === hash;
 }
 
-/** In-memory ledger (tests, demo, short-lived scenarios). */
+export interface MemoryLedgerOptions {
+  /** Independently saved head from the same checkpoint as the entries. */
+  readonly expectedHead?: LedgerHead;
+  /** Mode to use before the first entry. A nonempty chain supplies its own mode. */
+  readonly rangeCommitments?: boolean;
+}
+
+/** In-memory ledger for scenarios and hosts that manage their own persistence. */
 export class MemoryLedger implements EvidenceLedger {
   protected readonly list: LedgerEntry[] = [];
   private committed = false;
   private tip: LedgerHead = { seq: 0, hash: GENESIS };
+
+  static from(entries: readonly LedgerEntry[], options: MemoryLedgerOptions = {}): MemoryLedger {
+    if (!Array.isArray(entries))
+      throw new TypeError("Corrupt ledger: expected an array of entries");
+    const saved = structuredClone(entries);
+    const check = options.expectedHead
+      ? verifyLedgerAtHead(saved, options.expectedHead)
+      : verifyLedger(saved);
+    if (!check.ok) throw new Error(`Corrupt ledger: ${check.problem}`);
+    const ledger = new MemoryLedger();
+    for (const entry of saved) ledger.list.push(entry);
+    const last = saved.at(-1);
+    if (last) ledger.tip = { seq: last.seq, hash: last.hash };
+    ledger.committed = last ? last.recordDigest !== undefined : (options.rangeCommitments ?? false);
+    return ledger;
+  }
 
   enableRangeCommitments(): void {
     this.committed = true;
@@ -157,6 +180,17 @@ export class MemoryLedger implements EvidenceLedger {
 
   entries(): readonly LedgerEntry[] {
     return this.list;
+  }
+
+  /** Entries following a known checkpoint within the loaded chain. */
+  entriesSince(head: LedgerHead): readonly LedgerEntry[] {
+    const firstSeq = this.list[0]?.seq ?? 1;
+    if (firstSeq === 1 && head.seq === 0 && head.hash === GENESIS) return this.list.slice();
+    const index = head.seq - firstSeq;
+    const entry = this.list[index];
+    if (!entry || entry.seq !== head.seq || entry.hash !== head.hash)
+      throw new Error("Head is not on this ledger chain");
+    return this.list.slice(index + 1);
   }
 }
 

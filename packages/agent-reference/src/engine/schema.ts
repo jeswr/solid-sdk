@@ -4,7 +4,7 @@ import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
-import { ruleSchema } from "../derive/rules.js";
+import { ruleSchema, validateRules } from "../derive/rules.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
@@ -18,6 +18,7 @@ import { statedConfidenceSchema } from "../suites/reliance-confidence.js";
 import { relianceCorroborationSchema } from "../suites/reliance-corroboration.js";
 import { scenarioRegistry } from "../suites/scenario.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../trace/types.js";
+import { SCENARIO_CONTEXT } from "../wire/store-contexts.js";
 
 const iri = z.string().regex(/^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]+$/i);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -1167,3 +1168,25 @@ export const scenarioSchema = z.strictObject({
 export type DomainProfile = z.infer<typeof domainProfileSchema>;
 export type Scenario = z.infer<typeof scenarioSchema>;
 export type ScriptStep = z.infer<typeof step>;
+
+export function fixtureEnvelope(
+  document: Record<string, unknown>,
+  kind: "profile" | "scenario",
+  source: string,
+): Record<string, unknown> {
+  if (document.schema === `agent-${kind}/0.2` && document["@context"] === SCENARIO_CONTEXT) {
+    const { "@context": _context, ...fixture } = document;
+    return { ...fixture, schema: `agent-${kind}/0.1` };
+  }
+  if (document.schema === `agent-${kind}/0.1` && !("@context" in document)) return document;
+  throw new Error(`${source}: invalid agent-${kind} schema or @context`);
+}
+
+export function parseDomainProfile(
+  document: Record<string, unknown>,
+  source: string,
+): DomainProfile {
+  const profile = domainProfileSchema.parse(fixtureEnvelope(document, "profile", source));
+  validateRules(profile.rules.filter((rule) => "template" in rule));
+  return profile;
+}
