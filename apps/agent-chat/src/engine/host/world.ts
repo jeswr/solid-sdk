@@ -5,8 +5,6 @@ import {
   BASELINE,
   type EffectAdapter,
   type GateContext,
-  MemoryLedger,
-  MemoryStateStore,
   mandateOf,
   type OperationHandler,
   PaymentLedger,
@@ -25,12 +23,14 @@ import {
   base64url,
   CompactSign,
   calculateJwkThumbprint,
+  decodeJwt,
   exportJWK,
   generateKeyPair,
   type JWK,
 } from "jose";
 import { AGENT_NAME, feesFor, PRINCIPAL, PRODUCTS, STORES, storeById } from "../world.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
+import { type EngineSnapshot, RuntimeCursor, runtimeStores } from "./persist.js";
 
 export const SAM = "urn:errand:sam";
 export const ERRAND = "urn:errand:agent";
@@ -61,6 +61,8 @@ const cast = [
   { id: PROVIDER, actor: `${PROVIDER}:agent`, name: "Errand Pay", agentName: "Errand Pay agent" },
 ];
 const accounts = stores.map(({ account }) => account);
+
+type WorldMandate = ReturnType<ReturnType<typeof mandateOf>>;
 
 type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 type Context = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[0];
@@ -157,7 +159,10 @@ export function encodePayload(payload: object): Uint8Array<ArrayBuffer> {
 }
 
 async function newKey(): Promise<SigningKey> {
-  const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519" });
+  const { privateKey, publicKey } = await generateKeyPair("EdDSA", {
+    crv: "Ed25519",
+    extractable: false,
+  });
   const publicJwk = await exportJWK(publicKey);
   return { alg: "EdDSA", kid: await calculateJwkThumbprint(publicJwk), publicJwk, privateKey };
 }
@@ -180,6 +185,7 @@ export async function createWorld(
   principal: PrincipalSigner,
   recorder: TraceRecorder,
   now: () => Date,
+  saved?: EngineSnapshot,
 ) {
   if (principal.publicKey.d !== undefined)
     throw new TypeError("The host requires a public principal key");
@@ -192,12 +198,22 @@ export async function createWorld(
     role: "party",
     subject: SAM,
   };
+  if (saved && Object.keys(saved.runtimes).length !== cast.length)
+    throw new Error("Incomplete runtime checkpoint");
   const people = await Promise.all(
-    cast.map(async (party) => ({
-      ...party,
-      actorKey: await newKey(),
-      ownerKey: party.id === SAM ? undefined : await newKey(),
-    })),
+    cast.map(async (party) => {
+      const checkpoint = saved?.runtimes[party.id];
+      if (saved && (!checkpoint || !!checkpoint.ownerKey !== (party.id !== SAM)))
+        throw new Error("Missing runtime or counterparty key");
+      const { state, ledger } = await runtimeStores(checkpoint);
+      return {
+        ...party,
+        checkpoint,
+        cursor: new RuntimeCursor(state, ledger, !!checkpoint),
+        actorKey: checkpoint?.actorKey ?? (await newKey()),
+        ownerKey: checkpoint?.ownerKey ?? (party.id === SAM ? undefined : await newKey()),
+      };
+    }),
   );
   const keys: PinnedKey[] = [
     principalKey,
@@ -233,7 +249,7 @@ export async function createWorld(
   const peerOperations = [CHECKOUT, INVOICE, PAYMENT, SETTLE];
   const allow = (id: string, target: string) =>
     permit("use", id, [PURPOSE], [target], `urn:errand:permission:${id}:${target}`);
-  const initialMandate = mandateOf(
+  const freshMandate = mandateOf(
     "errand-shopping",
     [
       allow(CATALOGUE, SAM),
@@ -247,17 +263,36 @@ export async function createWorld(
     ],
   )({ owner: SAM, actor: ERRAND, validFrom, validUntil });
 
-  const initialBytes = encodePayload(initialMandate);
-  const expectedPayload = base64url.encode(initialBytes);
-  const initialJws = await principal.sign(initialBytes, "awp-mandate+jws");
-  if (initialJws.split(".")[1] !== expectedPayload)
-    throw new TypeError("The signature must cover the exact mandate draft");
+  const initialJws =
+    saved?.runtimes[SAM]?.mandate ??
+    (await (async () => {
+      const bytes = encodePayload(freshMandate);
+      const expected = base64url.encode(bytes);
+      const jws = await principal.sign(bytes, "awp-mandate+jws");
+      if (jws.split(".")[1] !== expected)
+        throw new TypeError("The signature must cover the exact mandate draft");
+      return jws;
+    })());
   const settlement = new RdfOrderSuite();
   const paymentLedger = new PaymentLedger();
   paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
   for (const account of accounts) paymentLedger.createAccount(account);
   recorder.settlement(settlement);
-  const shopperState = new MemoryStateStore();
+  for (const row of saved?.payments ?? []) {
+    const restored = paymentLedger.transfer(
+      row.from,
+      row.to,
+      row.amount,
+      row.currency,
+      row.onceKey,
+    );
+    if (
+      restored.digest !== row.digest ||
+      restored.sequence !== row.sequence ||
+      restored.previous !== row.previous
+    )
+      throw new Error("Invalid fictional payment ledger");
+  }
   const orders = new Map<string, Awaited<ReturnType<AgentRuntime["receivedPaymentOrder"]>>>();
   const receipts = new Map<string, Awaited<ReturnType<RdfOrderSuite["settle"]>>>();
 
@@ -285,7 +320,7 @@ export async function createWorld(
 
   const runtimes = new Map(
     await Promise.all(
-      people.map(async ({ id, actor, ownerKey, actorKey }) => {
+      people.map(async ({ id, actor, ownerKey, actorKey, checkpoint, cursor }) => {
         const ownList =
           id === SAM
             ? [
@@ -326,7 +361,11 @@ export async function createWorld(
             )({ owner: id, actor, validFrom, validUntil })
           : undefined;
         const mandateJws =
-          ownerKey && otherMandate ? await signMandate(ownerKey, otherMandate) : initialJws;
+          checkpoint?.mandate ??
+          (ownerKey && otherMandate ? await signMandate(ownerKey, otherMandate) : initialJws);
+        const savedGrant = checkpoint?.entries.findLast(
+          ({ record }) => record.type === "grant" && record.kind === "owner-mandate",
+        );
         const representation = {
           type: "RepresentationStatement",
           id: newUrn(),
@@ -417,15 +456,18 @@ export async function createWorld(
             invoice,
             id === PROVIDER ? { ...payment, requiresRepresentation: false } : payment,
           ],
-          store: id === SAM ? shopperState : new MemoryStateStore(),
-          ledger: new MemoryLedger(),
+          store: cursor.state,
+          ledger: cursor.ledger,
           settlement,
           gates,
           now,
           newId: newUrn,
           effects: id === SAM ? [catalogueEffect] : id === PROVIDER ? [settlementEffect] : [],
         });
-        return [id, { runtime, sourceKey: ownerKey }] as const;
+        const digest = runtime.activeMandateDigest();
+        if (!digest || (checkpoint && digest !== savedGrant?.record.digest))
+          throw new Error("The saved shopping mandate was refused");
+        return [id, { runtime, sourceKey: ownerKey, actorKey, cursor, mandateJws }] as const;
       }),
     ),
   );
@@ -496,8 +538,11 @@ export async function createWorld(
     party,
     settleOrder,
     shopper,
-    initialMandate,
-    shopperState,
+    initialMandate: saved ? (decodeJwt(initialJws) as WorldMandate) : freshMandate,
+    shopperMandateJws: initialJws,
+    shopperState: party(SAM).cursor.state,
+    paymentLedger,
+    checkpoints: runtimes,
     stores,
     settlement,
     runtimes: [...runtimes.values()].map(({ runtime }) => runtime),

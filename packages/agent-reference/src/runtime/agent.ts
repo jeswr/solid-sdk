@@ -172,7 +172,6 @@ import {
   type LedgerRangeEntry,
   type LedgerRecord,
   legacyApprovalRedaction,
-  MemoryLedger,
   verifyLedger,
   verifyLedgerAtHead,
   verifyLedgerRange,
@@ -616,10 +615,12 @@ export class AgentRuntime {
     this.state = this.store.load();
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
-    const memoryLedger = this.ledger instanceof MemoryLedger ? this.ledger : undefined;
+    // File ledgers can have a crash tail and recover only against the verified prefix.
+    const recoversTail =
+      this.ledger.requiresTrustedCheckpoint && this.ledger.recoverUncommittedSuffix;
     if (
-      memoryLedger?.reloaded &&
-      (!savedHead || head?.seq !== savedHead.seq || head.hash !== savedHead.hash)
+      (this.ledger.reloaded && !savedHead) ||
+      (savedHead && !recoversTail && (head?.seq !== savedHead.seq || head.hash !== savedHead.hash))
     )
       throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
     for (const [id, seen] of Object.entries(this.state.seen))
@@ -1186,7 +1187,7 @@ export class AgentRuntime {
     if (
       rt.ledger.requiresTrustedCheckpoint
         ? rt.ledgerAuditTrusted
-        : rt.descriptionRegistryChanged || (rt.ledger instanceof MemoryLedger && rt.ledger.reloaded)
+        : rt.descriptionRegistryChanged || rt.ledger.reloaded !== undefined
     )
       rt.persist();
     return rt;
@@ -10716,8 +10717,8 @@ export class AgentRuntime {
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
       prune = this.ledger.preparePruning?.(this.now());
       this.state.ledgerAuditHead = this.trustedAuditHead();
-    } else if (this.ledger instanceof MemoryLedger) {
-      this.state.ledgerAuditHead = this.ledger.head();
+    } else if (this.ledger.reloaded !== undefined) {
+      this.state.ledgerAuditHead = this.ledger.head?.();
     }
     this.store.save(copyData(this.state));
     this.inboundCheckpointPending = false;

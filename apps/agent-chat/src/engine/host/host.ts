@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+import type { DeviceKey } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
   BASELINE,
@@ -7,13 +8,34 @@ import {
   type OperationHandler,
   type OwnerApproval,
   type OwnerMandate,
+  type PrincipalInstruction,
   type StepResult,
   type TraceFile,
   TraceRecorder,
 } from "@jeswr/agent-reference/host";
 import { base64url } from "jose";
+import {
+  browserPeers,
+  type EngineStorage,
+  GenerationConflict,
+  indexedDbEngineStorage,
+  type SessionPeers,
+  type StoredEngine,
+} from "../storage.js";
 import { feesFor, PRODUCTS, productById, storeById } from "../world.js";
 import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
+import {
+  DISCARDED,
+  type EngineCheckpoint,
+  type EngineOpenOptions,
+  type EngineSnapshot,
+  readSnapshot,
+  SAVE_FAILED,
+  sessionPrincipal,
+  sign,
+  TRACE_LIMIT,
+  type TraceCheckpoint,
+} from "./persist.js";
 import type { ShoppingTools } from "./tools.js";
 import {
   actorPeer,
@@ -65,19 +87,62 @@ export interface EngineHostOptions extends PrincipalSigner {
 
 const NOTICE =
   "A live session with a real clock and session keys. It cannot be reproduced and is not conformance evidence.";
-const TRACE_LIMIT = 10_000;
 const APPROVAL_DURATION = 5 * 60_000;
+const IN_MEMORY = "This session will not be kept.";
+const INTERRUPTED = "A task was interrupted when the page reloaded.";
+const READ_ONLY = "The shopping session is open in another tab.";
+const STOPPED = "The agent has stopped.";
+const EMPTY_TRACE: TraceCheckpoint = { events: [], dropped: 0, step: 0, steps: {} };
+
+function controlInstruction(action: PrincipalInstruction["action"], sequence: number, now: Date) {
+  const lifetime = action === "stop" ? 365 * 24 * HOUR : APPROVAL_DURATION;
+  return {
+    type: "PrincipalInstruction",
+    action,
+    actor: ERRAND,
+    issuer: SAM,
+    sequence,
+    issuedAt: now.toISOString(),
+    validUntil: new Date(now.getTime() + lifetime).toISOString(),
+  } satisfies PrincipalInstruction;
+}
 
 export class EngineHost {
   readonly tools: ShoppingTools;
 
-  #world: World;
+  #active?: World;
+  #storage?: EngineStorage;
+  #peers?: SessionPeers;
+  #options?: EngineOpenOptions;
+  #generation = 0;
+  #writer = false;
+  #ready = false;
+  #halted = false;
+  #stopped = false;
+  #closed = false;
+  #busy = false;
+  #principal?: DeviceKey;
+  #notices = new Set<string>();
+  #listeners = new Set<() => void>();
+  #published: PrincipalAsk[] = [];
+  #questionWords: EngineSnapshot["questions"] = {};
+  #archive = EMPTY_TRACE;
+  #installedMandate?: string;
+
+  get #world(): World {
+    if (!this.#active) throw new Error(this.#halted ? SAVE_FAILED : READ_ONLY);
+    return this.#active;
+  }
   #now: () => Date;
   #commit: string;
   #recorder: TraceRecorder;
   #steps: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
-  #mandate: OwnerMandate;
+  #currentMandate?: OwnerMandate;
+  get #mandate(): OwnerMandate {
+    if (!this.#currentMandate) throw new Error(READ_ONLY);
+    return this.#currentMandate;
+  }
   #draft?: OwnerMandate;
   #purchase?: {
     readonly product: ReturnType<typeof productById>;
@@ -86,12 +151,10 @@ export class EngineHost {
     payment?: string;
   };
 
-  private constructor(world: World, recorder: TraceRecorder, now: () => Date, commit: string) {
-    this.#world = world;
-    this.#recorder = recorder;
+  private constructor(now: () => Date, commit: string) {
+    this.#recorder = new TraceRecorder();
     this.#now = now;
     this.#commit = commit;
-    this.#mandate = world.initialMandate;
     this.tools = Object.freeze<ShoppingTools>({
       searchProducts: (query) => this.#step("Search products", () => this.#search(query)),
       buyProduct: (productId) => this.#step("Buy a product", () => this.#buy(productId)),
@@ -108,19 +171,185 @@ export class EngineHost {
   }
 
   static async create(options: EngineHostOptions): Promise<EngineHost> {
-    const now = options.now ?? (() => new Date());
-    const recorder = new TraceRecorder();
-    const world = await createWorld(options, recorder, now);
-    const host = new EngineHost(world, recorder, now, options.commit);
-    await host.#step("Open the shopping session", async () => {
-      for (const runtime of world.runtimes) await host.#deliver(runtime, await runtime.recover());
-    });
+    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    await host.#install(options);
+    await host.#step("Open the shopping session", () => host.#recover());
     return host;
   }
 
+  static async open(options: EngineOpenOptions): Promise<EngineHost> {
+    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    host.#options = options;
+    const demo = options.demoMode ?? false;
+    host.#storage = options.storage ?? indexedDbEngineStorage(demo);
+    let saved: StoredEngine;
+    try {
+      saved = await host.#storage.load();
+    } catch {
+      host.#storage = undefined;
+      host.#writer = true;
+      host.#notices.add(IN_MEMORY);
+      await host.#restore();
+      return host;
+    }
+    host.#observe(saved);
+    host.#peers = options.peers ?? browserPeers(demo, true);
+    try {
+      host.#peers.listen(() => {
+        if (!host.#closed) void host.#serial(() => host.#refresh()).catch(() => undefined);
+      });
+      const acquire = await host.#peers.acquire(() => {
+        if (host.#closed) return;
+        host.#writer = true;
+        void host.#serial(() => host.#refresh(true)).catch(() => undefined);
+      });
+      // A queued handover can arrive before the initial acquisition promise resumes.
+      host.#writer ||= acquire;
+      if (host.#writer) await host.#serial(() => host.#refresh(true, true, true));
+      return host;
+    } catch (error) {
+      await host.close();
+      throw error;
+    }
+  }
+
+  get readOnly(): boolean {
+    return !!this.#options && (!this.#writer || (!this.#ready && !this.#halted));
+  }
+
+  get halted(): boolean {
+    return this.#halted;
+  }
+
+  get stopped(): boolean {
+    return this.#stopped || this.#halted;
+  }
+
+  get notices(): readonly string[] {
+    return [...this.#notices];
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  close(): Promise<void> {
+    this.#closed = true;
+    return this.#serial(async () => {
+      this.#discard();
+      this.#peers?.close?.();
+      this.#listeners.clear();
+    });
+  }
+
+  startOver(): Promise<void> {
+    return this.#serial(async () => {
+      this.#discard();
+      if (this.#storage) {
+        await this.#storage.clear();
+        this.#peers?.publish("reset");
+        await this.#storage.clearOtherMode();
+        this.#peers?.publish("reset", true);
+      }
+      // Reopen explicitly to mint a new key and start a fresh session.
+      this.#closed = true;
+      this.#peers?.close?.();
+      this.#listeners.clear();
+    });
+  }
+
+  async changeSpending(change: MandateChange): Promise<void> {
+    const draft = this.mandateDraft(change);
+    await this.setMandate(await this.#authorizedSign(draft, "awp-mandate+jws"));
+  }
+
+  async answerApproval(
+    ask: PrincipalAsk,
+    decision: OwnerApproval["decision"],
+  ): Promise<StepResult> {
+    const pending = this.pending().find(({ actionDigest }) => actionDigest === ask.actionDigest);
+    if (!pending) throw new Error("This question is no longer pending");
+    const draft = this.approvalDraft(pending, decision);
+    return this.answer(pending, await this.#authorizedSign(draft, "awp-approval+jws"));
+  }
+
+  async stop(): Promise<void> {
+    if (this.#closed) throw new Error("The shopping session is closed.");
+    if (this.#halted) throw new Error(SAVE_FAILED);
+    const storage = this.#storage;
+    if (!storage) {
+      await this.#step(
+        "Stop the agent",
+        async () => {
+          const sequence = (this.#world.shopperState.load().principalControl?.sequence ?? 0) + 1;
+          if (!this.#principal) throw new Error("No session signing key");
+          await this.#applyStop(
+            await sign(
+              this.#principal,
+              encodePayload(controlInstruction("stop", sequence, this.#now())),
+              "awp-principal-instruction+jws",
+            ),
+          );
+        },
+        true,
+      );
+      return;
+    }
+    let kid: string | undefined;
+    for (;;) {
+      const current = await storage.load();
+      if (current.halted) throw new Error(SAVE_FAILED);
+      const saved = readSnapshot(current);
+      if (!saved || (kid && kid !== saved.principal.kid))
+        throw new Error("The shopping session changed.");
+      kid = saved.principal.kid;
+      const principal = await sessionPrincipal(saved.principal);
+      const jws = await sign(
+        principal,
+        encodePayload(controlInstruction("stop", current.generation + 1, this.#now())),
+        "awp-principal-instruction+jws",
+      );
+      try {
+        await storage.queueStop(jws, current.generation);
+        break;
+      } catch (error) {
+        if (!(error instanceof GenerationConflict)) throw error;
+      }
+    }
+    this.#peers?.publish("stop");
+    await this.#serial(() => this.#refresh());
+  }
+
+  async resume(): Promise<void> {
+    this.#assertReady(true);
+    const sequence = this.#storage
+      ? this.#generation + 1
+      : (this.#world.shopperState.load().principalControl?.sequence ?? 0) + 1;
+    const jws = await this.#authorizedSign(
+      controlInstruction("resume", sequence, this.#now()),
+      "awp-principal-instruction+jws",
+    );
+    await this.#step(
+      "Resume the agent",
+      async () => {
+        const result = await this.#world.shopper.resume(jws);
+        if (result.disposition !== "local") throw new Error("The resume instruction was refused.");
+      },
+      true,
+    );
+  }
+
   pending(): PrincipalAsk[] {
+    if (this.#options) return structuredClone(this.#published);
+    return this.#readPending(this.#recorder.events(), {});
+  }
+
+  #readPending(
+    events: TraceCheckpoint["events"],
+    previous: EngineSnapshot["questions"],
+  ): PrincipalAsk[] {
     const { shopper } = this.#world;
-    const events = this.#recorder.events();
     const words = (digest: string) => {
       const event = events.findLast(
         (event) =>
@@ -128,9 +357,16 @@ export class EngineHost {
           event.kind === "ask-principal" &&
           event.actionDigest === digest,
       );
-      if (!event?.chat || !event.rule)
+      if (event?.chat && event.rule)
+        return { chatText: event.chat.text, ruleText: event.rule.text };
+      const remembered = previous[digest];
+      if (
+        !remembered ||
+        typeof remembered.chatText !== "string" ||
+        typeof remembered.ruleText !== "string"
+      )
         throw new Error("The engine did not record the pending question");
-      return { chatText: event.chat.text, ruleText: event.rule.text };
+      return remembered;
     };
     return [
       ...shopper.pendingApprovals().map(
@@ -155,6 +391,7 @@ export class EngineHost {
   }
 
   approvalDraft(ask: PrincipalAsk, decision: OwnerApproval["decision"]): OwnerApproval {
+    if (this.#options) this.#assertReady();
     const issuedAt = this.#now();
     const expiry = Math.min(
       issuedAt.getTime() + APPROVAL_DURATION,
@@ -200,6 +437,7 @@ export class EngineHost {
   }
 
   mandateDraft(change: MandateChange): OwnerMandate {
+    if (this.#options) this.#assertReady();
     this.#draft = changeMandate(this.#mandate, change);
     return structuredClone(this.#draft);
   }
@@ -213,20 +451,25 @@ export class EngineHost {
         throw new TypeError("The signature must cover the exact mandate draft");
       const result = await this.#world.shopper.reloadMandate(jws);
       if (!result.ok) throw new Error(result.reason);
-      this.#mandate = result.mandate;
+      this.#currentMandate = result.mandate;
+      this.#installedMandate = jws;
     });
   }
 
   trace(): Promise<TraceFile> {
     return this.#serial(async () => {
-      await this.#recorder.complete();
+      if (this.#halted) throw new Error(SAVE_FAILED);
+      if (!this.#options) await this.#recorder.complete();
       const events = this.#recorder.events();
-      const recent = events.slice(-TRACE_LIMIT);
-      const steps = Object.fromEntries(
-        this.#steps
-          .map((title, i) => [i + 1, title] as const)
-          .filter(([step]) => step >= (recent[0]?.step ?? 0)),
-      );
+      const recent = this.#options ? this.#archive.events : events.slice(-TRACE_LIMIT);
+      const dropped = this.#options ? this.#archive.dropped : events.length - recent.length;
+      const steps = this.#options
+        ? this.#archive.steps
+        : Object.fromEntries(
+            this.#steps
+              .map((title, i) => [i + 1, title] as const)
+              .filter(([step]) => step >= (recent[0]?.step ?? 0)),
+          );
       return structuredClone({
         schema: "agent-trace/0.1",
         useCase: "shopping-agent",
@@ -247,10 +490,7 @@ export class EngineHost {
         generated: {
           commit: this.#commit,
           core: "scripted",
-          notice:
-            recent.length === events.length
-              ? NOTICE
-              : `${NOTICE} ${events.length - recent.length} earlier events were omitted.`,
+          notice: dropped === 0 ? NOTICE : `${NOTICE} ${dropped} earlier events were omitted.`,
         },
         events: recent,
       } satisfies TraceFile);
@@ -263,11 +503,310 @@ export class EngineHost {
     return result;
   }
 
-  #step<T>(title: string, run: () => Promise<T>): Promise<T> {
+  #step<T>(title: string, run: () => Promise<T>, whileStopped = false): Promise<T> {
     return this.#serial(async () => {
-      this.#recorder.step(this.#steps.push(title));
-      return run();
+      if (!this.#options) {
+        this.#recorder.step(this.#steps.push(title));
+        return run();
+      }
+      this.#assertReady(whileStopped);
+      this.#busy = true;
+      try {
+        if (this.#storage) {
+          try {
+            await this.#storage.begin(this.#generation);
+          } catch (error) {
+            return await this.#writeError(error);
+          }
+        }
+        const step = this.#archive.step + 1;
+        this.#recorder.step(step);
+        let result: T;
+        try {
+          result = await run();
+        } catch (error) {
+          if (this.#storage) await this.#refresh(true, false);
+          throw error;
+        }
+        try {
+          await this.#checkpoint(step, title);
+        } catch (error) {
+          return await this.#writeError(error);
+        }
+        if (this.#closed) throw new Error("The shopping session is closed.");
+        this.#busy = false;
+        this.#publish();
+        return result;
+      } finally {
+        this.#busy = false;
+      }
     });
+  }
+
+  #assertReady(whileStopped = false): void {
+    if (this.#closed) throw new Error("The shopping session is closed.");
+    if (this.#halted) throw new Error(SAVE_FAILED);
+    if (this.readOnly) throw new Error(READ_ONLY);
+    if (this.#stopped && !whileStopped) throw new Error(STOPPED);
+    if (this.#busy) throw new Error("The shopping session is busy.");
+  }
+
+  #publish(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch (error) {
+        globalThis.reportError?.(error);
+      }
+    }
+  }
+
+  async #authorizedSign(value: object, kind: Parameters<typeof sign>[2]): Promise<string> {
+    const principal = this.#principal;
+    const bytes = encodePayload(value);
+    if (!principal || !this.#options) throw new Error("No session signing key");
+    if (this.#options.authorize) await this.#options.authorize(bytes.slice(), kind);
+    else if (!this.#options.demoMode) throw new Error("This change requires a passkey check.");
+    if (principal !== this.#principal || this.#halted || this.#closed)
+      throw new Error("The shopping session changed.");
+    return sign(principal, bytes, kind);
+  }
+
+  #discard(): void {
+    this.#ready = false;
+    this.#active = undefined;
+    this.#principal = undefined;
+    this.#currentMandate = undefined;
+    this.#installedMandate = undefined;
+    this.#draft = undefined;
+    this.#purchase = undefined;
+    this.#published = [];
+    this.#questionWords = {};
+    this.#archive = EMPTY_TRACE;
+    this.#recorder = new TraceRecorder();
+  }
+
+  #observe(saved: StoredEngine): void {
+    this.#generation = saved.generation;
+    this.#halted ||= saved.halted;
+    this.#stopped = this.#halted || saved.stops.length > 0;
+    if (saved.halted) this.#notices.add(SAVE_FAILED);
+  }
+
+  async #refresh(force = false, reportInterrupted = true, opening = false): Promise<void> {
+    if (this.#closed || !this.#storage) return;
+    for (;;) {
+      let saved: StoredEngine;
+      try {
+        saved = await this.#storage.load();
+      } catch {
+        await this.#halt();
+        return;
+      }
+      if (!force && saved.generation === this.#generation) return;
+      const reset =
+        !opening && saved.generation > 0 && saved.snapshot === undefined && !saved.invalid;
+      this.#discard();
+      this.#observe(saved);
+      if (reset) {
+        this.#closed = true;
+        this.#peers?.close?.();
+        this.#notices.add("This session was cleared in another tab.");
+      }
+      if (reset || !this.#writer || this.#halted) {
+        this.#publish();
+        return;
+      }
+      try {
+        await this.#restore(saved, reportInterrupted);
+        this.#publish();
+        return;
+      } catch (error) {
+        if (error instanceof GenerationConflict) continue;
+        await this.#halt();
+        return;
+      }
+    }
+  }
+
+  async #install(signer: PrincipalSigner, saved?: EngineSnapshot): Promise<void> {
+    const world = await createWorld(signer, this.#recorder, this.#now, saved);
+    this.#active = world;
+    this.#currentMandate = world.initialMandate;
+    this.#installedMandate = world.shopperMandateJws;
+    if (saved?.purchase) {
+      const { productId, ...purchase } = saved.purchase;
+      this.#purchase = { product: productById(productId), ...purchase };
+    }
+  }
+
+  async #restore(saved?: StoredEngine, reportInterrupted = true): Promise<void> {
+    let snapshot: EngineSnapshot | undefined;
+    try {
+      snapshot = saved && readSnapshot(saved);
+      this.#principal = await sessionPrincipal(snapshot?.principal);
+      await this.#install(this.#signer(this.#principal), snapshot);
+      this.#questionWords = snapshot?.questions ?? {};
+      this.#readPending([], this.#questionWords);
+    } catch (error) {
+      this.#discard();
+      if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
+      this.#notices.add(DISCARDED);
+      if (!this.#storage) throw error;
+      const stopPending = saved.stops.length > 0;
+      this.#generation = await this.#storage.clear(this.#generation, stopPending);
+      if (stopPending) {
+        this.#halted = true;
+        this.#stopped = true;
+        this.#notices.add(SAVE_FAILED);
+        this.#peers?.publish("save-failed");
+        return;
+      }
+      snapshot = undefined;
+      this.#principal = await sessionPrincipal();
+      await this.#install(this.#signer(this.#principal));
+    }
+    if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
+    this.#archive = snapshot?.trace ?? EMPTY_TRACE;
+    const step = this.#archive.step + 1;
+    this.#recorder.step(step);
+    if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
+    await this.#recover();
+    await this.#checkpoint(
+      step,
+      snapshot ? "Recover the shopping session" : "Open the shopping session",
+    );
+  }
+
+  #signer(principal: DeviceKey): PrincipalSigner {
+    return { publicKey: principal.publicJwk, sign: (bytes, kind) => sign(principal, bytes, kind) };
+  }
+
+  async #applyStop(jws: string): Promise<void> {
+    const result = await this.#world.shopper.stop(jws);
+    if (result.disposition !== "local") throw new Error("The stop instruction was refused.");
+    this.#purchase = undefined;
+  }
+
+  async #recover(): Promise<void> {
+    for (const runtime of this.#world.runtimes)
+      await this.#deliver(runtime, await runtime.recover());
+  }
+
+  async #checkpoint(step: number, title: string): Promise<void> {
+    const newEvents = await this.#recorder.drain();
+    const offset = this.#archive.dropped + this.#archive.events.length;
+    const events = [
+      ...this.#archive.events,
+      ...newEvents.map((event) => ({
+        ...event,
+        seq: event.seq + offset,
+      })),
+    ];
+    const dropped = Math.max(0, events.length - TRACE_LIMIT);
+    const recent = events.slice(dropped);
+    const withEvents = new Set(recent.map(({ step }) => step));
+    const trace: TraceCheckpoint = {
+      events: recent,
+      dropped: this.#archive.dropped + dropped,
+      step,
+      steps: Object.fromEntries(
+        Object.entries({ ...this.#archive.steps, [step]: title }).filter(([number]) =>
+          withEvents.has(Number(number)),
+        ),
+      ),
+    };
+    const pending = this.#readPending(newEvents, this.#questionWords);
+    const questions = Object.fromEntries(
+      pending.map(({ actionDigest, ruleText, chatText }) => [actionDigest, { ruleText, chatText }]),
+    );
+    if (this.#storage) {
+      const { checkpoints, paymentLedger } = this.#world;
+      const principal = this.#principal;
+      const installedMandate = this.#installedMandate;
+      if (!principal || !installedMandate) throw new Error("Incomplete engine session");
+      const runtimes = Object.fromEntries(
+        await Promise.all(
+          [...checkpoints].map(
+            async ([id, { runtime, cursor, actorKey, sourceKey, mandateJws }]) => {
+              const head = cursor.ledger.head();
+              const stateHead = cursor.state.load().ledgerAuditHead;
+              if (head.seq !== stateHead?.seq || head.hash !== stateHead.hash)
+                await runtime.compact();
+              return [
+                id,
+                cursor.delta(
+                  { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
+                  id === SAM ? installedMandate : mandateJws,
+                ),
+              ];
+            },
+          ),
+        ),
+      );
+      const purchase = pending.length ? this.#purchase : undefined;
+      this.#generation = await this.#storage.commit(
+        {
+          principal,
+          runtimes,
+          trace,
+          payments: paymentLedger.entries,
+          questions,
+          ...(purchase
+            ? {
+                purchase: {
+                  productId: purchase.product.id,
+                  checkout: purchase.checkout,
+                  invoice: purchase.invoice,
+                  ...(purchase.payment ? { payment: purchase.payment } : {}),
+                },
+              }
+            : {}),
+        } satisfies EngineCheckpoint,
+        this.#generation,
+      );
+      if ((await this.#storage.load()).generation !== this.#generation)
+        throw new GenerationConflict();
+      for (const { cursor } of checkpoints.values()) cursor.committed();
+    }
+    this.#stopped = this.#world.shopperState.load().principalControl?.stopped === true;
+    this.#archive = trace;
+    this.#published = pending;
+    this.#questionWords = questions;
+    this.#ready = true;
+  }
+
+  async #writeError(error: unknown): Promise<never> {
+    if (error instanceof GenerationConflict) {
+      await this.#refresh(true, false);
+      if (this.#halted) throw new Error(SAVE_FAILED);
+      throw new Error(this.#stopped ? STOPPED : "The shopping session changed in another tab.");
+    }
+    await this.#halt();
+    throw new Error(SAVE_FAILED, { cause: error });
+  }
+
+  async #halt(): Promise<void> {
+    this.#halted = true;
+    this.#stopped = true;
+    this.#notices.add(SAVE_FAILED);
+    const kid = this.#principal?.kid;
+    this.#discard();
+    const storage = this.#storage;
+    if (!storage || !this.#writer) return;
+    try {
+      try {
+        this.#generation = await storage.halt(this.#generation);
+      } catch (error) {
+        if (!(error instanceof GenerationConflict) || !kid) throw error;
+        const latest = await storage.load();
+        if (readSnapshot(latest)?.principal.kid !== kid) return;
+        this.#generation = await storage.halt(latest.generation);
+      }
+      this.#peers?.publish("save-failed");
+    } catch {
+      // Keep the in-memory halt even when the storage failure also prevents this write.
+    }
   }
 
   async #deliver(sender: AgentRuntime, result: StepResult): Promise<readonly StepResult[]> {

@@ -85,6 +85,8 @@ export interface EvidenceLedger {
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
   preparePruning?(at: string): (() => void) | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
+  /** Present on host-managed ledgers that checkpoint state and entries together. */
+  readonly reloaded?: boolean;
   append<T extends LedgerRecord>(record: T, at: string): LedgerEntry;
   entries(): readonly LedgerEntry[];
 }

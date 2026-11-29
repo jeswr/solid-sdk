@@ -248,6 +248,34 @@ it.each([
   expect(ledger.head()).toEqual(head);
 });
 
+it("rejects a saved state paired with a fresh ledger", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  await f.start(runtime);
+  await expect(f.make({ ledger: new MemoryLedger() })).rejects.toThrow(
+    /state snapshot.*ledger head/i,
+  );
+});
+
+it("checkpoints startup and recognises a restored ledger through its structural marker", async () => {
+  const f = await controlsFixture();
+  await f.make();
+  expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+  await f.make(); // Restart with the same in-process ledger and state.
+  const structuralLedger = {
+    reloaded: true,
+    head: f.ledger.head.bind(f.ledger),
+    append: f.ledger.append.bind(f.ledger),
+    entries: f.ledger.entries.bind(f.ledger),
+  };
+  await expect(
+    f.make({
+      store: new MemoryStateStore(),
+      ledger: structuralLedger,
+    }),
+  ).rejects.toThrow(/state snapshot.*ledger head/i);
+});
+
 it("refuses a reloaded state without a ledger checkpoint", async () => {
   const f = await controlsFixture();
   await expect(
