@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { useState, useSyncExternalStore } from "react";
 import type { Session } from "../engine/session.js";
 import type { ProductView } from "../engine/types.js";
@@ -26,6 +27,8 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
   const [record, setRecord] = useState<string>();
   const [sheetHidden, setSheetHidden] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
+  const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
   const products: ProductView[] = state.chats.flatMap((c) =>
     c.messages.flatMap((m) => (m.type === "products" ? m.items : [])),
@@ -44,6 +47,13 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
   const title =
     view === "chat" ? (chat?.title ?? "New chat") : NAV.find((n) => n.id === view)?.label;
 
+  if (!state.deviceKid)
+    return (
+      <p className="column muted" role="status">
+        Opening Errand…
+      </p>
+    );
+
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
       <nav className="rail" aria-label="Main">
@@ -56,6 +66,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         <button
           type="button"
           className="btn new"
+          disabled={state.readOnly || state.resetting}
           onClick={() => {
             engine.newChat();
             go("chat");
@@ -79,7 +90,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           </button>
         ))}
         <h6>You</h6>
-        {NAV.slice(1).map((n) => (
+        {navigation.slice(1).map((n) => (
           <button
             key={n.id}
             type="button"
@@ -101,6 +112,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className="icon-btn menu"
           aria-label="New chat"
+          disabled={state.readOnly || state.resetting}
           onClick={() => {
             engine.newChat();
             go("chat");
@@ -119,36 +131,54 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
           onClick={() => engine.stop()}
-          disabled={state.stopped}
+          disabled={state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
         >
-          <span className="dot" /> {state.stopped ? "Stopped" : "Stop"}
+          <span className="dot" /> Stop
         </button>
       </header>
 
       <main className="main">
-        {state.stopped && (
-          <div className="stopped-banner" role="status">
-            <Icon name="pause" size={16} />
-            <span>Stopped. {AGENT_NAME} will take no action until you resume.</span>
-            {resuming ? (
-              <div style={{ width: 170 }}>
-                <HoldToConfirm
-                  label="Hold to resume"
-                  onConfirm={() => {
-                    setResuming(false);
-                    engine.resume();
-                  }}
-                />
+        {(state.readOnly || state.storageNotice || state.restoreNotice) && (
+          <div className="column muted" role="status">
+            {state.readOnly && (
+              <div>
+                Errand is open in another tab. You can press Stop here. When the active tab closes,
+                the next tab in line takes over automatically.
               </div>
-            ) : (
-              <button type="button" className="btn" onClick={() => setResuming(true)}>
-                Resume
-              </button>
             )}
+            {state.storageNotice && <div>{state.storageNotice}</div>}
+            {state.restoreNotice && <div>{state.restoreNotice}</div>}
           </div>
         )}
-        {view === "chat" && (
+        {state.stopped && !state.resetting && (
+          <div className="stopped-banner" role="status">
+            <Icon name="pause" size={16} />
+            <span>
+              {state.resumeBlocked
+                ? "Stopped. Use Start over to clear the saved session."
+                : `Stopped. ${AGENT_NAME} will take no action until you resume.`}
+            </span>
+            {!state.readOnly &&
+              !state.resumeBlocked &&
+              (resuming ? (
+                <div style={{ width: 170 }}>
+                  <HoldToConfirm
+                    label="Hold to resume"
+                    onConfirm={() => {
+                      setResuming(false);
+                      engine.resume();
+                    }}
+                  />
+                </div>
+              ) : (
+                <button type="button" className="btn" onClick={() => setResuming(true)}>
+                  Resume
+                </button>
+              ))}
+          </div>
+        )}
+        {view === "chat" && !state.resetting && (
           <>
             <Conversation
               session={session}
@@ -162,14 +192,16 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         {view === "can-do" && (
           <CanDo session={session} state={state} onStop={() => engine.stop()} />
         )}
-        {view === "activity" && <Activity state={state} open={record} onOpen={setRecord} />}
-        {view === "accounts" && <Accounts />}
+        {view === "activity" && (
+          <Activity session={session} state={state} open={record} onOpen={setRecord} />
+        )}
+        {view === "accounts" && accountsPreview && <Accounts />}
       </main>
 
       {view === "chat" && <Glance state={state} onOpenActivity={openRecord} />}
 
       <nav className="tabbar" aria-label="Sections">
-        {NAV.map((n) => (
+        {navigation.map((n) => (
           <button
             key={n.id}
             type="button"

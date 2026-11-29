@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import type {
   ApprovalRequest,
   CheckLine,
@@ -164,10 +165,15 @@ export interface EngineState {
   readonly rules: readonly RuleView[];
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
+  readonly readOnly: boolean;
   readonly working: boolean;
   readonly core: "scripted" | "live";
   readonly liveAvailable: boolean;
   readonly deviceKid?: string;
+  readonly storageNotice?: string;
+  readonly resumeBlocked?: boolean;
+  readonly restoreNotice?: string;
+  readonly resetting?: boolean;
 }
 
 /** A message before the engine stamps its id and time (distributes over the union). */
