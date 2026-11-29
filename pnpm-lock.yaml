@@ -2981,6 +2981,15 @@ importers:
         specifier: ^4.1.10
         version: 4.1.10(vitest@4.1.10)
 
+  packages/agent-gate-adapter:
+    dependencies:
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../agent-reference
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../guarded-fetch
+
   packages/agent-mandate:
     dependencies:
       '@jeswr/agent-authz-verifier':
@@ -3176,6 +3185,9 @@ importers:
       canonicalize:
         specifier: ^1.0.8
         version: 1.0.8
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       jose:
         specifier: ^6.2.3
         version: 6.2.14

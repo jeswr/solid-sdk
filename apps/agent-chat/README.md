@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-05) -->
 # Errand: consumer agent app
 
 `@jeswr/app-agent-chat` is a chat app for a personal agent that buys things, shares
@@ -41,9 +42,28 @@ Remove the flag to return to passkey verification. The bank's face check in flow
 separate simulated identity-provider step. Browser passkey verification gates the device-key
 signature locally.
 
-**What it can do** lists every rule, with meters and hold-to-turn-off. **Activity** keeps
-each decision with its checks, digest and signed consent record. **Accounts** reserves a
-place for the sign-in and password-manager connector, which is built separately.
+**What it can do** lists every rule, with meters and hold-to-turn-off. Choose **Start over**
+and hold to clear both modes’ saved sessions and signing keys. **Activity** keeps each decision
+with its checks, digest and signed consent record. **Download my records** saves the compact
+JWS records, the device public JWK and verification instructions in one JSON file. The file
+contains no chat text or private key. **Accounts** is available at `?preview=accounts` and
+shows example sign-ins while the connector is being built.
+
+Errand keeps chats, signed rules, spending history, activity, Stop and a non-extractable
+device signing key in a versioned IndexedDB snapshot. On reopening, it verifies consent
+records and rebuilds limit meters from recorded spend. An interrupted task has to be requested
+again, including any approvals or face check it needs. If IndexedDB is unavailable, Errand
+works in memory and shows “This session will not be kept.” Simulated Face ID uses a separate
+snapshot and key, and its exports and recorded face checks are marked simulated.
+
+With Web Locks, each mode has one writable tab. Read-only tabs queue for ownership and
+reload the saved session automatically when their turn comes. Stop works from any tab.
+Errand saves Stop and notifies open tabs to cancel their work. Start over also updates open
+tabs. IndexedDB checks the snapshot generation before each write, including in browsers
+without Web Locks. If another tab wrote first, Errand reloads the saved state. It reapplies
+Stop and cancelled-order rollbacks automatically and asks you to retry ordinary actions.
+Errand saves a spend reservation before placing an order. If a save fails, Errand stops,
+removes spending authority and tries to replace the saved session with a stopped state.
 
 ## Modes
 

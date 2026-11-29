@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6
 
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { MemoryLedger } from "@jeswr/agent-audit";
 import { encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
@@ -12,6 +13,7 @@ import {
   type ActionProposal,
   canonicalJson,
   digestBytes,
+  digestOf,
   recordFromTurtle,
 } from "@jeswr/agent-model";
 import { AgentRuntime, CONFIG_ED25519, saveAgent } from "@jeswr/agent-reference";
@@ -25,12 +27,13 @@ import { signMandate } from "@jeswr/agent-reference/mechanisms/mandate";
 import { PURPOSE } from "@jeswr/agent-reference/profile/vocabulary";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { generateKeyPairForSuite } from "@jeswr/solid-vc";
-import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installGateMandate, type OutboundMapping } from "../src/gate.js";
 import * as daemon from "../src/index.js";
+import { createOutboundGate } from "../src/outbound.js";
 import { createMemoryPod, createMemoryState, createTestMemory } from "../src/testing.js";
 
 const AT = "2026-11-21T12:00:00.000Z";
@@ -236,6 +239,7 @@ async function fixture(mode: "permit" | "ask" | "deny" = "permit", mapped = true
     agentWebId: agent.actor,
     tokens,
     bindings,
+    summarize: daemon.summarizeGateDecision,
     approvals: { findVerified: verify },
     mandates: { load: async () => mandate },
     policy: solidOdrlEngine,
@@ -407,7 +411,7 @@ it("seals once across restart, sends once after owner approval, and reaches the 
   }
 });
 
-it("rechecks a previously released proposal after a deny-all mandate is installed", async () => {
+it("refuses a previously released proposal after a deny-all mandate is installed", async () => {
   const f = await fixture();
   try {
     const released = await f.gate.release(f.proposal);
@@ -422,8 +426,8 @@ it("rechecks a previously released proposal after a deny-all mandate is installe
       validUntil: UNTIL,
     });
     const gate = await f.reopen(await signMandate(f.sender.ownerKey, mandate));
-    const reason = "no applicable grant in the mandate (deny by default)";
-    // Verify before retry updates the receipt, as an already queued outbox entry would.
+    const reason = "mandate-invalid";
+    // Verify the original envelope as an already queued outbox entry would.
     await expect(gate.verifyOwn(released.renderable.compactJws, f.expected)).rejects.toThrow(
       /active mandate/,
     );
@@ -436,8 +440,52 @@ it("rechecks a previously released proposal after a deny-all mandate is installe
   }
 });
 
-it("recovers the decision for a committed release interrupted before its gate decision append", async () => {
+it("preserves a sealed receipt on retry under a different permitting mandate", async () => {
   const f = await fixture();
+  try {
+    const released = await f.gate.release(f.proposal);
+    if (!released.ok) throw new Error(released.reason);
+    const [receipt] = (await readdir(f.options.directory)).filter((name) =>
+      name.startsWith("release-"),
+    );
+    if (!receipt) throw new Error("Missing release receipt");
+    const path = join(f.options.directory, receipt);
+    const sealed = await readFile(path, "utf8");
+    const replacement = schedulingMandate([peer.party])({
+      owner: agent.party,
+      actor: agent.actor,
+      validFrom: AT,
+      validUntil: UNTIL,
+    });
+    const gate = await f.reopen(await signMandate(f.sender.ownerKey, replacement));
+    const send = vi.spyOn(AgentRuntime.prototype, "sendMessage");
+    try {
+      await expect(gate.release(f.proposal)).resolves.toEqual({
+        ok: false,
+        reason: "mandate-invalid",
+      });
+      expect(await readFile(path, "utf8")).toBe(sealed);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+    const reopened = await f.reopen();
+    await expect(reopened.release(f.proposal)).resolves.toEqual({
+      ok: false,
+      reason: "mandate-invalid",
+    });
+    expect(await readFile(path, "utf8")).toBe(sealed);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  "permit",
+  "ask",
+  "deny",
+] as const)("replays a %s release without suite staging", async (mode) => {
+  const f = await fixture(mode);
   try {
     const commit = AgentRuntime.prototype.commitBindingEvent;
     const interrupt = vi.spyOn(AgentRuntime.prototype, "commitBindingEvent");
@@ -452,14 +500,21 @@ it("recovers the decision for a committed release interrupted before its gate de
     } finally {
       interrupt.mockRestore();
     }
+    await rm(join(f.options.directory, "decision-journal", "pending.json"), { force: true });
     const reopened = await f.reopen();
     const decisions = () => reopened.decisions(0).filter(({ direction }) => direction === "out");
-    expect(decisions()).toMatchObject([{ outcome: "go", reason: "go" }]);
-    const entry = await f.project();
+    const outcome = { permit: "go", ask: "ask-principal", deny: "stop" }[mode];
+    expect(decisions()).toMatchObject([{ outcome }]);
+    let messageDigest = digestOf(f.proposal);
+    if (mode === "permit") {
+      const result = await reopened.release(f.proposal);
+      if (!result.ok) throw new Error(result.reason);
+      messageDigest = digestBytes(result.renderable.compactJws);
+    }
     expect(decisions()).toMatchObject([
       {
-        outcome: "go",
-        messageDigest: digestBytes(entry.renderable.compactJws),
+        outcome,
+        messageDigest,
       },
     ]);
   } finally {
@@ -489,7 +544,7 @@ it("rejects a gate envelope used for a different proposal or conversation", asyn
         f.project(proposal, async () => ({
           ok: true,
           renderable: entry.renderable,
-          preview: entry.proposal.renderedPreview,
+          preview: daemon.summarizeGateDecision(entry.renderable),
         })),
       ).rejects.toThrow(/released/);
       await expect(
@@ -508,15 +563,119 @@ it("rejects a gate envelope used for a different proposal or conversation", asyn
   }
 });
 
-it("replaces the model preview with the channel preview of the signed wire", async () => {
+it("presents the gate decision and the channel preview of the signed wire", async () => {
   const f = await fixture();
   try {
     const entry = await f.project();
     expect(JSON.stringify(entry)).not.toContain(f.proposal.renderedPreview);
-    expect(entry.proposal.renderedPreview).toBe(await f.binding.send.preview(entry.wire));
+    const release = await f.gate.release(f.proposal);
+    if (!release.ok) throw new Error(release.reason);
+    expect(JSON.parse(release.preview)).toEqual({
+      kind: "deliver",
+      operation: SCHEDULE_OP.id,
+      recipient: peer.actor,
+      onBehalfOf: peer.party,
+    });
+    expect(entry.proposal.renderedPreview).toBe(
+      `What the gate decided:\n${release.preview}\n\n${await f.binding.send.preview(entry.wire)}`,
+    );
     expect(entry.proposal.renderedPreview).toContain(peer.party);
     expect(entry.proposal.renderedPreview).toContain(SCHEDULE_OP.id);
     expect(entry.proposal.renderedPreview).toContain('"durationMinutes":30');
+  } finally {
+    await f.close();
+  }
+});
+
+it("shows a single recipient when the signed actor and claimed party match", async () => {
+  const f = await fixture();
+  try {
+    const message = { ...f.inbound, to: { actor: peer.actor, party: peer.actor } };
+    const { jws } = await craftSigned(f.sender, message);
+    expect(JSON.parse(daemon.summarizeGateDecision({ message, compactJws: jws }))).toEqual({
+      kind: "invoke",
+      operation: SCHEDULE_OP.id,
+      purpose: PURPOSE.scheduling,
+      recipient: peer.actor,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("summarizes content digests from the signed payload even when stored metadata differs", async () => {
+  const f = await fixture();
+  try {
+    const bytes = "Fictional attachment";
+    const digest = digestBytes(bytes);
+    const { jws } = await craftSigned(f.sender, {
+      ...f.inbound,
+      content: [{ id: "urn:attachment:1", mediaType: "text/plain", digest, bytes }],
+    });
+    const renderable = { message: f.inbound, compactJws: jws };
+    expect
+      .soft(JSON.parse(daemon.summarizeGateDecision(renderable)))
+      .toHaveProperty("contentDigests", [digest]);
+    const stale = { ...renderable, contentDigests: [digestBytes("other content")] };
+    expect(JSON.parse(daemon.summarizeGateDecision(stale))).toHaveProperty("contentDigests", [
+      digest,
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("retains the released decision's approval rule across a gate restart", async () => {
+  const f = await fixture();
+  try {
+    const released = await f.gate.release(f.proposal);
+    const mapping = f.options.outbound;
+    const plan = mapping?.plan(f.proposal)?.plan;
+    if (!released.ok || !mapping || !plan?.intent) throw new Error("Missing fixture release");
+    const intent = plan.intent;
+    const { message, compactJws } = released.renderable;
+    const out = {
+      id: message.id,
+      conversation: message.conversation,
+      kind: message.kind,
+      endpoints: [],
+      wire: { format: "awp-jws-compact/0.1" as const, jws: compactJws },
+      message,
+    };
+    const rule = "urn:rule:ask-for-scheduling";
+    const sendMessage = vi.fn(async () => ({
+      disposition: "local" as const,
+      outbound: [out],
+      decisions: [
+        {
+          type: "authorisation-decision" as const,
+          decider: agent.actor,
+          actionDigest: `sha-256:${"a".repeat(64)}`,
+          action: intent,
+          policy: { id: "urn:policy:scheduling", digest: "fixture", evaluator: "fixture" },
+          outcome: "permit" as const,
+          basis: "owner-approval" as const,
+          matchedRule: rule,
+          reason: "approved by the owner",
+          at: AT,
+        },
+      ],
+    }));
+    const runtime = {
+      sendMessage,
+      activeMandateDigest: () => `sha-256:${"b".repeat(64)}`,
+      outboxMessages: () => [out],
+      outboundVerifier: () => {
+        throw new Error("The fixture only replays releases");
+      },
+    };
+    const outbound = await createOutboundGate(runtime, root, mapping);
+    const first = await outbound.release(f.proposal);
+    if (!first.ok) throw new Error(first.reason);
+    expect(JSON.parse(first.preview)).toHaveProperty("approvalRule", rule);
+    const restarted = await createOutboundGate(runtime, root, mapping);
+    expect(await restarted.release(f.proposal)).toEqual(first);
+    expect(sendMessage).toHaveBeenCalledOnce();
   } finally {
     await f.close();
   }
@@ -528,7 +687,9 @@ it("omits the mapped purpose when it is absent from the signed delivery", async 
     const entry = await f.project();
     expect(entry.proposal.intent.purpose).toBe(PURPOSE.scheduling);
     expect(entry.renderable.message.body).not.toHaveProperty("purpose");
-    expect(JSON.parse(entry.proposal.renderedPreview).body).not.toHaveProperty("purpose");
+    const [, summary] = entry.proposal.renderedPreview.split("\n");
+    expect(JSON.parse(summary ?? "")).not.toHaveProperty("purpose");
+    expect(JSON.parse(await f.binding.send.preview(entry.wire)).body).not.toHaveProperty("purpose");
   } finally {
     await f.close();
   }
@@ -557,15 +718,12 @@ it("invalidates owner approval when one approval-bound term changes", async () =
   }
 });
 
-it("refuses a released wire that differs from the preview the owner approved", async () => {
+it("refuses an approved entry from the old daemon projector before transmission", async () => {
   const f = await fixture();
   try {
-    const release = await f.gate.release(f.proposal);
-    if (!release.ok) throw new Error(release.reason);
     const entry = await f.project();
-    // Model an older outbox entry whose owner approved the gate's signed-term summary.
-    expect(release.preview).not.toBe(entry.proposal.renderedPreview);
-    entry.proposal.renderedPreview = release.preview;
+    // The former wrapper sealed an entry with only the channel's wire preview.
+    entry.proposal.renderedPreview = await f.binding.send.preview(entry.wire);
     entry.proposal.intent.termsDigest = execution.proposalTermsDigest(entry);
     await f.approve(entry);
 
@@ -574,6 +732,11 @@ it("refuses a released wire that differs from the preview the owner approved", a
       reason: "preview-mismatch",
     });
     expect(f.verify).not.toHaveBeenCalled();
+    expect(f.tokens.calls.filter(({ access }) => access === "send")).toHaveLength(0);
+
+    const projectedAgain = await f.project();
+    expect(projectedAgain.proposal.intent.termsDigest).not.toBe(entry.proposal.intent.termsDigest);
+    expect(await f.executor.transmit(f.proposal.id)).toMatchObject({ status: "awaiting-approval" });
     expect(f.tokens.calls.filter(({ access }) => access === "send")).toHaveLength(0);
   } finally {
     await f.close();
@@ -750,9 +913,17 @@ it("renders a valid release using sign: gate.release only after its linked decis
     expect(
       await recordFromTurtle(pod.resources.get(f.proposal.id)?.body ?? "", f.proposal.id),
     ).toMatchObject({
-      renderedPreview: await direct.send.preview(entry.wire),
+      renderedPreview: entry.proposal.renderedPreview,
       intent: { termsDigest: execution.proposalTermsDigest(entry) },
     });
+    expect(entry.proposal.renderedPreview).toBe(
+      `What the gate decided:\n${canonicalJson({
+        kind: "deliver",
+        operation: SCHEDULE_OP.id,
+        recipient: peer.actor,
+        onBehalfOf: peer.party,
+      })}\n\n${await direct.send.preview(entry.wire)}`,
+    );
   } finally {
     await f.close();
   }

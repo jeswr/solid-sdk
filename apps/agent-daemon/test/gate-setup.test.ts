@@ -10,7 +10,7 @@ import { parseMatrixMessage } from "@jeswr/agent-channels/matrix";
 import { RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import { CredentialStore, noTransport } from "@jeswr/agent-credentials";
 import { digestBytes } from "@jeswr/agent-model";
-import { CONFIG_ED25519, PILOT_PROFILE, readAgent } from "@jeswr/agent-reference";
+import { AgentRuntime, CONFIG_ED25519, PILOT_PROFILE, readAgent } from "@jeswr/agent-reference";
 import { craftSigned } from "@jeswr/agent-reference/scenarios/common";
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
@@ -549,6 +549,155 @@ it.each([2, 3, 5])("refuses retries when verdict directory sync %i fails", async
   const reopened = await daemon.openGate(o);
   try {
     expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("holds an admission across restart when confirmation sync and commit cleanup fail (confirmation cleanup fails: %s)", async (confirmationCleanupFails) => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+  const base = join(o.directory, `verdict-${input.message.rawSha256}`);
+  const failSync = vi.fn(async () => {
+    throw new Error("confirmation directory sync failed");
+  });
+  vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+    const handle = await fs.open(path, flags, mode);
+    if (path === o.directory && !failSync.mock.calls.length) {
+      const files = await fs.readdir(o.directory);
+      if (files.includes(`verdict-${input.message.rawSha256}.confirmed`)) handle.sync = failSync;
+    }
+    return handle;
+  });
+  vi.mocked(unlink).mockImplementation(async (path) => {
+    if (path === `${base}.commit`) throw new Error("commit cleanup failed");
+    if (confirmationCleanupFails && path === `${base}.confirmed`)
+      throw new Error("confirmation cleanup failed");
+    await fs.unlink(path);
+  });
+  try {
+    await expect(gate.check(input)).resolves.toMatchObject({
+      outcome: "refused",
+      reason: "indeterminate",
+    });
+    expect(failSync).toHaveBeenCalledOnce();
+    expect((await stat(`${base}.commit`)).isFile()).toBe(true);
+    if (confirmationCleanupFails) expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+  } finally {
+    await gate.close();
+    vi.mocked(open).mockReset();
+    vi.mocked(unlink).mockReset();
+  }
+  const reopened = await daemon.openGate(o);
+  try {
+    await expect(reopened.check(input)).resolves.toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it.each(["admit", "refuse"])("replays an inbound %s without suite staging", async (outcome) => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  if (outcome === "admit") await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("interrupted before suite decision append");
+  const interrupt = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(async function (this: AgentRuntime, record) {
+      if (record.type !== "suite-gate-decision") return commit.call(this, record);
+      await rm(join(o.directory, "decision-journal", "pending.json"), { force: true });
+      throw crash;
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(crash);
+  } finally {
+    interrupt.mockRestore();
+    await gate.close();
+  }
+  const reopened = await daemon.openGate(o);
+  try {
+    const messageDigest = `sha-256:${input.message.rawSha256}`;
+    expect(reopened.decisions(0)).toMatchObject([{ outcome, messageDigest }]);
+    const [decision] = reopened.decisions(0);
+    if (!decision) throw new Error("Missing recovered decision");
+    const { gateSeq, gateHash } = decision;
+    expect(reopened.evidence().gateEntries).toContainEqual({ seq: gateSeq, hash: gateHash });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it("records the raw digest before the first verdict write after reference admission", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+  const crash = new Error("interrupted before verdict write");
+  let interrupted = false;
+  vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+    if (
+      flags === "wx" &&
+      readLedgerSegment(ledgerPath).some(({ record }) => record.type === "message-in")
+    ) {
+      interrupted = true;
+      throw crash;
+    }
+    return fs.open(path, flags, mode);
+  });
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const interrupt = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(function (this: AgentRuntime, record) {
+      if (interrupted) return Promise.reject(crash);
+      return commit.call(this, record);
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow("Inbound gate could not record the check");
+    expect(interrupted).toBe(true);
+    interrupted = false;
+    vi.mocked(open).mockReset();
+    await expect(gate.check(input)).rejects.toThrow("Inbound gate could not record the check");
+  } finally {
+    interrupt.mockRestore();
+    vi.mocked(open).mockReset();
+    await gate.close();
+  }
+
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  expect(readLedgerSegment(ledgerPath).map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "suite-gate-result", outcome: "admit", messageDigest }),
+  );
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    await expect(reopened.check(input)).resolves.toMatchObject({
       outcome: "refused",
       reason: "result-uncertain",
     });

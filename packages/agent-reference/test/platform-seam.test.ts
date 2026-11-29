@@ -83,6 +83,18 @@ it("routes Node imports and globals through the platform module", () => {
       ) {
         report(specifier, `direct Node import ${specifier.text}`);
       }
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const receiver = node.expression;
+        const property = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+        if (
+          ((ts.isIdentifier(receiver) && receiver.text === "process") ||
+            (ts.isPropertyAccessExpression(receiver) && receiver.name.text === "process")) &&
+          (ts.isIdentifier(property) || ts.isStringLiteralLike(property)) &&
+          property.text === "getBuiltinModule"
+        ) {
+          report(node, "process.getBuiltinModule bypasses the platform module");
+        }
+      }
       if (
         ts.isIdentifier(node) &&
         nodeGlobals.has(node.text) &&

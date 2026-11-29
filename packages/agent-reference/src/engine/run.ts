@@ -8,8 +8,8 @@ import { ScriptedMailbox } from "../bindings/email.js";
 import { digestBytes, digestContent, digestOf, scopedUrn } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { ActionIntent, EvidenceItem, Iri, Json, JsonObject } from "../core/types.js";
+import { SPARQ_AGGREGATE } from "../derive/adapters/aggregate-metadata.js";
 import { availableAdapters } from "../derive/adapters/index.js";
-import { SPARQ_AGGREGATE } from "../derive/adapters/sparq-aggregate.js";
 import { SPARQ_ZK_QUERY, SparqZkQuery } from "../derive/adapters/sparq-zk-query.js";
 import {
   legacyStatusRef,

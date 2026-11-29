@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The agent engine behind the chat. The core (scripted or a live model) only proposes; every
  * purchase, data share and step-up goes through the outbound gate in @jeswr/agent-consent,
@@ -34,7 +35,6 @@ import {
   type ShareAction,
   type SpendingRule,
   type SpendingRuleRecord,
-  type SpendRecord,
   type StepUpAction,
   signRecord,
   summarizeDraft,
@@ -42,6 +42,17 @@ import {
 } from "@jeswr/agent-consent";
 import { type PasskeyEnv, type UserCheck, verifyUser } from "../ui/passkey.js";
 import { Parties } from "./parties.js";
+import {
+  GenerationConflict,
+  isSnapshot,
+  type LedgerEntry,
+  type PeerEvent,
+  restoreSnapshot,
+  type SessionPeers,
+  type SessionStorage,
+  type Snapshot,
+  settledMessage,
+} from "./storage.js";
 import type {
   ActivityEntry,
   Chat,
@@ -72,6 +83,8 @@ export interface EngineOptions {
   readonly now?: () => Date;
   readonly demoMode?: boolean;
   readonly passkeyEnv?: () => PasskeyEnv;
+  readonly storage?: SessionStorage;
+  readonly peers?: SessionPeers;
 }
 
 export interface RunToken {
@@ -101,6 +114,18 @@ type ApprovalAttempt = {
   verified?: { result: SuccessfulCheck; responseDigest: string; prepared: PreparedApproval };
 };
 type Done = "done" | "denied" | "stopped" | "blocked" | "expired";
+type SafetyEdit = "stop" | { reservationId: string };
+
+function applySafetyEdits(snapshot: Snapshot, edits: readonly SafetyEdit[]): Snapshot {
+  if (!edits.length) return snapshot;
+  const stopped = snapshot.stopped || edits.includes("stop");
+  const ledger = snapshot.ledger.filter(
+    (entry) => !edits.some((edit) => edit !== "stop" && edit.reservationId === entry.reservationId),
+  );
+  return stopped === snapshot.stopped && ledger.length === snapshot.ledger.length
+    ? snapshot
+    : { ...snapshot, stopped, ledger };
+}
 
 export class StoppedError extends Error {
   constructor() {
@@ -109,6 +134,8 @@ export class StoppedError extends Error {
 }
 
 const UNDO_MS = 10 * 60_000;
+const STORAGE_UNAVAILABLE = "This session will not be kept.";
+const INITIAL_ORDINAL = 20418;
 
 export class Engine {
   private state: EngineState;
@@ -119,24 +146,37 @@ export class Engine {
   private readonly ruleRecords: string[] = [];
   /** Fail closed immediately, including while the signed revocation is being persisted. */
   private readonly revokedRules = new Set<string>();
+  /** Raised rules retire the previous ID without withdrawing authority from its successors. */
+  private readonly retiredRules = new Set<string>();
   /** Verified ancestry includes retired rules, so direct links can be followed transitively. */
   private readonly ruleLineage = new Map<string, readonly string[]>();
   private readonly approvalRecords = new Map<string, string>();
+  private readonly consumedApprovals: string[] = [];
   private readonly attestations = new Map<string, string>();
-  private readonly ledger: SpendRecord[] = [];
+  private readonly ledger: LedgerEntry[] = [];
   private readonly history = new Map<string, { purchases: number; shares: number }>();
   private readonly declined = new Map<string, number>();
   private resolver: Resolver | undefined;
   private approvalAttempt?: ApprovalAttempt;
   private approvalTimer: ReturnType<typeof setTimeout> | undefined;
-  private seq = 0;
+  private seq = 1;
   private runController = new AbortController();
   private actionQueue: Promise<void> = Promise.resolve();
   private readonly pace: number;
   private readonly clock: () => Date;
   readonly demoMode: boolean;
   private readonly passkeyEnv?: () => PasskeyEnv;
-  /** Products shown in the current chat, so "choose" and follow-ups can find them. */
+  private readonly storage?: SessionStorage;
+  private readonly peers?: SessionPeers;
+  private storageEnabled = false;
+  private generation = 0;
+  private transition?: Promise<void>;
+  private write?: Promise<void>;
+  private dirty = false;
+  private readonly safetyEdits: SafetyEdit[] = [];
+  private stopping = false;
+  private workingChat?: string;
+  private ordinal = INITIAL_ORDINAL;
   readonly ready: Promise<void>;
 
   constructor(options: EngineOptions = {}) {
@@ -144,22 +184,32 @@ export class Engine {
     this.clock = options.now ?? (() => new Date());
     this.demoMode = options.demoMode === true;
     this.passkeyEnv = options.passkeyEnv;
-    const first: Chat = { id: "chat-1", title: "New chat", messages: [] };
-    this.state = {
-      chats: [first],
-      activeChat: first.id,
+    this.storage = options.storage;
+    this.peers = options.peers;
+    this.state = this.emptyState();
+    this.ready = this.init();
+  }
+
+  private emptyState(): EngineState {
+    return {
+      chats: [{ id: "chat-1", title: "New chat", messages: [] }],
+      activeChat: "chat-1",
       rules: [],
       activity: [],
       stopped: false,
       working: false,
+      readOnly: this.state?.readOnly ?? false,
       core: "scripted",
-      liveAvailable: false,
+      liveAvailable: this.state?.liveAvailable ?? false,
     };
-    this.ready = this.init();
   }
 
   private async init(): Promise<void> {
-    this.key = await createDeviceKey();
+    this.peers?.listen((event) => void this.onPeer(event));
+    const writable = (await this.peers?.acquire(() => void this.onPeer("handover"))) ?? true;
+    this.set({ readOnly: !writable });
+    const repair = await this.restore(writable);
+    this.key ??= await createDeviceKey();
     this.parties = await Parties.create(
       [
         ...STORES.map((s) => ({ id: s.id, name: s.name })),
@@ -171,7 +221,364 @@ export class Engine {
       ],
       this.clock,
     );
+    this.enableStorage();
+    if (repair === "invalid" && this.storageEnabled && this.storage) {
+      try {
+        this.generation = await this.storage.clear(this.generation);
+      } catch (error) {
+        await this.handleWriteError(error);
+      }
+    } else if (repair === "changed") {
+      this.persist();
+      await this.flushPersistence();
+    }
     this.set({ deviceKid: this.key.kid });
+  }
+
+  private enableStorage(): void {
+    this.storageEnabled = !!this.storage && !this.state.storageNotice && !this.state.readOnly;
+  }
+
+  private async restore(
+    interrupted: boolean,
+  ): Promise<"loaded" | "changed" | "invalid" | undefined> {
+    if (!this.storage) return;
+    try {
+      const stored = await this.storage.load();
+      this.generation = stored.generation;
+      if (stored.snapshot === undefined) {
+        if (stored.stopped) this.set({ stopped: true });
+        return;
+      }
+      const restored = await restoreSnapshot(stored.snapshot);
+      if (!restored) {
+        this.set({ restoreNotice: "Your saved session could not be read and was discarded." });
+        return "invalid";
+      }
+      const { snapshot, records, discardedRecords } = restored;
+      this.key = snapshot.key;
+      this.seq = snapshot.seq;
+      this.ordinal = snapshot.ordinal;
+      this.ledger.push(...snapshot.ledger);
+      for (const spend of this.ledger) {
+        if (spend.reservationId) continue;
+        const purchases = this.history.get(spend.merchant)?.purchases ?? 0;
+        this.history.set(spend.merchant, { purchases: purchases + 1, shares: 0 });
+      }
+      for (const [id, count] of snapshot.declined) this.declined.set(id, count);
+      for (const id of snapshot.revokedRules) this.revokedRules.add(id);
+      for (const id of snapshot.retiredRules) this.retiredRules.add(id);
+      this.consumedApprovals.push(...snapshot.consumedApprovals);
+      for (const jws of snapshot.ruleRecords) {
+        this.ruleRecords.push(jws);
+        const record = records.get(jws);
+        if (record?.type === "spending-rule") {
+          this.ruleJwsIds.set(jws, record.rule.id);
+          this.ruleLineage.set(record.rule.id, record.rule.supersedes ?? []);
+        }
+      }
+      const rules = this.ruleViews(await this.verifiedRules());
+      let correctedFaceCheck = false;
+      const activity = snapshot.activity.map((entry) => {
+        if (!this.demoMode || entry.authority !== "You completed a face check") return entry;
+        correctedFaceCheck = true;
+        return { ...entry, authority: "Simulated face check" };
+      });
+      this.set({
+        chats: snapshot.chats,
+        activeChat: snapshot.activeChat,
+        activity,
+        stopped: snapshot.stopped || this.stopping,
+        rules,
+        ...(discardedRecords
+          ? {
+              restoreNotice: "Some saved consent records could not be verified and were discarded.",
+            }
+          : {}),
+      });
+      if (interrupted && snapshot.interruptedChat) {
+        this.push(snapshot.interruptedChat, {
+          type: "text",
+          role: "agent",
+          text: "A task was interrupted when the page reloaded.",
+        });
+      }
+      if (discardedRecords || correctedFaceCheck || (interrupted && snapshot.interruptedChat))
+        return "changed";
+      return "loaded";
+    } catch {
+      this.set({ storageNotice: STORAGE_UNAVAILABLE });
+    }
+  }
+
+  private snapshot(): Snapshot {
+    const interruptedChat = this.workingChat ?? this.state.pending?.chatId;
+    return {
+      version: 1,
+      key: this.key,
+      chats: this.state.chats.map((chat) => ({
+        ...chat,
+        messages: chat.messages.map(settledMessage).filter((message) => message !== undefined),
+      })),
+      activeChat: this.state.activeChat,
+      activity: this.state.activity,
+      ruleRecords: [...this.ruleRecords],
+      revokedRules: [...this.revokedRules],
+      consumedApprovals: [...this.consumedApprovals],
+      retiredRules: [...this.retiredRules],
+      ledger: [...this.ledger],
+      declined: [...this.declined],
+      stopped: this.state.stopped,
+      seq: this.seq,
+      ordinal: this.ordinal,
+      ...(interruptedChat ? { interruptedChat } : {}),
+    };
+  }
+
+  private persist(edit?: SafetyEdit): void {
+    const storage = this.storage;
+    if (!storage) return;
+    if (edit) this.safetyEdits.push(edit);
+    else {
+      if (!this.storageEnabled || this.state.resetting) return;
+      this.dirty = true;
+    }
+    if (this.write) return;
+    this.write = (async () => {
+      // Collapse synchronous updates and serialize transactions so an older write cannot win.
+      await Promise.resolve();
+      try {
+        while ((this.dirty && this.storageEnabled) || this.safetyEdits.length > 0) {
+          const edits = this.safetyEdits.splice(0);
+          const stop = edits.includes("stop");
+          this.dirty = false;
+          try {
+            const replayed = await this.saveChanges(storage, edits);
+            if (stop) this.peers?.publish("stop");
+            if (replayed && !this.transition) {
+              this.beginTransition(stop);
+              await this.reload();
+            }
+          } catch (error) {
+            if (edits.length || !this.state.resetting) await this.handleWriteError(error);
+          } finally {
+            if (stop) this.stopping = false;
+          }
+        }
+      } finally {
+        this.write = undefined;
+      }
+    })();
+  }
+
+  /** Replay only safety edits when the local snapshot can't be saved. Return true to reload. */
+  private async saveChanges(
+    storage: SessionStorage,
+    edits: readonly SafetyEdit[],
+  ): Promise<boolean> {
+    if (this.storageEnabled) {
+      try {
+        this.generation = await storage.save(
+          applySafetyEdits(this.snapshot(), edits),
+          this.generation,
+        );
+        return false;
+      } catch (error) {
+        if (!(error instanceof GenerationConflict) || !edits.length) throw error;
+      }
+    }
+    while (true) {
+      const { generation, snapshot, stopped } = await storage.load();
+      try {
+        if (isSnapshot(snapshot)) {
+          const updated = applySafetyEdits(snapshot, edits);
+          if (updated !== snapshot) {
+            await storage.save(updated, generation);
+            return true;
+          }
+        } else if (!stopped && edits.includes("stop")) {
+          await storage.clear(generation, true);
+          return true;
+        }
+        return generation !== this.generation;
+      } catch (error) {
+        if (!(error instanceof GenerationConflict)) throw error;
+      }
+    }
+  }
+
+  async flushPersistence(): Promise<void> {
+    await this.write;
+  }
+
+  private async handleWriteError(error: unknown): Promise<void> {
+    if (error instanceof GenerationConflict) {
+      this.beginTransition();
+      await this.reload();
+      if (!this.state.restoreNotice)
+        this.set({ restoreNotice: "Errand changed in another tab. Try again." });
+      return;
+    }
+    this.storageEnabled = false;
+    this.cancelRun();
+    this.dropRules();
+    this.set({
+      stopped: true,
+      rules: [],
+      storageNotice:
+        "This session will not be kept. Errand stopped and spending rules were removed.",
+    });
+    try {
+      // A write error leaves the disk state uncertain. Withdraw spending authority even if
+      // another tab updated the snapshot between the failed save and this recovery write.
+      if (this.storage) this.generation = await this.storage.clear(undefined, true);
+      this.peers?.publish("stop");
+    } catch {
+      this.set({
+        resumeBlocked: true,
+        storageNotice:
+          "Errand stopped and spending rules were removed here. The saved session could not be cleared and may return after reload.",
+      });
+      this.peers?.publish("save-failed");
+    }
+  }
+
+  private dropRules(): void {
+    this.ruleRecords.length = 0;
+    this.revokedRules.clear();
+    this.retiredRules.clear();
+    this.ruleLineage.clear();
+    this.ruleJwsIds.clear();
+  }
+
+  private discardState(): void {
+    this.dropRules();
+    this.consumedApprovals.length = 0;
+    this.ledger.length = 0;
+    this.history.clear();
+    this.declined.clear();
+    this.seq = 1;
+    this.ordinal = INITIAL_ORDINAL;
+    this.state = { ...this.emptyState(), resetting: true, stopped: this.stopping };
+  }
+
+  private beginTransition(stop = false): void {
+    this.storageEnabled = false;
+    this.dirty = false;
+    this.cancelRun();
+    this.set({ resetting: true, ...(stop ? { stopped: true } : {}) });
+  }
+
+  private async reload(handover = false): Promise<void> {
+    this.discardState();
+    const restored = await this.restore(false);
+    if (this.state.storageNotice) this.set({ stopped: true });
+    if (restored !== "loaded" && restored !== "changed") this.key = await createDeviceKey();
+    if (handover) this.set({ readOnly: false });
+    this.finishTransition();
+  }
+
+  private finishTransition(): void {
+    this.runController = new AbortController();
+    this.enableStorage();
+    this.set({ deviceKid: this.key.kid, resetting: false });
+  }
+
+  private async onPeer(event: PeerEvent | "handover"): Promise<void> {
+    await this.ready;
+    while (this.transition) await this.transition;
+    const task = (async () => {
+      // A conflicting write may already be reloading a snapshot.
+      if (this.state.resetting) await this.flushPersistence();
+      this.beginTransition(event === "stop" || event === "save-failed");
+      // A cancelled order may need to release its reservation before we load the snapshot.
+      await this.actionQueue;
+      await this.flushPersistence();
+      if (event === "save-failed") {
+        this.dropRules();
+        this.set({
+          resetting: false,
+          rules: [],
+          resumeBlocked: true,
+          storageNotice:
+            "Errand stopped in another tab. The saved session could not be cleared and may return after reload.",
+        });
+      } else {
+        await this.reload(event === "handover");
+      }
+    })();
+    this.transition = task;
+    try {
+      await task;
+    } finally {
+      this.transition = undefined;
+    }
+  }
+
+  async startOver(): Promise<void> {
+    await this.ready;
+    if (this.state.readOnly || this.state.resetting) return;
+    const task = this.resetBothModes();
+    this.transition = task;
+    try {
+      await task;
+    } finally {
+      this.transition = undefined;
+    }
+  }
+
+  private async resetBothModes(): Promise<void> {
+    this.beginTransition();
+    await this.flushPersistence();
+    let failed = false;
+    try {
+      if (this.storage) this.generation = await this.storage.clear(this.generation);
+      this.peers?.publish("reset");
+    } catch (error) {
+      if (error instanceof GenerationConflict) {
+        await this.handleWriteError(error);
+        return;
+      }
+      failed = true;
+    }
+    try {
+      await this.storage?.clearOtherMode?.();
+      this.peers?.publish("reset", true);
+    } catch {
+      failed = true;
+    }
+    this.discardState();
+    this.key = await createDeviceKey();
+    if (failed) {
+      this.set({
+        resumeBlocked: true,
+        stopped: true,
+        storageNotice: STORAGE_UNAVAILABLE,
+        restoreNotice: "The saved session could not be cleared.",
+      });
+    }
+    this.finishTransition();
+  }
+
+  async exportRecords(): Promise<string> {
+    await this.ready;
+    const publicKey = this.key.publicJwk;
+    const signed = new Set([...this.ruleRecords, ...this.consumedApprovals]);
+    for (const entry of this.state.activity) if (entry.consentJws) signed.add(entry.consentJws);
+    const records = await Promise.all(
+      [...signed].map(async (jws) => ((await verifyRecord(jws, publicKey)) ? jws : undefined)),
+    );
+    return JSON.stringify(
+      {
+        mode: this.demoMode ? "simulated" : "standard",
+        publicKey,
+        records: records.filter((jws) => jws !== undefined),
+        instructions:
+          "For each compact ES256 JWS in records, call verifyRecord(record, publicKey) from @jeswr/agent-consent. A returned record verifies against the included device key. That signature alone does not prove a passkey or face check took place.",
+      },
+      null,
+      2,
+    );
   }
 
   // ---- state plumbing -------------------------------------------------------------------
@@ -187,6 +594,12 @@ export class Engine {
 
   private set(patch: Partial<EngineState>): void {
     this.state = { ...this.state, ...patch };
+    if (
+      ["chats", "activeChat", "activity", "stopped", "working", "pending", "rules"].some((field) =>
+        Object.hasOwn(patch, field),
+      )
+    )
+      this.persist();
     for (const fn of this.listeners) fn(this.state);
   }
 
@@ -213,7 +626,15 @@ export class Engine {
   }
 
   private guard(run: RunToken): void {
-    if (this.state.stopped || run.signal.aborted) throw new StoppedError();
+    if (this.state.stopped || this.state.readOnly || this.state.resetting || run.signal.aborted)
+      throw new StoppedError();
+  }
+
+  async checkpoint(run: RunToken): Promise<void> {
+    this.guard(run);
+    this.persist();
+    await this.flushPersistence();
+    this.guard(run);
   }
 
   /** One lock covers the gate, authority reservation, execution and accounting. */
@@ -225,7 +646,7 @@ export class Engine {
     });
     await previous;
     try {
-      this.guard(run);
+      await this.checkpoint(run);
       return await task();
     } finally {
       release();
@@ -346,6 +767,7 @@ export class Engine {
   // ---- chats, stop, core -----------------------------------------------------------------
 
   newChat(): string {
+    if (this.state.readOnly || this.state.resetting) return this.state.activeChat;
     const id = this.id("chat");
     this.set({
       chats: [{ id, title: "New chat", messages: [] }, ...this.state.chats],
@@ -355,6 +777,7 @@ export class Engine {
   }
 
   openChat(id: string): void {
+    if (this.state.resetting) return;
     this.chat(id);
     this.set({ activeChat: id });
   }
@@ -371,14 +794,14 @@ export class Engine {
     this.set({ liveAvailable: available });
   }
 
-  setWorking(working: boolean): void {
-    this.set({ working });
+  setWorking(chatId?: string): void {
+    this.workingChat = chatId;
+    this.set({ working: chatId !== undefined });
   }
 
-  /** One tap stops everything at once; pending approvals are cancelled. */
-  stop(): void {
-    if (this.state.stopped) return;
+  private cancelRun(): void {
     this.runController.abort();
+    this.workingChat = undefined;
     this.approvalRecords.clear();
     this.attestations.clear();
     clearTimeout(this.approvalTimer);
@@ -390,7 +813,25 @@ export class Engine {
       this.resolver = undefined;
       waiting?.reject(new StoppedError());
     }
-    this.set({ stopped: true, pending: undefined, working: false });
+    this.set({ pending: undefined, working: false });
+  }
+
+  /** One tap stops everything at once; pending approvals are cancelled. */
+  stop(): void {
+    if (this.stopping || this.state.resetting) return;
+    if (this.storage && !this.state.deviceKid) {
+      void this.ready.then(() => this.stop());
+      return;
+    }
+    const record = !this.state.stopped && !this.state.readOnly;
+    if (!record && !this.storage) return;
+    if (this.storage) {
+      this.stopping = true;
+      this.persist("stop");
+    }
+    this.cancelRun();
+    this.set({ stopped: true });
+    if (!record) return;
     this.push(this.state.activeChat, { type: "stopped" });
     this.log({
       outcome: "stop",
@@ -402,6 +843,8 @@ export class Engine {
   }
 
   resume(): void {
+    if (this.stopping || this.state.resetting || this.state.readOnly || this.state.resumeBlocked)
+      return;
     if (this.runController.signal.aborted) this.runController = new AbortController();
     this.set({ stopped: false });
     this.log({ outcome: "go", filter: "asked", summary: "You resumed Errand", checks: [] });
@@ -425,17 +868,20 @@ export class Engine {
 
   /** Verified, in-force spending rules: every record re-verified against the pinned key. */
   private async verifiedRules(): Promise<SpendingRule[]> {
+    const key = this.key;
     const rules = new Map<string, SpendingRule>();
     const revoked = new Set<string>();
     for (const jws of this.ruleRecords) {
-      const r = await verifyRecord(jws, this.key.publicJwk);
+      const r = await verifyRecord(jws, key.publicJwk);
       if (r?.type === "spending-rule") {
         rules.set(r.rule.id, r.rule);
-        this.ruleLineage.set(r.rule.id, r.rule.supersedes ?? []);
+        if (key === this.key) this.ruleLineage.set(r.rule.id, r.rule.supersedes ?? []);
       }
       if (r?.type === "revocation") revoked.add(r.ruleId);
     }
-    return [...rules.values()].filter((r) => !revoked.has(r.id) && !this.isRuleRevoked(r));
+    return [...rules.values()].filter(
+      (r) => !revoked.has(r.id) && !this.retiredRules.has(r.id) && !this.isRuleRevoked(r),
+    );
   }
 
   private async verifiedApprovals(): Promise<Set<string>> {
@@ -456,8 +902,12 @@ export class Engine {
   private async refreshRules(run: RunToken): Promise<void> {
     const rules = await this.verifiedRules();
     this.guard(run);
+    this.set({ rules: this.ruleViews(rules) });
+  }
+
+  private ruleViews(rules: SpendingRule[]): RuleView[] {
     const now = this.now();
-    const views: RuleView[] = rules
+    return rules
       .filter((rule) => !this.isRuleRevoked(rule))
       .map((rule) => {
         const u = ruleUsage(rule, this.ledger, { minor: 0, currency: rule.limit.currency }, now);
@@ -473,22 +923,24 @@ export class Engine {
           ...(u.resetsAt ? { resetsAt: u.resetsAt } : {}),
         };
       });
-    this.set({ rules: views });
   }
 
   private readonly ruleJwsIds = new Map<string, string>();
 
   /** Revocation is an immediate withdrawal of authority, independent of action cancellation. */
   async revokeRule(ruleId: string, chatId?: string): Promise<void> {
+    if (!this.key) await this.ready;
+    if (this.state.resetting || this.state.readOnly) return;
+    const key = this.key;
     this.revokedRules.add(ruleId);
     const view = this.state.rules.find((r) => r.rule.id === ruleId);
     this.set({ rules: this.state.rules.filter((r) => !this.isRuleRevoked(r.rule)) });
-    await this.ready;
-    const jws = await signRecord(this.key, {
+    const jws = await signRecord(key, {
       type: "revocation",
       ruleId,
       issuedAt: this.now().toISOString(),
     });
+    if (this.state.resetting || key !== this.key || !this.revokedRules.has(ruleId)) return;
     this.ruleRecords.push(jws);
     if (view) {
       this.log({
@@ -507,6 +959,8 @@ export class Engine {
           change: "revoked",
         });
     }
+    this.persist();
+    await this.flushPersistence();
   }
 
   // ---- the gate and the principal --------------------------------------------------------
@@ -813,7 +1267,12 @@ export class Engine {
       this.guard(run);
       if (gate.outcome === "go") {
         // Reserve single-use authority before any effect, including failed or paused work.
+        const used = gate.basis === "approval" ? this.approvalRecords.get(digest) : undefined;
         this.approvalRecords.delete(digest);
+        if (used) {
+          this.consumedApprovals.push(used);
+          this.persist();
+        }
         if (!authority && gate.basis === "rule" && gate.spend?.outcome === "covered")
           authority = `Within ${describeRule(gate.spend.usage.rule).replace(/^your /, "your ")}`;
         return {
@@ -867,7 +1326,10 @@ export class Engine {
         this.guard(run);
         if (expireIfDue()) return { result: "expired", action };
         if (this.isRuleRevoked(rule)) return { result: "denied", action };
-        if (revocation) this.ruleRecords.push(revocation);
+        if (revocation) {
+          this.ruleRecords.push(revocation);
+          if (retirement) this.retiredRules.add(retirement.ruleId);
+        }
         this.ruleRecords.push(consentJws);
         this.ruleJwsIds.set(consentJws, rule.id);
         this.ruleLineage.set(rule.id, rule.supersedes ?? []);
@@ -899,7 +1361,7 @@ export class Engine {
         if (expireIfDue()) return { result: "expired", action };
         this.attestations.set(digest, attestation);
         this.markStub(chatId, request.id, "approved-once");
-        authority = "You completed a face check";
+        authority = this.demoMode ? "Simulated face check" : "You completed a face check";
         continue;
       }
       action = decision.action;
@@ -1001,8 +1463,6 @@ export class Engine {
     await step(0, "done");
     return hits;
   }
-
-  private ordinal = 20418;
 
   /**
    * Buy one product. Reads the product page first: its text is content, so any instruction
@@ -1114,37 +1574,52 @@ export class Engine {
       }
       return outcome.result;
     }
-    if (
-      outcome.gate.basis === "rule" &&
-      outcome.gate.spend?.outcome === "covered" &&
-      this.isRuleRevoked(outcome.gate.spend.usage.rule)
-    )
-      return this.completePurchase(chatId, outcome.action, summary, run);
     const a = outcome.action;
     const g = outcome.gate;
-    // The store confirms the order with a signed receipt; the inbound gate checks it.
+    const rule =
+      g.basis === "rule" && g.spend?.outcome === "covered" ? g.spend.usage.rule : undefined;
+    if (rule && this.isRuleRevoked(rule)) return this.completePurchase(chatId, a, summary, run);
+
     this.ordinal += 13;
     const orderRef = `SC-${this.ordinal}`;
     const digest = this.digestOf(a);
-    const receiptJws = await this.sign(run, a.recipient.id, {
-      order: orderRef,
-      actionDigest: digest,
-      total: a.total.minor,
-      currency: a.total.currency,
-    });
-    const receipt = await this.receive<{
-      order: string;
-      actionDigest: string;
-      total: number;
-      currency: string;
-    }>(run, receiptJws, a.recipient.id, (x) =>
-      x.order === orderRef &&
-      x.actionDigest === digest &&
-      x.total === a.total.minor &&
-      x.currency === a.total.currency
-        ? undefined
-        : "receipt does not match this order",
-    );
+    const ruleId = rule?.id;
+    const reservationId = crypto.randomUUID();
+    const reservation: LedgerEntry = {
+      id: orderRef,
+      reservationId,
+      ...(ruleId ? { ruleId } : {}),
+      merchant: a.recipient.id,
+      category: a.category,
+      amount: a.total,
+      at: this.now().toISOString(),
+    };
+    this.ledger.push(reservation);
+    let receipt: Awaited<ReturnType<Engine["confirmOrder"]>>;
+    let retry = false;
+    try {
+      // A crash during the order leaves the reservation charged against the limit.
+      await this.checkpoint(run);
+      if (!(rule && this.isRuleRevoked(rule)))
+        receipt = await this.confirmOrder(a, orderRef, digest, run);
+      this.guard(run);
+      retry = !!rule && this.isRuleRevoked(rule);
+      if (retry) receipt = undefined;
+    } finally {
+      if (!receipt) {
+        const index = this.ledger.findIndex((entry) => entry.reservationId === reservationId);
+        if (index !== -1) {
+          this.ledger.splice(index, 1);
+          this.set({ rules: this.ruleViews(this.state.rules.map(({ rule }) => rule)) });
+        }
+        this.persist({ reservationId });
+        await this.flushPersistence();
+      }
+    }
+    if (retry) {
+      this.guard(run);
+      return this.completePurchase(chatId, a, summary, run);
+    }
     if (!receipt) {
       await this.say(
         chatId,
@@ -1153,24 +1628,9 @@ export class Engine {
       );
       return "blocked";
     }
-    const ruleId =
-      g.basis === "rule" && g.spend?.outcome === "covered" ? g.spend.usage.rule.id : undefined;
-    this.guard(run);
-    if (
-      g.basis === "rule" &&
-      g.spend?.outcome === "covered" &&
-      this.isRuleRevoked(g.spend.usage.rule)
-    )
-      return this.completePurchase(chatId, a, summary, run);
-    // Commit the effect and its evidence together, before any cancellable presentation work.
-    this.ledger.push({
-      id: orderRef,
-      ...(ruleId ? { ruleId } : {}),
-      merchant: a.recipient.id,
-      category: a.category,
-      amount: a.total,
-      at: this.now().toISOString(),
-    });
+    const index = this.ledger.indexOf(reservation);
+    const { reservationId: _reservationId, ...spend } = reservation;
+    this.ledger[index] = spend;
     const h = this.history.get(a.recipient.id) ?? { purchases: 0, shares: 0 };
     this.history.set(a.recipient.id, { ...h, purchases: h.purchases + 1 });
     const authority = outcome.authority ?? "You approved this purchase";
@@ -1187,7 +1647,7 @@ export class Engine {
       inbound: receipt.checks,
       digest,
       orderRef,
-      receiptJws,
+      receiptJws: receipt.jws,
       authority,
       ...(outcome.consentJws ? { consentJws: outcome.consentJws } : {}),
     };
@@ -1211,6 +1671,7 @@ export class Engine {
         chat.id === chatId ? { ...chat, messages: [...chat.messages, message] } : chat,
       ),
     });
+    await this.flushPersistence();
     await this.refreshRules(run);
     const item = a.items[0] as (typeof a.items)[number];
     const arrives = a.delivery?.replace(/^Free, /, "").replace(/^arrives /, "arriving ") ?? "";
@@ -1230,6 +1691,29 @@ export class Engine {
     this.guard(run);
     this.limitChip(chatId, ruleId ?? this.ruleFor(a.recipient.id));
     return "done";
+  }
+
+  private async confirmOrder(a: PurchaseAction, orderRef: string, digest: string, run: RunToken) {
+    const jws = await this.sign(run, a.recipient.id, {
+      order: orderRef,
+      actionDigest: digest,
+      total: a.total.minor,
+      currency: a.total.currency,
+    });
+    const receipt = await this.receive<{
+      order: string;
+      actionDigest: string;
+      total: number;
+      currency: string;
+    }>(run, jws, a.recipient.id, (x) =>
+      x.order === orderRef &&
+      x.actionDigest === digest &&
+      x.total === a.total.minor &&
+      x.currency === a.total.currency
+        ? undefined
+        : "receipt does not match this order",
+    );
+    if (receipt) return { jws, checks: receipt.checks };
   }
 
   private ruleFor(merchant: string): string | undefined {
@@ -1457,6 +1941,7 @@ export class Engine {
         await this.say(chatId, `OK, I have not shared anything with ${lender.name}.`, run);
       return shared.result;
     }
+    await this.checkpoint(run);
     const sent = shared.action.fields
       .filter((f) => f.state === "offered")
       .map((f) => f.label.toLowerCase());
@@ -1523,7 +2008,7 @@ export class Engine {
       return stepped.result;
     }
     if (stepped.digest) this.attestations.delete(stepped.digest);
-    this.guard(run);
+    await this.checkpoint(run);
     const balance = await this.sign(run, MORTGAGE.bank.id, {
       statement: "balance",
       asOf: this.now().toISOString(),
@@ -1540,7 +2025,7 @@ export class Engine {
     }
     await step(2, "done");
     await step(3, "running", 25);
-    this.guard(run);
+    await this.checkpoint(run);
     await step(3, "done");
     await step(4, "running", 40);
     const dip = await this.sign(run, lender.id, {
@@ -1571,6 +2056,7 @@ export class Engine {
       filter: "shared",
       summary: `Decision in principle from ${lender.name}`,
       detail: `Up to $${offer.payload.upTo.toLocaleString("en-US")}, not binding`,
+      ...(this.demoMode && stepped.authority ? { authority: stepped.authority } : {}),
       checks: [],
       inbound: offer.checks,
     });

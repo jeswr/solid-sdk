@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 
 import * as entry0 from "@jeswr/app-agent-daemon";
 import * as entry1 from "@jeswr/app-agent-daemon/testing";
@@ -57,6 +58,7 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "runConfiguredCli",
           "runConfiguredCloud",
           "scrubLog",
+          "summarizeGateDecision",
         ]
       : ["createMemoryPod", "createMemoryState", "createTestGate", "createTestMemory"],
   );

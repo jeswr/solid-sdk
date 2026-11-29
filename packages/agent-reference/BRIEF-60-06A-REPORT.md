@@ -4,7 +4,7 @@
 
 ## Changes
 
-- Added `src/platform/index.ts` with 44 native Node re-exports and package-relative
+- Added `src/platform/index.ts` with 43 native Node re-exports and package-relative
   `packageFile` and `packageText` helpers.
 - Routed imports through the platform module in 55 existing engine files.
   The five bundled reads in `wire/{contexts,document,store-contexts,vocabulary}.ts`
@@ -58,7 +58,7 @@ Commands run under Node 24.22.3, from `packages/agent-reference` unless indicate
 | `pnpm exec vitest run test/pod-mirror.test.ts --maxWorkers=1` | Three passed. |
 | `pnpm exec vitest run --reporter=verbose --maxWorkers=4` (seven-minute diagnostic) | Reproduced the ingress failure and reported four timing-sensitive failures. Each of those four passed in a focused `--maxWorkers=1` rerun. |
 | `node scripts/check-no-trace-change.mjs` | Passed before and after the change. Both scenario runs preserved the checked traces, outlines and manifest rows. |
-| `pnpm run check:agent-layers` (workspace root) | Passed before the change. Now flags the platform's `createRequire` re-export because the guard's CommonJS exception names only the existing Sparq adapter. |
+| `pnpm run check:agent-layers` (workspace root) | Passes. On review, Claude kept the Sparq aggregate adapter's direct `createRequire` import (the guard's one CommonJS exemption) instead of re-exporting it from the platform module. |
 | `git diff --check` | Passed. |
 
 A TypeScript AST comparison against `HEAD` verified the 55 edited files had the
@@ -68,12 +68,8 @@ scenario manifest and scripts.
 
 ## Remaining work and proposed tracker beads
 
-- Allow the exact `createRequire` re-export from `module` in
-  `src/platform/index.ts` in the workspace agent-layer guard. Keep loader calls
-  restricted to the existing Sparq adapter. The brief excludes script edits.
-- Reconcile the profile-refused ingress regression test with persisted sender-rate
-  accounting from the stop branch. The test fails on clean `HEAD` because state
-  after refusal includes `senderWindows`.
+- The profile-refused ingress test was reconciled with sender-rate accounting on the
+  stop branch (70873f163).
 - Provision the pinned result-proof archive for offline full-suite runs. The
   default worktree and a clean `HEAD` snapshot both counted 163 of 168 catalogue
   paths without it. The labels test also expected the manifest to mark those five
@@ -82,3 +78,9 @@ scenario manifest and scripts.
 - Confirm PR #694 is merged before integrating this lane. The offline worktree
   starts at `b01420a58`, the local tip of the #694 branch, which is outside the
   local `origin/main` history.
+
+## Review (Claude, round 1)
+
+PASS. Lows carried forward: the seam test does not flag `process.getBuiltinModule(...)`, and the
+browser lane must embed the vocabulary files (the `new URL(name, packageRoot)` reads are not
+visible to a bundler) and keep the sparq adapters out of the browser build.

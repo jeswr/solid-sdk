@@ -1,0 +1,74 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+/** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
+import { lstatSync, readdirSync, unlinkSync } from "fs";
+import { join, resolve } from "path";
+import { readOptional, writeLocal } from "./files.js";
+
+export const requestIdPattern = /^sha-256:[0-9a-f]{64}$/;
+
+export function approvalsDirectory(value: string | undefined) {
+  if (!value) throw new Error("Missing --approvals");
+  const directory = resolve(value);
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || (stat.mode & 0o007) !== 0)
+    throw new Error("Use a private or group-only approvals directory");
+  return directory;
+}
+
+export interface ApprovalRequest {
+  readonly id: string;
+  readonly actor: string;
+  readonly issuer: string;
+  readonly conversation: string;
+  readonly text: string;
+  readonly payment?: { readonly termsDigest: string; readonly orderDigest: string };
+}
+
+function path(directory: string, id: string, suffix: string) {
+  if (!requestIdPattern.test(id)) throw new Error("Invalid approval request id");
+  return join(directory, `${id}.${suffix}`);
+}
+
+export function approvalRequest(directory: string, id: string): ApprovalRequest | undefined {
+  const raw = readOptional(path(directory, id, "request.json"));
+  if (raw === undefined) return undefined;
+  const request = JSON.parse(raw) as ApprovalRequest;
+  if (
+    request.id !== id ||
+    typeof request.actor !== "string" ||
+    typeof request.issuer !== "string" ||
+    typeof request.conversation !== "string" ||
+    typeof request.text !== "string"
+  )
+    throw new Error("Malformed approval request");
+  return request;
+}
+
+export function listRequests(directory: string): ApprovalRequest[] {
+  const suffix = ".request.json";
+  return readdirSync(directory)
+    .filter((entry) => entry.endsWith(suffix))
+    .map((entry) => entry.slice(0, -suffix.length))
+    .filter((id) => requestIdPattern.test(id))
+    .flatMap((id) => approvalRequest(directory, id) ?? []);
+}
+
+export function writeRequest(directory: string, request: ApprovalRequest) {
+  writeLocal(path(directory, request.id, "request.json"), JSON.stringify(request), 0o640, false);
+}
+
+export function readAnswer(directory: string, id: string) {
+  return readOptional(path(directory, id, "answer.jws"), 16 * 1024);
+}
+
+export function removeAnswer(directory: string, id: string) {
+  unlinkSync(path(directory, id, "answer.jws"));
+}
+
+export function removeRequest(directory: string, id: string) {
+  unlinkSync(path(directory, id, "request.json"));
+}
+
+export function writeAnswer(directory: string, id: string, jws: string) {
+  writeLocal(path(directory, id, "answer.jws"), jws, 0o640, false);
+}
