@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * The bounded OWNER MANDATE and the pilot ODRL adapter (framework A4/A5, profile C1 rules).
  *
@@ -287,7 +288,7 @@ function engineRequest(intent: ActionIntent, agent: Iri, at: string): EngineRequ
   };
 }
 
-/** Pay rules name the verified payee. Other rules keep the action recipient as context. */
+/** Scope pay rules before invoking the selected policy engine. */
 export function evaluateMandatePolicy(
   engine: PolicyEngine,
   policy: OdrlPolicy,
@@ -306,24 +307,26 @@ export function evaluateMandatePolicy(
     attributes: verifiedPayee ? { recipient: verifiedPayee } : {},
   };
   const at = new Date(request.at);
-  const scope = (rules: readonly OdrlRule[] | undefined) =>
+  const scope = (rules: readonly OdrlRule[] | undefined, prohibition: boolean) =>
     rules?.flatMap((rule) => {
       if (!isPayeeScopedRule(rule)) return [rule];
       const constraints = rule.constraints ?? [];
       if (
-        !verifiedPayee ||
-        constraints.some(
-          (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, at),
-        )
+        verifiedPayee
+          ? constraints.some(
+              (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, at),
+            )
+          : !prohibition
       )
         return [];
+      // With no verified payee, the recipient cannot narrow an otherwise applicable prohibition.
       return [{ ...rule, constraints: constraints.filter((c) => c.leftOperand !== "recipient") }];
     });
   return engine.evaluate(
     {
       ...policy,
-      permissions: scope(policy.permissions),
-      prohibitions: scope(policy.prohibitions),
+      permissions: scope(policy.permissions, false),
+      prohibitions: scope(policy.prohibitions, true),
     },
     request,
   );

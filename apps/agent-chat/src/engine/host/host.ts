@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import {
   type AgentRuntime,
   applicationTermsFor,
@@ -63,7 +64,7 @@ type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 interface Question {
   readonly actionDigest: string;
   readonly conversation: string;
-  readonly ruleText: string;
+  readonly ruleText?: string;
   readonly chatText: string;
 }
 
@@ -214,8 +215,11 @@ export class EngineHost {
         question?.agent !== check.agent ||
         question.kind !== "ask-principal" ||
         !question.chat
-      )
-        throw new Error("The engine did not record the pending question");
+      ) {
+        // A question with no rule (a trust or evidence ask) shows the gate's chat text alone.
+        if (!explicit?.chat) throw new Error("The engine did not record the pending question");
+        return { chatText: explicit.chat.text };
+      }
       return { chatText: question.chat.text, ruleText: check.rule.text };
     };
     return [

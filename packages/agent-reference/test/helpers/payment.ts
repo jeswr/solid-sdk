@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect } from "vitest";
 import type { GateContext } from "../../src/gates/common.js";
@@ -199,7 +200,11 @@ export async function paymentFixture(
     ...extra,
   };
   // Each restart loads the same independently provisioned anchors.
-  const make = async ({ address }: { address?: string } = { address: descriptionUrl }) => {
+  const make = async (
+    { address, mandateJws = p.mandateJws }: { address?: string; mandateJws?: string } = {
+      address: descriptionUrl,
+    },
+  ) => {
     const rtOptions = {
       identity: {
         actor: p.identity.actor,
@@ -208,7 +213,7 @@ export async function paymentFixture(
       },
       actorKeys: [p.actorKey],
       trust: await TrustStore.load(cast.trust.get("payer")),
-      mandateJws: p.mandateJws,
+      mandateJws,
       representationJws: p.representationJws,
       accepted: [CONFIG_ED25519],
       handlers: action === "pay" ? [serviceHandler] : [],
@@ -286,12 +291,12 @@ export async function paymentFixture(
     reuse?: string,
     reference?: string,
     name = "payee",
-    unverified = false,
+    { unverified = false, offeror = name }: { unverified?: boolean; offeror?: string } = {},
   ) => {
     let held = agreements.get(reuse ?? key);
     if (unverified) held = { digest: "unverified-terms", invoice: "urn:invoice" };
     if (action === "pay" && !held) {
-      const supplier = suppliers.get(name);
+      const supplier = suppliers.get(offeror);
       const invoice = await required(supplier).mintIdentifier();
       const sent = await required(supplier).startNegotiation({
         peer: { actor: p.identity.actor, party: p.identity.party },

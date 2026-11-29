@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { TraceRecorder } from "@jeswr/agent-reference/host";
 import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EngineHost, type PrincipalSignKind } from "../src/engine/host/index.js";
 import { changeMandate, readMeters } from "../src/engine/host/mandate.js";
 
@@ -122,6 +124,9 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     await host.tools.buyProduct(jacket);
     expect(await paymentMessages(host)).toHaveLength(0);
     expect(await outline(host)).toContain(
+      "errand | outbound-gate | check | P5 | pass |  | limit-exceeded",
+    );
+    expect(await outline(host)).toContain(
       "errand | outbound-gate | check | P6 | ask-principal |  | approval-required",
     );
     const { result, ask } = await answer(host, principal, "deny");
@@ -153,6 +158,9 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     const { ask, jws } = await answer(host, principal, "approve");
     expect(await paymentMessages(host)).toHaveLength(1);
     const settledTrace = await host.trace();
+    expect(await outline(host)).toContain(
+      "errand | outbound-gate | check | P6 | pass |  | approval-given",
+    );
     expect(
       settledTrace.events.some(
         ({ agent, check, verdict }) =>
@@ -235,7 +243,33 @@ describe("headless shopping", { timeout: 30_000 }, () => {
   it("reaches Peak through the retail register", async () => {
     const { host } = await session();
     await host.tools.buyProduct("p:dash2");
-    expect(host.pending()).toMatchObject([{ kind: "approval" }]);
+    const { events } = await host.trace();
+    expect(host.pending(), (await outline(host)).join("\n")).toMatchObject([{ kind: "approval" }]);
+    const firstInbound = events.findIndex(
+      ({ agent, kind }) => agent === "errand" && kind === "message-in",
+    );
+    expect(firstInbound).toBeGreaterThanOrEqual(0);
+    const firstAdmission = events
+      .slice(firstInbound + 1)
+      .findIndex(
+        ({ agent, part, kind }) =>
+          agent === "errand" && part === "inbound-gate" && kind === "decision",
+      );
+    expect(firstAdmission).toBeGreaterThanOrEqual(0);
+    expect(events[firstInbound + 1 + firstAdmission]).toMatchObject({ outcome: "admit" });
+    expect(events.slice(firstInbound + 1, firstInbound + 1 + firstAdmission)).toContainEqual(
+      expect.objectContaining({
+        agent: "errand",
+        part: "inbound-gate",
+        check: "source",
+        verdict: "pass",
+        resolution: expect.objectContaining({
+          path: expect.arrayContaining([
+            expect.objectContaining({ kind: "register", at: "Registered merchants" }),
+          ]),
+        }),
+      }),
+    );
     expect(
       (await host.trace()).events.some(
         (event) =>
@@ -246,6 +280,30 @@ describe("headless shopping", { timeout: 30_000 }, () => {
           ),
       ),
     ).toBe(true);
+  });
+
+  it("shows the gate's chat text when a pending ask has no rule text", async () => {
+    const { host } = await session();
+    await host.tools.buyProduct(socks);
+    const events = TraceRecorder.prototype.events;
+    const spy = vi.spyOn(TraceRecorder.prototype, "events").mockImplementation(function (
+      this: TraceRecorder,
+    ) {
+      return events.call(this).map((event) => {
+        if (event.kind !== "ask-principal") return event;
+        const { rule: _rule, ...question } = event;
+        return question;
+      });
+    });
+    try {
+      const [ask] = host.pending();
+      const question = (await host.trace()).events.find(({ kind }) => kind === "ask-principal");
+      expect(question?.chat?.text).toBeDefined();
+      expect(ask).toMatchObject({ chatText: question?.chat?.text });
+      expect(ask).not.toHaveProperty("ruleText");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("passes an expired approval refusal through without sending a payment", async () => {

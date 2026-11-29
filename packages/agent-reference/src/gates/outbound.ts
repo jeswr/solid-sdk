@@ -32,6 +32,7 @@ import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * The outbound gate. Every action and disclosure the core proposes is checked before anything
  * leaves: mandate, recipient, disclosure, data terms, limits and approval, evidence, in that
@@ -1105,6 +1106,7 @@ export class OutboundGate {
       this.emit({
         part: "principal",
         kind: "ask-principal",
+        actionDigest: actionDigest(intent),
         reason,
         chat: { who: "agent", text: this.approvalRequest(intent, text, evidence) },
         caption: "The gate asks the principal to approve this exact action over the task budget.",
@@ -1165,7 +1167,10 @@ export class OutboundGate {
     });
   }
 
-  private paymentApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
+  private paymentApprovalAllowed(
+    scope: Pick<IntentScopeNode, "action" | "target" | "purpose" | "recipient">,
+    verifiedPayee?: Iri,
+  ): boolean {
     const mandate = this.deps.mandate();
     return (
       !!mandate &&
@@ -1174,10 +1179,10 @@ export class OutboundGate {
         mandate.withApproval,
         {
           agent: this.deps.identity.actor,
-          action: intent.action,
-          target: intent.target,
-          purpose: intent.purpose,
-          recipient: intent.recipient,
+          action: scope.action,
+          target: scope.target,
+          purpose: scope.purpose,
+          recipient: scope.recipient,
           at: this.deps.now(),
         },
         verifiedPayee,
@@ -1245,8 +1250,9 @@ export class OutboundGate {
           (this.deps.paymentSpent?.(matched?.rule.id ?? "", limit.currency, intent) ?? Infinity) +
             Math.round(amount * 100) >
             Math.round(limit.perPeriod * 100));
-      const canAsk = !matched?.withApproval && this.paymentApprovalAllowed(intent, verifiedPayee);
-      const requiresLimitApproval = exceeded && canAsk && isPayeeScopedRule(matched?.rule);
+      const payeeScoped = isPayeeScopedRule(matched?.rule);
+      const canAsk = !matched?.withApproval && this.paymentApprovalAllowed(scope, verifiedPayee);
+      const requiresLimitApproval = exceeded && canAsk && payeeScoped;
       const approved =
         (this.deps.personApproved?.(intent) === true || decision.basis === "owner-approval") &&
         this.deps.paymentApprovalMatches?.(facts, intent) === true;
@@ -1257,6 +1263,7 @@ export class OutboundGate {
         agreement: held?.agreement,
         proofsVerified: held?.proofsVerified ?? false,
         inEffect: held?.inEffect ?? false,
+        ...(payeeScoped ? { payeeScope: { verifiedPayee } } : {}),
         protocolScoped:
           (ctx.configuration?.layers.settlement ?? "rdf-order") ===
           (this.deps.settlement?.id ?? "rdf-order"),
@@ -1812,6 +1819,7 @@ export class OutboundGate {
         this.emit({
           part: "principal",
           kind: "ask-principal",
+          actionDigest: subject,
           reason: "method-not-accepted",
           chat: { who: "agent", text: request },
           caption:
@@ -1889,6 +1897,7 @@ export class OutboundGate {
       this.emit({
         part: "principal",
         kind: "ask-principal",
+        actionDigest: subject,
         reason: "approval-required",
         chat: {
           who: "agent",
@@ -1919,7 +1928,7 @@ export class OutboundGate {
       ? "This payment exceeds the mandate's per-action or calendar-month limit."
       : this.exceededLimit(intent);
     if (paymentExceeded) {
-      const mayAsk = this.paymentApprovalAllowed(intent, verifiedPayee);
+      const mayAsk = this.paymentApprovalAllowed(scope, verifiedPayee);
       if (!mayAsk) {
         this.verdict(
           verdicts,
@@ -1998,6 +2007,7 @@ export class OutboundGate {
       this.emit({
         part: "principal",
         kind: "ask-principal",
+        actionDigest: subject,
         chat: { who: "agent", text: request },
         caption: `${this.owner} is asked to approve this exact action; the approval will be bound to its digest.`,
       });
@@ -2079,7 +2089,11 @@ export class OutboundGate {
     conversation?: Iri,
     purpose?: Iri,
   ): boolean {
-    if (party && this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose)) {
+    const gate = this.deps.gate;
+    const resolver = gate.resolver;
+    const needsRegistration =
+      !!party && !!this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose);
+    if (needsRegistration && (!gate.trust?.levels.includes("register") || !resolver || !task)) {
       this.verdict(
         verdicts,
         subject,
@@ -2090,7 +2104,6 @@ export class OutboundGate {
       );
       return false;
     }
-    const resolver = this.deps.gate.resolver;
     if (!party) {
       this.verdict(
         verdicts,
@@ -2114,8 +2127,14 @@ export class OutboundGate {
       );
       return true;
     }
-    const label = this.deps.gate.taskLabel?.(task) ?? idWords(task, this.name);
-    const r = resolver.resolveRecipient({ party, task, taskLabel: label, at: this.deps.now() });
+    const label = gate.taskLabel?.(task) ?? idWords(task, this.name);
+    const r = resolver.resolveRecipient({
+      party,
+      task,
+      taskLabel: label,
+      at: this.deps.now(),
+      ...(needsRegistration ? { registeredRole: true } : {}),
+    });
     const resolution = resolutionTrace(r, this.deps.gate);
     if (r.outcome === "accepted") {
       this.verdict(verdicts, subject, "recipient", "pass", `${this.name(party)}: ${r.answer}`, {
@@ -2124,7 +2143,12 @@ export class OutboundGate {
       });
       return true;
     }
-    if (r.outcome === "no-route" && conversation && this.deps.isReplyTo(conversation, party)) {
+    if (
+      r.outcome === "no-route" &&
+      !needsRegistration &&
+      conversation &&
+      this.deps.isReplyTo(conversation, party)
+    ) {
       this.verdict(
         verdicts,
         subject,
@@ -2157,6 +2181,24 @@ export class OutboundGate {
       ...resolution,
     });
     return false;
+  }
+
+  private registeredRecipient(actor?: Iri, party?: Iri, task?: Iri): boolean {
+    const gate = this.deps.gate;
+    return (
+      !!actor &&
+      !!party &&
+      !!task &&
+      this.deps.recipientBound?.(actor, party) === true &&
+      gate.trust?.levels.includes("register") === true &&
+      gate.resolver?.resolveRecipient({
+        party,
+        task,
+        taskLabel: gate.taskLabel?.(task) ?? idWords(task, this.name),
+        registeredRole: true,
+        at: this.deps.now(),
+      }).outcome === "accepted"
+    );
   }
 
   /** Disclosure: is what goes out what the request and the purpose need, and no more? */
@@ -2774,6 +2816,7 @@ export class OutboundGate {
       this.emit({
         part: "principal",
         kind: "ask-principal",
+        actionDigest: actionDigest(intent),
         reason: "approval-required",
         chat: {
           who: "agent",
@@ -2935,6 +2978,11 @@ export class OutboundGate {
         envelope.to.party ?? envelope.to.actor ?? "",
         purpose,
         envelope.to.actor,
+      ) &&
+      !this.registeredRecipient(
+        envelope.to.actor,
+        envelope.to.party,
+        opts.intent?.operation ?? opts.operation,
       )
     ) {
       this.verdict(
@@ -3409,6 +3457,7 @@ export class OutboundGate {
           this.emit({
             part: "principal",
             kind: "ask-principal",
+            actionDigest: actionDigest(intent),
             reason: "context-not-clear",
             chat: {
               who: "agent",
