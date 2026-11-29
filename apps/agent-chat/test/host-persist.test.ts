@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+import { AgentRuntime } from "@jeswr/agent-reference/host";
 import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
-import type { EngineSnapshot } from "../src/engine/host/persist.js";
+import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
+import { ERRAND, encodePayload } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { indexedDbEngineStorage, type PeerEvent } from "../src/engine/storage.js";
 
-type Row = { snapshot?: unknown; interrupted?: boolean };
+type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
 type MutableCheckpoint = {
   principal: { kid: string };
   version: number;
@@ -20,6 +23,17 @@ type MutableCheckpoint = {
   >;
 };
 
+type KeyRange = { lower: string; upper: string; lowerOpen: boolean; upperOpen: boolean };
+
+beforeAll(() => {
+  vi.stubGlobal("IDBKeyRange", {
+    bound(lower: string, upper: string, lowerOpen: boolean, upperOpen: boolean): KeyRange {
+      return { lower, upper, lowerOpen, upperOpen };
+    },
+  });
+});
+afterAll(() => vi.unstubAllGlobals());
+
 // The same staged-write, structured-cloning IndexedDB double as storage.test.ts,
 // with multiple staged writes and a barrier before transaction completion.
 function required<T>(value: T | undefined): T {
@@ -31,7 +45,9 @@ function fixture() {
   const databases = new Map<string, Map<IDBValidKey, Row>>();
   let failCheckpoint: "abort" | "throw" | undefined;
   let beforeCommit: (() => Promise<void>) | undefined;
-  let afterBegin: (() => Promise<void>) | undefined;
+  let afterCommit: (() => Promise<void>) | undefined;
+  let ledgerWrites = 0;
+  const transactions = new Map<string, Promise<void>>();
   const open = (name: string) => {
     const rows = databases.get(name) ?? new Map();
     databases.set(name, rows);
@@ -42,6 +58,23 @@ function fixture() {
           const writes = new Map<IDBValidKey, Row | undefined>();
           const reads: (() => void)[] = [];
           let aborted = false;
+          const read = <T>(get: () => T) => {
+            const request = { result: undefined as T | undefined, onsuccess: () => {} };
+            reads.push(() => {
+              request.result = structuredClone(get());
+              request.onsuccess();
+            });
+            return request;
+          };
+          const keysIn = ({ lower, upper, lowerOpen, upperOpen }: KeyRange) =>
+            [...rows.keys()]
+              .filter(
+                (key) =>
+                  typeof key === "string" &&
+                  (key > lower || (!lowerOpen && key === lower)) &&
+                  (key < upper || (!upperOpen && key === upper)),
+              )
+              .sort();
           const tx = {
             onabort: () => {},
             oncomplete: () => {},
@@ -51,13 +84,15 @@ function fixture() {
               tx.onabort();
             },
             objectStore: () => ({
-              get(key: IDBValidKey) {
-                const read = { result: undefined as unknown, onsuccess: () => {} };
-                reads.push(() => {
-                  read.result = structuredClone(rows.get(key));
-                  read.onsuccess();
-                });
-                return read;
+              get: (key: IDBValidKey) => read(() => rows.get(key)),
+              getAllKeys: (range: KeyRange) => read(() => keysIn(range)),
+              getAll: (range: KeyRange) => read(() => keysIn(range).map((key) => rows.get(key))),
+              add(value: Row, key: IDBValidKey) {
+                if (rows.has(key) || writes.has(key)) {
+                  tx.abort();
+                  return;
+                }
+                writes.set(key, structuredClone(value));
               },
               put(value: Row, key: IDBValidKey) {
                 if (
@@ -69,12 +104,14 @@ function fixture() {
                 }
                 writes.set(key, structuredClone(value));
               },
-              delete(key: IDBValidKey) {
-                writes.set(key, undefined);
+              delete(query: string | KeyRange) {
+                for (const key of typeof query === "string" ? [query] : keysIn(query)) {
+                  writes.set(key, undefined);
+                }
               },
             }),
           };
-          queueMicrotask(async () => {
+          const finished = (transactions.get(name) ?? Promise.resolve()).then(async () => {
             for (const read of reads) read();
             if (aborted) return;
             const checkpoint = [...writes.values()].some((row) => row?.snapshot);
@@ -90,14 +127,18 @@ function fixture() {
             }
             for (const [key, value] of writes) {
               if (value === undefined) rows.delete(key);
-              else rows.set(key, value);
+              else {
+                rows.set(key, value);
+                if (value.record) ledgerWrites++;
+                const snapshot = value.snapshot as MutableCheckpoint | undefined;
+                for (const runtime of Object.values(snapshot?.runtimes ?? {}))
+                  ledgerWrites += runtime.entries?.length ?? 0;
+              }
             }
-            if (afterBegin && [...writes.values()].some((row) => row?.interrupted)) {
-              const wait = afterBegin;
-              afterBegin = undefined;
-              await wait();
-            }
-            tx.oncomplete();
+          });
+          transactions.set(name, finished);
+          void finished.then(() => {
+            if (!aborted) tx.oncomplete();
           });
           return tx;
         },
@@ -147,9 +188,23 @@ function fixture() {
   }
   const options = {
     commit: "test",
-    storage,
+    storage: {
+      ...storage,
+      commit: async (...args: Parameters<typeof storage.commit>) => {
+        const generation = await storage.commit(...args);
+        const wait = afterCommit;
+        afterCommit = undefined;
+        await wait?.();
+        return generation;
+      },
+    },
     now: () => new Date("2026-11-29T10:00:00Z"),
-    authorize: vi.fn(async () => new Uint8Array([33, 54, 87, 107])),
+    authorize: vi.fn(
+      async (bytes: Uint8Array<ArrayBuffer>): Promise<AuthorizationResult> => ({
+        status: "verified",
+        challenge: Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
+      }),
+    ),
   };
   return {
     storage,
@@ -158,7 +213,7 @@ function fixture() {
       EngineHost.open({
         ...options,
         demoMode,
-        storage: demoMode ? indexedDbEngineStorage(true, { open }) : storage,
+        storage: demoMode ? indexedDbEngineStorage(true, { open }) : options.storage,
         peers: peers(),
       }),
     options,
@@ -169,9 +224,16 @@ function fixture() {
     pauseNextCheckpoint: (wait: () => Promise<void>) => {
       beforeCommit = wait;
     },
-    pauseAfterBegin: (wait: () => Promise<void>) => {
-      afterBegin = wait;
+    pauseAfterCheckpoint: (wait: () => Promise<void>) => {
+      afterCommit = wait;
     },
+    ledgerWrites: () => ledgerWrites,
+    ledgerRows: (runtime?: string) =>
+      [...required(databases.get("errand")).entries()].filter(
+        ([key]) =>
+          typeof key === "string" &&
+          key.startsWith(runtime ? `engine-ledger:[${JSON.stringify(runtime)},` : "engine-ledger:"),
+      ),
     savedRow: (demo = false) =>
       required(
         [...required(databases.get(demo ? "errand-simulated" : "errand")).entries()].find(
@@ -234,6 +296,89 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     ).toBe(true);
   });
 
+  it.each([
+    "use",
+    "stop",
+  ] as const)("rejects a signed approval in the engine after %s and reload", async (beforeReload) => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.buyProduct(jacket);
+    const ask = required(first.pending()[0]);
+    const key = f.savedRow()[1].snapshot.principal;
+    const jws = await sign(
+      key,
+      encodePayload(first.approvalDraft(ask, "approve")),
+      "awp-approval+jws",
+    );
+    if (beforeReload === "use") {
+      expect((await first.answer(ask, jws)).outbound).not.toHaveLength(0);
+    } else {
+      await first.stop();
+    }
+    await first.close();
+    const restored = await f.open();
+    if (beforeReload === "stop") await restored.resume();
+    expect(restored.pending()).toEqual([]);
+    expect(await restored.answer(ask, jws)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
+    expect(
+      (await restored.trace()).events.filter(
+        (event) =>
+          event.kind === "message-out" &&
+          event.settlement?.objects.some(({ name }) => name === "Payment order"),
+      ),
+    ).toHaveLength(beforeReload === "use" ? 1 : 0);
+  });
+
+  describe.each(["spending change", "approval", "resume"] as const)("%s authorization", (step) => {
+    it.each([
+      "failed",
+      "cancelled",
+      "wrong challenge",
+      "thrown",
+    ] as const)("signs and saves nothing when the check is %s", async (outcome) => {
+      const f = fixture();
+      const host = await f.open();
+      if (step === "approval") await host.tools.buyProduct(jacket);
+      if (step === "resume") {
+        await host.stop();
+        expect(f.options.authorize).not.toHaveBeenCalled();
+      }
+      const pending = host.pending();
+      const previous = await f.storage.load();
+      if (outcome === "failed")
+        f.options.authorize.mockResolvedValueOnce({ status: "failed", reason: "refused" });
+      if (outcome === "cancelled")
+        f.options.authorize.mockResolvedValueOnce({ status: "cancelled" });
+      if (outcome === "wrong challenge")
+        f.options.authorize.mockResolvedValueOnce({
+          status: "verified",
+          challenge: "digest-of-some-other-draft",
+        });
+      if (outcome === "thrown")
+        f.options.authorize.mockRejectedValueOnce(new Error("Passkey declined"));
+      const signing = vi.spyOn(crypto.subtle, "sign");
+      try {
+        const result =
+          step === "spending change"
+            ? limit(host, 2000)
+            : step === "approval"
+              ? host.answerApproval(required(pending[0]), "approve")
+              : host.resume();
+        await expect(result).rejects.toMatchObject({ name: "AuthorizationError" });
+        expect(signing).not.toHaveBeenCalled();
+        expect(await f.storage.load()).toEqual(previous);
+        expect(host.pending()).toEqual(pending);
+        expect(host.stopped).toBe(step === "resume");
+      } finally {
+        signing.mockRestore();
+      }
+    });
+  });
+
   it("restores a principal stop and clears it only through resume or start over", async () => {
     const f = fixture();
     const first = await f.open();
@@ -244,6 +389,70 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     await expect(restored.tools.buyProduct(socks)).rejects.toThrow(/stopped/i);
     await restored.resume();
     expect(restored.stopped).toBe(false);
+  });
+
+  it("keeps the agent stopped after discarding a damaged checkpoint", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await host.stop();
+    await host.close();
+    const [key, row] = f.savedRow();
+    f.rows().set(key, { snapshot: { ...row.snapshot, version: 999 } });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    expect(restored.stopped).toBe(true);
+    await expect(restored.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
+    await restored.close();
+    const reopened = await f.open();
+    expect(reopened.stopped).toBe(true);
+    await reopened.resume();
+    expect(reopened.stopped).toBe(false);
+  });
+
+  it("saves a trailing audit entry without applying retention compaction", async () => {
+    const f = fixture();
+    const create = vi.spyOn(AgentRuntime, "create");
+    const compact = vi.spyOn(AgentRuntime.prototype, "compact");
+    try {
+      const host = await f.open();
+      const [options] = required(
+        create.mock.calls.find(([opts]) => opts.identity.actor === ERRAND),
+      );
+      const entry = required(options.ledger).append(
+        { type: "checkpoint-fixture" },
+        f.options.now().toISOString(),
+      );
+      await host.tools.explainRules();
+      expect(compact).not.toHaveBeenCalled();
+      const saved = (await f.storage.load()).snapshot as EngineSnapshot;
+      const runtime = required(saved.runtimes["urn:errand:sam"]);
+      expect(runtime.entries.at(-1)).toEqual(entry);
+      expect(JSON.parse(runtime.state).ledgerAuditHead).toEqual({
+        seq: entry.seq,
+        hash: entry.hash,
+      });
+    } finally {
+      compact.mockRestore();
+      create.mockRestore();
+    }
+  });
+
+  it("writes each new ledger row once during a long session", async () => {
+    const f = fixture();
+    const host = await f.open();
+    const initialWrites = f.ledgerWrites();
+    const initial = (await f.storage.load()).snapshot as EngineSnapshot;
+    for (let i = 0; i < 32; i++) await host.tools.searchProducts("shoes");
+    const saved = (await f.storage.load()).snapshot as EngineSnapshot;
+    const newRows = Object.entries(saved.runtimes).reduce(
+      (total, [id, runtime]) =>
+        total + runtime.entries.length - required(initial.runtimes[id]).entries.length,
+      0,
+    );
+    expect(newRows).toBeGreaterThan(32);
+    expect(f.ledgerWrites() - initialWrites).toBe(newRows);
   });
 
   it("publishes neither a result nor a subscriber update before the checkpoint", async () => {
@@ -322,9 +531,12 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     const row = structuredClone(current);
     const saved = row.snapshot as unknown as MutableCheckpoint;
     const shopper = required(saved.runtimes["urn:errand:sam"]);
-    if (attack === "record") required(shopper.entries?.[0]).record.type = "changed";
-    if (attack === "missing entry") required(shopper.entries).pop();
-    if (attack === "missing ledger") delete shopper.entries;
+    const ledger = f
+      .ledgerRows("urn:errand:sam")
+      .sort(([, a], [, b]) => required(a.seq) - required(b.seq));
+    if (attack === "record") required(required(ledger[0])[1].record).type = "changed";
+    if (attack === "missing entry") f.rows().delete(required(ledger.at(-1))[0]);
+    if (attack === "missing ledger") for (const [key] of ledger) f.rows().delete(key);
     if (attack === "ahead") {
       const state = JSON.parse(shopper.state);
       state.ledgerAuditHead.seq++;
@@ -347,6 +559,29 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     );
     expect(await restored.tools.explainRules()).toEqual([]);
     expect(f.savedRow()[1].snapshot.principal.kid).not.toBe(saved.principal.kid);
+  });
+
+  it("moves older inline ledger entries to rows while preserving spent amounts", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await limit(host, 2000);
+    await host.tools.buyProduct(socks);
+    await host.close();
+    const saved = (await f.storage.load()).snapshot as EngineSnapshot;
+    const [key] = f.savedRow();
+    f.rows().set(key, { snapshot: { ...saved, version: 2 } });
+    for (const [ledgerKey] of f.ledgerRows()) f.rows().delete(ledgerKey);
+
+    const restored = await f.open();
+    expect(restored.notices).toEqual([]);
+    expect(await restored.tools.explainRules()).toMatchObject([{ used: { minor: 1200 } }]);
+    expect(f.savedRow()[1].snapshot.version).toBe(3);
+    const migrated = (await f.storage.load()).snapshot as EngineSnapshot;
+    for (const [id, runtime] of Object.entries(saved.runtimes)) {
+      expect(migrated.runtimes[id]?.entries.slice(0, runtime.entries.length)).toEqual(
+        runtime.entries,
+      );
+    }
   });
 
   it("loads the previous writer's last commit on lock handover", async () => {
@@ -378,17 +613,29 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    f.pauseAfterBegin(() => {
-      entered();
-      return gate;
-    });
+    const startNegotiation = AgentRuntime.prototype.startNegotiation;
+    const running = vi
+      .spyOn(AgentRuntime.prototype, "startNegotiation")
+      .mockImplementationOnce(async function (this: AgentRuntime, ...args) {
+        try {
+          const result = await startNegotiation.apply(this, args);
+          entered();
+          await gate;
+          return result;
+        } finally {
+          running.mockRestore();
+        }
+      });
     const published = vi.fn();
     writer.subscribe(published);
     const buying = expect(writer.tools.buyProduct(jacket)).rejects.toThrow(/stopped/i);
     await begun;
-    await second.stop();
-    expect((await f.storage.load()).stops).toHaveLength(1);
-    release();
+    try {
+      await second.stop();
+      expect((await f.storage.load()).stops).toHaveLength(1);
+    } finally {
+      release();
+    }
     await buying;
     expect(writer.stopped).toBe(true);
     expect(writer.pending()).toEqual([]);
@@ -400,6 +647,29 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     await second.close();
     await writer.close();
     expect((await f.open()).stopped).toBe(true);
+  });
+
+  it("returns an already-saved tool result when a stop arrives before the generation check", async () => {
+    const f = fixture();
+    const writer = await f.open();
+    const second = await f.open();
+    const published = vi.fn(() => ({ stopped: writer.stopped, pending: writer.pending() }));
+    writer.subscribe(published);
+    f.pauseAfterCheckpoint(async () => {
+      expect(published).not.toHaveBeenCalled();
+      await second.stop();
+      expect((await f.storage.load()).stops).toHaveLength(1);
+    });
+
+    expect(await writer.tools.searchProducts("shoes")).not.toHaveLength(0);
+    expect(writer.stopped).toBe(true);
+    expect(published).toHaveBeenCalledOnce();
+    expect(published).toHaveLastReturnedWith({ stopped: true, pending: [] });
+    expect(Object.values(required((await writer.trace()).scenario.steps))).toContain(
+      "Search products",
+    );
+    expect((await f.storage.load()).stops).toEqual([]);
+    await expect(writer.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
   });
 
   it("stores only non-extractable signing keys and omits passkey bytes and in-flight tool input", async () => {
@@ -432,8 +702,13 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
     expect(f.savedRow()[1].snapshot.principal.kid).toBe(key);
     expect(f.savedRow(true)[1].snapshot.principal.kid).not.toBe(key);
     await demo.startOver();
-    expect((await f.storage.load()).snapshot).toBeUndefined();
-    expect((await f.demo.load()).snapshot).toBeUndefined();
+    const standardSaved = await f.storage.load();
+    const demoSaved = await f.demo.load();
+    expect(standardSaved.snapshot).toBeUndefined();
+    expect(demoSaved.snapshot).toBeUndefined();
+    expect(standardSaved.invalid).toBe(false);
+    expect(demoSaved.invalid).toBe(false);
+    expect(f.ledgerRows()).toHaveLength(0);
   });
 
   it("works in memory when storage is unavailable", async () => {

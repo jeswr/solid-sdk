@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -8802,6 +8803,11 @@ export class AgentRuntime {
     return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
+  /** Save the current state and audit head for a host-managed checkpoint. */
+  checkpoint(): Promise<void> {
+    return this.exclusive(async () => this.saveState());
+  }
+
   /** Apply the retention policy now (it also runs before new conversations are opened). */
   compact(): Promise<CompactionReport> {
     return this.exclusive(async () => {
@@ -10815,16 +10821,22 @@ export class AgentRuntime {
       this.pendingRateRefusals = 0;
       this.rateRefusalDetails = [];
     }
-    let prune: (() => void) | undefined;
+    const prune =
+      this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
+        ? this.ledger.preparePruning?.(this.now())
+        : undefined;
+    this.saveState();
+    prune?.();
+  }
+
+  private saveState(): void {
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
-      prune = this.ledger.preparePruning?.(this.now());
       this.state.ledgerAuditHead = this.trustedAuditHead();
     } else if (this.ledger.reloaded !== undefined) {
       this.state.ledgerAuditHead = this.ledger.head?.();
     }
     this.store.save(copyData(this.state));
     this.inboundCheckpointPending = false;
-    prune?.();
   }
 
   private result(

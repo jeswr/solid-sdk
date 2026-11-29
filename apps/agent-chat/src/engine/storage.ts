@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 import {
   actionDigest,
   type ConsentRecord,
@@ -539,12 +540,17 @@ export async function restoreSnapshot(value: unknown): Promise<
 
 const ENGINE_KEY = "engine";
 const CONTROL_KEY = "engine-control";
+const LEDGER_PREFIX = "engine-ledger:";
+const ledgerRange = () => IDBKeyRange.bound(LEDGER_PREFIX, "engine-ledger;", false, true);
+const ledgerKey = (runtime: string, seq: number) =>
+  `${LEDGER_PREFIX}${JSON.stringify([runtime, seq])}`;
 
 interface EngineControl {
   readonly generation: number;
   readonly checkpoint?: number;
   readonly principalKid?: string;
   readonly halted?: boolean;
+  readonly stopped?: boolean;
   readonly interrupted?: boolean;
   readonly stops?: readonly string[];
 }
@@ -554,28 +560,71 @@ export interface StoredEngine {
   readonly snapshot?: unknown;
   readonly invalid: boolean;
   readonly halted: boolean;
+  readonly stopped: boolean;
   readonly interrupted: boolean;
   readonly stops: readonly string[];
 }
 
+interface LedgerRow {
+  readonly seq: number;
+}
+
 interface Checkpoint {
   readonly principal: { readonly kid: string };
-  readonly runtimes: Readonly<Record<string, { state?: string; entries: readonly unknown[] }>>;
+  readonly stopped: boolean;
+  readonly runtimes: Readonly<Record<string, { state?: string; entries: readonly LedgerRow[] }>>;
 }
 
 export interface EngineStorage {
   load(): Promise<StoredEngine>;
+  /** Read control and checkpoint metadata without loading the history. */
+  loadControl(): Promise<StoredEngine>;
   begin(expected: number): Promise<void>;
   commit<T extends Checkpoint>(checkpoint: T, expected: number): Promise<number>;
   halt(expected: number): Promise<number>;
   queueStop(instruction: string, expected: number): Promise<number>;
-  clear(expected?: number, halted?: boolean): Promise<number>;
+  clear(expected?: number, control?: { halted?: boolean; stopped?: boolean }): Promise<number>;
   clearOtherMode(): Promise<void>;
 }
 
 function nextGeneration(generation: number): number {
   if (!Number.isSafeInteger(generation + 1)) throw new Error("Errand storage generation exhausted");
   return generation + 1;
+}
+
+function restoreLedgerRows(
+  snapshot: Record<string, unknown>,
+  keys: IDBValidKey[],
+  rows: unknown[],
+): Record<string, unknown> | undefined {
+  const runtimes = fields(snapshot.runtimes);
+  if (!runtimes || keys.length !== rows.length) return undefined;
+  const entries = new Map<string, LedgerRow[]>();
+  for (const [id, runtime] of Object.entries(runtimes)) {
+    const data = fields(runtime);
+    if (!data || Object.hasOwn(data, "entries")) return undefined;
+    entries.set(id, []);
+  }
+  for (const [i, key] of keys.entries()) {
+    if (typeof key !== "string" || !key.startsWith(LEDGER_PREFIX)) return undefined;
+    const row = fields(rows[i]);
+    if (!row || typeof row.seq !== "number" || !count(row.seq) || row.seq === 0) return undefined;
+    const parts: unknown = JSON.parse(key.slice(LEDGER_PREFIX.length));
+    if (!Array.isArray(parts) || typeof parts[0] !== "string") return undefined;
+    const id = parts[0];
+    const ledger = entries.get(id);
+    if (!ledger || key !== ledgerKey(id, row.seq)) return undefined;
+    ledger.push(row as typeof row & LedgerRow);
+  }
+  return {
+    ...snapshot,
+    runtimes: Object.fromEntries(
+      Object.entries(runtimes).map(([id, runtime]) => [
+        id,
+        { ...fields(runtime), entries: entries.get(id)?.sort((a, b) => a.seq - b.seq) },
+      ]),
+    ),
+  };
 }
 
 /** Runtime checkpoints have their own rows, independent of the legacy gate snapshot. */
@@ -588,6 +637,7 @@ export function indexedDbEngineStorage(
   async function transaction<T>(
     mode: IDBTransactionMode,
     use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
+    includeLedger = false,
   ): Promise<T> {
     const db = await connect();
     return new Promise<T>((resolve, reject) => {
@@ -599,7 +649,10 @@ export function indexedDbEngineStorage(
       const store = tx.objectStore(STORE);
       const checkpointRead = store.get(ENGINE_KEY);
       const controlRead = store.get(CONTROL_KEY);
-      let remaining = 2;
+      const keys = includeLedger ? store.getAllKeys(ledgerRange()) : undefined;
+      const entries = includeLedger ? store.getAll(ledgerRange()) : undefined;
+      const reads = [checkpointRead, controlRead, ...(keys && entries ? [keys, entries] : [])];
+      let remaining = reads.length;
       let result: T;
       const ready = () => {
         if (--remaining) return;
@@ -612,13 +665,14 @@ export function indexedDbEngineStorage(
               optional(string)(raw.principalKid) &&
               optional(bool)(raw.interrupted) &&
               optional(bool)(raw.halted) &&
+              optional(bool)(raw.stopped) &&
               optional(strings)(raw.stops) &&
               (raw.checkpoint === undefined || Number(raw.checkpoint) <= Number(raw.generation))
             : controlRead.result === undefined;
           const control =
             validControl && raw ? (raw as unknown as EngineControl) : { generation: 0 };
           const snapshot = fields(row?.snapshot);
-          const invalid =
+          let invalid =
             !validControl ||
             (checkpointRead.result === undefined
               ? control.checkpoint !== undefined
@@ -626,12 +680,26 @@ export function indexedDbEngineStorage(
                 control.checkpoint === undefined ||
                 snapshot.generation !== control.checkpoint ||
                 fields(snapshot.principal)?.kid !== control.principalKid);
+          let restored = row?.snapshot;
+          if (!invalid && keys && entries) {
+            if (snapshot?.version === 3) {
+              try {
+                restored = restoreLedgerRows(snapshot, keys.result, entries.result);
+              } catch {
+                restored = undefined;
+              }
+              invalid = restored === undefined;
+            } else if (keys.result.length !== 0) {
+              invalid = true;
+            }
+          }
           result = use(
             {
               generation: control.generation,
-              snapshot: row?.snapshot,
+              snapshot: restored,
               invalid,
               halted: control.halted === true,
+              stopped: raw?.stopped === true,
               interrupted: control.interrupted === true,
               stops: control.stops ?? [],
             },
@@ -643,8 +711,7 @@ export function indexedDbEngineStorage(
           tx.abort();
         }
       };
-      checkpointRead.onsuccess = ready;
-      controlRead.onsuccess = ready;
+      for (const read of reads) read.onsuccess = ready;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(tx.error ?? new Error("Errand transaction aborted"));
     });
@@ -661,7 +728,8 @@ export function indexedDbEngineStorage(
   }
 
   return {
-    load: () => transaction("readonly", (saved) => saved),
+    load: () => transaction("readonly", (saved) => saved, true),
+    loadControl: () => transaction("readonly", (saved) => saved),
     begin: (expected) =>
       write(expected, (saved, control, store) => {
         if (saved.halted || saved.invalid || saved.stops.length) throw new GenerationConflict();
@@ -670,23 +738,26 @@ export function indexedDbEngineStorage(
     commit: (checkpoint, expected) =>
       write(expected, (saved, _control, store) => {
         if (saved.halted || saved.invalid) throw new GenerationConflict();
-        const previous = saved.snapshot as Checkpoint | undefined;
+        const previous = saved.snapshot as (Checkpoint & { version: number }) | undefined;
         const generation = nextGeneration(expected);
         const runtimes = Object.fromEntries(
-          Object.entries(checkpoint.runtimes).map(([id, delta]) => {
+          Object.entries(checkpoint.runtimes).map(([id, { entries, ...delta }]) => {
             const prior = previous?.runtimes[id];
             const state = delta.state ?? prior?.state;
             if (state === undefined) throw new Error("Missing runtime state at checkpoint");
-            return [
-              id,
-              { ...delta, state, entries: [...(prior?.entries ?? []), ...delta.entries] },
-            ];
+            // Older engine checkpoints stored their history inline. Move it once, atomically.
+            if (previous?.version === 2) {
+              for (const entry of prior?.entries ?? []) store.add(entry, ledgerKey(id, entry.seq));
+            }
+            for (const entry of entries) store.add(entry, ledgerKey(id, entry.seq));
+            return [id, { ...delta, state }];
           }),
         );
-        const snapshot = { ...checkpoint, runtimes, version: 2, generation };
+        const { stopped, ...data } = checkpoint;
+        const snapshot = { ...data, runtimes, version: 3, generation };
         store.put({ snapshot }, ENGINE_KEY);
         store.put(
-          { generation, checkpoint: generation, principalKid: snapshot.principal.kid },
+          { generation, checkpoint: generation, principalKid: snapshot.principal.kid, stopped },
           CONTROL_KEY,
         );
         return generation;
@@ -704,11 +775,12 @@ export function indexedDbEngineStorage(
         store.put({ ...control, generation, stops: [...saved.stops, instruction] }, CONTROL_KEY);
         return generation;
       }),
-    clear: (expected, halted = false) =>
+    clear: (expected, { halted = false, stopped = false } = {}) =>
       write(expected, (_saved, control, store) => {
         const generation = nextGeneration(control.generation);
         store.delete(ENGINE_KEY);
-        store.put({ generation, halted }, CONTROL_KEY);
+        store.delete(ledgerRange());
+        store.put({ generation, halted, stopped }, CONTROL_KEY);
         return generation;
       }),
     clearOtherMode: async () => {

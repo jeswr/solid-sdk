@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 import type { DeviceKey } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
@@ -27,6 +28,7 @@ import {
 import { feesFor, PRODUCTS, productById, storeById } from "../world.js";
 import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
 import {
+  AuthorizationError,
   DISCARDED,
   type EngineCheckpoint,
   type EngineOpenOptions,
@@ -35,6 +37,7 @@ import {
   SAVE_FAILED,
   sessionPrincipal,
   sign,
+  signingChallenge,
   TRACE_LIMIT,
   type TraceCheckpoint,
 } from "./persist.js";
@@ -186,7 +189,7 @@ export class EngineHost {
     host.#storage = options.storage ?? indexedDbEngineStorage(demo);
     let saved: StoredEngine;
     try {
-      saved = await host.#storage.load();
+      saved = await host.#storage.loadControl();
     } catch {
       host.#storage = undefined;
       host.#writer = true;
@@ -300,7 +303,7 @@ export class EngineHost {
     }
     let kid: string | undefined;
     for (;;) {
-      const current = await storage.load();
+      const current = await storage.loadControl();
       if (current.halted) throw new Error(SAVE_FAILED);
       const saved = readSnapshot(current);
       if (!saved || (kid && kid !== saved.principal.kid))
@@ -532,14 +535,17 @@ export class EngineHost {
           if (this.#storage) await this.#refresh(true, false);
           throw error;
         }
+        let current: boolean;
         try {
-          await this.#checkpoint(step, title);
+          current = await this.#checkpoint(step, title);
         } catch (error) {
           return await this.#writeError(error);
         }
+        // A superseded step still committed. Refresh so subscribers see the new control first.
+        if (!current) await this.#refresh(true, false);
         if (this.#closed) throw new Error("The shopping session is closed.");
         this.#busy = false;
-        this.#publish();
+        if (current) this.#publish();
         return result;
       } finally {
         this.#busy = false;
@@ -569,8 +575,25 @@ export class EngineHost {
     const principal = this.#principal;
     const bytes = encodePayload(value);
     if (!principal || !this.#options) throw new Error("No session signing key");
-    if (this.#options.authorize) await this.#options.authorize(bytes.slice(), kind);
-    else if (!this.#options.demoMode) throw new Error("This change requires a passkey check.");
+    if (this.#options.authorize) {
+      let verified: boolean;
+      try {
+        const challenge = await signingChallenge(bytes);
+        const result = await this.#options.authorize(bytes.slice(), kind, challenge);
+        verified =
+          typeof result === "object" &&
+          result !== null &&
+          result.status === "verified" &&
+          result.challenge === challenge;
+      } catch (error) {
+        throw new AuthorizationError("Passkey declined or could not be verified.", {
+          cause: error,
+        });
+      }
+      if (!verified) throw new AuthorizationError("Passkey declined or could not be verified.");
+    } else if (!this.#options.demoMode) {
+      throw new AuthorizationError("This change requires a passkey check.");
+    }
     if (principal !== this.#principal || this.#halted || this.#closed)
       throw new Error("The shopping session changed.");
     return sign(principal, bytes, kind);
@@ -593,7 +616,7 @@ export class EngineHost {
   #observe(saved: StoredEngine): void {
     this.#generation = saved.generation;
     this.#halted ||= saved.halted;
-    this.#stopped = this.#halted || saved.stops.length > 0;
+    this.#stopped = this.#halted || saved.stopped || saved.stops.length > 0;
     if (saved.halted) this.#notices.add(SAVE_FAILED);
   }
 
@@ -602,14 +625,25 @@ export class EngineHost {
     for (;;) {
       let saved: StoredEngine;
       try {
-        saved = await this.#storage.load();
+        if (force && this.#writer) {
+          saved = await this.#storage.load();
+        } else {
+          saved = await this.#storage.loadControl();
+          if (!force && saved.generation === this.#generation) return;
+          if (this.#writer) saved = await this.#storage.load();
+        }
       } catch {
         await this.#halt();
         return;
       }
       if (!force && saved.generation === this.#generation) return;
       const reset =
-        !opening && saved.generation > 0 && saved.snapshot === undefined && !saved.invalid;
+        !opening &&
+        saved.generation > 0 &&
+        saved.snapshot === undefined &&
+        !saved.invalid &&
+        !saved.stopped &&
+        !saved.halted;
       this.#discard();
       this.#observe(saved);
       if (reset) {
@@ -658,7 +692,10 @@ export class EngineHost {
       this.#notices.add(DISCARDED);
       if (!this.#storage) throw error;
       const stopPending = saved.stops.length > 0;
-      this.#generation = await this.#storage.clear(this.#generation, stopPending);
+      this.#generation = await this.#storage.clear(this.#generation, {
+        halted: stopPending,
+        stopped: saved.stopped || stopPending,
+      });
       if (stopPending) {
         this.#halted = true;
         this.#stopped = true;
@@ -675,11 +712,24 @@ export class EngineHost {
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
     if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
+    if (saved?.stopped && !this.#world.shopperState.load().principalControl?.stopped) {
+      if (!this.#principal) throw new Error("No session signing key");
+      await this.#applyStop(
+        await sign(
+          this.#principal,
+          encodePayload(controlInstruction("stop", this.#generation + 1, this.#now())),
+          "awp-principal-instruction+jws",
+        ),
+      );
+    }
     await this.#recover();
-    await this.#checkpoint(
-      step,
-      snapshot ? "Recover the shopping session" : "Open the shopping session",
-    );
+    if (
+      !(await this.#checkpoint(
+        step,
+        snapshot ? "Recover the shopping session" : "Open the shopping session",
+      ))
+    )
+      throw new GenerationConflict();
   }
 
   #signer(principal: DeviceKey): PrincipalSigner {
@@ -697,7 +747,7 @@ export class EngineHost {
       await this.#deliver(runtime, await runtime.recover());
   }
 
-  async #checkpoint(step: number, title: string): Promise<void> {
+  async #checkpoint(step: number, title: string): Promise<boolean> {
     const newEvents = await this.#recorder.drain();
     const offset = this.#archive.dropped + this.#archive.events.length;
     const events = [
@@ -727,6 +777,7 @@ export class EngineHost {
         { chatText, ...(ruleText === undefined ? {} : { ruleText }) },
       ]),
     );
+    const stopped = this.#world.shopperState.load().principalControl?.stopped === true;
     if (this.#storage) {
       const { checkpoints, paymentLedger } = this.#world;
       const principal = this.#principal;
@@ -739,7 +790,7 @@ export class EngineHost {
               const head = cursor.ledger.head();
               const stateHead = cursor.state.load().ledgerAuditHead;
               if (head.seq !== stateHead?.seq || head.hash !== stateHead.hash)
-                await runtime.compact();
+                await runtime.checkpoint();
               return [
                 id,
                 cursor.delta(
@@ -755,6 +806,7 @@ export class EngineHost {
       this.#generation = await this.#storage.commit(
         {
           principal,
+          stopped,
           runtimes,
           trace,
           payments: paymentLedger.entries,
@@ -772,15 +824,15 @@ export class EngineHost {
         } satisfies EngineCheckpoint,
         this.#generation,
       );
-      if ((await this.#storage.load()).generation !== this.#generation)
-        throw new GenerationConflict();
+      if ((await this.#storage.loadControl()).generation !== this.#generation) return false;
       for (const { cursor } of checkpoints.values()) cursor.committed();
     }
-    this.#stopped = this.#world.shopperState.load().principalControl?.stopped === true;
+    this.#stopped = stopped;
     this.#archive = trace;
     this.#published = pending;
     this.#questionWords = questions;
     this.#ready = true;
+    return true;
   }
 
   async #writeError(error: unknown): Promise<never> {
@@ -806,7 +858,7 @@ export class EngineHost {
         this.#generation = await storage.halt(this.#generation);
       } catch (error) {
         if (!(error instanceof GenerationConflict) || !kid) throw error;
-        const latest = await storage.load();
+        const latest = await storage.loadControl();
         if (readSnapshot(latest)?.principal.kid !== kid) return;
         this.#generation = await storage.halt(latest.generation);
       }

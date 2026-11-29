@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 import { createDeviceKey, type DeviceKey } from "@jeswr/agent-consent";
 import {
   LEDGER_GENESIS,
@@ -11,7 +12,7 @@ import {
   type SigningKey,
   type TraceEvent,
 } from "@jeswr/agent-reference/host";
-import { CompactSign, calculateJwkThumbprint, compactVerify, importJWK } from "jose";
+import { base64url, CompactSign, calculateJwkThumbprint, compactVerify, importJWK } from "jose";
 import type { EngineStorage, SessionPeers, StoredEngine } from "../storage.js";
 
 export const SAVE_FAILED = "This session could not be saved. The agent has stopped.";
@@ -20,14 +21,31 @@ export const TRACE_LIMIT = 10_000;
 
 type SignedKind = "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws";
 
+export type AuthorizationResult =
+  | { readonly status: "verified"; readonly challenge: string }
+  | { readonly status: "failed"; readonly reason?: string }
+  | { readonly status: "cancelled" };
+
+export class AuthorizationError extends Error {
+  override readonly name = "AuthorizationError";
+}
+
+export async function signingChallenge(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  return base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
 export interface EngineOpenOptions {
   readonly commit: string;
   readonly demoMode?: boolean;
   readonly now?: () => Date;
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
-  /** Completes the passkey check for these exact bytes or rejects. Only success is used. */
-  readonly authorize?: (bytes: Uint8Array, kind: SignedKind) => Promise<unknown>;
+  /** Verify the principal for these draft bytes using their base64url SHA-256 digest. */
+  readonly authorize?: (
+    bytes: Uint8Array<ArrayBuffer>,
+    kind: SignedKind,
+    challenge: string,
+  ) => Promise<AuthorizationResult>;
 }
 
 export interface RuntimeCheckpoint {
@@ -61,12 +79,13 @@ interface CheckpointData {
 }
 
 export interface EngineSnapshot extends CheckpointData {
-  readonly version: 2;
+  readonly version: 2 | 3;
   readonly generation: number;
   readonly runtimes: Readonly<Record<string, RuntimeCheckpoint>>;
 }
 
 export interface EngineCheckpoint extends CheckpointData {
+  readonly stopped: boolean;
   readonly runtimes: Readonly<
     Record<string, Omit<RuntimeCheckpoint, "state"> & { state?: string }>
   >;
@@ -82,7 +101,7 @@ export function readSnapshot(saved: StoredEngine): EngineSnapshot | undefined {
   const snapshot = saved.snapshot as EngineSnapshot;
   const { trace } = snapshot;
   if (
-    snapshot.version !== 2 ||
+    (snapshot.version !== 2 && snapshot.version !== 3) ||
     !snapshot.principal ||
     !snapshot.runtimes ||
     !snapshot.questions ||
