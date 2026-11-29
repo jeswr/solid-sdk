@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+
 import { assertJsonBounds, BoundsError, DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
+import { Buffer } from "../platform/index.js";
 import { rejectDuplicateJsonMembers } from "./strict-json.js";
 
 /**

@@ -1,19 +1,20 @@
 // AUTHORED-BY Codex GPT-6
 /** Research-grade, unaudited; sparq commitment-signed credentials (not standard VCs),
  * exclusively test-only issuer keys. No holder, absence or completeness binding. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash } from "crypto";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync } from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { registerHooks } from "module";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { resolve } from "path";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { fileURLToPath, pathToFileURL } from "url";
+
 import { z } from "zod";
 import { scopedUrn } from "../../core/canonical.js";
 import { resultCredentialGraph } from "../../model/sparq-result.js";
+import {
+  Buffer,
+  createHash,
+  existsSync,
+  fileURLToPath,
+  pathToFileURL,
+  process,
+  registerHooks,
+  resolve,
+} from "../../platform/index.js";
 import { DERIVATION_LIMITS, type ProofSystem } from "../verifiers.js";
 
 export const SPARQ_ZK_RESULT = {

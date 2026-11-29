@@ -1,10 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import { parseRdfSync, type Quad } from "@jeswr/fetch-rdf";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { closeSync, fstatSync, openSync, readSync } from "fs";
 import { type Store, Writer } from "n3";
 import { IndexedStore } from "../model/indexed-store.js";
+import { Buffer, closeSync, fstatSync, openSync, readSync } from "../platform/index.js";
 
 // Match the read and write budgets so an oversized block fails before append.
 const STORE_QUAD_BYTES = 16 * 1024 * 1024;

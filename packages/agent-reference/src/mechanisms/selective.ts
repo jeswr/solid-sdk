@@ -1,13 +1,13 @@
 // AUTHORED-BY Codex GPT-6
 /** Salted digest disclosure using existing JWS and SHA-256; no hidden-value proofs. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomBytes } from "crypto";
+
 import { z } from "zod";
 import { digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
 import { id, iso } from "../core/schema.js";
 import type { EvidenceItem, JsonObject } from "../core/types.js";
 import { projectSelectiveAnnual } from "../model/selective-annual.js";
+import { randomBytes } from "../platform/index.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
 import type { SigningKey } from "./jws.js";
 import { type StatementCheck, signStatement, verifyStatement } from "./statements.js";

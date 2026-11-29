@@ -13,11 +13,7 @@
  * Integrity success, representation acceptance, source authority and authorisation are
  * four different records; none implies another.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
-import { AsyncLocalStorage } from "async_hooks";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomBytes } from "crypto";
 import type { JWK } from "jose";
 import { emailEnvelopeSchema, emailPinSchema } from "../bindings/email.js";
 import { isAgentDescriptionAddress } from "../bindings/email-mime.js";
@@ -137,6 +133,7 @@ import type { NamedValuesNode } from "../model/named-values.js";
 import { PaymentAgreementNode, PaymentFacts, type PaymentOfferNode } from "../model/payment.js";
 import { StatementQualityNode } from "../model/quality.js";
 import { mandateDataset, policySubject } from "../model/store/policy.js";
+import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
 import {
   alternativeWireId,
   CONFIGURATIONS,

@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 /** biome-ignore-all lint/style/useNamingConvention: SD-JWT serialization uses _sd and _sd_alg. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash, randomBytes } from "crypto";
+
 import { type CryptoKey, calculateJwkThumbprint, importJWK, type JWK } from "jose";
 import { z } from "zod";
 import { canonicalJson } from "../../core/canonical.js";
+import { createHash, randomBytes } from "../../platform/index.js";
 import { base64url, decodeBase64url, strictJson } from "../http.js";
 import { signAp2Jwt, verifyAp2Jwt } from "./jwt.js";
 

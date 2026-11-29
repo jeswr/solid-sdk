@@ -34,6 +34,14 @@ data through the same checked runtime:
 callers and tests are unchanged. Each module is reachable by path, for example
 `@jeswr/agent-reference/runtime/agent`.
 
+## Platform
+
+Engine code imports Node built-ins, `Buffer` and `process` through
+`src/platform/index.ts`, which re-exports the native Node objects. Use
+`packageFile(name)` for bytes and `packageText(name)` for UTF-8 text from
+bundled files, with paths relative to the package root. The platform seam
+test checks import boundaries, Node object identity and bundled file bytes.
+
 ## Gates, suites and traces
 
 - `suites/` — `SuiteRegistry`: one interface per layer (ids from the explorer model),

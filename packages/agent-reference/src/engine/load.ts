@@ -1,12 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
 import jsonld from "jsonld";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { join } from "path";
 import { isIri } from "../core/canonical.js";
 import { validateRules } from "../derive/rules.js";
+import { join, readFileSync } from "../platform/index.js";
 import { checkDocumentTerms } from "../wire/contexts.js";
 import { SCENARIO_CONTEXT, scenarioContext, scenarioJsonLdLoader } from "../wire/store-contexts.js";
 import { gateFaultPlacementProblem } from "./faulty-gate.js";

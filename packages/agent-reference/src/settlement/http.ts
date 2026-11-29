@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+
 import { canonicalJson } from "../core/canonical.js";
+import { Buffer } from "../platform/index.js";
 import { strictJson } from "../wire/strict-json.js";
 
 export interface HttpExchange {

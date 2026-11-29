@@ -1,14 +1,13 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import { bitstringStatusListEntry } from "@jeswr/solid-vc";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createPrivateKey, createPublicKey, sign } from "crypto";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
 import { mandateSchema } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
 import { NamedValuesNode, SCHEMA, scopedId } from "../model/named-values.js";
+import { Buffer, createPrivateKey, createPublicKey, sign } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { mandateOf } from "../scenarios/common.js";
 import type { TraceObservation, VerifiedStatement } from "../trace/recorder.js";

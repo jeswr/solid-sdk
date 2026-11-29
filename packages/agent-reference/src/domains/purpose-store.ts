@@ -32,13 +32,12 @@
  */
 
 import type { OdrlPolicy } from "@jeswr/solid-odrl";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { z } from "zod";
 import { digestOf, newUrn } from "../core/canonical.js";
 import type { Iri, Json } from "../core/types.js";
 import { evaluateGrantPolicy } from "../mechanisms/mandate.js";
 import type { PolicyEngine } from "../mechanisms/policy-engine.js";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import type { DisclosureCheck } from "../runtime/operations.js";
 import { type EvidenceLedger, FileLedger, MemoryLedger } from "../store/ledger.js";

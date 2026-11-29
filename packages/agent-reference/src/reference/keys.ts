@@ -1,14 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Fixed test keys for reproducible reference runs. Each key is an Ed25519 key whose seed is
  * the SHA-256 of a public label, so anyone can re-derive it: these keys protect nothing and
  * must never be used outside synthetic runs. Ed25519 signatures are deterministic, so the
  * same run yields the same bytes.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash, createPrivateKey } from "crypto";
+
 import type { JWK } from "jose";
 import { loadSigningKey, type SigningKey } from "../mechanisms/jws.js";
+import { Buffer, createHash, createPrivateKey } from "../platform/index.js";
 
 const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 

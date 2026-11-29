@@ -10,6 +10,7 @@ import {
   referenceTerms,
   verifyAccessPointer,
 } from "../mechanisms/access-pointer.js";
+import { Buffer } from "../platform/index.js";
 import { readCarried } from "../settlement/carried.js";
 
 // AUTHORED-BY Codex GPT-6

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 /** Content-addressed, bounded carriage. Digest/length admission precedes all parsing. */
+
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory, type Store } from "n3";
@@ -12,6 +13,7 @@ import {
   materializeAttachments,
 } from "../model/attachments.js";
 import { IndexedStore } from "../model/indexed-store.js";
+import { Buffer } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { DocumentError } from "./contexts.js";
 import {

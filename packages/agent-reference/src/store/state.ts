@@ -20,28 +20,7 @@
  *    removed automatically: the operator must check and remove it;
  *  - close() removes the lock only if it still carries this store's token.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
-import {
-  closeSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-  writeSync,
-  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-} from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { hostname } from "os";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { dirname } from "path";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { isDeepStrictEqual } from "util";
+
 import type { ConversationState } from "../core/conversation.js";
 import type {
   ActionIntent,
@@ -54,6 +33,24 @@ import type {
 } from "../core/types.js";
 import type { ContextItem } from "../gates/common.js";
 import { readStateSnapshot, SnapshotMemo, SnapshotReader } from "../model/store/state.js";
+import {
+  closeSync,
+  dirname,
+  fsyncSync,
+  hostname,
+  isDeepStrictEqual,
+  linkSync,
+  mkdirSync,
+  openSync,
+  process,
+  randomUUID,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 

@@ -1,16 +1,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash } from "crypto";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync } from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { registerHooks } from "module";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { resolve } from "path";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { fileURLToPath, pathToFileURL } from "url";
+
 import { z } from "zod";
 import { queryCredentialGraphs } from "../../model/sparq-query.js";
+import {
+  createHash,
+  existsSync,
+  fileURLToPath,
+  pathToFileURL,
+  process,
+  registerHooks,
+  resolve,
+} from "../../platform/index.js";
 import { strictJson } from "../../wire/strict-json.js";
 import { DERIVATION_LIMITS, type ProofBinds, type ProofSystem } from "../verifiers.js";
 import { trustMember } from "./sparq-zk-result.js";

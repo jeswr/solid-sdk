@@ -80,7 +80,7 @@ import { approvalSchema, TYP } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { PaymentAgreementNode, PaymentOfferNode } from "../model/payment.js";
 import { alternativeWireId } from "../profile/configurations.js";
-import { AgreementCredentialProtocol, agreementMessageNode } from "./agreement-credential.js";
+import { type AgreementCredentialProtocol, agreementMessageNode } from "./agreement-credential.js";
 import { verifyCompact } from "./jws-compact.js";
 import { verifyRecordedMessage } from "./recorded-message.js";
 /** Independently check both carried message proofs and the acceptance's mandate/approval. */

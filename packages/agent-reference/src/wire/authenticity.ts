@@ -18,6 +18,7 @@ import {
   signCompact,
   verifyCompact,
 } from "../mechanisms/jws.js";
+import { Buffer } from "../platform/index.js";
 import { checkDocumentTerms, DocumentError } from "./contexts.js";
 import { outerProof, withoutOuterProof } from "./data-integrity-proof.js";
 import {

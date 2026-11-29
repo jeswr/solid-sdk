@@ -7,6 +7,7 @@ import { DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
 import type { AnyMessage } from "../core/types.js";
 import { materializeAttachments } from "../model/attachments.js";
 import { type MessageNode, requireMessageNode } from "../model/message-nodes.js";
+import { Buffer } from "../platform/index.js";
 import {
   type AttachmentDocument,
   admitAttachments,
