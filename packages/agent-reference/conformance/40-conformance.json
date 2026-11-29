@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -44,10 +44,22 @@
       "id": "CF-4",
       "status": "met",
       "code": ["src/engine/run.ts", "src/reference/keys.ts", "src/trace/recorder.ts"],
-      "tests": ["test/engine.test.ts", "test/traces.test.ts", "test/scenario-runs.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "mortgage-replay--baseline.json"],
+      "tests": [
+        "test/engine.test.ts",
+        "test/traces.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-income-answer--baseline.json",
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json",
+        "mortgage-claim--baseline.json"
+      ],
       "reasons": [],
-      "note": "Fixed fixture keys, a logical clock and a scripted core reproduce byte-identical traces across independent cold-cache runs. A warm conversion cache can change RDF quad order within a process (sst-ans.74)."
+      "note": "The income and claim paths are repeatable. The randomized joint paths replay SHA-256-verified recordings. Warm conversion caches can still change RDF quad order elsewhere (sst-ans.74)."
     },
     {
       "id": "CF-5",
@@ -71,7 +83,12 @@
       "id": "CF-7",
       "status": "met",
       "code": ["src/engine/compare.ts", "src/engine/run.ts"],
-      "tests": ["test/engine.test.ts", "test/traces.test.ts", "test/scenario-runs.test.ts"],
+      "tests": [
+        "test/engine.test.ts",
+        "test/traces.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-over-ask--baseline.json",
@@ -79,7 +96,12 @@
         "mortgage-forged-source--baseline.json",
         "mortgage-withdrawn-mandate--baseline.json",
         "mortgage-replay--baseline.json",
-        "mortgage-stopped--baseline.json"
+        "mortgage-stopped--baseline.json",
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json",
+        "mortgage-claim--baseline.json"
       ],
       "reasons": [],
       "note": "The runner compares the ordered projected events against the expected outline and fails on drift."
@@ -91,7 +113,8 @@
       "tests": [
         "test/after-refusal.test.ts",
         "test/branch-comparison.test.ts",
-        "test/engine.test.ts"
+        "test/engine.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
       ],
       "traces": [
         "mortgage-injected-fee--baseline.json",
@@ -100,7 +123,9 @@
         "probing-counterparty--round-limit--baseline.json",
         "mortgage-withdrawn-mandate--baseline.json",
         "mortgage-replay--baseline.json",
-        "mortgage-stopped--baseline.json"
+        "mortgage-stopped--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json"
       ],
       "reasons": [],
       "note": "The runner and corpus use a fail-closed rule for keyless decisions. A minimum-group stop permits the joint protocol's suppression outcome in an invoke bound to the same session and requester. The runner also checks withheld statements for later stores. Whole-digest correlation cannot catch a stored field or a re-wrapped forward."

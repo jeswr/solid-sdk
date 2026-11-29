@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 /** One party's durable state machine. Network scheduling belongs to the binding.
  * No method runs another party's protocol function. All receive calls must follow
  * that party's ordinary inbound gate (the operation handler supplies its peer).
@@ -29,7 +30,12 @@ const outcomeSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("too-few-contributors"), evidence: object }),
 ]);
 export const jointPayloadSchema = z.union([
-  z.strictObject({ sessionId: z.string(), session: object, ruleDigest: z.string() }),
+  z.strictObject({
+    sessionId: z.string(),
+    session: object,
+    ruleDigest: z.string(),
+    question: z.strictObject({ rule: z.string(), receiver: z.string() }).optional(),
+  }),
   z.strictObject({ sessionId: z.string(), contribution: object, share: object }),
   z.strictObject({ sessionId: z.string(), partial: object }),
   z.strictObject({ sessionId: z.string(), outcome: outcomeSchema, contributions: z.array(object) }),
@@ -65,6 +71,7 @@ export class JointParty {
       inputs: readonly string[];
       purpose: string;
       recipient: string;
+      requireQuestion?: boolean;
     },
   ) {}
   private load(): JointState {
@@ -105,10 +112,14 @@ export class JointParty {
     try {
       if (operation === "urn:op:joint:open") {
         if (state.opened) return { ok: false, reason: "replay-conflict" };
+        const question = message.question as JsonObject | undefined;
         if (
           ctx.peer.party !== this.options.requester ||
           digestOf(message.session) !== digestOf(fixed.session) ||
-          message.ruleDigest !== fixed.ruleDigest
+          message.ruleDigest !== fixed.ruleDigest ||
+          (this.options.requireQuestion && !question) ||
+          (question &&
+            (question.rule !== fixed.rule || question.receiver !== this.options.recipient))
         )
           return { ok: false, reason: "rule-not-accepted" };
         if (fixed.session.wire) {

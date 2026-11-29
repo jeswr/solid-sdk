@@ -9717,5 +9717,138 @@
     },
     "configuration": "authenticity-data-integrity",
     "events": 98
+  },
+  {
+    "file": "mortgage-deposit--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit",
+      "title": "Two banks confirm Sam’s total deposit",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The party signs a committed input for the fixed session.",
+        "20": "The party sends its signed commitment and encrypted shares.",
+        "21": "The recipient checks the signed contribute message.",
+        "22": "The party sends its signed commitment and encrypted shares.",
+        "23": "The recipient checks the signed contribute message.",
+        "24": "The bank checks every attestation and prepares an encrypted partial.",
+        "25": "The bank sends its partial only to the lender’s computation desk.",
+        "26": "The recipient checks the signed partial message.",
+        "27": "The bank checks every attestation and prepares an encrypted partial.",
+        "28": "The bank sends its partial only to the lender’s computation desk.",
+        "29": "The recipient checks the signed partial message.",
+        "30": "The lender’s computation desk prepares its own partial.",
+        "31": "The lender’s computation desk verifies and signs the total.",
+        "32": "The computation desk releases only the total and its verification evidence to the lender.",
+        "33": "The recipient checks the signed outcome message.",
+        "34": "The lender retains the verified total.",
+        "35": "The admitted total equals the sum of the two balances."
+      }
+    },
+    "configuration": "baseline",
+    "events": 299
+  },
+  {
+    "file": "mortgage-deposit-missing-attestation--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit-missing-attestation",
+      "title": "The lender refuses a deposit total with a missing attestation",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The lender’s computation desk refuses to continue when Lantern Bank’s attestation is missing."
+      }
+    },
+    "configuration": "baseline",
+    "events": 176
+  },
+  {
+    "file": "mortgage-income-answer--baseline.json",
+    "scenario": {
+      "id": "mortgage-income-answer",
+      "title": "Paywell answers the lender’s annual-income query",
+      "steps": {
+        "1": "Paywell reads its private payroll records for Sam.",
+        "2": "The lender asks for annual gross income under the income-annual rule.",
+        "3": "Paywell runs the annualisation rule and signs the answer.",
+        "4": "Paywell checks what can leave and delivers the signed annual income.",
+        "5": "The lender verifies and admits the by-source answer."
+      }
+    },
+    "configuration": "mortgage-income-answer-local",
+    "events": 53
+  },
+  {
+    "file": "mortgage-income-answer--answer-from-non-source--baseline.json",
+    "scenario": {
+      "id": "mortgage-income-answer--answer-from-non-source",
+      "title": "Paywell answers the lender’s annual-income query: Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
+      "steps": {
+        "1": "Paywell reads its private payroll records for Sam.",
+        "2": "The lender asks for annual gross income under the income-annual rule.",
+        "3": "Paywell runs the annualisation rule and signs the answer.",
+        "4": "Harbour Bank signs its own version of the answer.",
+        "5": "The lender checks the bank-signed answer against the payroll-source rule."
+      }
+    },
+    "configuration": "mortgage-income-answer-local",
+    "events": 21
+  },
+  {
+    "file": "mortgage-claim--baseline.json",
+    "scenario": {
+      "id": "mortgage-claim",
+      "title": "Sam takes the mortgage fee dispute to the regulator",
+      "steps": {
+        "1": "Sam proposes mortgage terms with no arrangement fee.",
+        "2": "The lender accepts the terms.",
+        "3": "Sam receives the acceptance.",
+        "4": "The lender sends a bill that includes an arrangement fee.",
+        "5": "Sam’s agent exports its record with the lender’s witnessed head.",
+        "6": "The lender exports its record with Sam’s witnessed head.",
+        "7": "Sam files the disputed fee claim.",
+        "8": "Sam approves the exact record release.",
+        "9": "The lender prepares its answer.",
+        "10": "The lender approves the exact record release.",
+        "11": "The ombudsman audits the case.",
+        "12": "Sam’s agent checks the case has a decision.",
+        "13": "Sam’s agent admits the ombudsman’s signed decision.",
+        "14": "The lender admits the same decision."
+      }
+    },
+    "configuration": "mortgage-claim-local",
+    "events": 104
   }
 ]

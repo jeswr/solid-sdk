@@ -17234,6 +17234,134 @@
       "consequences": [],
       "addedExchanges": 0,
       "trace": "mortgage-main--step-down-refused--transport-email.json"
+    },
+    {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--baseline.json"
+    },
+    {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "answer-from-non-source",
+      "settlement": "rdf-order",
+      "what": "Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "deriver-not-accepted",
+        "check": "source"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "deriver-not-accepted"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--answer-from-non-source--baseline.json"
+    },
+    {
+      "scenario": "mortgage-claim",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 64,
+          "agent": "sam-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 76,
+          "agent": "north-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 84,
+          "agent": "north-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 90,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "not-authorised"
+        },
+        {
+          "seq": 96,
+          "agent": "sam-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 103,
+          "agent": "north-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-claim--baseline.json"
+    },
+    {
+      "scenario": "mortgage-deposit",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "mortgage-deposit--baseline.json",
+      "traceSha256": "4fe3ea98bf4009143fd3704e9adba6f1fe20c7be4389a16fd3df67a9de5b8ab4",
+      "recordedWith": {
+        "method": "sparq-aggregate/1",
+        "package": "sparq-verifiable-aggregate",
+        "commit": "61989f5",
+        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+        "notice": "Research-grade and unaudited."
+      }
+    },
+    {
+      "scenario": "mortgage-deposit-missing-attestation",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "derivation-not-verified",
+        "check": "evidence"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "derivation-not-verified"
+      },
+      "consequences": [],
+      "trace": "mortgage-deposit-missing-attestation--baseline.json",
+      "traceSha256": "e8ae8e089c6f451b77d753eba28965726894c497528100fbbee641ce6acf72ec",
+      "recordedWith": {
+        "method": "sparq-aggregate/1",
+        "package": "sparq-verifiable-aggregate",
+        "commit": "61989f5",
+        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+        "notice": "Research-grade and unaudited."
+      }
     }
   ]
 }

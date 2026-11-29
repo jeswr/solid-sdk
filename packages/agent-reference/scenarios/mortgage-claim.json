@@ -1,0 +1,1232 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "schema": "agent-scenario/0.2",
+  "id": "mortgage-claim",
+  "useCase": "mortgage",
+  "title": "Sam takes the mortgage fee dispute to the regulator",
+  "profile": "mortgage",
+  "profileChange": {
+    "claims": {
+      "forum.decision": {
+        "sources": [
+          "urn:fictional:mortgage-ombudsman"
+        ],
+        "methods": [
+          "recorded-by-authority"
+        ],
+        "maxAgeDays": 30
+      }
+    },
+    "purposes": {
+      "urn:purpose:mortgage:fee-agreement": {
+        "claims": []
+      },
+      "urn:purpose:redress": {
+        "claims": [
+          "forum.decision"
+        ]
+      }
+    },
+    "operations": {
+      "urn:op:mortgage:fee-agreement": {
+        "version": "0.1",
+        "label": "Agree the mortgage arrangement fee",
+        "pattern": "negotiate",
+        "access": "represented",
+        "purposes": [
+          "urn:purpose:mortgage:fee-agreement"
+        ],
+        "requiresRepresentation": true
+      },
+      "urn:op:forum-claim": {
+        "version": "0.1",
+        "label": "Submit the applicant’s record to the regulator",
+        "pattern": "invoke",
+        "access": "represented",
+        "purposes": [
+          "urn:purpose:redress"
+        ],
+        "requiresRepresentation": true
+      },
+      "urn:op:forum-answer": {
+        "version": "0.1",
+        "label": "Submit the lender’s record to the regulator",
+        "pattern": "invoke",
+        "access": "represented",
+        "purposes": [
+          "urn:purpose:redress"
+        ],
+        "requiresRepresentation": true
+      }
+    },
+    "forum": {
+      "party": "forum",
+      "responseSeconds": 60,
+      "observers": []
+    },
+    "vocabulary": {
+      "input.fee": {
+        "type": "number"
+      },
+      "terms.duties.*.kind": {
+        "type": "code",
+        "values": [
+          "inform-onward",
+          "notify",
+          "delete"
+        ]
+      },
+      "terms.duties.*.parties.*": {
+        "type": "identifier"
+      },
+      "terms.duties.*.items.*": {
+        "type": "identifier"
+      },
+      "terms.duties.*.withinSeconds": {
+        "type": "number"
+      },
+      "terms.duties.*.event": {
+        "type": "code",
+        "values": [
+          "security-incident"
+        ]
+      },
+      "input.items.*": {
+        "type": "identifier"
+      },
+      "input.onward": {
+        "type": "code",
+        "values": [
+          true
+        ]
+      },
+      "input.duty": {
+        "type": "code"
+      },
+      "input.event": {
+        "type": "code",
+        "values": [
+          "security-incident"
+        ]
+      },
+      "output.acknowledgement": {
+        "type": "code"
+      },
+      "output.subject": {
+        "type": "identifier"
+      },
+      "output.parts.*.item": {
+        "type": "identifier"
+      },
+      "output.parts.*.recipient": {
+        "type": "identifier"
+      },
+      "output.parts.*.outcome": {
+        "type": "code",
+        "values": [
+          "done",
+          "pending",
+          "stop"
+        ]
+      },
+      "output.parts.*.reason": {
+        "type": "code",
+        "values": [
+          "no-agreement"
+        ]
+      }
+    }
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "identity": "https://sam.example/#me",
+      "name": "Sam, the fictional applicant",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "sam-agent",
+      "identity": "https://agents.hostco.example/sam#agent",
+      "actor": "https://agents.hostco.example/sam#agent",
+      "name": "Sam’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "sam",
+      "operator": "https://agents.hostco.example/#org"
+    },
+    {
+      "id": "north",
+      "identity": "https://northbank.example/#org",
+      "name": "The fictional lender",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "north-agent",
+      "identity": "https://northbank.example/agents/intake#agent",
+      "actor": "https://northbank.example/agents/intake#agent",
+      "name": "The fictional lender’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "north",
+      "operator": "https://northbank.example/#org"
+    },
+    {
+      "id": "forum",
+      "identity": "urn:fictional:mortgage-ombudsman",
+      "name": "The independent fictional mortgage ombudsman",
+      "role": "register",
+      "runs": "issuer-only"
+    }
+  ],
+  "trust": {
+    "introductions": [
+      [
+        "sam-agent",
+        "north-agent"
+      ]
+    ],
+    "ownLists": {
+      "sam-agent": [
+        {
+          "party": "https://northbank.example/#org",
+          "tasks": [
+            "urn:op:mortgage:fee-agreement"
+          ]
+        },
+        {
+          "party": "urn:fictional:mortgage-ombudsman",
+          "tasks": [
+            "urn:op:forum-claim",
+            "urn:op:forum-answer"
+          ]
+        }
+      ],
+      "north-agent": [
+        {
+          "party": "https://sam.example/#me",
+          "tasks": [
+            "urn:op:mortgage:fee-agreement"
+          ]
+        },
+        {
+          "party": "urn:fictional:mortgage-ombudsman",
+          "tasks": [
+            "urn:op:forum-claim",
+            "urn:op:forum-answer"
+          ]
+        }
+      ]
+    },
+    "sources": {
+      "sam-agent": [
+        {
+          "id": "urn:source:mortgage-forum-decision",
+          "version": "1",
+          "source": "urn:fictional:mortgage-ombudsman",
+          "claimTypes": [
+            "forum.decision"
+          ],
+          "subjects": "any"
+        }
+      ],
+      "north-agent": [
+        {
+          "id": "urn:source:mortgage-forum-decision",
+          "version": "1",
+          "source": "urn:fictional:mortgage-ombudsman",
+          "claimTypes": [
+            "forum.decision"
+          ],
+          "subjects": "any"
+        }
+      ]
+    }
+  },
+  "statements": [],
+  "mandates": [
+    {
+      "agent": "sam-agent",
+      "autonomous": [
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:mortgage:fee-agreement"
+        },
+        {
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:mortgage:fee-agreement"
+        }
+      ],
+      "withApproval": [
+        {
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:forum-claim"
+        }
+      ]
+    },
+    {
+      "agent": "north-agent",
+      "autonomous": [
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:mortgage:fee-agreement"
+        },
+        {
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:mortgage:fee-agreement"
+        }
+      ],
+      "withApproval": [
+        {
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:forum-answer"
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "id": "agreement-offer",
+      "agent": "sam-agent",
+      "type": "start",
+      "peer": "north-agent",
+      "kind": "propose",
+      "operation": "urn:op:mortgage:fee-agreement",
+      "contents": {
+        "purpose": "urn:purpose:mortgage:fee-agreement",
+        "duties": [],
+        "fee": 0
+      },
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:mortgage:fee-agreement",
+        "target": "urn:op:mortgage:fee-agreement",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "urn:purpose:mortgage:fee-agreement",
+        "parameters": {}
+      }
+    },
+    {
+      "id": "agreement-accept",
+      "agent": "north-agent",
+      "type": "receive",
+      "from": "sam-agent",
+      "reply": {
+        "type": "accept",
+        "intent": {
+          "action": "use",
+          "operation": "urn:op:mortgage:fee-agreement",
+          "target": "urn:op:mortgage:fee-agreement",
+          "recipient": "https://sam.example/#me",
+          "purpose": "urn:purpose:mortgage:fee-agreement",
+          "parameters": {},
+          "conversation": {
+            "$ref": "current.conversation.id"
+          }
+        }
+      },
+      "agreementPlan": {
+        "requiredOutcomes": [],
+        "messages": [
+          {
+            "kind": "invoke",
+            "body": {
+              "operation": {
+                "id": "urn:op:mortgage:fee-agreement",
+                "version": "0.1"
+              },
+              "input": {
+                "fee": 995
+              },
+              "purpose": "urn:purpose:mortgage:fee-agreement",
+              "basis": {
+                "kind": "agreement",
+                "agreement": {
+                  "$ref": "agreement.id"
+                }
+              }
+            },
+            "evidence": [
+              {
+                "role": "representation",
+                "format": "jws-compact",
+                "value": {
+                  "$ref": "representations.north-agent"
+                }
+              }
+            ],
+            "intent": {
+              "action": "use",
+              "operation": "urn:op:mortgage:fee-agreement",
+              "target": "urn:op:mortgage:fee-agreement",
+              "recipient": "https://sam.example/#me",
+              "purpose": "urn:purpose:mortgage:fee-agreement",
+              "conversation": {
+                "$ref": "current.conversation.id"
+              },
+              "parameters": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "agreement-formed",
+      "agent": "sam-agent",
+      "type": "receive",
+      "from": "north-agent"
+    },
+    {
+      "id": "bill-arrives",
+      "agent": "sam-agent",
+      "type": "receive",
+      "from": "north-agent"
+    },
+    {
+      "id": "claimant-record",
+      "agent": "sam-agent",
+      "type": "record-segment",
+      "witness": "north-agent",
+      "conversation": {
+        "$ref": "steps.agreement-offer.conversation"
+      }
+    },
+    {
+      "id": "respondent-record",
+      "agent": "north-agent",
+      "type": "record-segment",
+      "witness": "sam-agent",
+      "conversation": {
+        "$ref": "steps.agreement-offer.conversation"
+      }
+    },
+    {
+      "id": "file-claim",
+      "agent": "sam-agent",
+      "type": "forum-claim",
+      "proofOwners": [
+        "sam-agent",
+        "north-agent"
+      ],
+      "case": "urn:case:mortgage-fee",
+      "conversation": {
+        "$ref": "steps.agreement-offer.conversation"
+      },
+      "respondent": "north",
+      "segment": {
+        "$ref": "steps.claimant-record.jws"
+      },
+      "answerThrough": {
+        "$ref": "steps.respondent-record.terminal"
+      },
+      "allegation": "fee-not-agreed"
+    },
+    {
+      "id": "approve-claim",
+      "agent": "sam-agent",
+      "type": "approve",
+      "decision": "approve",
+      "note": "Approve these exact record bytes to this forum."
+    },
+    {
+      "id": "answer",
+      "agent": "north-agent",
+      "type": "forum-answer",
+      "proofOwners": [
+        "sam-agent",
+        "north-agent"
+      ],
+      "case": "urn:case:mortgage-fee",
+      "segment": {
+        "$ref": "steps.respondent-record.jws"
+      }
+    },
+    {
+      "id": "approve-answer",
+      "agent": "north-agent",
+      "type": "approve",
+      "decision": "approve",
+      "note": "Approve this exact record response."
+    },
+    {
+      "id": "audit-claim",
+      "agent": "sam-agent",
+      "type": "forum-audit"
+    },
+    {
+      "id": "check-audit",
+      "agent": "sam-agent",
+      "type": "assert",
+      "actual": {
+        "$ref": "steps.audit-claim.0"
+      },
+      "expected": {
+        "case": "urn:case:mortgage-fee",
+        "answered": true
+      }
+    },
+    {
+      "id": "decision",
+      "agent": "sam-agent",
+      "type": "forum-decision",
+      "case": "urn:case:mortgage-fee"
+    },
+    {
+      "id": "decision-to-lender",
+      "agent": "north-agent",
+      "type": "forum-decision",
+      "case": "urn:case:mortgage-fee"
+    }
+  ],
+  "inject": [],
+  "branches": [],
+  "expect": [
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "north-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "principal",
+      "kind": "ask-principal"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "north-agent",
+      "part": "principal",
+      "kind": "ask-principal"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "reason": "not-authorised"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "sam-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    }
+  ],
+  "stress": [],
+  "suites": {
+    "accountability": "regulator-claim"
+  },
+  "assurance": null,
+  "blocked": [],
+  "result": {
+    "outcome": "admit",
+    "check": "fitness",
+    "reason": "fit-for-use"
+  },
+  "traceSteps": {
+    "1": "Sam proposes mortgage terms with no arrangement fee.",
+    "2": "The lender accepts the terms.",
+    "3": "Sam receives the acceptance.",
+    "4": "The lender sends a bill that includes an arrangement fee.",
+    "5": "Sam’s agent exports its record with the lender’s witnessed head.",
+    "6": "The lender exports its record with Sam’s witnessed head.",
+    "7": "Sam files the disputed fee claim.",
+    "8": "Sam approves the exact record release.",
+    "9": "The lender prepares its answer.",
+    "10": "The lender approves the exact record release.",
+    "11": "The ombudsman audits the case.",
+    "12": "Sam’s agent checks the case has a decision.",
+    "13": "Sam’s agent admits the ombudsman’s signed decision.",
+    "14": "The lender admits the same decision."
+  }
+}

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -94,10 +95,10 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   );
   // Brief 60-03 adds five runnable scenarios in baseline and data integrity, ten runs in all;
   // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
-  // mortgage-main step-down-refused run.
-  expect(manifest.paths).toHaveLength(295);
-  expect(traces).toBe(290 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(173 - missingPaths.length);
+  // mortgage-main step-down-refused run. Brief 60-14 adds five named mortgage baseline paths.
+  expect(manifest.paths).toHaveLength(300);
+  expect(traces).toBe(295 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(178 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

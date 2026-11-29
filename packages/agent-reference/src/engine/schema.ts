@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -925,6 +926,7 @@ export const scenarioSchema = z.strictObject({
   result: expectation.optional(),
   catalogueExpected: catalogueExpectation.optional(),
   profile: slug,
+  profileChange: object.optional(),
   parties: z.array(party),
   trust: z.strictObject({
     introductions: z.array(z.tuple([slug, slug])),

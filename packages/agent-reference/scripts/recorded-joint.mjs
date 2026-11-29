@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -6,6 +7,8 @@ export const jointPaths = new Set([
   "cohort-count/main",
   "cohort-count/branch-1",
   "cohort-count/branch-2",
+  "mortgage-deposit/main",
+  "mortgage-deposit-missing-attestation/main",
   "platform-income/main",
   "salary-benchmark/main",
   "salary-benchmark/branch-1",

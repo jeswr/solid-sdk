@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import jsonld from "jsonld";
 import { isIri } from "../core/canonical.js";
@@ -9,8 +10,10 @@ import { checkDocumentTerms } from "../wire/contexts.js";
 import { SCENARIO_CONTEXT, scenarioContext, scenarioJsonLdLoader } from "../wire/store-contexts.js";
 import { gateFaultPlacementProblem } from "./faulty-gate.js";
 import { fixtureContextResolver } from "./fixture-context-resolver.js";
+import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
+  domainProfileSchema,
   fixtureEnvelope,
   parseDomainProfile,
   type Scenario,
@@ -138,9 +141,18 @@ export function loadCase(
   const profile = loadProfile(join(directory, "profiles", `${scenario.profile}.json`));
   if (scenario.id !== id || scenario.profile !== profile.id)
     throw new Error("profile/scenario id mismatch");
-  validateReferences(profile, scenario);
+  validateReferences(scenarioProfile(profile, scenario), scenario);
   return { profile, scenario };
 }
+
+/** Extend the selected profile for one fixture without changing what other fixtures advertise. */
+export function scenarioProfile(profile: DomainProfile, scenario: Scenario): DomainProfile {
+  if (!scenario.profileChange) return profile;
+  const changed = domainProfileSchema.parse(patch(profile, scenario.profileChange));
+  if (changed.id !== profile.id) throw new Error("scenario profile change must preserve the id");
+  return changed;
+}
+
 export function validateReferences(
   profile: DomainProfile,
   scenario: Scenario,

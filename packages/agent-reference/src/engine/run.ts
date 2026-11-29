@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -171,7 +172,7 @@ import {
 } from "./faulty-gate.js";
 import { installHandler } from "./handlers.js";
 import { applyIdentityNames } from "./identity-names.js";
-import { validateReferences } from "./load.js";
+import { scenarioProfile, validateReferences } from "./load.js";
 import {
   advertisedConfigurations,
   directHttpTrace,
@@ -183,6 +184,7 @@ import {
   matrixWorld,
   preferredConfiguration,
 } from "./matrix.js";
+import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
   domainProfileSchema,
@@ -191,6 +193,8 @@ import {
 } from "./schema.js";
 import { withScriptedReplies } from "./scripted-replies.js";
 import { liveSettlement, PROCESSOR, settlementWorld } from "./settlement.js";
+
+export { patch };
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("a validated scenario reference is missing");
@@ -232,46 +236,6 @@ function manifestDecision(event: TraceEvent): ManifestDecision {
   };
 }
 
-/** A literal deep patch; arrays replace, objects merge. No code is evaluated. */
-export function patch<T>(original: T, change: unknown, listKey = "id"): T {
-  if (!change || typeof change !== "object" || Array.isArray(change))
-    return structuredClone(change) as T;
-  // A map over an existing id-keyed list upserts entries by id. Literal arrays still replace.
-  // This extends the branch patch syntax without changing any existing branch arrays.
-  if (Array.isArray(original)) {
-    const result = structuredClone(original) as Array<Record<string, unknown>>;
-    for (const [id, value] of Object.entries(change)) {
-      if (
-        ["__proto__", "prototype", "constructor"].includes(id) ||
-        !value ||
-        typeof value !== "object" ||
-        Array.isArray(value)
-      )
-        throw new Error("unsafe keyed-list patch");
-      if (listKey in value && (value as Record<string, unknown>)[listKey] !== id)
-        throw new Error("keyed-list identity mismatch");
-      const index = result.findIndex((entry) => entry[listKey] === id);
-      if (index < 0) result.push({ [listKey]: id, ...structuredClone(value) });
-      else result[index] = patch(required(result[index]), value);
-    }
-    return result as T;
-  }
-  const out: Record<string, unknown> =
-    original && typeof original === "object" && !Array.isArray(original)
-      ? (structuredClone(original) as Record<string, unknown>)
-      : {};
-  for (const [key, value] of Object.entries(change)) {
-    if (["__proto__", "prototype", "constructor"].includes(key))
-      throw new Error("unsafe patch key");
-    // Profile claim rules are keyed by their claim kind.
-    out[key] = patch(
-      out[key],
-      value,
-      key === "mandates" ? "agent" : key === "claims" ? "kind" : "id",
-    );
-  }
-  return out as T;
-}
 function atPath(value: unknown, path: string): unknown {
   let at = value;
   for (const key of path.split(".")) {
@@ -617,8 +581,8 @@ export async function runScenario(
     throw new Error("Solid step fixtures are restricted to in-memory tests");
   if (options.directHttpListen && !options.testOnly)
     throw new Error("Loopback scenario hosting is restricted to tests");
-  const profile = domainProfileSchema.parse(profileInput);
   const scenario = scenarioSchema.parse(scenarioInput);
+  const profile = scenarioProfile(domainProfileSchema.parse(profileInput), scenario);
   let optionalVerifiers: VerifierRegistry | undefined;
   const emptyVerifiers = verifierRegistry();
   if (profile.id !== scenario.profile) throw new Error("profile/scenario id mismatch");
@@ -3269,6 +3233,7 @@ async function runPath(
           ),
           purpose: spec.purpose,
           recipient: cast.get(spec.requester).identity.party ?? "",
+          requireQuestion: scenario.suites["data-access"] === "aggregate-mpc",
         }),
       );
     }
@@ -4874,7 +4839,8 @@ async function runPath(
       id: configuration.id,
       layers: {
         ...configuration.layers,
-        ...(["cohort-count", "platform-income", "salary-benchmark"].includes(scenario.id) &&
+        ...((scenario.suites["data-access"] === "aggregate-mpc" ||
+          ["cohort-count", "platform-income", "salary-benchmark"].includes(scenario.id)) &&
         scenario.jointSession?.method === SPARQ_AGGREGATE.method &&
         verifiers.jointProtocols.get(SPARQ_AGGREGATE.method)?.kind === "real"
           ? { "data-access": "aggregate-mpc" }

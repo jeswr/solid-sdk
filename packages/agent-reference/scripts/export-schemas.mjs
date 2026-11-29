@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync, writeFileSync } from "fs";
 import { z } from "zod";
@@ -37,7 +38,9 @@ for (const [name, schema, version] of [
     ...z.toJSONSchema(schema, { target: "draft-2020-12" }),
     ...(name === "agent-trace" ? { not: { required: ["linked", "linkedTable"] } } : {}),
     "x-authored-by":
-      name === "agent-scenario" ? "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)" : "Codex GPT-6",
+      name === "agent-scenario"
+        ? "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)"
+        : "Codex GPT-6",
     ["$id"]: `urn:agent-reference:schema:${name}:${version}`,
   };
   const text = `${JSON.stringify(value, null, 2)}\n`;
