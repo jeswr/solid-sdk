@@ -3176,6 +3176,9 @@ importers:
       canonicalize:
         specifier: ^1.0.8
         version: 1.0.8
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       jose:
         specifier: ^6.2.3
         version: 6.2.14
