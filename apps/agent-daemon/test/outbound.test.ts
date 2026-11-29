@@ -13,6 +13,7 @@ import {
   type ActionProposal,
   canonicalJson,
   digestBytes,
+  digestOf,
   recordFromTurtle,
 } from "@jeswr/agent-model";
 import { AgentRuntime, CONFIG_ED25519, saveAgent } from "@jeswr/agent-reference";
@@ -26,7 +27,7 @@ import { signMandate } from "@jeswr/agent-reference/mechanisms/mandate";
 import { PURPOSE } from "@jeswr/agent-reference/profile/vocabulary";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { generateKeyPairForSuite } from "@jeswr/solid-vc";
-import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -410,7 +411,7 @@ it("seals once across restart, sends once after owner approval, and reaches the 
   }
 });
 
-it("rechecks a previously released proposal after a deny-all mandate is installed", async () => {
+it("refuses a previously released proposal after a deny-all mandate is installed", async () => {
   const f = await fixture();
   try {
     const released = await f.gate.release(f.proposal);
@@ -425,8 +426,8 @@ it("rechecks a previously released proposal after a deny-all mandate is installe
       validUntil: UNTIL,
     });
     const gate = await f.reopen(await signMandate(f.sender.ownerKey, mandate));
-    const reason = "no applicable grant in the mandate (deny by default)";
-    // Verify before retry updates the receipt, as an already queued outbox entry would.
+    const reason = "mandate-invalid";
+    // Verify the original envelope as an already queued outbox entry would.
     await expect(gate.verifyOwn(released.renderable.compactJws, f.expected)).rejects.toThrow(
       /active mandate/,
     );
@@ -439,8 +440,52 @@ it("rechecks a previously released proposal after a deny-all mandate is installe
   }
 });
 
-it("recovers the decision for a committed release interrupted before its gate decision append", async () => {
+it("preserves a sealed receipt on retry under a different permitting mandate", async () => {
   const f = await fixture();
+  try {
+    const released = await f.gate.release(f.proposal);
+    if (!released.ok) throw new Error(released.reason);
+    const [receipt] = (await readdir(f.options.directory)).filter((name) =>
+      name.startsWith("release-"),
+    );
+    if (!receipt) throw new Error("Missing release receipt");
+    const path = join(f.options.directory, receipt);
+    const sealed = await readFile(path, "utf8");
+    const replacement = schedulingMandate([peer.party])({
+      owner: agent.party,
+      actor: agent.actor,
+      validFrom: AT,
+      validUntil: UNTIL,
+    });
+    const gate = await f.reopen(await signMandate(f.sender.ownerKey, replacement));
+    const send = vi.spyOn(AgentRuntime.prototype, "sendMessage");
+    try {
+      await expect(gate.release(f.proposal)).resolves.toEqual({
+        ok: false,
+        reason: "mandate-invalid",
+      });
+      expect(await readFile(path, "utf8")).toBe(sealed);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+    const reopened = await f.reopen();
+    await expect(reopened.release(f.proposal)).resolves.toEqual({
+      ok: false,
+      reason: "mandate-invalid",
+    });
+    expect(await readFile(path, "utf8")).toBe(sealed);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  "permit",
+  "ask",
+  "deny",
+] as const)("replays a %s release without suite staging", async (mode) => {
+  const f = await fixture(mode);
   try {
     const commit = AgentRuntime.prototype.commitBindingEvent;
     const interrupt = vi.spyOn(AgentRuntime.prototype, "commitBindingEvent");
@@ -455,14 +500,21 @@ it("recovers the decision for a committed release interrupted before its gate de
     } finally {
       interrupt.mockRestore();
     }
+    await rm(join(f.options.directory, "decision-journal", "pending.json"), { force: true });
     const reopened = await f.reopen();
     const decisions = () => reopened.decisions(0).filter(({ direction }) => direction === "out");
-    expect(decisions()).toMatchObject([{ outcome: "go", reason: "go" }]);
-    const entry = await f.project();
+    const outcome = { permit: "go", ask: "ask-principal", deny: "stop" }[mode];
+    expect(decisions()).toMatchObject([{ outcome }]);
+    let messageDigest = digestOf(f.proposal);
+    if (mode === "permit") {
+      const result = await reopened.release(f.proposal);
+      if (!result.ok) throw new Error(result.reason);
+      messageDigest = digestBytes(result.renderable.compactJws);
+    }
     expect(decisions()).toMatchObject([
       {
-        outcome: "go",
-        messageDigest: digestBytes(entry.renderable.compactJws),
+        outcome,
+        messageDigest,
       },
     ]);
   } finally {

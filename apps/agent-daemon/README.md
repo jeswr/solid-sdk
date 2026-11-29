@@ -175,8 +175,10 @@ match the configured WebIDs when the daemon starts.
   verdict counts and interrupted digests. Ask the sender for a new message
   when a check for that digest was interrupted. Identical raw-byte retries
   reuse their finalized verdicts when the verdict, commit record and post-sync
-  confirmation match. Earlier verdicts without a confirmation appear as
-  interrupted digests. The reference runtime checks replays across carriers.
+  confirmation match and the preparation marker is gone. A confirmation sync
+  failure retains the marker even if the proof files survive cleanup. These
+  verdicts appear as interrupted digests. The reference runtime checks replays
+  across carriers.
 
 Refused content stays outside the inbox, models and suite audit. The reference
 ledger records the decision locally. Plain human mail and chat remain available
@@ -241,9 +243,10 @@ intent. The daemon verifies that digest before publishing the pending proposal. 
 typed refusal is cached and audited with the
 proposal reference, and the daemon skips outbox and pending proposal publication
 for that refusal. Confirmed gate releases reuse their original wire while the
-same mandate is active. A changed mandate requires a fresh runtime release, and
-queued envelopes released under a different mandate fail verification.
-An interrupted release without a completed receipt requires a new proposal.
+same mandate is active. A changed mandate preserves the sealed receipt and
+refuses retry with `mandate-invalid`. Queued envelopes released under a different
+mandate fail verification. An interrupted release without a completed receipt
+requires a new proposal.
 
 Older entries with a wire-only preview or an outdated gate summary are refused with
 `preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
@@ -261,8 +264,13 @@ the gate seals the message and records those verdicts in agent-audit. The
 ### Verify the linked audit ledgers
 
 Every completed check and release leaves a body-free decision in the reference
-ledger. The gate stages completed decisions so it can recover across a crash
-between the verdict or release receipt and the reference state checkpoint.
+ledger. The daemon checkpoints the raw delivery or proposal digest before calling
+the reference runtime. It records the outcome and its digest in the gate ledger
+before publishing the verdict or release receipt. The digest covers the raw
+delivery for inbound decisions, the compact JWS for releases, and the proposal
+for stops and approval holds. On restart, the gate replays completed results
+from those records and their local completion proofs. An interrupted reference
+call without a completed result is recorded as indeterminate.
 Startup verifies the suite's retained decision links and pruning checkpoints
 against the recovered gate ledger. Startup and account processing reconcile
 missing suite decisions from that verified progress before new model calls or

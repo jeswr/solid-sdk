@@ -51,7 +51,7 @@ const receiptSchema = z.discriminatedUnion("state", [
     conversation: z.string(),
     wire: digest,
     approvalRule: z.string().optional(),
-    // Older receipts can be read, but require a fresh runtime release.
+    // Older receipts can be read, but cannot authorize a release.
     mandate: digest.optional(),
   }),
 ]);
@@ -133,6 +133,7 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
     async release(
       proposal: ActionProposal,
       prepare?: (result: ProposalRelease, name: string, digest: string) => Promise<void>,
+      begin?: () => Promise<void>,
     ): Promise<ProposalRelease> {
       const mapped = mapping.plan(proposal);
       if (!mapped) return refused("unsupported-operation");
@@ -169,10 +170,12 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
         if (previous.state === "refused") return refused(previous.reason);
         if (previous.mandate !== undefined && previous.mandate === rt.activeMandateDigest())
           return render(findMessage(previous), previous.approvalRule);
+        return refused("mandate-invalid");
       }
 
       // An interrupted or indeterminate release cannot cause a second signature on retry.
       await writeReceipt(name, { state: "checking", proposal: proposalDigest });
+      await begin?.();
       const mandate = rt.activeMandateDigest();
       const step = await rt.sendMessage(conversation, plan, { compactJws: true });
       async function recordRefusal(reason: string) {
