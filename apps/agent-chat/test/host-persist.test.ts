@@ -1,13 +1,15 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
-import { AgentRuntime } from "@jeswr/agent-reference/host";
-import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+import { AgentRuntime, digestOf, faceCheckAttestation } from "@jeswr/agent-reference/host";
+import { CompactSign, calculateJwkThumbprint, decodeJwt, exportJWK, generateKeyPair } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
-import { ERRAND, encodePayload } from "../src/engine/host/world.js";
+import { ERRAND, encodePayload, newUrn, SAM, sourceClaim } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { indexedDbEngineStorage, type PeerEvent } from "../src/engine/storage.js";
+import { approval, faceCheck } from "./helpers/host.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
 type MutableCheckpoint = {
@@ -42,6 +44,7 @@ function required<T>(value: T | undefined): T {
 }
 
 function fixture() {
+  let at = Date.parse("2026-11-29T10:00:00Z");
   const databases = new Map<string, Map<IDBValidKey, Row>>();
   let failCheckpoint: "abort" | "throw" | undefined;
   let beforeCommit: (() => Promise<void>) | undefined;
@@ -198,24 +201,36 @@ function fixture() {
         return generation;
       },
     },
-    now: () => new Date("2026-11-29T10:00:00Z"),
+    now: () => new Date(at),
     authorize: vi.fn(
-      async (bytes: Uint8Array<ArrayBuffer>): Promise<AuthorizationResult> => ({
+      async (
+        bytes: Uint8Array<ArrayBuffer>,
+        kind: "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws",
+      ): Promise<AuthorizationResult> => ({
         status: "verified",
-        challenge: Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
+        challenge:
+          kind === "awp-mandate+jws"
+            ? digestOf(JSON.parse(new TextDecoder().decode(bytes)))
+            : Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
       }),
     ),
   };
   return {
     storage,
     demo: indexedDbEngineStorage(true, { open }),
-    open: (demoMode = false) =>
-      EngineHost.open({
-        ...options,
-        demoMode,
-        storage: demoMode ? indexedDbEngineStorage(true, { open }) : options.storage,
-        peers: peers(),
-      }),
+    open: async (demoMode = false, unsigned = false) => {
+      const store = demoMode ? indexedDbEngineStorage(true, { open }) : options.storage;
+      const fresh = (await store.loadControl()).snapshot === undefined;
+      const host = await EngineHost.open({ ...options, demoMode, storage: store, peers: peers() });
+      if (fresh && !unsigned && !host.readOnly && !host.stopped) {
+        await host.setMandate(host.mandateDraft());
+        options.authorize.mockClear();
+      }
+      return host;
+    },
+    advance: (ms: number) => {
+      at += ms;
+    },
     options,
     rows: () => required(databases.get("errand")),
     failNextCheckpoint: (method: "abort" | "throw") => {
@@ -254,6 +269,156 @@ async function limit(host: EngineHost, minor: number) {
 }
 
 describe("engine host persistence", { timeout: 30_000 }, () => {
+  it("restores a pending face check and narrowed evidence request, then finishes the mortgage", async () => {
+    const f = fixture();
+    const first = await f.open();
+    expect(await first.tools.applyForDecision("org:north")).toEqual({ status: "face-check" });
+    const beforeFace = faceCheck(first);
+    await first.close();
+
+    const second = await f.open();
+    expect(faceCheck(second)).toEqual(beforeFace);
+    expect(await second.admitFaceCheck(await second.signApproval(beforeFace, "approve"))).toEqual({
+      status: "approval",
+    });
+    const disclosure = approval(second);
+    expect(
+      await second.shareLess(disclosure, await second.signApproval(disclosure, "deny"), [
+        "deposit.balance",
+      ]),
+    ).toEqual({ status: "approval" });
+    const narrowed = approval(second);
+    expect(narrowed.disclosure?.offered.map(({ claimType }) => claimType)).toEqual([
+      "income.gross.monthly-series",
+    ]);
+    await second.close();
+
+    const restored = await f.open();
+    expect(restored.pending()).toEqual([narrowed]);
+    expect(
+      (await restored.answer(narrowed, await restored.signApproval(narrowed, "approve"))).mortgage,
+    ).toMatchObject({
+      status: "decided",
+      decision: { lender: "org:north", binding: false },
+      sent: narrowed.disclosure?.offered,
+    });
+    expect(restored.pending()).toEqual([]);
+    await restored.close();
+  }, 120_000);
+
+  it("restores the changed representation without a principal signature or passkey check", async () => {
+    const f = fixture();
+    const signing = vi.spyOn(crypto.subtle, "sign");
+    const principalSignatures = () =>
+      signing.mock.calls.filter(
+        ([algorithm]) =>
+          algorithm === "ECDSA" || (typeof algorithm === "object" && algorithm.name === "ECDSA"),
+      );
+    try {
+      const first = await f.open(false, true);
+      expect(principalSignatures()).toHaveLength(0);
+      expect(f.options.authorize).not.toHaveBeenCalled();
+      await first.setMandate(first.mandateDraft());
+      const initial = f.savedRow()[1].snapshot.runtimes[SAM]?.representation;
+      f.advance(1_000);
+      await limit(first, 3000);
+      const changed = required(f.savedRow()[1].snapshot.runtimes[SAM]?.representation);
+      expect(changed).not.toBe(initial);
+      expect(decodeJwt(changed).issuedAt).toBe(f.options.now().toISOString());
+      expect(principalSignatures()).toHaveLength(4);
+      await first.close();
+
+      signing.mockClear();
+      f.options.authorize.mockClear();
+      const create = vi.spyOn(AgentRuntime, "create");
+      try {
+        const restored = await f.open();
+        expect(restored.notices).toEqual([]);
+        expect(f.savedRow()[1].snapshot.runtimes[SAM]?.representation).toBe(changed);
+        expect(
+          create.mock.calls.find(([options]) => options.identity.actor === ERRAND)?.[0],
+        ).toMatchObject({ mandateRepresentationJws: changed });
+        expect(principalSignatures()).toHaveLength(0);
+        expect(f.options.authorize).not.toHaveBeenCalled();
+        expect(await restored.tools.explainRules()).toMatchObject([{ limit: { minor: 3000 } }]);
+        await restored.close();
+      } finally {
+        create.mockRestore();
+      }
+    } finally {
+      signing.mockRestore();
+    }
+  }, 120_000);
+
+  it("refuses a face-check attestation from before Stop after reload, resume and retry", async () => {
+    const f = fixture();
+    const first = await f.open();
+    expect(await first.tools.applyForDecision("org:north")).toEqual({ status: "face-check" });
+    const oldAsk = faceCheck(first);
+    const { principal, runtimes } = f.savedRow()[1].snapshot;
+    const idp = required(runtimes["https://id-provider.example/#org"]?.ownerKey);
+    const seal = (host: EngineHost, ask: ReturnType<typeof faceCheck>) =>
+      sign(principal, encodePayload(host.approvalDraft(ask, "approve")), "awp-approval+jws");
+    const issuedAt = f.options.now().toISOString();
+    const attestation = (ask: ReturnType<typeof faceCheck>) => {
+      const statement = faceCheckAttestation({
+        at: issuedAt,
+        actionDigest: ask.actionDigest,
+        operation: ask.intent.operation,
+        challenge: ask.intent.parameters.challenge as NonNullable<
+          Parameters<typeof faceCheckAttestation>[0]["challenge"]
+        >,
+      });
+      const id = newUrn();
+      const { policy } = statement.terms as { policy: { permissions: Record<string, unknown>[] } };
+      return sourceClaim(idp, {
+        ...statement,
+        id,
+        subject: SAM,
+        approves: { ...(statement.approves as object), actor: ERRAND },
+        terms: {
+          policy: {
+            id: `${id}:terms`,
+            permissions: policy.permissions.map((permission) => ({ ...permission, target: id })),
+          },
+        },
+        validUntil: ask.expiresAt,
+        simulated: true,
+      });
+    };
+    const old = await attestation(oldAsk);
+    const oldApproval = await seal(first, oldAsk);
+    f.advance(1_000);
+    await first.stop();
+    await first.close();
+
+    const restored = await f.open();
+    expect(restored.stopped).toBe(true);
+    f.advance(1_000);
+    await restored.resume();
+    expect(restored.pending()).toEqual([]);
+    expect(await restored.admitFaceCheck(oldApproval, old.value)).toEqual({
+      status: "blocked",
+      reason: "missing-context",
+    });
+    expect(await restored.tools.applyForDecision("org:north")).toEqual({ status: "face-check" });
+    const retry = faceCheck(restored);
+    const retryApproval = await seal(restored, retry);
+    expect(await restored.admitFaceCheck(retryApproval, old.value)).toEqual({
+      status: "blocked",
+      reason: "approval-mismatch",
+    });
+    // Match the retry's challenge and action, so the stop cutoff is the only failing check.
+    const tooOld = await attestation(retry);
+    expect(await restored.admitFaceCheck(retryApproval, tooOld.value)).toEqual({
+      status: "blocked",
+      reason: "approval-mismatch",
+    });
+    expect(faceCheck(restored)).toEqual(retry);
+    expect(await restored.admitFaceCheck(retryApproval)).toEqual({ status: "approval" });
+    await restored.close();
+  }, 120_000);
+
   it("restores spend and asks for a purchase above the remaining limit", async () => {
     const f = fixture();
     const first = await f.open();
@@ -714,12 +879,14 @@ describe("engine host persistence", { timeout: 30_000 }, () => {
   it("works in memory when storage is unavailable", async () => {
     const host = await EngineHost.open({
       commit: "test",
+      demoMode: true,
       storage: indexedDbEngineStorage(false, {
         open: () => {
           throw new Error("unavailable");
         },
       }),
     });
+    await host.setMandate(host.mandateDraft());
     expect(host.notices).toContain("This session will not be kept.");
     expect(await host.tools.searchProducts("shoes")).not.toHaveLength(0);
   });

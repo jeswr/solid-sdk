@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 import { createDeviceKey, type DeviceKey } from "@jeswr/agent-consent";
 import {
   LEDGER_GENESIS,
@@ -11,15 +12,18 @@ import {
   type PaymentLedger,
   type SigningKey,
   type TraceEvent,
+  type WalletItem,
 } from "@jeswr/agent-reference/host";
 import { base64url, CompactSign, calculateJwkThumbprint, compactVerify, importJWK } from "jose";
 import type { EngineStorage, SessionPeers, StoredEngine } from "../storage.js";
+import type { DisclosureField } from "./tools.js";
+import type { PrincipalSignKind } from "./world.js";
 
 export const SAVE_FAILED = "This session could not be saved. The agent has stopped.";
 export const DISCARDED = "The saved session could not be verified and was discarded.";
 export const TRACE_LIMIT = 10_000;
 
-type SignedKind = "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws";
+type SignedKind = Exclude<PrincipalSignKind, "awp-representation+jws">;
 
 export type AuthorizationResult =
   | { readonly status: "verified"; readonly challenge: string }
@@ -40,7 +44,7 @@ export interface EngineOpenOptions {
   readonly now?: () => Date;
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
-  /** Verify the principal for these draft bytes using their base64url SHA-256 digest. */
+  /** Verify the digest of these draft bytes. Mandate bytes encode the two base64url drafts. */
   readonly authorize?: (
     bytes: Uint8Array<ArrayBuffer>,
     kind: SignedKind,
@@ -52,6 +56,7 @@ export interface RuntimeCheckpoint {
   readonly actorKey: SigningKey;
   readonly ownerKey?: SigningKey;
   readonly mandate: string;
+  readonly representation?: string;
   readonly state: string;
   readonly entries: readonly LedgerEntry[];
 }
@@ -70,12 +75,34 @@ export interface TraceCheckpoint {
   readonly steps: Readonly<Record<number, string>>;
 }
 
+interface MortgageCheckpoint {
+  readonly application: {
+    readonly lender: string;
+    readonly conversation: string;
+    readonly excluded: readonly string[];
+    readonly bank?: string;
+  };
+  readonly wallet: readonly WalletItem[];
+  readonly requested: readonly (readonly [string, readonly Omit<DisclosureField, "id">[]])[];
+  readonly exclusions: readonly (readonly [string, readonly string[]])[];
+}
+
 interface CheckpointData {
   readonly principal: DeviceKey;
   readonly trace: TraceCheckpoint;
   readonly payments: PaymentLedger["entries"];
   readonly purchase?: PausedPurchase;
-  readonly questions: Readonly<Record<string, { chatText: string; ruleText?: string }>>;
+  readonly mortgage?: MortgageCheckpoint;
+  readonly questions: Readonly<
+    Record<
+      string,
+      {
+        chatText: string;
+        ruleText?: string;
+        disclosure?: { offered: readonly DisclosureField[]; withheld: readonly string[] };
+      }
+    >
+  >;
 }
 
 export interface EngineSnapshot extends CheckpointData {
@@ -128,7 +155,7 @@ export function readSnapshot(saved: StoredEngine): EngineSnapshot | undefined {
 
 type PrivateKey = Pick<SigningKey, "kid" | "publicJwk" | "privateKey">;
 
-export async function verifyKey(key: PrivateKey, alg: "ES256" | "EdDSA"): Promise<void> {
+async function validateKey(key: PrivateKey, alg: "ES256" | "EdDSA"): Promise<void> {
   const { privateKey, publicJwk, kid } = key;
   const fields =
     alg === "ES256" ? (["kty", "crv", "x", "y"] as const) : (["kty", "crv", "x"] as const);
@@ -137,12 +164,20 @@ export async function verifyKey(key: PrivateKey, alg: "ES256" | "EdDSA"): Promis
     privateKey.type !== "private" ||
     privateKey.extractable ||
     !privateKey.usages.includes("sign") ||
+    privateKey.algorithm.name !== (alg === "ES256" ? "ECDSA" : "Ed25519") ||
+    (alg === "ES256" && (privateKey.algorithm as EcKeyAlgorithm).namedCurve !== "P-256") ||
     Object.keys(publicJwk).length !== fields.length ||
     fields.some((field) => typeof publicJwk[field] !== "string") ||
     publicJwk.crv !== (alg === "ES256" ? "P-256" : "Ed25519") ||
     kid !== (await calculateJwkThumbprint(publicJwk))
   )
     corrupt();
+}
+
+async function verifyKey(key: PrivateKey): Promise<void> {
+  await validateKey(key, "EdDSA");
+  const { privateKey, publicJwk } = key;
+  const alg = "EdDSA";
   const probe = await new CompactSign(new Uint8Array())
     .setProtectedHeader({ alg })
     .sign(privateKey);
@@ -154,23 +189,37 @@ export async function sessionPrincipal(saved?: DeviceKey): Promise<DeviceKey> {
     const key = await createDeviceKey();
     return { ...key, kid: await calculateJwkThumbprint(key.publicJwk) };
   }
-  await verifyKey(saved, "ES256");
+  // The saved signed mandate verifies the public key. Check the private key on use,
+  // so loading a checkpoint never makes the principal sign a probe.
+  await validateKey(saved, "ES256");
+  await importJWK(saved.publicJwk, "ES256");
   return saved;
 }
 
-export function sign(key: DeviceKey, bytes: Uint8Array, typ: SignedKind): Promise<string> {
-  return new CompactSign(bytes)
+export async function sign(
+  key: DeviceKey,
+  bytes: Uint8Array,
+  typ: PrincipalSignKind,
+): Promise<string> {
+  const jws = await new CompactSign(bytes)
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ })
     .sign(key.privateKey);
+  await compactVerify(jws, await importJWK(key.publicJwk, "ES256"), { algorithms: ["ES256"] });
+  return jws;
 }
 
 export async function runtimeStores(saved?: RuntimeCheckpoint) {
   if (!saved) return { state: new MemoryStateStore(), ledger: new MemoryLedger() };
-  if (typeof saved.state !== "string" || typeof saved.mandate !== "string") corrupt();
-  await verifyKey(saved.actorKey, "EdDSA");
+  if (
+    typeof saved.state !== "string" ||
+    typeof saved.mandate !== "string" ||
+    (saved.representation !== undefined && typeof saved.representation !== "string")
+  )
+    corrupt();
+  await verifyKey(saved.actorKey);
   if (saved.actorKey.alg !== "EdDSA") corrupt();
   if (saved.ownerKey) {
-    await verifyKey(saved.ownerKey, "EdDSA");
+    await verifyKey(saved.ownerKey);
     if (saved.ownerKey.alg !== "EdDSA") corrupt();
   }
   const state = MemoryStateStore.from(saved.state);
@@ -192,13 +241,18 @@ export class RuntimeCursor {
     this.#revision = saved ? state.revision : -1;
   }
 
-  delta(keys: Pick<RuntimeCheckpoint, "actorKey" | "ownerKey">, mandate: string) {
+  delta(
+    keys: Pick<RuntimeCheckpoint, "actorKey" | "ownerKey">,
+    mandate: string,
+    representation?: string,
+  ) {
     const next = this.ledger.head();
     const saved = this.state.load().ledgerAuditHead;
     if (saved?.seq !== next.seq || saved.hash !== next.hash) corrupt();
     return {
       ...keys,
       mandate,
+      ...(representation === undefined ? {} : { representation }),
       entries: this.ledger.entriesSince(this.#head),
       ...(this.state.revision !== this.#revision ? { state: this.state.snapshot() } : {}),
     };

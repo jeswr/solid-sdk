@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { isMoney, periodEnd } from "@jeswr/agent-consent";
 import type { OwnerMandate, RuntimeState } from "@jeswr/agent-reference/host";
 import { storeById } from "../world.js";
@@ -89,7 +90,11 @@ export function spendingLimit(rule: Rule): SpendingLimit | undefined {
   };
 }
 
-export function changeMandate(current: OwnerMandate, change: MandateChange): OwnerMandate {
+export function changeMandate(
+  current: OwnerMandate,
+  change: MandateChange,
+  version = current.version + 1,
+): OwnerMandate {
   const store = storeById(change.store);
   const permissions = (current.autonomous.permissions ?? []).filter(
     ({ id }) => id !== ruleId(store.id),
@@ -97,7 +102,7 @@ export function changeMandate(current: OwnerMandate, change: MandateChange): Own
   if (change.kind !== "off") permissions.push(spendingRule(change));
   return {
     ...current,
-    version: current.version + 1,
+    version,
     autonomous: { ...current.autonomous, permissions },
   };
 }

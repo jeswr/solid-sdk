@@ -1,13 +1,23 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { TraceRecorder } from "@jeswr/agent-reference/host";
-import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
+import { AgentRuntime, digestOf, TraceRecorder } from "@jeswr/agent-reference/host";
+import {
+  base64url,
+  CompactSign,
+  calculateJwkThumbprint,
+  decodeJwt,
+  exportJWK,
+  generateKeyPair,
+} from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { EngineHost, type PrincipalSignKind } from "../src/engine/host/index.js";
-import { changeMandate, readMeters } from "../src/engine/host/mandate.js";
+import { changeMandate, PURPOSE, readMeters } from "../src/engine/host/mandate.js";
+import * as passkey from "../src/ui/passkey.js";
 
 async function signer() {
   const { privateKey, publicKey } = await generateKeyPair("ES256");
@@ -15,8 +25,9 @@ async function signer() {
   const kid = await calculateJwkThumbprint(publicJwk);
   return {
     publicKey: publicJwk,
-    sign: (bytes: Uint8Array, kind: PrincipalSignKind) =>
+    sign: vi.fn((bytes: Uint8Array, kind: PrincipalSignKind) =>
       new CompactSign(bytes).setProtectedHeader({ alg: "ES256", kid, typ: kind }).sign(privateKey),
+    ),
   };
 }
 
@@ -24,7 +35,13 @@ const month = "2026-11-29T10:00:00.000Z";
 async function session() {
   let at = month;
   const principal = await signer();
-  const host = await EngineHost.create({ ...principal, now: () => new Date(at), commit: "test" });
+  const host = await EngineHost.create({
+    ...principal,
+    now: () => new Date(at),
+    commit: "test",
+    demoMode: true,
+  });
+  await host.setMandate(host.mandateDraft());
   return { host, principal, advance: (date: string) => (at = date) };
 }
 
@@ -33,13 +50,7 @@ const jacket = "p:stormshell";
 const fleet = "p:tempo";
 const stride = "store:stride";
 
-async function limit(
-  host: EngineHost,
-  principal: Awaited<ReturnType<typeof signer>>,
-  minor: number,
-  store = stride,
-  perPurchaseMax?: number,
-) {
+async function limit(host: EngineHost, minor: number, store = stride, perPurchaseMax?: number) {
   const draft = host.mandateDraft({
     store,
     kind: "monthly",
@@ -50,9 +61,7 @@ async function limit(
           perPurchaseMax: { minor: perPurchaseMax, currency: "USD" },
         }),
   });
-  return host.setMandate(
-    await principal.sign(new TextEncoder().encode(JSON.stringify(draft)), "awp-mandate+jws"),
-  );
+  return host.setMandate(draft);
 }
 
 async function answer(
@@ -100,12 +109,12 @@ function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
   expect(JSON.stringify(trace)).not.toMatch(/"d"\s*:/);
 }
 
-describe("headless shopping", { timeout: 30_000 }, () => {
+describe("headless shopping", { timeout: 120_000 }, () => {
   it("searches, explains the rules and pays for socks within a signed store limit", async () => {
-    const { host, principal } = await session();
+    const { host } = await session();
     expect((await host.tools.searchProducts("shoes")).map(({ id }) => id)).toContain(socks);
     expect(await host.tools.searchProducts("unknown product")).toEqual([]);
-    await limit(host, principal, 5000);
+    await limit(host, 5000);
     expect(await host.tools.explainRules()).toMatchObject([{ store: stride, kind: "monthly" }]);
     await host.tools.buyProduct(socks);
     expect(host.pending()).toEqual([]);
@@ -113,12 +122,13 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     expect(await host.tools.explainRules()).toMatchObject([
       { store: stride, used: { minor: 1200 }, remaining: { minor: 3800 } },
     ]);
+    validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();
   });
 
   it("holds the jacket for approval and honours a denial without sending payment", async () => {
     const { host, principal } = await session();
-    await limit(host, principal, 5000);
+    await limit(host, 5000);
     await host.tools.buyProduct(jacket);
     expect(await paymentMessages(host)).toHaveLength(0);
     expect(await outline(host)).toContain(
@@ -150,7 +160,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
   }, async () => {
     const { host, principal } = await session();
     await host.tools.searchProducts("clothing");
-    await limit(host, principal, 10_000, stride, 5000);
+    await limit(host, 10_000, stride, 5000);
     await host.tools.explainRules();
     await host.tools.buyProduct(jacket);
     const { ask, jws } = await answer(host, principal, "approve");
@@ -199,14 +209,15 @@ describe("headless shopping", { timeout: 30_000 }, () => {
 
   it("pays for the same jacket without another ask after a signed raise", async () => {
     const { host, principal } = await session();
-    await limit(host, principal, 5000);
+    await limit(host, 5000);
     await host.tools.buyProduct(jacket);
     await answer(host, principal, "deny");
-    await limit(host, principal, 10_000);
+    await limit(host, 10_000);
     expect(await host.tools.explainRules()).toMatchObject([{ limit: { minor: 10_000 } }]);
     await host.tools.buyProduct(jacket);
     expect(host.pending()).toEqual([]);
     expect(await paymentMessages(host)).toHaveLength(1);
+    validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();
   });
 
@@ -222,6 +233,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     expect(ask.ruleText).toBe(question?.rule?.text);
     expect(result).toMatchObject({ reason: "source-unknown", outbound: [] });
     expect(await paymentMessages(host)).toHaveLength(0);
+    validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();
   });
 
@@ -323,39 +335,41 @@ describe("headless shopping", { timeout: 30_000 }, () => {
 
   it("requires the signer to return the exact initial mandate draft", async () => {
     const principal = await signer();
-    await expect(
-      EngineHost.create({
-        ...principal,
-        now: () => new Date(month),
-        commit: "test",
-        sign(bytes, kind) {
-          const payload = new TextDecoder().decode(bytes);
-          bytes.set(new TextEncoder().encode(payload.replace('"version":1', '"version":2')));
-          return principal.sign(bytes, kind);
-        },
-      }),
-    ).rejects.toThrow("The signature must cover the exact mandate draft");
+    const host = await EngineHost.create({
+      ...principal,
+      now: () => new Date(month),
+      commit: "test",
+      demoMode: true,
+      sign(bytes, kind) {
+        const payload = new TextDecoder().decode(bytes);
+        bytes.set(new TextEncoder().encode(payload.replace('"version":1', '"version":2')));
+        return principal.sign(bytes, kind);
+      },
+    });
+    await expect(host.setMandate(host.mandateDraft())).rejects.toThrow(
+      "The signature must cover the exact mandate draft",
+    );
   });
 
   it("keeps the active rule after a foreign signature and removes it with a signed version", async () => {
     const { host, principal } = await session();
-    await limit(host, principal, 3000);
-    await expect(limit(host, await signer(), 10_000)).rejects.toThrow();
+    await limit(host, 3000);
+    const foreign = await signer();
+    principal.sign.mockImplementationOnce(foreign.sign);
+    await expect(limit(host, 10_000)).rejects.toThrow();
     expect(await host.tools.explainRules()).toMatchObject([
       { limit: { minor: 3000 }, used: { minor: 0 }, remaining: { minor: 3000 } },
     ]);
     const draft = host.mandateDraft({ store: stride, kind: "off" });
-    expect(draft.version).toBe(3);
-    await host.setMandate(
-      await principal.sign(new TextEncoder().encode(JSON.stringify(draft)), "awp-mandate+jws"),
-    );
+    expect(draft.mandate.version).toBe(3);
+    await host.setMandate(draft);
     expect(await host.tools.explainRules()).toEqual([]);
   });
 
   it("adds spend per store and starts a new budget in December", { timeout: 90_000 }, async () => {
     const { host, principal, advance } = await session();
-    await limit(host, principal, 2400);
-    await limit(host, principal, 10_000, "store:peak");
+    await limit(host, 2400);
+    await limit(host, 10_000, "store:peak");
     await host.tools.buyProduct(socks);
     await host.tools.buyProduct("p:dash2");
     await host.tools.buyProduct(socks);
@@ -386,7 +400,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
 
   it("projects the current calendar month from the engine's counters", async () => {
     const { host } = await session();
-    const draft = host.mandateDraft({
+    const { mandate: draft } = host.mandateDraft({
       store: stride,
       kind: "monthly",
       limit: { currency: "USD", minor: 3000 },
@@ -411,4 +425,72 @@ describe("headless shopping", { timeout: 30_000 }, () => {
       { used: { minor: 1200 }, remaining: { minor: 1800 }, resetsAt: "2027-01-01T00:00:00.000Z" },
     ]);
   });
+});
+
+it("opens without signing and checks both exact mandate drafts in one passkey step", async () => {
+  const principal = await signer();
+  const sign = vi.fn(principal.sign);
+  const verify = vi.spyOn(passkey, "verifyUser");
+  verify.mockResolvedValueOnce({ status: "failed", reason: "cancelled" });
+  verify.mockResolvedValueOnce({ status: "verified", method: "passkey", registered: false });
+  const host = await EngineHost.create({
+    ...principal,
+    sign,
+    now: () => new Date(month),
+    commit: "test",
+  });
+  expect(sign).not.toHaveBeenCalled();
+  const drafts = host.mandateDraft();
+  expect(drafts.representation.validUntil).toBe(drafts.mandate.validUntil);
+  expect(drafts.representation.validFrom).toBe(drafts.mandate.validFrom);
+  expect(drafts.representation.operations).toHaveLength(3);
+  expect(drafts.mandate.autonomous.permissions?.map(({ target }) => target)).toEqual(
+    expect.arrayContaining(drafts.representation.operations),
+  );
+  const tampered = structuredClone(drafts);
+  Object.assign(tampered.representation, { validUntil: "2028-01-01T00:00:00Z" });
+  await expect(host.setMandate(tampered)).rejects.toThrow(/exact representation draft/);
+  expect(verify).not.toHaveBeenCalled();
+  await expect(host.setMandate(drafts)).rejects.toThrow("cancelled");
+  expect(sign).not.toHaveBeenCalled();
+  await host.setMandate(drafts);
+  const byteStrings = [drafts.mandate, drafts.representation].map((draft) =>
+    base64url.encode(new TextEncoder().encode(JSON.stringify(draft))),
+  );
+  expect(verify).toHaveBeenCalledTimes(2);
+  expect(verify.mock.calls[1]?.[0]).toBe(digestOf(byteStrings));
+  const [firstSignature] = sign.mock.invocationCallOrder;
+  if (firstSignature === undefined) throw new Error("Expected a principal signature");
+  expect(verify.mock.invocationCallOrder[1]).toBeLessThan(firstSignature);
+  expect(sign.mock.calls.map(([bytes]) => base64url.encode(bytes))).toEqual(byteStrings);
+  const representationJws = await sign.mock.results[1]?.value;
+  if (!representationJws) throw new Error("Expected a representation signature");
+  expect(decodeJwt(representationJws).validUntil).toBe(drafts.mandate.validUntil);
+  verify.mockRestore();
+}, 60_000);
+
+it("keeps a lender outside shopping trust", async () => {
+  const create = vi.spyOn(AgentRuntime, "create");
+  try {
+    await session();
+    const gates = create.mock.calls.find(
+      ([options]) => options.identity.actor === "urn:errand:agent",
+    )?.[0].gates;
+    const lender = "https://northbank.example/#org";
+    expect(
+      gates?.pins?.filter(({ purpose }) => purpose === PURPOSE).map(({ party }) => party),
+    ).toEqual(["urn:errand:sam", "store:stride", "urn:errand:payment-provider"]);
+    expect(
+      gates?.resolver?.resolveRecipient({
+        party: lender,
+        task: "urn:op:paid-service",
+        taskLabel: "shopping",
+        registeredRole: true,
+        incoming: true,
+        at: month,
+      }).outcome,
+    ).not.toBe("accepted");
+  } finally {
+    create.mockRestore();
+  }
 });

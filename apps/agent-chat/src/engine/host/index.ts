@@ -1,6 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
-export { EngineHost, type EngineHostOptions, type PrincipalAsk } from "./host.js";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+export {
+  EngineHost,
+  type EngineHostOptions,
+  type MandateDrafts,
+  type PrincipalAsk,
+} from "./host.js";
 export type { MandateChange } from "./mandate.js";
 export {
   AuthorizationError,

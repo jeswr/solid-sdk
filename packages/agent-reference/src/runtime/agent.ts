@@ -4,6 +4,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -128,6 +131,7 @@ import {
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
 import {
   principalInstructionSchema,
+  type RepresentationStatement,
   representationSchema,
   TYP,
   verifyStatement,
@@ -276,6 +280,8 @@ export interface AgentRuntimeOptions {
   readonly mandateJws?: string;
   /** Owner-signed representation statement presented to peers (JWS). */
   readonly representationJws?: string;
+  /** A saved representation paired with the startup mandate and scoped to its operations. */
+  readonly mandateRepresentationJws?: string;
   readonly organizationMandateJws?: string;
   readonly authorityChainJws?: string;
   /** Accepted configuration ids, in preference order. */
@@ -487,6 +493,7 @@ export class AgentRuntime {
   private state: RuntimeState;
   private mandate: (LoadedMandate & { readonly jws: string }) | undefined;
   private mandateFailure: string | undefined;
+  private mandateRepresentation?: { jws: string; statement: RepresentationStatement };
   private decisions: AuthorisationDecision[] = [];
   private auditGateRun = 0;
   private readonly retention: RetentionPolicy;
@@ -1298,8 +1305,8 @@ export class AgentRuntime {
     return this.clock().toISOString();
   }
 
-  /** Install a newer, currently valid mandate signed by the pinned principal. */
-  reloadMandate(jws?: string): Promise<MandateReloadResult> {
+  /** Install a newer principal mandate and its optional, operation-scoped representation. */
+  reloadMandate(jws?: string, representationJws?: string): Promise<MandateReloadResult> {
     return this.exclusive(async () => {
       if (this.options.gates?.authorizationGrant?.load)
         return {
@@ -1319,6 +1326,12 @@ export class AgentRuntime {
       if (!result.ok) return { ok: false, reason: result.reason };
       const loaded = { ...result.loaded, jws: source };
       const { mandate } = loaded;
+      let representation: typeof this.mandateRepresentation;
+      if (representationJws !== undefined) {
+        representation = await this.loadMandateRepresentation(representationJws, mandate, at);
+        if (!representation)
+          return { ok: false, reason: "representation does not match the mandate" };
+      }
       const invalid = mandateWindowFailure(mandate, this.now());
       if (invalid) return { ok: false, reason: invalid };
       if (
@@ -1328,7 +1341,7 @@ export class AgentRuntime {
         return { ok: false, reason: "mandate version must increase" };
       if (this.isRevoked(loaded)) return { ok: false, reason: "mandate-withdrawn" };
       try {
-        this.record(this.mandateGrant(loaded));
+        this.record(this.mandateGrant(loaded, representationJws));
         // A failed second append must never leave a valid verification for this attempt.
         this.record(loaded.verification);
       } catch {
@@ -1347,11 +1360,48 @@ export class AgentRuntime {
         return { ok: false, reason: "could not save the mandate version" };
       }
       this.installMandate(loaded);
+      this.mandateRepresentation = representation;
       return { ok: true, mandate: copyData(mandate) };
     });
   }
 
-  private mandateGrant({ mandate, digest }: LoadedMandate) {
+  private async loadMandateRepresentation(
+    representationJws: string,
+    mandate: OwnerMandate,
+    at: string,
+  ): Promise<typeof this.mandateRepresentation> {
+    const check = await verifyStatement(representationJws, {
+      trust: this.trust,
+      typ: TYP.representation,
+      role: "party",
+      schema: representationSchema,
+      limits: this.limits,
+      verifier: this.identity.actor,
+      at,
+    });
+    const statement = check.payload;
+    if (
+      check.verification.outcome !== "valid" ||
+      !statement ||
+      check.signer?.subject !== mandate.issuer ||
+      statement.party !== mandate.issuer ||
+      statement.actor !== this.identity.actor ||
+      ![...this.keysByAlg.values()].some(({ kid }) => kid === statement.actorKid) ||
+      Date.parse(statement.issuedAt) > Date.parse(at) ||
+      Date.parse(statement.validFrom) < Date.parse(mandate.validFrom) ||
+      Date.parse(statement.validUntil) > Date.parse(mandate.validUntil) ||
+      Date.parse(statement.validUntil) <= Date.parse(statement.validFrom) ||
+      !statement.operations.every((op) =>
+        mandate.autonomous.permissions?.some(
+          ({ action, target }) => action === "use" && target === op,
+        ),
+      )
+    )
+      return undefined;
+    return { jws: representationJws, statement };
+  }
+
+  private mandateGrant({ mandate, digest }: LoadedMandate, representationJws?: string) {
     return {
       type: "grant",
       id: mandate.id,
@@ -1359,6 +1409,7 @@ export class AgentRuntime {
       grantor: mandate.issuer,
       grantee: mandate.subject,
       digest,
+      ...(representationJws ? { representationDigest: digestOf(representationJws) } : {}),
       validUntil: mandate.validUntil,
       at: this.now(),
     };
@@ -1418,11 +1469,24 @@ export class AgentRuntime {
       this.mandateFailure = "mandate version differs from the saved mandate";
       return false;
     }
+    const representationJws = this.options.mandateRepresentationJws;
+    if (representationJws !== undefined) {
+      const representation = await this.loadMandateRepresentation(
+        representationJws,
+        mandate,
+        this.now(),
+      );
+      if (!representation) {
+        this.mandateFailure = "representation does not match the mandate";
+        return false;
+      }
+      this.mandateRepresentation = representation;
+    }
     recordMandate(loaded.verification);
     this.installMandate({ ...loaded, jws: source });
     const onGrantRecorded = grant?.load && grant.onGrantRecorded;
     recordMandate(
-      this.mandateGrant(loaded),
+      this.mandateGrant(loaded, representationJws),
       onGrantRecorded && ((entry) => onGrantRecorded(loaded, entry)),
     );
     if (
@@ -1437,6 +1501,10 @@ export class AgentRuntime {
 
   private get stopped(): boolean {
     return this.state.principalControl?.stopped === true;
+  }
+
+  principalControl(): Readonly<NonNullable<RuntimeState["principalControl"]>> {
+    return { stopped: false, sequence: 0, ...this.state.principalControl };
   }
 
   /** Apply a signed, actor-bound instruction from the pinned principal. */
@@ -1515,6 +1583,9 @@ export class AgentRuntime {
   }
 
   private cancelApprovals(at: string): void {
+    this.state.trustHolds = {};
+    for (const conv of Object.values(this.state.conversations))
+      if (conv.phase === "challenged") this.closeLocally(conv, "refused", "stopped-by-principal");
     for (const [digest, pending] of Object.entries(this.state.pending)) {
       delete this.state.pending[digest];
       const cont = pending.continuation as unknown as Continuation;
@@ -2935,6 +3006,7 @@ export class AgentRuntime {
       if (
         !hold ||
         !approval.ok ||
+        this.approvalBeforeStop(approval.approval.issuedAt) ||
         approval.approval.actionDigest !== hold.digest ||
         approval.approval.conversation !== hold.message.conversation ||
         this.state.usedApprovals[approval.approval.id] ||
@@ -5246,7 +5318,7 @@ export class AgentRuntime {
       return {
         messages: [
           await this.emit(conversationId, "propose", body, {
-            evidence: [...this.ownEvidence(), ...(plan.evidence ?? [])],
+            evidence: [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])],
             ...(plan.conditions ? { conditions: plan.conditions } : {}),
             intent,
           }),
@@ -5308,13 +5380,30 @@ export class AgentRuntime {
       messages: [
         await this.emit(conversationId, "invoke", body, {
           step: !intent,
-          evidence: anonymous ? [] : [...this.ownEvidence(), ...(plan.evidence ?? [])],
+          evidence: anonymous
+            ? []
+            : [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])],
           ...(plan.content ? { content: plan.content } : {}),
           ...(plan.conditions ? { conditions: plan.conditions } : {}),
           ...(intent ? { intent } : {}),
         }),
       ],
     };
+  }
+
+  private expireChallenge(conv: ConversationState, approvalId?: Iri): StepResult {
+    for (const [digest, pending] of Object.entries(this.state.pending))
+      if (pending.conversation === conv.id) delete this.state.pending[digest];
+    this.record({
+      type: "approval-refused",
+      reason: "expired",
+      conversation: conv.id,
+      ...(approvalId ? { id: approvalId } : {}),
+      at: this.now(),
+    });
+    this.closeLocally(conv, "refused", "expired");
+    this.persist();
+    return this.result("rejected", { conversation: conv.id, reason: "expired", outbound: [] });
   }
 
   /** Retry a held invocation in its original conversation, bound to its challenge. */
@@ -5324,7 +5413,7 @@ export class AgentRuntime {
       if (conv.phase !== "challenged" || !conv.challenge)
         return this.result("rejected", { reason: "protocol-violation", outbound: [] });
       if (Date.parse(conv.challenge.expiresAt) <= Date.parse(this.now()))
-        return this.result("rejected", { reason: "expired", outbound: [] });
+        return this.expireChallenge(conv);
       const result = await this.continueStart(conversation);
       this.persist();
       return this.result(result.pending ? "pending-approval" : "local", {
@@ -5351,7 +5440,7 @@ export class AgentRuntime {
       if (!conv.agreement) throw new Error("conversation has no agreement");
       const handler = this.handlers.get(operationKey(input.operation));
       const intent = handler?.intentForInvoke?.(this.context(conv), input.input);
-      const evidence = [...this.ownEvidence(), ...(input.evidence ?? [])];
+      const evidence = [...this.ownEvidence(input.operation.id), ...(input.evidence ?? [])];
       const body = {
         operation: { ...input.operation },
         input: input.input,
@@ -6695,7 +6784,7 @@ export class AgentRuntime {
         const out = await this.emit(conv.id, "accept", body, {
           inReplyTo,
           evidence: [
-            ...this.ownEvidence(),
+            ...this.ownEvidence(conv.operation?.id),
             ...paymentEvidence,
             ...(nativeAcceptance ? [nativeAcceptance.evidence] : []),
             ...(reply.evidence ?? []),
@@ -6749,7 +6838,7 @@ export class AgentRuntime {
         return [
           await this.emit(conv.id, "propose", body, {
             inReplyTo,
-            evidence: this.ownEvidence(),
+            evidence: this.ownEvidence(conv.operation?.id),
             ...authorised,
           }),
         ];
@@ -9063,6 +9152,38 @@ export class AgentRuntime {
     });
   }
 
+  private matchesApprovalAttestation(
+    evidence: EvidenceItem,
+    intent: ActionIntent,
+    digest: string,
+    level: string,
+    challenge: NonNullable<ConversationState["challenge"]>,
+  ): boolean {
+    try {
+      const statement = unverifiedEvidenceClaim(evidence);
+      const approves = statement.approves as JsonObject | undefined;
+      const cited = approves?.challenge as JsonObject | undefined;
+      return (
+        statement.claimType === "identity.approval" &&
+        statement.level === level &&
+        this.gateMemory.facts.get(String(statement.id))?.digest === digestOf(statement) &&
+        statement.subject === this.identity.party &&
+        approves?.actor === this.identity.actor &&
+        approves.operation === intent.operation &&
+        approves.actionDigest === digest &&
+        cited?.id === challenge.id &&
+        cited.nonce === challenge.nonce &&
+        typeof statement.validUntil === "string" &&
+        Date.parse(statement.validUntil) > Date.parse(this.now()) &&
+        !this.approvalBeforeStop(
+          typeof statement.issuedAt === "string" ? statement.issuedAt : undefined,
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private async submitApprovalInner(
     jws: string,
     extra: { evidence?: readonly EvidenceItem[] } = {},
@@ -9074,6 +9195,18 @@ export class AgentRuntime {
       at: this.now(),
     });
     this.record(v.verification);
+    const approval = v.ok ? v.approval : v.expiredApproval;
+    const waiting = approval && this.state.pending[approval.actionDigest];
+    const conv = waiting && this.state.conversations[waiting.conversation];
+    const challenge = conv?.phase === "challenged" ? conv.challenge : undefined;
+    if (
+      approval &&
+      approval.conversation === waiting?.conversation &&
+      conv &&
+      challenge &&
+      Date.parse(challenge.expiresAt) <= Date.parse(this.now())
+    )
+      return this.expireChallenge(conv, approval.id);
     if (!v.ok) {
       this.persist();
       return this.result("rejected", { reason: "approval-denied", detail: v.reason, outbound: [] });
@@ -9095,19 +9228,45 @@ export class AgentRuntime {
         detail: "approval already used",
         outbound: [],
       });
-    const waiting = this.state.pending[a.actionDigest];
     if (!waiting)
       return this.result("rejected", {
         reason: "approval-denied",
         detail: "no action is waiting with this digest",
         outbound: [],
       });
-    if (waiting && a.conversation !== waiting.conversation)
+    if (a.conversation !== waiting.conversation)
       return this.result("rejected", {
         reason: "approval-denied",
         detail: "approval names another conversation",
         outbound: [],
       });
+    const demand = this.getDomain(`_challenge:${waiting.conversation}`);
+    if (
+      a.decision === "approve" &&
+      challenge &&
+      demand &&
+      typeof demand === "object" &&
+      !Array.isArray(demand) &&
+      typeof demand.approval === "string" &&
+      !extra.evidence?.some((item) =>
+        this.matchesApprovalAttestation(
+          item,
+          waiting.intent,
+          a.actionDigest,
+          demand.approval as string,
+          challenge,
+        ),
+      )
+    ) {
+      this.record({
+        type: "approval-refused",
+        reason: "approval-mismatch",
+        id: a.id,
+        at: this.now(),
+      });
+      this.persist();
+      return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+    }
     if (waiting.intent.action === "pay") {
       const expected = this.paymentApprovalBinding(a.actionDigest);
       if (
@@ -9401,7 +9560,7 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- emit
 
-  private ownEvidence(): EvidenceItem[] {
+  private ownEvidence(operation?: Iri): EvidenceItem[] {
     if (this.options.authorityChainJws)
       return [
         {
@@ -9420,6 +9579,16 @@ export class AgentRuntime {
             },
           ]
         : [];
+    const paired = this.mandateRepresentation;
+    if (paired) {
+      const now = Date.parse(this.now());
+      return operation &&
+        paired.statement.operations.includes(operation) &&
+        now >= Date.parse(paired.statement.validFrom) &&
+        now < Date.parse(paired.statement.validUntil)
+        ? [{ role: "representation", format: "jws-compact", value: paired.jws }]
+        : [];
+    }
     return this.options.representationJws
       ? [{ role: "representation", format: "jws-compact", value: this.options.representationJws }]
       : [];

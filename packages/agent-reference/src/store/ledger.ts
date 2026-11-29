@@ -37,6 +37,7 @@ import {
   rmSync,
 } from "../platform/index.js";
 import { decodeLocalStoreUtf8, readNQuads, writeNQuads } from "../wire/store-quads.js";
+import { rejectDuplicateJsonMembers } from "../wire/strict-json.js";
 import { fsyncDir, writeFileDurable } from "./state.js";
 
 /** Any record with a `type`; stored as its JSON form. */
@@ -50,6 +51,18 @@ export interface LedgerEntry {
   readonly hash: string;
   /** Present on entries that support withholding the record while proving the chain. */
   readonly recordDigest?: string;
+}
+
+export class LedgerRowError extends TypeError {
+  override readonly name = "LedgerRowError";
+
+  /** Zero-based index in the segment being decoded or the retained chain being verified. */
+  constructor(
+    readonly rowIndex: number,
+    readonly rule: string,
+  ) {
+    super(`Corrupt ledger row ${rowIndex}: ${rule}`);
+  }
 }
 
 export type LedgerRangeEntry =
@@ -98,12 +111,27 @@ function requireFiniteNumber(_key: string, value: unknown): unknown {
 }
 
 function snapshotRecord(record: LedgerRecord): LedgerEntry["record"] {
+  // JSON serialization also normalizes negative zero to zero before sealing.
   return JSON.parse(JSON.stringify(record, requireFiniteNumber));
 }
 
-function ledgerDigest(value: unknown): string {
-  // JSON serialization would otherwise collapse non-finite numbers to null.
-  JSON.stringify(value, requireFiniteNumber);
+function readNumberRule(value: number): string | undefined {
+  if (!Number.isFinite(value)) return "non-finite number";
+  if (Object.is(value, -0)) return "negative zero";
+}
+
+function ledgerDigest(value: unknown, rowIndex?: number): string {
+  // JSON serialization would collapse non-finite numbers to null and negative zero to zero.
+  JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "number") {
+      const rule = readNumberRule(item);
+      if (rule) {
+        if (rowIndex !== undefined) throw new LedgerRowError(rowIndex, rule);
+        throw new TypeError(`Corrupt ledger: ${rule}`);
+      }
+    }
+    return item;
+  });
   return digestOf(value);
 }
 
@@ -126,14 +154,14 @@ function seal(
   };
 }
 
-function validSeal(entry: LedgerRangeEntry): boolean {
+function validSeal(entry: LedgerRangeEntry, rowIndex: number): boolean {
   const { seq, at, prev, record, recordDigest, hash } = entry;
   if (recordDigest !== undefined)
     return (
-      (record === null || ledgerDigest(record) === recordDigest) &&
-      ledgerDigest({ seq, at, prev, recordDigest }) === hash
+      (record === null || ledgerDigest(record, rowIndex) === recordDigest) &&
+      ledgerDigest({ seq, at, prev, recordDigest }, rowIndex) === hash
     );
-  return record !== null && seal(seq, at, prev, record).hash === hash;
+  return record !== null && ledgerDigest({ seq, at, prev, record }, rowIndex) === hash;
 }
 
 export interface MemoryLedgerOptions {
@@ -227,10 +255,43 @@ function isLedgerRecord(value: unknown): value is LedgerEntry["record"] {
   return isRecordObject(value) && typeof value.type === "string";
 }
 
-function readLegacyLine(line: string): LedgerEntry {
-  const entry: unknown = JSON.parse(line, requireFiniteNumber);
+const SEALED_ROW_FIELDS = new Set(["seq", "at", "prev", "record", "hash", "recordDigest"]);
+
+function hasUnsealedField(entry: object): boolean {
+  return Object.keys(entry).some((key) => !SEALED_ROW_FIELDS.has(key));
+}
+
+function checkReadNumbers(entry: unknown, rowIndex: number): void {
+  const pending = [entry];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "number") {
+      const rule = readNumberRule(value);
+      if (rule) throw new LedgerRowError(rowIndex, rule);
+    } else if (value !== null && typeof value === "object") {
+      for (const child of Array.isArray(value) ? value : Object.values(value)) pending.push(child);
+    }
+  }
+}
+
+function readLegacyLine(line: string, rowIndex: number): LedgerEntry {
+  if (!line.trim()) throw new LedgerRowError(rowIndex, "blank JSONL row");
+  let entry: unknown;
+  try {
+    // Validate syntax for the scanner without interpreting the parsed members yet.
+    entry = JSON.parse(line);
+  } catch {
+    throw new LedgerRowError(rowIndex, "invalid JSON syntax");
+  }
+  try {
+    rejectDuplicateJsonMembers(line);
+  } catch {
+    throw new LedgerRowError(rowIndex, "duplicate JSON member");
+  }
+  checkReadNumbers(entry, rowIndex);
   if (!isRecordObject(entry) || !isLedgerRecord(entry.record))
-    throw new TypeError("Stored ledger entries require a record");
+    throw new LedgerRowError(rowIndex, "Stored ledger entries require a record");
+  if (hasUnsealedField(entry)) throw new LedgerRowError(rowIndex, "unsealed top-level field");
   if (
     typeof entry.seq !== "number" ||
     !Number.isSafeInteger(entry.seq) ||
@@ -238,7 +299,7 @@ function readLegacyLine(line: string): LedgerEntry {
     typeof entry.hash !== "string" ||
     !entry.hash
   )
-    throw new TypeError("Corrupt ledger: JSONL row has an invalid sequence or hash");
+    throw new LedgerRowError(rowIndex, "JSONL row has an invalid sequence or hash");
   return entry as unknown as LedgerEntry;
 }
 
@@ -260,6 +321,27 @@ function writeRecordBlock(path: string, entry: LedgerEntry): void {
 }
 
 type SegmentRow = { entry: LedgerEntry; end: number };
+
+function readRecordBlock(block: string, graph: string, rowIndex: number): LedgerEntry {
+  let dataset: ReturnType<typeof readNQuads>;
+  try {
+    dataset = readNQuads(block);
+  } catch {
+    throw new LedgerRowError(rowIndex, "invalid N-Quads block");
+  }
+  if (dataset.countQuads(null, null, null, DataFactory.namedNode(graph)) !== dataset.size)
+    throw new LedgerRowError(rowIndex, "Record block contains another graph");
+  let entry: LedgerRangeEntry;
+  try {
+    entry = recordEntryFrom(dataset, graph);
+  } catch {
+    throw new LedgerRowError(rowIndex, "invalid record entry graph");
+  }
+  if (entry.record === null)
+    throw new LedgerRowError(rowIndex, "Stored ledger entries require a record");
+  checkReadNumbers(entry.record, rowIndex);
+  return entry as LedgerEntry;
+}
 
 // Share decoded prefixes across short-lived ledger instances. Compare the actual
 // bytes on every read; file size, mtime, and the entry's own hash are not cache keys.
@@ -302,25 +384,19 @@ function readSegment(path: string) {
   for (const line of lines) {
     end += line.length + 1;
     if (format === "jsonl") {
-      if (!line.trim()) throw new TypeError("Corrupt ledger: blank JSONL row");
-      rows.push({ entry: readLegacyLine(line), end });
+      rows.push({ entry: readLegacyLine(line, rows.length), end });
       continue;
     }
     if (!line.trim()) continue;
     const match = ENTRY_BOUNDARY.exec(line);
     if (!match?.[1]) continue;
-    if (end > text.length) throw new TypeError("Incomplete record block");
-    const graph = match[1];
-    const dataset = readNQuads(text.slice(start, end));
-    if (dataset.countQuads(null, null, null, DataFactory.namedNode(graph)) !== dataset.size)
-      throw new TypeError("Record block contains another graph");
-    const entry = recordEntryFrom(dataset, graph);
-    if (entry.record === null) throw new TypeError("Stored ledger entries require a record");
-    rows.push({ entry: entry as LedgerEntry, end: offset + end });
+    if (end > text.length) throw new LedgerRowError(rows.length, "Incomplete record block");
+    const entry = readRecordBlock(text.slice(start, end), match[1], rows.length);
+    rows.push({ entry, end: offset + end });
     start = end;
   }
   if (format === "nquads" && text.slice(start).trim())
-    throw new TypeError("Incomplete record block");
+    throw new LedgerRowError(rows.length, "Incomplete record block");
   // A saved prefix must end at a block boundary so an append can resume parsing there.
   if (format === "nquads" && start === text.length) rememberDecodedSegment(path, bytes, rows);
   return { format, rows, bytes };
@@ -523,6 +599,7 @@ export interface LedgerCheck {
   readonly ok: boolean;
   readonly entries: number;
   readonly firstBadSeq?: number;
+  readonly firstBadIndex?: number;
   readonly problem?: string;
   /** Present when older entries were pruned under a recorded checkpoint. */
   readonly prunedThroughSeq?: number;
@@ -533,10 +610,11 @@ export interface LedgerCheck {
 export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
   const scope =
     "chain integrity of the entries present; does not establish that unrecorded events did not occur or that the tail was not truncated";
-  const fail = (e: LedgerEntry | undefined, problem: string): LedgerCheck => ({
+  const fail = (i: number, problem: string): LedgerCheck => ({
     ok: false,
     entries: entries.length,
-    firstBadSeq: e?.seq,
+    firstBadSeq: entries[i]?.seq,
+    firstBadIndex: i,
     problem,
     scope,
   });
@@ -551,16 +629,17 @@ export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
         e.record.lastPrunedSeq === first.seq - 1 &&
         e.record.lastPrunedHash === first.prev,
     );
-    if (!cp) return fail(first, "missing prefix without a checkpoint");
+    if (!cp) return fail(0, "missing prefix without a checkpoint");
     prev = first.prev;
     prunedThroughSeq = first.seq - 1;
   }
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (!e || !isLedgerRecord(e.record)) return fail(e, "invalid ledger entry");
-    if (e.seq !== (first?.seq ?? 1) + i) return fail(e, "sequence gap");
-    if (e.prev !== prev) return fail(e, "broken link");
-    if (!validSeal(e)) return fail(e, "hash mismatch");
+    if (!e || !isLedgerRecord(e.record)) return fail(i, "invalid ledger entry");
+    if (hasUnsealedField(e)) return fail(i, "unsealed top-level field");
+    if (e.seq !== (first?.seq ?? 1) + i) return fail(i, "sequence gap");
+    if (e.prev !== prev) return fail(i, "broken link");
+    if (!validSeal(e, i)) return fail(i, "hash mismatch");
     prev = e.hash;
   }
   return {
@@ -569,6 +648,15 @@ export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
     ...(prunedThroughSeq !== undefined ? { prunedThroughSeq } : {}),
     scope,
   };
+}
+
+/** Read and verify the retained chain when the caller has no independent head. */
+export function readVerifiedLedger(ledger: EvidenceLedger): readonly LedgerEntry[] {
+  const entries = ledger.entries();
+  const check = verifyLedger(entries);
+  if (!check.ok)
+    throw new LedgerRowError(check.firstBadIndex ?? 0, check.problem ?? "invalid ledger entry");
+  return entries;
 }
 
 /** Verify the retained entries against a head obtained from a trusted writer or witness. */
@@ -614,11 +702,11 @@ export function verifyLedgerRange(
     if (e.seq !== anchor.seq + 1 + i) return fail(e, "sequence gap");
     if (e.prev !== prev) return fail(e, i === 0 ? "anchor link" : "broken link");
     if (
-      !validSeal(e) &&
+      !validSeal(e, i) &&
       !(
         e.record === null &&
         e.recordDigest === undefined &&
-        witnessedApprovals?.has(ledgerDigest(e))
+        witnessedApprovals?.has(ledgerDigest(e, i))
       )
     )
       return fail(e, "hash mismatch");

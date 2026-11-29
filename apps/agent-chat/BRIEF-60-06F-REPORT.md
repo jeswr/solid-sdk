@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c) -->
 
 # 60-06f · Errand engine host persistence
 
@@ -214,3 +215,89 @@ from 5,600 ledger entry writes in the baseline run.
 The recorded reference and personal-agent test failures remain as documented above.
 Playwright was left unrun in this sandbox because it requires a loopback server.
 All changes are in the worktree.
+
+
+## Merge of main (60-06f-c)
+
+### Conflict resolution
+
+- `host.ts` combines main's mortgage comparison, evidence release, face-check denial, and
+  hidden add-on flows with the branch's serialized IndexedDB steps and save-before-publication
+  boundary. The direct bus checks Stop between hops, and the saved host also checks the control
+  row before handing off a shopper hop. Stop voids the active purchase and mortgage, while the
+  runtime retains the stop cutoff for later approvals and attestations. An expired face-check
+  challenge returns `expired`.
+- The principal opens with an unsigned mandate draft. The mandate and its scoped representation
+  use one authorization challenge over the array of both base64url-encoded drafts, as on main.
+  The host checks the returned `AuthorizationResult` and exact JWS payloads. The saved host
+  exposes `signApproval` for a caller to authorize and submit a face-check approval or a disclosure
+  denial. The three original shopping tool names remain enumerable, and the two mortgage methods
+  are available directly.
+- `world.ts` retains main's mortgage handlers, product records, identity provider, lender register
+  and purpose-specific trust pins. Each runtime uses its saved cursor state and ledger, and loads
+  its saved mandate. Fresh counterparties get their mandates from `counterpartyRules`. The saved
+  mandate digest must match the latest owner-mandate grant.
+- `index.ts` exports both `MandateDrafts` and the persistence authorization types. The engine's
+  `runtime/agent.ts` keeps both sides' provenance and save-only checkpoint logic. Its startup
+  path now validates the saved mandate's paired representation using the same checks as a mandate
+  change. The owner-mandate grant records the representation digest so the host can detect removal
+  or replacement of the saved representation.
+
+### Checkpoint contents
+
+The checkpoint transaction retains the runtime state, incremental ledger rows, keys, payment
+history, trace, and question text. It saves the exact signed representation beside its mandate.
+Reload validates the principal key metadata and signed mandate without a principal signing probe.
+The private key's match is verified on use. The control row still retains a Stop independently,
+and the existing stop re-sign is used when restoring a stopped session after discarding its
+checkpoint.
+
+Pending mortgage applications **continue after reload**. The checkpoint saves the lender and
+conversation identifiers, pending bank challenge, signed wallet, requested evidence, and
+exclusions. The runtime checkpoints carry the corresponding pending action and challenge. The
+face-check adapter consumes and deletes its result within the same step, so its transient result
+map starts empty at each recovery boundary. The lender's temporary assessment store is used during
+the evidence approval step, which runs through the decision within one host checkpoint.
+
+### Regression tests
+
+- Reloads at the face-check ask and again after narrowing the disclosure, then verifies the
+  decision uses exactly the approved fields.
+- Changes the mandate, then checks that reload keeps the new representation and triggers neither
+  an ECDSA principal signature nor a passkey check.
+- Reloads after Stop, resumes, retries the mortgage, and checks the old attestation is refused.
+  A second attestation bound to the retry but issued before Stop isolates the cutoff, and a fresh
+  proof confirms the retry itself can proceed.
+
+The original mortgage, injection, Stop, persistence, and storage assertions remain in place.
+Persistence fixtures explicitly authorize the initial pair where they previously relied on the
+host's automatic initial mandate.
+
+### Verification
+
+All Node and pnpm commands used `PATH=/opt/node24/bin:$PATH`.
+
+- `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` in
+  `packages/agent-reference` compiled the engine and copied the generated artifacts.
+- The first `pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1` passed 259 tests in 10
+  files and cleared every coverage threshold. The second run reported 257 passes, then failed
+  with an unexpected Vitest worker exit. A single-worker retry with
+  `NODE_OPTIONS=--max-old-space-size=1024` passed 240 tests before V8 hit its heap limit.
+  Both incomplete runs missed all four coverage thresholds.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1 --reporter=verbose`
+  passed all 259 tests in 10 files after the type fixes. Coverage cleared all thresholds
+  with 95.47% lines, 85.45% branches, 96.80% functions, and 91.75% statements.
+- `pnpm exec vitest run --maxWorkers=1 test/principal-stop*.test.ts test/{loadable-stores,proofs,approval-release,challenge-approval,challenge-record-key,direct-barrier,payment-mandate-reload}.test.ts`
+  in `packages/agent-reference` passed 101 tests in 8 files.
+- `node scripts/check-no-trace-change.mjs` in `packages/agent-reference` reported
+  `278 runs, 0 disagree, 5 blocked` for each scenario invocation. It verified the trace,
+  outline, and manifest comparisons.
+- `pnpm exec biome check --diagnostic-level=error src test` passed in both packages.
+- The first app typecheck reported TS2352 for widening the tools object and TS2394 for both
+  control method overloads. The tools object now has its full declared type at construction
+  and the Stop and Resume implementations declare the shared return type. The repeated app
+  Biome check and `pnpm --filter @jeswr/app-agent-chat typecheck` then passed.
+
+`git diff --check` passed. The conflict files are resolved on disk. The sandbox filesystem
+rejected `git add` when Git tried to create the worktree's `index.lock`, so the four index
+entries still need to be marked resolved. The merge remains in progress and no commit was made.
