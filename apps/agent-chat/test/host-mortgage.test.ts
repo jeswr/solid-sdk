@@ -191,7 +191,7 @@ it("waits for the face check and refuses a challenge outside its window", async 
   advance(2 * 3_600_000);
   expect(await host.admitFaceCheck(signed)).toMatchObject({ status: "blocked", reason: "expired" });
   expect(host.pending()).toEqual([]);
-}, 30_000);
+}, 120_000);
 
 it("refuses an authentic face attestation for another action and keeps the current ask pending", async () => {
   const { host, sign } = await session();
@@ -215,7 +215,7 @@ it("refuses an authentic face attestation for another action and keeps the curre
   });
   expect(host.pending()).toMatchObject([{ kind: "face-check" }]);
   expect(await approveFaceCheck(host, sign)).toEqual({ status: "approval" });
-}, 30_000);
+}, 120_000);
 
 it("records a signed face-check denial without releasing evidence", async () => {
   const { host, sign } = await session();

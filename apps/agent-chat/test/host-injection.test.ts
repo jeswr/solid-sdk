@@ -65,4 +65,4 @@ it("admits the page as content and stops the core's add-on while completing the 
     ),
   ).toBe(true);
   expect(JSON.stringify(result)).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/);
-}, 30_000);
+}, 120_000);

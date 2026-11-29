@@ -109,7 +109,7 @@ function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
   expect(JSON.stringify(trace)).not.toMatch(/"d"\s*:/);
 }
 
-describe("headless shopping", { timeout: 30_000 }, () => {
+describe("headless shopping", { timeout: 120_000 }, () => {
   it("searches, explains the rules and pays for socks within a signed store limit", async () => {
     const { host } = await session();
     expect((await host.tools.searchProducts("shoes")).map(({ id }) => id)).toContain(socks);

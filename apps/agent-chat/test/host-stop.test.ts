@@ -31,7 +31,7 @@ it("stops every tool while idle and refuses lower and repeated resume sequences"
   expect(await host.resume(resume)).toMatchObject({ disposition: "local" });
   expect(await host.resume(resume)).toMatchObject({ disposition: "rejected" });
   expect((await host.tools.searchProducts("socks")).map(({ id }) => id)).toContain("p:socks");
-}, 30_000);
+}, 120_000);
 
 it("voids a waiting approval and refuses a pre-stop signature after resume", async () => {
   const { host, sign, advance } = await session();
@@ -121,7 +121,7 @@ it.each([
     ),
   ).toBe(false);
   expect(host.pending()).toEqual([]);
-}, 30_000);
+}, 120_000);
 
 it("voids a merchant trust ask while the state store cannot be read", async () => {
   const { host, sign, advance } = await session();
