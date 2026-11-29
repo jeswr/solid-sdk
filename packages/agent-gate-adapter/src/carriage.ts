@@ -14,7 +14,7 @@ import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
 import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
-import { createNodeGuardedFetch } from "../../guarded-fetch/dist/node.js";
+import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import type { Carriage, Delivery } from "./adapter.js";
 import { object } from "./files.js";
 

@@ -20,6 +20,7 @@
     "test": "pnpm -w exec vitest run --root packages/agent-gate-adapter"
   },
   "dependencies": {
-    "@jeswr/agent-reference": "workspace:*"
+    "@jeswr/agent-reference": "workspace:*",
+    "@jeswr/guarded-fetch": "workspace:*"
   }
 }
