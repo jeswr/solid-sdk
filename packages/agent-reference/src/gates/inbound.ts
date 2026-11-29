@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 
 import {
   type AccessPointer,
@@ -150,7 +151,7 @@ export interface InboundDeps {
   ) => { order: PaymentFacts; provider: string } | undefined;
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
-  readonly configurationFloor?: (message: AnyMessage, actor: Iri) => string | undefined;
+  readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
 }
 
@@ -171,7 +172,7 @@ export type IntegrityResult =
       readonly kid?: string;
       readonly rateRefused?: true;
       readonly unverified?: true;
-      readonly weakerConfiguration?: true;
+      readonly configurationFloorMismatch?: true;
       readonly unsupportedSender?: VerifiedSender;
     };
 
@@ -795,14 +796,14 @@ export class InboundGate {
     if ((msg.evidence ?? []).length > limits.maxEvidenceItems) {
       return fail("bounds-exceeded", "too many evidence items");
     }
-    const floor = signedBy && this.deps.configurationFloor?.(msg, signedBy.subject);
+    const floor = this.deps.configurationFloor?.(msg);
     if (floor && !configurationAtLeast(msg.configuration, floor)) {
       return {
         ...fail(
           "configuration-mismatch",
-          "the offered configuration is weaker than the conversation configuration",
+          "the offered configuration does not meet the conversation configuration floor",
         ),
-        weakerConfiguration: true,
+        configurationFloorMismatch: true,
       };
     }
     if (unsupported) {
@@ -3064,10 +3065,10 @@ export class Admission {
   private rememberConfiguration(msg: AnyMessage, representedParty?: Iri): void {
     const sender = this.signedBy;
     if (!sender || msg.kind === "unsupported") return;
-    // A representation result may corroborate the local key binding. An unverified
-    // onBehalfOf field never selects the memory entry.
+    // The key binding or an accepted representation can identify the party.
     if (representedParty && sender.party && representedParty !== sender.party) return;
-    this.deps.rememberConfiguration?.(sender.party ?? sender.subject, msg.configuration);
+    const party = sender.party ?? representedParty;
+    if (party) this.deps.rememberConfiguration?.(party, msg.configuration);
   }
 
   /** Authority: the representation statement (the pilot's check). Runs source first. */

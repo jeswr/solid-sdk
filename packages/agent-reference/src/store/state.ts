@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -174,12 +175,19 @@ export interface TaskBudget {
   actions: number[];
 }
 
+export interface RememberedConfiguration {
+  readonly configuration: string;
+  /** Older snapshots did not record when the party was last seen. */
+  readonly lastSeenAt?: string;
+}
+
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
   readonly intent: ActionIntent;
   readonly wire: WireMessage;
   readonly binding?: string;
   readonly admissionReceipt?: string;
+  readonly settlement?: boolean;
   readonly messageId: Iri;
   readonly expiresAt: string;
 }
@@ -188,7 +196,7 @@ export interface RuntimeState {
   principalControl?: PrincipalControl;
   senderWindows?: Record<string, number[]>;
   taskBudgets?: Record<Iri, TaskBudget>;
-  strongestConfigurations?: Record<Iri, string>;
+  strongestConfigurations?: Record<Iri, RememberedConfiguration>;
   configurationHolds?: Record<string, ConfigurationHold>;
   configurationRefusals?: Record<string, string>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;
@@ -351,7 +359,16 @@ export function emptyState(): RuntimeState {
 export function normaliseState(value: unknown): RuntimeState {
   const s = value as Partial<RuntimeState> & { version?: unknown };
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
-  return { ...emptyState(), ...s } as RuntimeState;
+  const state = { ...emptyState(), ...s } as RuntimeState;
+  if (state.strongestConfigurations) {
+    state.strongestConfigurations = Object.fromEntries(
+      Object.entries(state.strongestConfigurations).map(([party, entry]) => [
+        party,
+        typeof entry === "string" ? { configuration: entry } : entry,
+      ]),
+    );
+  }
+  return state;
 }
 
 export interface StateStore {

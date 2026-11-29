@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -14,15 +15,15 @@ import { requireMessageNode } from "../src/model/message-nodes.js";
 import {
   alternativeWireId,
   CONFIG_ED25519,
-  CONFIG_PUBLIC,
   CONFIG_TRANSPORT_EMAIL,
   CONFIGURATION_PREFERENCE,
   CONFIGURATIONS,
   configurationAtLeast,
 } from "../src/profile/configurations.js";
-import { AgentRuntime } from "../src/runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { isMessagePacket, verifyMessagePacket } from "../src/wire/message-packet.js";
 import {
   controlsFixture,
@@ -35,13 +36,25 @@ import {
 const entry = alternativeWireId("entry-email");
 const approvalTarget = "urn:awp:operation:accept-weaker-configuration";
 
-it("orders every executable configuration and treats unordered ids as equal only to themselves", () => {
+const unorderedAlternatives = [
+  "trust-pinned-list",
+  "identity-email-endpoint",
+  "meaning-plain-language-upgrade",
+  "usage-control-human-approval",
+  "identity-anonymous",
+  "authenticity-origin-hosted",
+];
+
+it("declares only baseline over signed entry email and leaves other pairs unordered", () => {
   const executable = Object.values(CONFIGURATIONS)
     .filter(({ status }) => status === "executable")
     .map(({ id }) => id);
   expect([...CONFIGURATION_PREFERENCE].sort()).toEqual(executable.sort());
-  expect(configurationAtLeast(CONFIG_ED25519, entry)).toBe(true);
-  expect(configurationAtLeast(entry, CONFIG_ED25519)).toBe(false);
+  for (const offered of executable)
+    for (const previous of executable)
+      expect(configurationAtLeast(offered, previous), `${offered} vs ${previous}`).toBe(
+        offered === previous || (offered === CONFIG_ED25519 && previous === entry),
+      );
   expect(configurationAtLeast("urn:unknown", "urn:unknown")).toBe(true);
   expect(configurationAtLeast("urn:unknown", entry)).toBe(false);
   expect(configurationAtLeast(entry, "urn:unknown")).toBe(false);
@@ -71,12 +84,20 @@ async function fixture(allowDecision = true) {
   const make = async (
     accepted = [entry, CONFIG_ED25519, CONFIG_TRANSPORT_EMAIL],
     store: StateStore = f.store,
+    extra: Pick<AgentRuntimeOptions, "limits"> = {},
+    gates: AgentRuntimeOptions["gates"] = {},
+    unboundKid?: string,
   ) =>
     AgentRuntime.create({
       identity: principal,
       actorKeys: [receiver.actorKey],
       mandateJws: receiver.mandateJws,
-      trust: await TrustStore.load(cast.trust.get(principal.name)),
+      trust: await TrustStore.load({
+        ...required(cast.trust.get(principal.name)),
+        keys: required(cast.trust.get(principal.name)).keys.map((key) =>
+          key.kid === unboundKid ? { ...key, party: undefined } : key,
+        ),
+      }),
       accepted,
       handlers: [
         {
@@ -89,7 +110,8 @@ async function fixture(allowDecision = true) {
       store,
       ledger: f.ledger,
       now: f.now,
-      gates: { sink: f.trace.sink("receiver") },
+      gates: { ...gates, sink: f.trace.sink("receiver") },
+      ...extra,
     });
   const invoke = (i: number, configuration = CONFIG_ED25519): Message<"invoke"> => ({
     ...f.message(i),
@@ -146,6 +168,178 @@ it("refuses a weaker message at integrity without retaining its content", async 
     expect(after[section]).toEqual(before[section]);
 });
 
+it.each(
+  unorderedAlternatives,
+)("rejects %s in an established conversation and holds it in a new one", async (layer) => {
+  const f = await fixture();
+  const alternative = alternativeWireId(layer);
+  const runtime = await f.make(
+    [CONFIG_ED25519, alternative, entry],
+    f.store,
+    {},
+    {
+      configuration: {
+        ...BASELINE,
+        id: layer,
+        pilotConfiguration: alternative,
+        layers: { ...BASELINE.layers, "usage-control": "human-approval" },
+      },
+    },
+  );
+  const describe = (i: number, configuration = CONFIG_ED25519): Message<"describe"> => ({
+    ...f.invoke(i, configuration),
+    kind: "describe",
+    body: {},
+    evidence: [],
+  });
+  const opening = describe(1);
+  expect(await f.send(runtime, opening)).toMatchObject({ admitted: true });
+  const before = f.store.load();
+  const switched = { ...describe(2, alternative), conversation: opening.conversation };
+  expect(await f.send(runtime, switched)).toMatchObject({
+    disposition: "rejected",
+    reason: "configuration-mismatch",
+  });
+  const after = f.store.load();
+  for (const section of [
+    "seen",
+    "recordMessages",
+    "conversations",
+    "strongestConfigurations",
+  ] as const)
+    expect(after[section]).toEqual(before[section]);
+  expect(await f.send(runtime, describe(3))).toMatchObject({ admitted: true });
+  const fresh = describe(4, alternative);
+  const held = await f.send(runtime, fresh);
+  expect(held).toMatchObject({ disposition: "pending-approval" });
+  expect(
+    await runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        fresh.conversation,
+      ),
+    ),
+  ).toMatchObject({ admitted: true });
+  expect(f.store.load().strongestConfigurations).toEqual(before.strongestConfigurations);
+});
+
+it("applies the established floor to another verified signer before recording replay", async () => {
+  const f = await fixture();
+  const runtime = await f.make();
+  const opening = f.invoke(1);
+  expect(await f.send(runtime, opening)).toMatchObject({ admitted: true });
+  const weaker = {
+    ...f.invoke(2, entry),
+    conversation: opening.conversation,
+    from: { actor: f.attacker.identity.actor, onBehalfOf: f.attacker.identity.party },
+  };
+  expect(await runtime.receive(await craftSigned(f.attacker, weaker))).toMatchObject({
+    disposition: "rejected",
+    reason: "configuration-mismatch",
+  });
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({
+      check: "integrity",
+      verdict: "fail",
+      reason: "configuration-mismatch",
+    }),
+  );
+  expect(f.store.load().seen[weaker.id]).toBeUndefined();
+});
+
+it("prunes expired strength entries before the capacity check after restart", async () => {
+  const f = await fixture();
+  const third = await f.cast.add(
+    { name: "third", actor: "urn:agent:third", party: "urn:party:third" },
+    mandateOf("third", []),
+    [],
+  );
+  f.cast.pin(principal.name, third.identity.name);
+  const directory = mkdtempSync(join(tmpdir(), "agent-configuration-expiry-"));
+  const path = join(directory, "state.nq");
+  let store = new FileStateStore(path);
+  const limits = { maxSeenMessages: 2 };
+  let runtime = await f.make(undefined, store, { limits });
+  onTestFinished(() => {
+    runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const describe = (i: number, identity = sender): Message<"describe"> => ({
+    ...f.invoke(i),
+    kind: "describe",
+    from: { actor: identity.actor, onBehalfOf: identity.party },
+    body: {},
+    evidence: [],
+  });
+  expect(await f.send(runtime, describe(1))).toMatchObject({ admitted: true });
+  expect(
+    await runtime.receive(await craftSigned(f.attacker, describe(2, f.attacker.identity))),
+  ).toMatchObject({ admitted: true });
+  f.advance(23 * 3600_000);
+  expect(await f.send(runtime, describe(3))).toMatchObject({ admitted: true });
+  expect(
+    await runtime.receive(await craftSigned(third, describe(4, third.identity))),
+  ).toMatchObject({ disposition: "rejected", reason: "capacity" });
+  f.advance(2 * 3600_000);
+  runtime.close();
+  store = new FileStateStore(path);
+  runtime = await f.make(undefined, store, { limits });
+  expect(
+    await runtime.receive(await craftSigned(third, describe(5, third.identity))),
+  ).toMatchObject({ admitted: true });
+  const state = store.load();
+  expect(Object.keys(state.strongestConfigurations ?? {}).sort()).toEqual(
+    [sender.party, third.identity.party].sort(),
+  );
+  expect(Object.keys(state.seen)).toEqual([describe(5).id]);
+});
+
+it("holds entry email from a second agent whose verified key has no party binding", async () => {
+  const f = await fixture();
+  const second = await f.cast.add(
+    { ...sender, name: "second", actor: "urn:agent:second" },
+    mandateOf("second", []),
+    [operation.id],
+    { ownerKey: f.peer.ownerKey },
+  );
+  f.cast.pin(principal.name, second.identity.name);
+  const runtime = await f.make([CONFIG_ED25519, entry], f.store, {}, {}, second.actorKey.kid);
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
+  const invoke = (i: number, configuration: string) => ({
+    ...f.invoke(i, configuration),
+    from: { actor: second.identity.actor, onBehalfOf: sender.party },
+    evidence: [
+      {
+        role: "representation" as const,
+        format: "jws-compact" as const,
+        value: required(second.representationJws),
+      },
+    ],
+  });
+  const weak = invoke(2, entry);
+  const held = await runtime.receive(await craftSigned(second, weak));
+  expect(held).toMatchObject({ disposition: "pending-approval" });
+  expect(f.store.load().seen[weak.id]).toBeUndefined();
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  expect(
+    await runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        weak.conversation,
+      ),
+    ),
+  ).toMatchObject({ admitted: true });
+  f.advance(1_000);
+  expect(await runtime.receive(await craftSigned(second, invoke(3, CONFIG_ED25519)))).toMatchObject(
+    { admitted: true },
+  );
+  expect(f.store.load().strongestConfigurations).toEqual({
+    [sender.party]: { configuration: CONFIG_ED25519, lastSeenAt: f.now().toISOString() },
+  });
+});
+
 it.each([
   entry,
   CONFIG_ED25519,
@@ -162,6 +356,9 @@ it.each([
   const next = { ...f.invoke(2), conversation: opening.conversation };
   expect(await f.send(runtime, next)).toMatchObject({ admitted: true });
   expect(runtime.conversation(opening.conversation)?.configuration).toBe(CONFIG_ED25519);
+  expect(f.store.load().strongestConfigurations?.[sender.party]?.configuration).toBe(
+    CONFIG_ED25519,
+  );
 });
 
 it.each([
@@ -198,10 +395,21 @@ it.each([
     });
   } else {
     expect(result).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
-    expect(result.outbound[0]?.message.body).toEqual({
+    const reply = required(result.outbound[0]);
+    expect(reply.message.body).toEqual({
       ref: weak.id,
       reason: "unsupported-configuration",
-      accepted: [CONFIG_TRANSPORT_EMAIL, CONFIG_ED25519, entry],
+      accepted: [CONFIG_ED25519],
+    });
+    if (!isMessagePacket(reply.wire)) throw new Error("Expected a signed native refusal");
+    const verified = await verifyMessagePacket(reply.wire, {
+      suite: "jws",
+      resolve: (kid) => (kid === f.receiver.actorKey.kid ? f.receiver.actorKey : undefined),
+    });
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) throw new Error("Could not verify the refusal");
+    expect(requireMessageNode(verified.root, verified.dataset).live.body).toMatchObject({
+      accepted: [CONFIG_ED25519],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
     expect(await f.send(runtime, weak)).not.toMatchObject({ disposition: "pending-approval" });
@@ -218,7 +426,7 @@ it("refuses a downgrade when the mandate does not permit a principal decision", 
   expect(result.outbound[0]?.message.body).toEqual({
     ref: weak.id,
     reason: "unsupported-configuration",
-    accepted: [CONFIG_TRANSPORT_EMAIL, CONFIG_ED25519, entry],
+    accepted: [CONFIG_ED25519],
   });
   expect(runtime.pendingApprovals()).toHaveLength(0);
   expect(f.onInvoke).toHaveBeenCalledTimes(1);
@@ -246,12 +454,16 @@ it("keys durable memory to the verified sender and requires authority before rai
     expect(await runtime.receive(await craftSigned(f.attacker, forged))).not.toMatchObject({
       admitted: true,
     });
-    expect(store.load().strongestConfigurations).toEqual({ [sender.party]: CONFIG_ED25519 });
+    expect(store.load().strongestConfigurations).toEqual({
+      [sender.party]: { configuration: CONFIG_ED25519, lastSeenAt: f.now().toISOString() },
+    });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   }
   runtime.close();
   store = new FileStateStore(path);
-  expect(store.load().strongestConfigurations).toEqual({ [sender.party]: CONFIG_ED25519 });
+  expect(store.load().strongestConfigurations).toEqual({
+    [sender.party]: { configuration: CONFIG_ED25519, lastSeenAt: f.now().toISOString() },
+  });
   runtime = await f.make(undefined, store);
   expect(await f.send(runtime, f.invoke(4))).toMatchObject({ admitted: true });
   expect(await f.send(runtime, f.invoke(5, entry))).toMatchObject({

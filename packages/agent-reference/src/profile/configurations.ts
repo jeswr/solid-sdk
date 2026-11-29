@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 /**
  * Named, coherent mechanism configurations (framework parts C and D).
  *
@@ -432,7 +433,7 @@ export function isExecutable(id: string): boolean {
   return configurationById(id)?.status === "executable";
 }
 
-/** Local acceptance policy, from most preferred to least preferred. */
+/** Display order for the local acceptance policy’s advertised configurations. */
 export const CONFIGURATION_PREFERENCE: readonly string[] = Object.freeze([
   ...[
     "trust-reputation",
@@ -491,14 +492,16 @@ export const CONFIGURATION_PREFERENCE: readonly string[] = Object.freeze([
   CONFIG_EMAIL,
 ]);
 
-const preference = new Map(CONFIGURATION_PREFERENCE.map((id, rank) => [id, rank]));
+/** Reviewed strength pairs, listed as [stronger, weaker]. */
+const CONFIGURATION_UPGRADES: readonly (readonly [string, string])[] = [
+  [CONFIG_ED25519, CONFIG_ENTRY_EMAIL],
+];
 
-/** Equal ids remain compatible; an unordered change cannot establish an upgrade. */
 export function configurationAtLeast(offered: string, previous: string): boolean {
-  if (offered === previous) return true;
-  const before = preference.get(previous);
-  const after = preference.get(offered);
-  return before !== undefined && after !== undefined && after < before;
+  return (
+    offered === previous ||
+    CONFIGURATION_UPGRADES.some(([stronger, weaker]) => offered === stronger && previous === weaker)
+  );
 }
 
 export const CONFIGURATION_STEP_DOWN = "urn:awp:operation:accept-weaker-configuration";

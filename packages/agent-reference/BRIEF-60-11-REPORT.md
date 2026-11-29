@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b) -->
 
 # Brief 60-11 — configuration step-down
 
@@ -179,3 +180,38 @@ Paths are relative to `packages/personal-agent`. Repeated hook errors for the sa
 - a crash after receipt loses nothing: restart processes the retained reply once; one contribution per retailer; no resend
 - a crash after processing loses nothing: restart processes the retained reply once; one contribution per retailer; no resend
 - a dropped reply and a malformed reply are resolved by ONE identical re-request each; the service returns the same signed response; no duplicate contribution
+
+## Review round 1 fixes (60-11-b)
+
+- Baseline over signed entry email is the only declared upgrade. An established conversation
+  refuses a weaker or unordered configuration at integrity for every signer, before it records
+  the message or replay ID. A new exchange below or unordered with the verified party's
+  remembered strength requires the principal's signed approval.
+- Party memory records the last qualifying admission and expires after the configured maximum
+  message lifetime plus two clock-skew allowances, which covers the full replay window. Pruning
+  frees capacity after restart. Legacy entries without a date get one replay window from their
+  first load.
+- The runtime remembers the verified party from a key binding or accepted representation. On
+  first contact with a key that has no party binding, the offered configuration must be at
+  least as strong as every installed accepted configuration to proceed without approval. If
+  the accepted configurations have no single greatest element, first contact requires approval.
+- Host-only settlement ingress applies the same integrity floor and approval check. Settlement
+  holds resume through the settlement gate, and a successful receipt remembers the party when
+  its verified key binding agrees with the authoritative source. Signed step-down refusals omit
+  the refused configuration and any configuration below or unordered with the remembered floor.
+
+The six original review probes reproduced their observations on HEAD. Before the fix, the new
+regressions failed in 14 cases covering the strength table, all six unordered switches, a
+non-peer signer, restart expiry, the second unbound agent, signed refusal lists, and settlement.
+
+- The six review probes passed with the corrected expectations for A–D and the original
+  approval and carriage checks for E–F.
+- The final focused run passed 203 tests across `no-step-down`, `fixtures-jsonld`, `state-rdf`,
+  `codegen`, `did`, `branch-comparison`, and the settlement source-admission, receipt-admission,
+  and suite-equality tests. Agent Chat passed 215 tests with a 3 GiB heap and one worker.
+- The trace guard verified the 278-run manifest, traces and outlines. Code generation, TypeScript
+  compilation, the generated-file copy, and the error-level Biome check passed.
+
+L5 remains with its existing bead. The two known offline catalogue assertions in
+`test/engine.test.ts` and `test/labels.test.ts` were left for an environment with the optional
+result-proof adapter.

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 import type { Quad, Term } from "@jeswr/fetch-rdf";
 import { DataFactory, type Store } from "n3";
 import { digestBytes } from "../../core/canonical.js";
@@ -145,12 +146,16 @@ storeModel("TrustHold", {
   expiresAt: instant("effectiveUntil"),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
-storeModel("RememberedConfiguration", { value: iri("rememberedConfiguration") });
+storeModel("RememberedConfiguration", {
+  configuration: iri("rememberedConfiguration"),
+  lastSeenAt: instant("configurationLastSeenAt", true),
+});
 storeModel("ConfigurationHold", {
   intent: field("open", "configurationHoldIntent"),
   wire: field("open", "configurationHoldWire"),
   binding: text("configurationHoldBinding", true),
   admissionReceipt: text("configurationHoldReceipt", true),
+  settlement: field("boolean", "configurationHoldSettlement", true),
   messageId: iri("configurationHoldMessage"),
   expiresAt: instant("effectiveUntil"),
 });
@@ -248,7 +253,6 @@ const wrappedScalars = new Set([
   "StatementRefusal",
   "RelianceBinding",
   "TrustRefusal",
-  "RememberedConfiguration",
   "ConfigurationRefusal",
   "UsedApproval",
   "AuditApprovalProof",

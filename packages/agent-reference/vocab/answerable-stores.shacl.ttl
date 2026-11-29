@@ -539,17 +539,24 @@ awp:RecordedMessageShape a sh:NodeShape;
 awp:RememberedConfigurationShape a sh:NodeShape;
     sh:targetClass awp:RememberedConfiguration;
     sh:name "RememberedConfiguration";
-    sh:property awp:RememberedConfigurationValueShape .
+    sh:property awp:RememberedConfigurationValueShape, awp:RememberedConfigurationLastSeenShape .
 
 awp:RememberedConfigurationValueShape a sh:PropertyShape;
-    sh:path awp:rememberedConfiguration; sh:name "value"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI .
+    sh:path awp:rememberedConfiguration; sh:name "configuration"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI .
+
+awp:RememberedConfigurationLastSeenShape a sh:PropertyShape;
+    sh:path awp:configurationLastSeenAt; sh:name "lastSeenAt"; sh:maxCount 1; sh:datatype xsd:dateTime .
 
 awp:ConfigurationHoldShape a sh:NodeShape;
     sh:targetClass awp:ConfigurationHold;
     sh:name "ConfigurationHold";
     sh:property awp:ConfigurationHoldIntentShape, awp:ConfigurationHoldWireShape,
         awp:ConfigurationHoldBindingShape, awp:ConfigurationHoldReceiptShape,
-        awp:ConfigurationHoldMessageShape, awp:ConfigurationDecisionExpiryShape .
+        awp:ConfigurationHoldMessageShape, awp:ConfigurationDecisionExpiryShape,
+        awp:ConfigurationHoldSettlementShape .
+
+awp:ConfigurationHoldSettlementShape a sh:PropertyShape;
+    sh:path awp:configurationHoldSettlement; sh:name "settlement"; sh:maxCount 1; sh:datatype xsd:boolean .
 
 awp:ConfigurationHoldIntentShape a sh:PropertyShape;
     sh:path awp:configurationHoldIntent; sh:name "intent"; sh:maxCount 1; sh:minCount 1;

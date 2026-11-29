@@ -1020,6 +1020,16 @@ awp:rememberedConfiguration a rdf:Property;
     rdfs:comment "Identifies the strongest remembered configuration.";
     rdfs:domain awp:RememberedConfiguration; rdfs:range rdfs:Resource .
 
+awp:configurationLastSeenAt a rdf:Property;
+    rdfs:label "Configuration memory last seen";
+    rdfs:comment "When a message from the verified party last qualified for configuration memory.";
+    rdfs:domain awp:RememberedConfiguration; rdfs:range xsd:dateTime .
+
+awp:configurationHoldSettlement a rdf:Property;
+    rdfs:label "Configuration hold for settlement ingress";
+    rdfs:comment "The held message resumes through the host-only settlement gate.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:boolean .
+
 awp:configurationHoldIntent a rdf:Property;
     rdfs:label "Configuration approval intent";
     rdfs:comment "The gate-built scope of the pending principal decision.";

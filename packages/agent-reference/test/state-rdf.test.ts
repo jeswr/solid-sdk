@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { parseRdfSync } from "@jeswr/fetch-rdf";
@@ -24,7 +25,10 @@ it("round-trips a populated real state across every section, including native or
   state.taskBudgets = { "task:urn:task:fictional": { steps: 3, actions: [1794560400000] } };
   state.mandateVersions = { "urn:mandate:fictional": { version: 3, digest: digestOf("mandate") } };
   const expiresAt = "2026-11-13T10:00:00.000Z";
-  state.strongestConfigurations = { "urn:party:fictional": CONFIG_ED25519 };
+  state.strongestConfigurations = {
+    "urn:party:fictional": { configuration: CONFIG_ED25519, lastSeenAt: expiresAt },
+    "urn:party:legacy": { configuration: CONFIG_ED25519 },
+  };
   state.configurationHolds = {
     [digestOf("hold")]: {
       intent: {
@@ -37,6 +41,7 @@ it("round-trips a populated real state across every section, including native or
       wire: { format: "awp-jws-compact/0.1", jws: "held.fixture.bytes" },
       binding: "direct-local/0.1",
       admissionReceipt: "urn:receipt:fictional",
+      settlement: true,
       messageId: "urn:message:fictional",
       expiresAt,
     },
