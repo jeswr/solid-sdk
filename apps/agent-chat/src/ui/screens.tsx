@@ -352,14 +352,14 @@ export function TraceControls({
 }
 
 function SessionTraceControls({ session, state }: { session: Session; state: EngineState }) {
-  const { working, resetting, core, usedLive, traceRevision } = state;
+  const { working, resetting, core, usedLive, readOnly, traceRevision } = state;
   const [snapshot, setSnapshot] = useState<{
     revision: number;
     transfer?: ReturnType<typeof traceTransfer>;
   }>();
   const live = core === "live" || usedLive;
   useEffect(() => {
-    if (live || resetting || working) return;
+    if (live || readOnly || resetting || working) return;
     let current = true;
     void session.engine.sessionTrace().then(
       (trace) => {
@@ -381,7 +381,8 @@ function SessionTraceControls({ session, state }: { session: Session; state: Eng
     return () => {
       current = false;
     };
-  }, [session, live, resetting, working, traceRevision]);
+  }, [session, live, readOnly, resetting, working, traceRevision]);
+  if (readOnly) return <p className="muted">Open the active tab to export this session.</p>;
   const ready = !resetting && !working && snapshot?.revision === traceRevision;
   return (
     <TraceControls

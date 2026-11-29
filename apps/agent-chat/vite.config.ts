@@ -43,7 +43,10 @@ function inlineArtifact(): Plugin {
             const script = bundle[path];
             if (script?.type !== "chunk") return tag;
             delete bundle[path];
-            return `<script type="module">${script.code.replace(/<\/script/gi, "<\\/script")}</script>`;
+            const code = script.code
+              .replace(/<\/script/gi, "<\\/script")
+              .replace(/<!--/g, "<\\x21--");
+            return `<script type="module">${code}</script>`;
           })
           .replace(
             /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"[^>]*>/g,

@@ -158,3 +158,54 @@ so the pages can drop the external font links. This policy was left for deployme
 ```http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'self'
 ```
+
+## Review fixes (60-06h-c)
+
+- **L1.** The host returns the stop decision's archive sequence with the blocked result.
+  The regression runs two real add-on stops with the same reason in one buy call. Before
+  the fix the card linked to the later stop at sequence 37. It now links to its own stop
+  at sequence 34 and shows that gate run's failed mandate check.
+- **L2.** Released and held payments retain the payment-specific view and also show every
+  non-passing check. A stopped payment shows its full gate run. The stopped-payment
+  fixture initially lost the two generic checks after P1–P8, including the failed
+  limits-and-approval check. The five-flow assertion for non-applicable checks on the
+  released payment also failed before the fix.
+- **L3.** A receipt needs a passing inbound receipt check, its admitting decision and an
+  earlier released payment whose order ID and invoice match the engine-recorded facts.
+  The test buys two products and changes the second receipt's counterparty-written
+  `ref` in the trace used by Activity. The old projection showed the first payment's
+  checks. The test now checks the second payment's gate run and the unavailable fallback
+  for an unverified order link.
+- **L4.** The host checkpoints live use before starting the model and restores the
+  marker with the trace. Export waits for writer ownership and chat refresh. A real
+  live send set the flag and survived a successful save and reload before the fix.
+  The failed-chat-save reload and the delayed chat refresh during writer handover
+  both exposed a scripted export before the fix.
+- **L5.** The README and export notice describe how to locate the kept settlement
+  copy using the action or packet link, the preceding inbound message in the same
+  gate run, or a unique payment action with matching facts. The new notice assertion
+  failed before the documentation change.
+- **L6.** Activity directs read-only tabs to the active tab for trace export. The
+  read-only Activity regression initially rendered the preparing status while the
+  engine could return an empty trace. It now checks the active-tab message and the
+  absence of an export.
+- **L7.** Inlining escapes the exclamation mark in `<!--` inside scripts. The artifact
+  bundle test injects that sequence followed by `<script` and verifies the emitted
+  escaping for both the opener and the closing tag. The opener assertion failed
+  before the fix.
+- **L8.** The five-flow test uses the WebAuthn verification path, observes the actual
+  registered credential and signed assertion bytes before export, and checks their
+  absence and the absence of a private JWK `"d"` member in the exported JSON. The pages
+  bundle test walks the entry chunk and its static imports using Rollup's module
+  graph. It confirms that the reference modules occur in the build and that none
+  occur in the startup graph. The module graph assertion passed on the original bundle.
+
+### Verification
+
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1`
+  passed all 237 tests in 13 files. Coverage cleared all thresholds at 91.84% statements,
+  86.53% branches, 96.72% functions and 95.71% lines.
+- The app typecheck, Biome at error level on the changed files, RDF discipline and
+  app duplication guards, and `git diff --check` passed.
+- The git diff for the tracked traces, outlines and `scenario-runs.json` is empty.
+  Playwright remains for the lead.

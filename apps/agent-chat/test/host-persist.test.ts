@@ -23,7 +23,10 @@ import {
   generateKeyPair,
   importJWK,
 } from "jose";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { SampleFn } from "../src/engine/core.js";
 import { EngineHost } from "../src/engine/host/host.js";
 import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
 import {
@@ -37,6 +40,7 @@ import {
 import { Session } from "../src/engine/session.js";
 import { indexedDbEngineStorage, type PeerEvent, type SavedChat } from "../src/engine/storage.js";
 import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
+import { Activity } from "../src/ui/screens.js";
 import { approval, faceCheck } from "./helpers/host.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
@@ -554,6 +558,145 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       expect.objectContaining({ text: "You have no spending limits." }),
     );
     await follower.engine.close();
+  });
+
+  it.each([
+    false,
+    true,
+  ])("retains live use across a reload (chat saves fail: %s)", async (failChat) => {
+    const f = fixture();
+    let rejectChat = false;
+    const saveChat = vi.fn(async (kid: string, chat: SavedChat) => {
+      if (rejectChat) throw new Error("Chat storage is unavailable");
+      await f.storage.saveChat?.(kid, chat);
+    });
+    const open = () =>
+      new Session({
+        ...f.options,
+        storage: { ...f.options.storage, saveChat },
+        peers: f.peers(),
+        demoMode: true,
+      });
+    const app = open();
+    try {
+      await app.engine.ready;
+      await app.engine.setup(app.engine.draftSetup(), f.options.authorize);
+      await app.send("Hello Errand");
+      expect(await app.engine.sessionTrace()).toBeDefined();
+      const sample = vi.fn<SampleFn>(async (_input, { tools }) => {
+        const explain = tools.find(({ name }) => name === "explain_rules");
+        if (!explain) throw new Error("Expected the spending rules tool");
+        expect(await explain.execute({})).toEqual([]);
+        return { text: "Live reply" };
+      });
+      app.enableLive(sample);
+      app.engine.setCore("live");
+      rejectChat = failChat;
+      await app.send("Explain my spending rules");
+      expect(sample).toHaveBeenCalledOnce();
+      expect(app.engine.getState().usedLive).toBe(true);
+      expect(app.engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ role: "agent", text: "Live reply" }),
+      );
+      app.engine.setCore("scripted");
+      expect(await app.engine.sessionTrace()).toBeUndefined();
+      const { deviceKid } = app.engine.getState();
+      if (!deviceKid) throw new Error("Expected a persisted session");
+      if (failChat) {
+        expect(app.engine.getState().storageNotice).toContain("This session will not be kept.");
+        expect(saveChat.mock.calls.at(-1)?.[1].chats[0]?.messages).toContainEqual(
+          expect.objectContaining({ role: "agent", text: "Live reply" }),
+        );
+        expect((await f.storage.loadChat?.(deviceKid))?.usedLive).not.toBe(true);
+      }
+      await app.engine.close();
+
+      const reloaded = open();
+      try {
+        await reloaded.engine.ready;
+        expect(reloaded.engine.getState().usedLive).toBe(true);
+        expect(await reloaded.engine.sessionTrace()).toBeUndefined();
+      } finally {
+        await reloaded.engine.close();
+      }
+    } finally {
+      await app.engine.close();
+    }
+  });
+
+  it("withholds trace export during writer handover while the follower refreshes its chat", async () => {
+    const f = fixture();
+    const loading = deferred();
+    const release = deferred();
+    const writer = new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const followerPeers = f.peers();
+    const loadChat = vi.fn(f.storage.loadChat);
+    let follower: Session | undefined;
+    try {
+      await writer.engine.ready;
+      await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+      await writer.send("Hello Errand");
+      follower = new Session({
+        ...f.options,
+        peers: followerPeers,
+        storage: { ...f.options.storage, loadChat },
+        demoMode: true,
+      });
+      const engine = follower.engine;
+      await engine.ready;
+      expect(engine.getState()).toMatchObject({ readOnly: true, usedLive: false });
+      writer.enableLive(async () => ({ text: "Live answer" }));
+      writer.engine.setCore("live");
+      await writer.send("Give me a live answer");
+      loadChat.mockImplementationOnce(async (kid) => {
+        loading.resolve();
+        await release.promise;
+        return f.storage.loadChat?.(kid);
+      });
+      await writer.engine.close();
+      await loading.promise;
+      expect(engine.getState().usedLive).toBe(false);
+      expect(await engine.sessionTrace()).toBeUndefined();
+      release.resolve();
+      await vi.waitFor(() =>
+        expect(engine.getState()).toMatchObject({ readOnly: false, usedLive: true }),
+      );
+      expect(await engine.sessionTrace()).toBeUndefined();
+    } finally {
+      release.resolve();
+      await writer.engine.close();
+      await follower?.engine.close();
+    }
+  });
+
+  it("directs a read-only Activity tab to the active tab for trace export", async () => {
+    const f = fixture();
+    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const writer = open();
+    let follower: Session | undefined;
+    try {
+      await writer.engine.ready;
+      await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+      await writer.send("Hello Errand");
+      expect((await writer.engine.sessionTrace())?.events.length).toBeGreaterThan(0);
+      follower = open();
+      await follower.engine.ready;
+      const state = follower.engine.getState();
+      expect(state.readOnly).toBe(true);
+      const html = renderToStaticMarkup(
+        createElement(Activity, {
+          session: follower,
+          state,
+          onOpen: () => {},
+        }),
+      );
+      expect(html).toContain("Open the active tab to export this session");
+      expect(html).not.toContain("Download this session as a trace");
+      expect(await follower.engine.sessionTrace()).toBeUndefined();
+    } finally {
+      await follower?.engine.close();
+      await writer.engine.close();
+    }
   });
 
   it("publishes a reply only after saving it, so a second engine can read it immediately", async () => {

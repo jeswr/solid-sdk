@@ -185,7 +185,7 @@ export class Engine {
         ? { ...entry, authority: "Simulated face check" }
         : entry,
     );
-    const chat = { ...saved, activity, usedLive: saved.usedLive === true };
+    const chat = { ...saved, activity, usedLive: host.usedLive || saved.usedLive === true };
     if (
       activity.some((entry, index) => entry !== saved.activity[index]) &&
       kid &&
@@ -292,6 +292,7 @@ export class Engine {
       ...(stopped ? { working: false } : {}),
       stopped,
       readOnly,
+      usedLive: host.usedLive || this.#state.usedLive,
       deviceKid,
       resumeBlocked: halted,
       needsSetup: !host.hasMandate && !readOnly && !stopped,
@@ -411,7 +412,7 @@ export class Engine {
           const result = await host.answerApproval(ask, "approve", authorize);
           if (result.signedDecision === "approve")
             this.#resolve(chatId, requestId, "approved-once");
-          if (result.purchase) await this.#purchase(chatId, result.purchase);
+          if (result.purchase) this.#purchase(chatId, result.purchase);
           if (result.mortgage) this.#mortgage(chatId, result.mortgage, ask.actionDigest);
         }
         break;
@@ -443,7 +444,7 @@ export class Engine {
         const progress = await host.setMandate(draft, authorize);
         this.#resolve(chatId, requestId, "standing-set");
         this.#ruleChange(chatId, response.limit.store, installed ? "raised" : "created");
-        if (progress) await this.#purchase(chatId, progress);
+        if (progress) this.#purchase(chatId, progress);
         break;
       }
       default:
@@ -558,10 +559,8 @@ export class Engine {
     return this.#getHost().recordInstruction(text);
   }
 
-  async markLiveUsed() {
-    if (this.#state.usedLive) return;
-    this.#update({ usedLive: true });
-    await this.#saveChat();
+  markLiveUsed() {
+    return this.#getHost().markLiveUsed();
   }
 
   #hostTrace() {
@@ -569,15 +568,36 @@ export class Engine {
     return this.#trace;
   }
 
+  #canExportTrace() {
+    return (
+      !this.#closed &&
+      !this.#chatLoad &&
+      !this.#state.readOnly &&
+      this.#state.core === "scripted" &&
+      !this.#state.usedLive &&
+      this.#host?.readOnly === false &&
+      !this.#host.usedLive
+    );
+  }
+
   async sessionTrace() {
-    if (this.#state.core === "live" || this.#state.usedLive) return;
+    if (!this.#canExportTrace()) return;
+    const kid = this.#sessionKid;
     const trace = await this.#getHost().trace();
-    if (this.#state.core !== "scripted" || this.#state.usedLive) return;
+    if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
     return {
       ...trace,
       generated: {
         ...trace.generated,
-        notice: `${trace.generated.notice} Repeated settlement payloads and packet RDF serialisations, including RDF invocation payloads, are kept only at their first byte-for-byte occurrence for the same action or packet.`,
+        notice: [
+          trace.generated.notice,
+          "For a removed settlement, look for the first byte-identical copy in the retained events for the same actionDigest or packet identified by packet.id or messageId.",
+          "A packet takes the actionDigest of its message-out when available.",
+          "An inbound event without a packet ID uses the preceding message-in with the same step, agent and gateRun.",
+          "A remaining unlinked copy uses the action digest when exactly one payment action has matching settlement.facts.",
+          "Look at that action's earlier events for the kept copy. Distinct settlement values are kept separately.",
+          "Repeated packet RDF serialisations and RDF invocation payloads keep their first byte-for-byte occurrence for the same packet.",
+        ].join(" "),
       },
       events: compactTraceEvents(trace.events),
     };
@@ -703,23 +723,14 @@ export class Engine {
     return { ...entry, id: crypto.randomUUID(), at: this.#now() };
   }
 
-  async #blocked(chatId: string, stop: GateStop) {
-    const trace = await this.#hostTrace().catch(() => undefined);
-    const decision = trace?.events.findLast(
-      (e) =>
-        e.agent === "errand" &&
-        e.part === "outbound-gate" &&
-        e.kind === "decision" &&
-        e.outcome === "stop" &&
-        e.reason === stop.reason,
-    );
+  #blocked(chatId: string, { traceSeq, ...stop }: GateStop) {
     const title = "The gate stopped this action";
     const entry = this.#newActivity({
       outcome: "stop",
       filter: "blocked",
       summary: stop.ruleText,
       detail: stop.reason,
-      traceSeq: decision?.seq,
+      traceSeq,
     });
     this.#appendMessage(
       chatId,
@@ -728,8 +739,8 @@ export class Engine {
     );
   }
 
-  async #purchase(chatId: string, progress: PurchaseProgress) {
-    if (progress.intervention) await this.#blocked(chatId, progress.intervention);
+  #purchase(chatId: string, progress: PurchaseProgress) {
+    if (progress.intervention) this.#blocked(chatId, progress.intervention);
   }
 
   #projectReceipt({ receipt, receiptJws, chatId, at }: SettledPurchase) {
@@ -867,7 +878,7 @@ export class Engine {
           () => host.tools.buyProduct(productId, variant, chatId, takeInstruction?.()),
           signal,
         );
-        await this.#purchase(chatId, result);
+        this.#purchase(chatId, result);
         return result.status;
       },
       compareLenders: async () => {
@@ -926,7 +937,7 @@ export class Engine {
           () => host.unlistedTool(name),
           signal,
         );
-        if (stop) await this.#blocked(chatId, stop);
+        if (stop) this.#blocked(chatId, stop);
         return stop;
       },
     };
@@ -1010,36 +1021,67 @@ function property(value: unknown, key: string): unknown {
     : undefined;
 }
 
+function paymentFacts(event: TraceEvent): unknown {
+  const facts = event.settlement?.facts;
+  if (property(facts, "format") !== "awp-rdf-packet/0.1") return facts;
+  const jsonld = property(facts, "jsonld");
+  if (typeof jsonld !== "string") return;
+  try {
+    return JSON.parse(jsonld) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function purchaseGates(events: readonly TraceEvent[], orderRef: string | undefined) {
+  if (!orderRef) return;
+  const receipt = events.findLast(
+    (e) =>
+      e.part === "inbound-gate" &&
+      e.kind === "check" &&
+      e.check === "receipt" &&
+      e.verdict === "pass" &&
+      property(property(paymentFacts(e), "paymentAbout"), "paymentObject") === orderRef,
+  );
+  if (receipt?.gateRun === undefined) return;
+  // The receipt check matched this payment order ID against the shopper's recorded order.
+  const orderId = property(property(paymentFacts(receipt), "paymentAbout"), "id");
+  if (typeof orderId !== "string") return;
+  const [outbound, duplicate] = events.filter((e) => {
+    if (
+      e.part !== "outbound-gate" ||
+      e.kind !== "decision" ||
+      e.outcome !== "go" ||
+      e.actionScope?.action !== "pay" ||
+      e.seq >= receipt.seq
+    )
+      return false;
+    const facts = paymentFacts(e);
+    return property(facts, "id") === orderId && property(facts, "paymentObject") === orderRef;
+  });
+  if (!outbound || duplicate) return;
+  const inbound = events.find(
+    (e) =>
+      e.part === "inbound-gate" &&
+      e.kind === "decision" &&
+      e.outcome === "admit" &&
+      e.step === receipt.step &&
+      e.gateRun === receipt.gateRun &&
+      e.seq > receipt.seq,
+  );
+  if (inbound) return { outbound, inbound };
+}
+
 function traceChecks(events: readonly TraceEvent[], entry: ActivityEntry): ActivityChecks {
   const errand = events.filter(({ agent }) => agent === "errand");
-  const receipt =
-    entry.orderRef &&
-    errand.find(
-      (e) =>
-        e.check === "receipt" &&
-        property(property(e.settlement?.facts, "paymentAbout"), "paymentObject") === entry.orderRef,
-    );
-  const receiptMessage =
-    receipt &&
-    errand.findLast(
-      (e) =>
-        e.kind === "message-in" &&
-        e.gateRun === receipt.gateRun &&
-        e.step === receipt.step &&
-        e.seq <= receipt.seq,
-    );
-  const replyTo = property(receiptMessage && receiptMessage.packet?.layers.content.raw, "ref");
-  const order =
-    typeof replyTo === "string"
-      ? errand.find((e) => e.kind === "message-out" && e.packet?.id === replyTo)
-      : undefined;
+  const purchase = entry.filter === "purchases";
+  const gates = purchase ? purchaseGates(errand, entry.orderRef) : undefined;
   const question =
     entry.filter === "asked" &&
     errand.findLast((e) => e.kind === "ask-principal" && e.actionDigest === entry.digest);
-  const decision = errand.findLast((e) => {
+  const activityDecision = (e: TraceEvent) => {
     if (e.kind !== "decision") return false;
     if (entry.traceSeq !== undefined) return e.seq === entry.traceSeq;
-    if (order) return e.part === "outbound-gate" && e.messageId === order.packet?.id;
     if (
       question &&
       e.step === question.step &&
@@ -1056,18 +1098,21 @@ function traceChecks(events: readonly TraceEvent[], entry: ActivityEntry): Activ
       e.actionDigest === entry.digest &&
       e.outcome === "go"
     );
-  });
+  };
+  const decision = purchase ? gates?.outbound : errand.findLast(activityDecision);
   if (!decision) return { outbound: [], inbound: [] };
-  const inbound = errand.findLast(
-    (e) =>
-      e.kind === "decision" &&
-      e.part === "inbound-gate" &&
-      e.step === decision.step &&
-      (receipt
-        ? e.gateRun === receipt.gateRun
-        : entry.filter === "shared" || e.seq <= decision.seq),
-  );
-  const payment = decision.actionScope?.action === "pay";
+  const inbound = purchase
+    ? gates?.inbound
+    : errand.findLast(
+        (e) =>
+          e.kind === "decision" &&
+          e.part === "inbound-gate" &&
+          e.step === decision.step &&
+          (entry.filter === "shared" || e.seq <= decision.seq),
+      );
+  const paymentOnly =
+    decision.actionScope?.action === "pay" &&
+    (decision.outcome === "go" || decision.outcome === "ask-principal");
   const checksFor = (gate: TraceEvent | undefined) => {
     if (gate?.gateRun === undefined) return [];
     return errand.flatMap(({ seq, kind, step, part, gateRun, check, verdict, reason, caption }) =>
@@ -1079,7 +1124,11 @@ function traceChecks(events: readonly TraceEvent[], entry: ActivityEntry): Activ
       part === gate.part &&
       gateRun === gate.gateRun &&
       seq < gate.seq &&
-      (part !== "outbound-gate" || !payment || /^P[1-8]$/.test(check) || check === "receipt")
+      (part !== "outbound-gate" ||
+        !paymentOnly ||
+        verdict !== "pass" ||
+        /^P[1-8]$/.test(check) ||
+        check === "receipt")
         ? [{ seq, check, verdict, reason, caption }]
         : [],
     );

@@ -4,24 +4,23 @@ import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { CORE_REASON_CODES } from "@jeswr/agent-reference";
+import { AgentRuntime, type TraceEvent } from "@jeswr/agent-reference/host";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
 import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
+import { STORE_KEY, verifySigningChallenge } from "../src/ui/passkey.js";
 import { TraceControls, traceTransfer } from "../src/ui/screens.js";
 import { validateTrace } from "./helpers/host.js";
+import { assertion, b64url, env, memoryStorage, registration } from "./helpers/passkey.js";
 
 const typed = "Find me running sneakers under $25 for Project Juniper";
-const credentialId = "webauthn-test-credential-Pnf7Cp80";
-const assertion = Buffer.from("webauthn-test-assertion-22D54A");
 const budget = 4_000_000;
-const verified: Authorize = async (_bytes, _kind, challenge) => ({
+const simulated: Authorize = async (_bytes, _kind, challenge) => ({
   status: "verified",
   challenge,
-  credentialId,
-  assertion,
 });
 
 async function explorer() {
@@ -54,6 +53,27 @@ async function explorer() {
 
 it("exports all five flows within budget and displays the engine's payment gate checks", async () => {
   const { values, take } = await explorer();
+  const storage = memoryStorage();
+  const credentialBytes = new TextEncoder().encode("webauthn-test-credential-Pnf7Cp80");
+  const credentialId = b64url(credentialBytes);
+  const get = assertion(0x05, { raw: credentialBytes });
+  const proofs: ArrayBuffer[] = [];
+  const environment = env(
+    {
+      create: registration({ raw: credentialBytes }),
+      get: async (options) => {
+        const response = await get(options);
+        const { clientDataJSON, authenticatorData, signature } = response.response;
+        if (!signature) throw new Error("Expected a signed assertion");
+        expect(b64url(new Uint8Array(response.rawId))).toBe(credentialId);
+        proofs.push(clientDataJSON, authenticatorData, signature);
+        return response;
+      },
+    },
+    { storage },
+  );
+  const verified: Authorize = (_bytes, _kind, challenge) =>
+    verifySigningChallenge(challenge, "Sam", () => environment);
   let host: EngineHost | undefined;
   const app = new Session({
     demoMode: true,
@@ -125,7 +145,10 @@ it("exports all five flows within budget and displays the engine's payment gate 
     const released = await engine.activityChecks(latestPurchase);
     const paymentChecks = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"];
     const ids = released.outbound.map(({ check }) => check);
-    expect(ids).toEqual([...paymentChecks, ...paymentChecks]);
+    expect(ids.filter((id) => id.startsWith("P"))).toEqual([...paymentChecks, ...paymentChecks]);
+    expect(
+      released.outbound.filter(({ verdict }) => verdict === "not-applicable").length,
+    ).toBeGreaterThan(0);
     expect(released.inbound.map(({ check }) => check)).toEqual([
       "integrity",
       "source",
@@ -135,7 +158,35 @@ it("exports all five flows within budget and displays the engine's payment gate 
       "receipt",
     ]);
     expect(released.inbound.at(-1)?.caption).toContain("12 USD");
-    await check("Reorder socks");
+    const reorder = await check("Reorder socks");
+    const release = reorder.events.findLast(
+      (event) =>
+        event.agent === "errand" &&
+        event.kind === "decision" &&
+        event.actionScope?.action === "pay" &&
+        event.outcome === "go",
+    );
+    if (!release) throw new Error("Expected the socks payment decision");
+    expect(released.outbound).toEqual(
+      reorder.events
+        .filter(
+          (event) =>
+            event.agent === release.agent &&
+            event.part === release.part &&
+            event.step === release.step &&
+            event.gateRun === release.gateRun &&
+            event.kind === "check" &&
+            event.seq < release.seq &&
+            (event.verdict !== "pass" || paymentChecks.includes(event.check ?? "")),
+        )
+        .map(({ seq, check, verdict, reason, caption }) => ({
+          seq,
+          check,
+          verdict,
+          reason,
+          caption,
+        })),
+    );
     await app.send("Buy the jacket");
     const jacket = ask();
     const held = await check("Over-limit jacket");
@@ -194,6 +245,10 @@ it("exports all five flows within budget and displays the engine's payment gate 
       "terms",
       "fitness",
     ]);
+    expect(storage.getItem(STORE_KEY)).toContain(`"id":"${credentialId}"`);
+    expect(environment.calls.filter((call) => call === "get")).toHaveLength(6);
+    expect(proofs).toHaveLength(18);
+    expect(proofs.every(({ byteLength }) => byteLength > 0)).toBe(true);
     const trace = await check("Mortgage, with income only");
     if (!host) throw new Error("Expected the reference host");
     const raw = await host.trace();
@@ -252,15 +307,233 @@ it("exports all five flows within budget and displays the engine's payment gate 
       ]),
     });
     const json = JSON.stringify(trace);
+    expect(json).not.toMatch(/"d"\s*:/);
     expect(json).not.toContain(credentialId);
-    expect(json).not.toContain(assertion.toString());
-    expect(json).not.toContain(assertion.toString("base64url"));
+    expect(json).not.toContain(new TextDecoder().decode(credentialBytes));
+    for (const proof of proofs) {
+      const bytes = Buffer.from(proof);
+      expect(json).not.toContain(JSON.stringify(bytes.toString("utf8")));
+      expect(json).not.toContain(bytes.toString("base64"));
+      expect(json).not.toContain(bytes.toString("base64url"));
+    }
     expect(trace.events.filter(({ chat }) => chat?.text === typed)).toMatchObject([
       { chat: { who: "principal", text: typed } },
     ]);
     expect(
       JSON.stringify(trace, (key, value) => (key === "chat" ? undefined : value)),
     ).not.toContain(typed);
+  } finally {
+    await engine.close();
+  }
+});
+
+it("links the blocked card to its own stop when a purchase records two stops with the same reason", async () => {
+  const app = new Session({ demoMode: true });
+  const { engine } = app;
+  const runTask = AgentRuntime.prototype.runTask;
+  const task = vi.spyOn(AgentRuntime.prototype, "runTask").mockImplementation(async function (
+    this: AgentRuntime,
+    input,
+  ) {
+    const result = await runTask.call(this, input);
+    if (input.kind === "store-add-on") {
+      const taskId = "urn:errand:test:second-add-on";
+      await runTask.call(this, {
+        ...input,
+        taskId,
+        plan: {
+          ...input.plan,
+          key: taskId,
+          intent: { ...input.plan.intent, conversation: taskId },
+        },
+      });
+    }
+    return result;
+  });
+  try {
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), simulated);
+    await app.choose("p:roadrunner", "size 8, grey", "Roadrunner Lite");
+    const trace = await engine.sessionTrace();
+    const stops = trace?.events.filter(
+      (e) =>
+        e.agent === "errand" &&
+        e.kind === "decision" &&
+        e.outcome === "stop" &&
+        e.reason === "not-authorised",
+    );
+    expect(stops).toHaveLength(2);
+    const [first, second] = stops ?? [];
+    expect(first?.step).toBe(second?.step);
+    expect(first?.actionDigest).not.toBe(second?.actionDigest);
+    const card = engine.getState().activity.find(({ filter }) => filter === "blocked");
+    expect(card?.traceSeq).toBe(first?.seq);
+    if (!card) throw new Error("Expected a blocked card");
+    expect((await engine.activityChecks(card)).outbound).toMatchObject([
+      { check: "mandate", verdict: "fail", seq: (first?.seq ?? 0) - 1 },
+    ]);
+  } finally {
+    task.mockRestore();
+    await engine.close();
+  }
+});
+
+it("shows the generic failure that stops a payment after P1 through P8 pass", async () => {
+  let host: EngineHost | undefined;
+  const { engine } = new Session({
+    demoMode: true,
+    openHost: async (options) => {
+      host = await EngineHost.open(options);
+      return host;
+    },
+  });
+  try {
+    await engine.ready;
+    if (!host) throw new Error("Expected the reference host");
+    const trace = await host.trace();
+    const gate = {
+      step: 1,
+      gateRun: 1,
+      agent: "errand",
+      part: "outbound-gate",
+      actionScope: {
+        action: "pay",
+        target: "payment",
+        operation: "pay",
+        conversation: "payment",
+        evidence: [],
+      },
+    } as const;
+    const checks = [
+      "P1",
+      "P2",
+      "P3",
+      "P4",
+      "P5",
+      "P6",
+      "P7",
+      "P8",
+      "recipient",
+      "limits-approval",
+    ] as const;
+    const events: TraceEvent[] = checks.map((check, index) => ({
+      ...gate,
+      seq: index + 1,
+      kind: "check",
+      check,
+      verdict: check === "limits-approval" ? "fail" : "pass",
+      reason: check === "limits-approval" ? "not-authorised" : "evidence-complete",
+      caption: check,
+    }));
+    events.push({
+      ...gate,
+      seq: 11,
+      kind: "decision",
+      outcome: "stop",
+      reason: "not-authorised",
+      caption: "The separation of duties requirement is not met.",
+    });
+    vi.spyOn(host, "trace").mockResolvedValue({ ...trace, events });
+    const result = await engine.activityChecks({
+      id: "blocked-payment",
+      at: new Date().toISOString(),
+      outcome: "stop",
+      filter: "blocked",
+      summary: "Payment stopped",
+      traceSeq: 11,
+    });
+    expect(result.outbound.map(({ check }) => check)).toEqual(checks);
+    expect(result.outbound.at(-1)).toMatchObject({
+      check: "limits-approval",
+      verdict: "fail",
+      reason: "not-authorised",
+      seq: 10,
+    });
+  } finally {
+    await engine.close();
+  }
+});
+
+it("uses the admitted payment facts when the receipt's store-written ref points at another order", async () => {
+  let host: EngineHost | undefined;
+  const app = new Session({
+    demoMode: true,
+    openHost: async (options) => {
+      host = await EngineHost.open(options);
+      return host;
+    },
+  });
+  const { engine } = app;
+  try {
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), simulated);
+    await app.choose("p:roadrunner", "size 8, grey", "Roadrunner Lite");
+    const pending = engine.getState().pending?.request;
+    if (!pending) throw new Error("Expected a payment approval");
+    await engine.respond(
+      pending.id,
+      {
+        kind: "limit",
+        limit: {
+          kind: "monthly",
+          store: "store:stride",
+          limit: { minor: 10_000, currency: "USD" },
+        },
+      },
+      simulated,
+    );
+    await app.send("Reorder my usual socks");
+    if (!host) throw new Error("Expected the reference host");
+    const trace = await host.trace();
+    const purchases = engine.getState().activity.filter(({ filter }) => filter === "purchases");
+    expect(purchases).toHaveLength(2);
+    const [latest] = purchases;
+    const orders = trace.events.filter(
+      (e) =>
+        e.kind === "decision" &&
+        e.outcome === "go" &&
+        e.actionScope?.action === "pay" &&
+        e.agent === "errand",
+    );
+    const [earlierOrder, latestOrder] = orders;
+    expect(orders).toHaveLength(2);
+    if (!latest || !latestOrder?.messageId || !earlierOrder?.messageId)
+      throw new Error("Expected both payment orders");
+    expect(latestOrder.messageId).not.toBe(earlierOrder.messageId);
+    const delivered = trace.events.findLast(
+      (e) =>
+        e.step === latestOrder.step &&
+        e.kind === "message-in" &&
+        e.agent === "errand" &&
+        e.packet?.kind === "deliver",
+    );
+    const packet = delivered?.packet;
+    const content = packet?.layers.content;
+    if (!packet || !content || !content.raw || typeof content.raw !== "object")
+      throw new Error("Expected the second payment's receipt");
+    expect(content.raw).toHaveProperty("ref", latestOrder.messageId);
+    // Exercise the Activity projection with a misleading counterparty field. Keep the
+    // engine's admitted receipt facts and both recorded outbound orders intact.
+    const forged = { ...content, raw: { ...content.raw, ref: earlierOrder.messageId } };
+    const events = trace.events.map((event) =>
+      event === delivered
+        ? { ...event, packet: { ...packet, layers: { ...packet.layers, content: forged } } }
+        : event,
+    );
+    vi.spyOn(host, "trace").mockResolvedValue({ ...trace, events });
+    const checks = await engine.activityChecks(latest);
+    expect(checks.outbound).not.toHaveLength(0);
+    expect(
+      checks.outbound.every(({ seq }) =>
+        trace.events.some(
+          (e) => e.seq === seq && e.step === latestOrder.step && e.gateRun === latestOrder.gateRun,
+        ),
+      ),
+    ).toBe(true);
+    expect(checks.inbound.at(-1)).toMatchObject({ check: "receipt", verdict: "pass" });
+    expect(
+      await engine.activityChecks({ ...latest, orderRef: "urn:errand:test:missing-order" }),
+    ).toEqual({ outbound: [], inbound: [] });
   } finally {
     await engine.close();
   }
@@ -291,6 +564,19 @@ it("shares precisely the download only from the explorer origin and within the b
   expect(controls).not.toContain("Open in the explorer");
   expect(controls).toContain("too large");
   expect(controls).toContain("Download this session as a trace");
+});
+
+it("explains how to locate a compacted settlement in the export", async () => {
+  const { engine } = new Session({ demoMode: true });
+  try {
+    await engine.ready;
+    const trace = await engine.sessionTrace();
+    expect(trace?.generated.notice).toMatch(/actionDigest.*packet\.id.*messageId/);
+    expect(trace?.generated.notice).toMatch(/preceding message-in.*step, agent and gateRun/);
+    expect(trace?.generated.notice).toMatch(/one payment action.*settlement\.facts/);
+  } finally {
+    await engine.close();
+  }
 });
 
 it("withholds the trace and its controls in live mode", async () => {

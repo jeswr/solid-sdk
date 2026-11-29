@@ -74,6 +74,7 @@ export interface GateStop {
   readonly outcome: "stop";
   readonly reason: string;
   readonly ruleText: string;
+  readonly traceSeq: number;
   readonly quoted?: string;
   readonly source?: string;
 }

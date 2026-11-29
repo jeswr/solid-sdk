@@ -58,15 +58,26 @@ is required. Web Locks guard the writing tab while other tabs can send Stop.
 Activity and chat cards show the reference engine's check verdicts, reasons and captions.
 **Download this session as a trace** saves a compact `agent-trace/0.1` file. Repeated
 settlement payloads and packet RDF serialisations, including RDF invocation payloads,
-are kept only at their first byte-for-byte occurrence for the same action or packet. The export records a live
-session with a real clock and session keys. It cannot be reproduced and cannot serve as
-conformance evidence.
+are kept at their first byte-for-byte occurrence for the same action or packet. The
+export records a session with a real clock and session keys. It cannot be reproduced
+and cannot serve as conformance evidence.
+
+To find the kept copy of a removed settlement, look in earlier retained events with
+the same `actionDigest` or packet ID (`packet.id` or `messageId`). When the packet
+has a `message-out` event with an action digest, follow that digest. An inbound event
+without a packet ID uses the preceding `message-in` for the same `step`, `agent` and
+`gateRun`. A remaining unlinked copy is associated with a payment action if its
+`settlement.facts` matched the recorded facts for exactly one payment action digest.
+For those copies, use the surrounding payment events to find the action and look for
+the earlier settlement with the matching facts. Distinct payload versions are kept
+separately.
 
 Visitor messages appear in `chat.text`. Private keys, passkey credential IDs and
 assertions stay out of the trace. On the explorer's origin under `/app/`, Errand can
 hand over a trace of up to 4 MB through browser session storage. The explorer reads it
-once and removes it. Larger traces can still be downloaded. Sessions that use a live
-model have no trace export because the format has no value for a live-model run yet.
+once and removes it. Larger traces can still be downloaded from the active tab.
+Sessions that use a live model have no trace export because the format has no value
+for a live-model run yet.
 
 **Download my records** saves the principal's signed statements as compact JWS, the
 public device JWK and verification instructions. Exports contain no chat text or private

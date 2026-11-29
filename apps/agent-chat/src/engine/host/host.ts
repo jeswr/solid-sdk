@@ -245,6 +245,7 @@ export class EngineHost {
   #commit: string;
   #recorder: TraceRecorder;
   #steps: string[] = [];
+  #usedLive = false;
   #queue: Promise<unknown> = Promise.resolve();
   #currentMandate?: OwnerMandate;
   get #mandate(): OwnerMandate {
@@ -418,6 +419,10 @@ export class EngineHost {
 
   get readOnly(): boolean {
     return !!this.#options && (!this.#writer || (!this.#ready && !this.#halted));
+  }
+
+  get usedLive(): boolean {
+    return this.#options ? this.#archive.usedLive === true : this.#usedLive;
   }
 
   get halted(): boolean {
@@ -1097,6 +1102,17 @@ export class EngineHost {
     });
   }
 
+  markLiveUsed(): Promise<void> {
+    if (this.usedLive) return Promise.resolve();
+    return this.#tool(
+      "Start a live model turn",
+      async () => {
+        this.#usedLive = true;
+      },
+      false,
+    );
+  }
+
   trace(): Promise<TraceFile & { readonly droppedEvents: number }> {
     return this.#serial(async () => {
       if (this.#halted) throw new Error(SAVE_FAILED);
@@ -1326,6 +1342,7 @@ export class EngineHost {
     this.#published = [];
     this.#questionWords = {};
     this.#archive = EMPTY_TRACE;
+    this.#usedLive = false;
     this.#receipts = [];
     this.#newReceipt = undefined;
     this.#recorder = new TraceRecorder();
@@ -1449,6 +1466,7 @@ export class EngineHost {
     }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
     this.#archive = snapshot?.trace ?? EMPTY_TRACE;
+    this.#usedLive = this.#archive.usedLive === true;
     this.#receipts = snapshot?.receipts ?? [];
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
@@ -1512,6 +1530,7 @@ export class EngineHost {
     const withEvents = new Set(recent.map(({ step }) => step));
     const trace: TraceCheckpoint = {
       events: recent,
+      ...(this.#usedLive ? { usedLive: true } : {}),
       dropped: this.#archive.dropped + dropped,
       step,
       steps: Object.fromEntries(
@@ -2118,6 +2137,8 @@ export class EngineHost {
     const decision = events.findLast(
       (event) =>
         event.agent === "errand" &&
+        event.part === "outbound-gate" &&
+        event.kind === "decision" &&
         event.outcome === "stop" &&
         event.actionScope?.conversation === taskId,
     );
@@ -2136,6 +2157,7 @@ export class EngineHost {
           outcome: "stop",
           reason: decision.reason,
           ruleText: check.rule?.text ?? check.caption,
+          traceSeq: this.#archive.dropped + this.#archive.events.length + decision.seq,
           quoted,
           source,
         }
