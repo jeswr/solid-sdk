@@ -422,6 +422,10 @@ describe("IndexedDB fired store", () => {
     expect(fake.values.has("key")).toBe(true);
   });
   it("preserves a reminder store already present during an upgrade", async () => {
+    // Pin the clock: the stored claim is dated at the fixed `now`, and on the real clock it
+    // ages past the 30-day retention (from 29 Nov 2026) and is pruned instead of preserved.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
     const fake = fakeIndexedDB(true, true);
     fake.values.set("previous", now.toISOString());
     const store = createIndexedDbFiredStore(fake.factory);
