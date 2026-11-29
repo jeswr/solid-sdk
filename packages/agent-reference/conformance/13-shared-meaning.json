@@ -1,0 +1,61 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "13-shared-meaning.md",
+  "requirements": [
+    {
+      "id": "SM-1",
+      "status": "document-only",
+      "code": ["src/profile/vocabulary.ts", "src/suites/meaning-registry.ts"],
+      "tests": ["test/vocabulary.test.ts", "test/meaning-registry.test.ts"],
+      "traces": ["mortgage-main--meaning-registry-lookup.json"],
+      "reasons": [],
+      "note": "The suite names the publisher and the immutable versioned term definitions."
+    },
+    {
+      "id": "SM-2",
+      "status": "document-only",
+      "code": ["src/profile/description.ts", "src/profile/vocabulary.ts"],
+      "tests": ["test/vocabulary.test.ts", "test/meaning-negotiated.test.ts"],
+      "traces": ["mortgage-main--meaning-negotiated.json"],
+      "reasons": [],
+      "note": "An implementation description declares versioned vocabularies for the operations that implement them."
+    },
+    {
+      "id": "SM-3",
+      "status": "document-only",
+      "code": ["src/gates/quality.ts", "src/suites/meaning-registry.ts"],
+      "tests": ["test/terms-rulings.test.ts", "test/meaning-registry.test.ts"],
+      "traces": ["mortgage-main--mapping-from-nobody--meaning-registry-lookup.json"],
+      "reasons": ["unsupported-term"],
+      "note": "The suite specifies that an unknown decision-relevant term yields indeterminate with unsupported-term."
+    },
+    {
+      "id": "SM-4",
+      "status": "document-only",
+      "code": ["src/suites/meaning-registry.ts", "src/mechanisms/code-mapping.ts"],
+      "tests": ["test/meaning-registry.test.ts", "test/code-mapping.test.ts"],
+      "traces": ["care-abroad--baseline.json"],
+      "reasons": [],
+      "note": "The mapping suite describes direction and qualification and retains signed original provenance."
+    },
+    {
+      "id": "SM-5",
+      "status": "document-only",
+      "code": ["src/model/quality.ts", "src/mechanisms/code-mapping.ts", "src/domains/mortgage.ts"],
+      "tests": ["test/code-mapping.test.ts", "test/mortgage-data.test.ts"],
+      "traces": ["care-abroad--baseline.json"],
+      "reasons": [],
+      "note": "The vocabulary requires explicit quantity qualifiers such as unit, period and subject."
+    },
+    {
+      "id": "SM-6",
+      "status": "document-only",
+      "code": ["src/suites/meaning-negotiated.ts", "src/runtime/agent.ts"],
+      "tests": ["test/meaning-negotiated.test.ts", "test/meaning-reliance-adversarial.test.ts"],
+      "traces": ["mortgage-main--agents-agree-between-themselves--meaning-negotiated.json"],
+      "reasons": [],
+      "note": "The negotiated suite states who must approve a changed definition and records the precise version it approves."
+    }
+  ]
+}
