@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d) -->
 
 # 60-06f · Errand engine host persistence
 
@@ -301,3 +302,41 @@ All Node and pnpm commands used `PATH=/opt/node24/bin:$PATH`.
 `git diff --check` passed. The conflict files are resolved on disk. The sandbox filesystem
 rejected `git add` when Git tried to create the worktree's `index.lock`, so the four index
 entries still need to be marked resolved. The merge remains in progress and no commit was made.
+
+## Merge of main with #709 and #710 (60-06f-d)
+
+- Errand uses its saved state and ledger cursors with main's declared scripted core. The
+  protection-plan adapter remains registered so the proposal reaches the mandate gate, and the
+  adapter cannot execute a purchase.
+- Startup defers notification records and persistence while a recoverable ledger is untrusted.
+  Ledgers that require a trusted checkpoint save only with a verified audit head. Other ledgers
+  retain main's startup save after statement activation. Host checkpoints save state and the
+  audit head. Ordinary persistence prepares pruning with the active statement digest and deletes
+  segments after saving the resulting head.
+- The ledger interface carries the host reload flag and the optional statement argument. Errand
+  uses the engine's V2-capable `MemoryLedger`, and the structural test double forwards its bound
+  append method. Snapshot v3 stores and restores whole incremental entries, including
+  `sealVersion` and `statement`. Restoration still checks that the chain ends at the saved head
+  and that the saved mandate and representation match the owner-mandate grant.
+- The new reload test verifies a statement activation row in IndexedDB, compares the restored
+  ledger prefix and representation, and verifies the sealed records from a new search against
+  the saved audit head.
+
+### Verification
+
+- `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` compiled the engine.
+  The focused single-worker Vitest run passed 288 tests in 17 files, including every engine
+  test file mentioning checkpoint, reload or pruning.
+- The full app Vitest suite ran with
+  `NODE_OPTIONS=--max-old-space-size=3072` and `--maxWorkers=1`. The first attempt caught an
+  assertion in the new test that omitted the verifier's result metadata. The overlapping
+  rerun also removed a temporary coverage file from that attempt. After correcting the
+  assertion, the full suite passed all 260 tests in 10 files and cleared the coverage
+  thresholds. A second full run with a separate coverage directory confirmed the result.
+- The app typecheck, both packages' Biome checks on `src` and `test`, `git diff --check`,
+  and the conflict-marker scan passed.
+- The sandbox returned `EPERM` on a loopback listen probe. The cases in
+  `test/direct-http-sockets.test.ts` and “keeps the mortgage-core outline over real loopback
+  sockets” in `test/direct-http.test.ts` remain unverified.
+- The three conflict resolutions are unstaged, and their index entries still need to be
+  marked resolved.

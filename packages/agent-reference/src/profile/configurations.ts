@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /**
  * Named, coherent mechanism configurations (framework parts C and D).
  *
@@ -118,6 +119,8 @@ export function alternativeWireId(id: string): string {
   return `${AWP}config/${id}/0.1`;
 }
 export const CONFIG_AUTHENTICITY_DI = alternativeWireId("authenticity-data-integrity");
+export const TRANSPORT_DIRECT_HTTP_LIVE = "transport-direct-http-live";
+export const CONFIG_TRANSPORT_DIRECT_HTTP_LIVE = alternativeWireId(TRANSPORT_DIRECT_HTTP_LIVE);
 export const CONFIG_TRANSPORT_EMAIL = alternativeWireId("transport-email");
 export const CONFIG_TRANSPORT_A2A = alternativeWireId("transport-a2a");
 export const CONFIG_TRANSPORT_MCP = alternativeWireId("transport-mcp");
@@ -267,6 +270,13 @@ export const CONFIGURATIONS: Readonly<Record<string, ConfigurationDefinition>> =
     },
     serialization:
       "Pinned JSON-LD; content-addressed attachments; eddsa-rdfc-2022 over canonical RDF",
+  },
+  [CONFIG_TRANSPORT_DIRECT_HTTP_LIVE]: {
+    ...localDefinition(
+      CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
+      "Signed wire bytes in a direct HTTP POST",
+    ),
+    bindings: ["direct-http/0.1"],
   },
   [CONFIG_TRANSPORT_EMAIL]: {
     ...localDefinition(CONFIG_TRANSPORT_EMAIL, "Signed messages by email"),

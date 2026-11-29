@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
 import type { createExecutor, OutboxEntry, ProposalRelease } from "@jeswr/agent-executor";
 import type { ActionProposal } from "@jeswr/agent-model";
 import type { Gateway, ModelCall, ProposerContext } from "@jeswr/agent-model-gateway";
+import type { AgentRuntimeOptions } from "@jeswr/agent-reference";
 import type { Interpreter } from "@jeswr/agentic-legacy-bridge";
 import type { PodAuth } from "@jeswr/pod-auth";
 import type { NotificationsClient, Timers } from "@jeswr/pod-notifications";
@@ -38,6 +40,10 @@ export interface ProposalResults {
 export interface ProcessLease {
   acquire(): Promise<() => Promise<void>>;
 }
+export type ProposerImplementation = NonNullable<AgentRuntimeOptions["core"]> & {
+  readonly kind: "model" | "program";
+};
+
 export interface DaemonOptions {
   readonly gate: DaemonGatePort;
   readonly accounts: readonly DaemonAccount[];
@@ -48,6 +54,8 @@ export interface DaemonOptions {
   readonly checkpoints: Checkpoints;
   readonly proposalResults: ProposalResults;
   readonly gateway: Gateway;
+  /** Trusted identity of the model or program that supplies proposals. */
+  readonly proposerImplementation?: ProposerImplementation;
   readonly proposerContext: Omit<ProposerContext, "memoryRecall">;
   readonly memory: { recall(query: string): Promise<unknown> };
   /** Read trusted owner selections, never flags supplied by channel content. */

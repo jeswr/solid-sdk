@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /** biome-ignore-all lint/style/useNamingConvention: The test reads MCP’s _meta member. */
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
@@ -178,8 +180,17 @@ async function signedEmail() {
   });
   const { runtime: receiver } = await cast.runtime(receiverId, [], [], configuration, {
     gates: { name, sink: { agent: receiverId, emit: (event) => events.push(event) } },
+    scenarioRuns: {
+      paths: [{ scenario: "mortgage-main", configuration: "transport-email", status: "runs" }],
+    },
     conformance: [
-      { claim: "Fictional test", level: "self-test-real-crypto", evidence: "test fixture" },
+      {
+        configuration: alternativeWireId("transport-email"),
+        scenarios: ["mortgage-main"],
+        level: 1,
+        commit: "0123456789abcdef",
+        evidence: "test fixture",
+      },
     ],
   });
   const start = await sender.startNegotiation({

@@ -4,6 +4,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 import {
   AgentRuntime,
   BALANCE_OP,
@@ -593,7 +595,7 @@ export async function createWorld(
     ...lenders.map(({ party }) => [party, [lenderHandler(party, source(party), now)]] as const),
   ]);
   const effects = new Map([
-    [SAM, [catalogueEffect]],
+    [SAM, [catalogueEffect, protectionEffect]],
     [PROVIDER, [settlementEffect]],
     [IDP, [identityProvider]],
   ]);
@@ -816,6 +818,7 @@ export async function createWorld(
           ],
           store: cursor.state,
           ledger: cursor.ledger,
+          core: { id: "urn:errand:demo-core", version: "0.1", kind: "scripted" },
           settlement,
           gates,
           now,
@@ -1030,6 +1033,18 @@ const catalogueEffect: EffectAdapter = {
   },
   async reconcile() {
     return { conclusion: "not-executed", reason: "The catalogue is read-only." };
+  },
+};
+
+// The demo can propose this add-on through the mandate gate. There is no fulfilment provider.
+const protectionEffect: EffectAdapter = {
+  id: PROTECTION,
+  bindsParameters: true,
+  async execute() {
+    return { conclusion: "not-executed", reason: "Protection plans are unavailable in the demo." };
+  },
+  async reconcile() {
+    return { conclusion: "not-executed", reason: "No protection plan was purchased." };
   },
 };
 

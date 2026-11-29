@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
 
 # @jeswr/app-agent-daemon
 
@@ -153,6 +154,11 @@ runtime after acquiring the process lease and closes it after executor drain.
 Gate state, the reference ledger and body-free verdict files live under the
 private `gate/` directory. A failed gate startup or check aborts the account
 batch before inbox writes, model calls, or cursor advancement.
+
+Set `DaemonOptions.proposerImplementation` to the Proposer's trusted `id`,
+`version`, and `kind` (`model` or `program`). With `composeDaemon`, return the
+declaration from `prepare`. The reference gate signs that declaration as its
+core. When the host supplies no declaration, the gate signs `{ kind: "undeclared" }`.
 
 For CLI composition, give `createCliHost` a `gate` object with `stateDirectory`,
 `agentWebId` and `ownerWebId`. The gate verifies that its stored actor and party

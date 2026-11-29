@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
 import { expect, it, vi } from "vitest";
 import * as browser from "../../src/platform/browser.js";
 import * as node from "../../src/platform/index.js";
@@ -71,6 +72,7 @@ it("has the same platform exports and fails closed at Node-only entry points", (
     // biome-ignore lint/performance/noDynamicNamespaceImportAccess: verify every shim export
     expect(() => browser[name](), name).toThrowError("not available in a browser");
   }
+  expect(browser.createServer).toThrowError("Direct HTTP listening is not available in a browser");
   expect(browser.process).toStrictEqual({ env: {}, pid: 0 });
   expect(browser.sep).toBe(node.sep);
   expect(() => browser.Buffer.compare(new Uint8Array(), new Uint8Array())).toThrowError(

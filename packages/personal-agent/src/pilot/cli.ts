@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * `awp-pilot` — file/stdio interface to the pilot personal agent.
  *
@@ -377,6 +378,11 @@ export async function openAgent(
       representationJws: stored.representationJws,
       accepted: identity.accepted,
       handlers: domain.handlers,
+      core: {
+        id: `urn:jeswr:personal-agent:pilot-role:${role.id}`,
+        version: "0.0.1",
+        kind: "program",
+      },
       effects: domain.effects,
       ...(domain.disclosureChecks ? { disclosureChecks: domain.disclosureChecks } : {}),
       store,

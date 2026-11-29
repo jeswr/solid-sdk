@@ -2,7 +2,13 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
-import { AgentRuntime, digestOf, faceCheckAttestation } from "@jeswr/agent-reference/host";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+import {
+  AgentRuntime,
+  digestOf,
+  faceCheckAttestation,
+  verifyLedger,
+} from "@jeswr/agent-reference/host";
 import { CompactSign, calculateJwkThumbprint, decodeJwt, exportJWK, generateKeyPair } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
@@ -603,6 +609,59 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       compact.mockRestore();
       create.mockRestore();
     }
+  });
+
+  it("restores statement-sealed rows and appends under the active statement", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.searchProducts("shoes");
+    await first.close();
+
+    const saved = (await f.storage.load()).snapshot as EngineSnapshot;
+    const before = required(saved.runtimes[SAM]);
+    const activation = required(
+      before.entries.findLast(({ record }) => record.type === "implementation-statement"),
+    );
+    const statement = required(activation.statement);
+    expect(saved.version).toBe(3);
+    expect(activation).toMatchObject({ sealVersion: 2, record: { digest: statement } });
+    expect(f.ledgerRows(SAM).map(([, row]) => row)).toContainEqual(activation);
+    expect(verifyLedger(before.entries)).toMatchObject({
+      ok: true,
+      entries: before.entries.length,
+    });
+
+    const restored = await f.open();
+    expect(restored.notices).toEqual([]);
+    expect(restored.readOnly).toBe(false);
+    const reopened = (await f.storage.load()).snapshot as EngineSnapshot;
+    const reloaded = required(reopened.runtimes[SAM]);
+    expect(reloaded.entries.slice(0, before.entries.length)).toEqual(before.entries);
+    const grant = required(
+      reloaded.entries.findLast(
+        ({ record }) => record.type === "grant" && record.kind === "owner-mandate",
+      ),
+    );
+    expect(grant).toMatchObject({
+      sealVersion: 2,
+      statement,
+      record: {
+        digest: digestOf(decodeJwt(before.mandate)),
+        representationDigest: digestOf(required(before.representation)),
+      },
+    });
+    expect(reloaded.representation).toBe(before.representation);
+
+    expect((await restored.tools.searchProducts("socks")).map(({ id }) => id)).toContain(socks);
+    const latest = (await f.storage.load()).snapshot as EngineSnapshot;
+    const after = required(latest.runtimes[SAM]);
+    const appended = after.entries.slice(reloaded.entries.length);
+    expect(appended.length).toBeGreaterThan(0);
+    for (const entry of appended) expect(entry).toMatchObject({ sealVersion: 2, statement });
+    expect(verifyLedger(after.entries)).toMatchObject({ ok: true, entries: after.entries.length });
+    const { seq, hash } = required(after.entries.at(-1));
+    expect(JSON.parse(after.state).ledgerAuditHead).toEqual({ seq, hash });
+    await restored.close();
   });
 
   it("writes each new ledger row once during a long session", async () => {
