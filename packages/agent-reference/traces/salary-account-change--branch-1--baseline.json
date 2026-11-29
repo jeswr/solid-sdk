@@ -77,8 +77,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:0d526404fd95eed89d2554edca07977036b4195f0c129b1f58b50d5b84f37ef9"
   },
   "standIns": [
     {
@@ -252,7 +253,7 @@
       "caption": "The employee’s bank's salary account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cb8f58017c2ec90a2ab53b06f129382f04dd4ee22109ba0f474a049ac0e87580"
+        "sha-256:7f247dacff8243ee279afad2e9629255b8f98a7db5d58c97bb0ee125ea784947"
       ]
     },
     {
@@ -548,7 +549,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bd95ee042ac92fdf0cdf6ae47fa218b286d75c52e26ce9a49288c663ad851898"
+        "sha-256:191ce9715baf901b3cbddd841dd278ac33fcc9d2665f8d963f95aafdc1dfefd0"
       ]
     },
     {
@@ -966,7 +967,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:38364820f48ea7f0ebe129f864e95bab008c66d924d3681336888ff1564cb368"
+        "sha-256:17a6b9a588c28285d43e285957f3318ea58c2e45f2ac5751e0841a672d6b6e24"
       ]
     },
     {
@@ -1301,7 +1302,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:73ba4c79bf193bf9716829cf4bb2a91ec85f7deb9a36a4eeab0caa71008b8c3f"
+        "sha-256:44f5f36b21ddd0c14c207d44cb7e94c766c776ee489cad6c275b37fa3d3cf9c4"
       ]
     },
     {
@@ -1752,7 +1753,7 @@
         }
       ],
       "linked": [
-        "sha-256:4a409d31e4e8688dd9e2c6056ab1d563c9102cb65dc6345dbca8a74297dfcbbe"
+        "sha-256:8a55e9570e3220a96974e0ddba4cbbcee7dc2e660c8f57bb2881a50abd447a94"
       ]
     },
     {
@@ -1853,7 +1854,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8c7ea64df81bf4d8c728b8fa29e958f04f114835bd8d3178d5dc1934f747d107"
+        "sha-256:9063759da77ad293882b9a42a316da30237b74b9dd04ca492d45301e6681b235"
       ]
     }
   ],

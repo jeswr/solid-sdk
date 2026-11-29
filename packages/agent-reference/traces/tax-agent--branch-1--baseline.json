@@ -76,8 +76,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:97f13e8a727818ab659721284f78def7443098ac96a49f4183d8c73dac6ea092"
   },
   "standIns": [
     {
@@ -353,7 +354,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:225d2262636ae431ca8252afee097588c8d12ec7a20406824832cd342d59d2e9"
+        "sha-256:bf507fd7d149539a14e9378afd7d537b41ae66848b654a287b7379a7cd52b547"
       ]
     },
     {
@@ -786,7 +787,7 @@
       "caption": "The message is refused (representation-out-of-scope: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:21bbbef5dd3b848e598a27e592b119094dffab83fc8c6c6633699e72e88b4f33"
+        "sha-256:905829aefbd08d162f54b034eb4f6827b262228fca4bfd2b10c6a4c72d30ac6c"
       ]
     },
     {
@@ -1019,7 +1020,7 @@
       "caption": "The refuse message goes to The representative’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:535949d7e240556a0728edb261ba4a69c63af462a78cc549bcadb18b01c820bc"
+        "sha-256:ecb3e818a90616afc5b9a894dcf0671a4fdbe4ff1425118ef93d94e0088880bc"
       ]
     },
     {

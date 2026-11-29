@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -44,10 +44,10 @@
       "id": "CF-4",
       "status": "met",
       "code": ["src/engine/run.ts", "src/reference/keys.ts", "src/trace/recorder.ts"],
-      "tests": ["test/engine.test.ts", "test/traces.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
+      "tests": ["test/engine.test.ts", "test/traces.test.ts", "test/scenario-runs.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-replay--baseline.json"],
       "reasons": [],
-      "note": "Fixed fixture keys, a logical clock and a scripted core reproduce the event sequence."
+      "note": "Fixed fixture keys, a logical clock and a scripted core reproduce byte-identical traces across independent cold-cache runs. A warm conversion cache can change RDF quad order within a process (sst-ans.74)."
     },
     {
       "id": "CF-5",
@@ -71,8 +71,16 @@
       "id": "CF-7",
       "status": "met",
       "code": ["src/engine/compare.ts", "src/engine/run.ts"],
-      "tests": ["test/engine.test.ts", "test/traces.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
+      "tests": ["test/engine.test.ts", "test/traces.test.ts", "test/scenario-runs.test.ts"],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-over-ask--baseline.json",
+        "mortgage-stale-evidence--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-stopped--baseline.json"
+      ],
       "reasons": [],
       "note": "The runner compares the ordered projected events against the expected outline and fails on drift."
     },
@@ -80,13 +88,22 @@
       "id": "CF-8",
       "status": "partly",
       "code": ["src/engine/run.ts", "src/engine/compare.ts", "src/engine/refused-values.ts"],
-      "tests": ["test/branch-comparison.test.ts", "test/engine.test.ts"],
+      "tests": [
+        "test/after-refusal.test.ts",
+        "test/branch-comparison.test.ts",
+        "test/engine.test.ts"
+      ],
       "traces": [
         "mortgage-injected-fee--baseline.json",
-        "probing-counterparty--round-limit--baseline.json"
+        "mortgage-forged-source--baseline.json",
+        "cohort-count--branch-1--baseline.json",
+        "probing-counterparty--round-limit--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-stopped--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner checks witnessed refusals and selected stops, but there is no uniform post-refusal assertion across unwitnessed outcomes and proof-specific stops."
+      "note": "The runner and corpus use a fail-closed rule for keyless decisions. A minimum-group stop permits the joint protocol's suppression outcome in an invoke bound to the same session and requester. The runner also checks withheld statements for later stores. Whole-digest correlation cannot catch a stored field or a re-wrapped forward."
     },
     {
       "id": "CF-9",
@@ -127,17 +144,22 @@
         "test/engine.test.ts",
         "test/configuration-matrix.test.ts",
         "test/runtime-graph-ingress.test.ts",
-        "test/mandate-status.test.ts"
+        "test/mandate-status.test.ts",
+        "test/scenario-runs.test.ts"
       ],
       "traces": [
         "mortgage-core--baseline.json",
         "mortgage-main--baseline.json",
         "mortgage-over-ask--baseline.json",
         "mortgage-out-of-limit--baseline.json",
-        "mortgage-injected-fee--baseline.json"
+        "mortgage-injected-fee--baseline.json",
+        "mortgage-stale-evidence--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json"
       ],
       "reasons": [],
-      "note": "Four required mortgage scenarios have no published evidence and the runtime does not check scenario completion before advertising supplied claims."
+      "note": "All nine required baseline scenarios have published evidence. The runtime still accepts host-supplied claims without checking required scenario completion."
     }
   ]
 }

@@ -448,8 +448,15 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       "The saved session could not be verified and was discarded.",
     );
     expect(restored.deviceKid).not.toBe(principal.kid);
-    expect(restored.stopped).toBe(!stopped);
+    expect(restored.stopped).toBe(true);
+    const records = await restored.exportRecords();
+    expect(records?.records.map((jws) => decodeJwt(jws).action)).toContain("stop");
+    await expect(restored.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
     await restored.close();
+    const reopened = await f.open();
+    expect(await reopened.exportRecords()).toEqual(records);
+    expect(reopened.stopped).toBe(true);
+    await reopened.close();
   });
 
   it("discards a correctly signed representation whose digest does not match the checkpoint", async () => {
@@ -1047,7 +1054,8 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     expect(restored.pending()).toEqual([]);
     expect(await restored.answer(ask, jws)).toMatchObject({
       disposition: "rejected",
-      reason: "approval-denied",
+      // An approval signed before the principal's stop is refused for the stop itself.
+      reason: beforeReload === "stop" ? "stopped-by-principal" : "approval-denied",
       outbound: [],
     });
     expect(
@@ -2007,8 +2015,9 @@ describe("Errand cutover regressions", () => {
     expect(f.savedRow()[1].snapshot.payments).toEqual([]);
     await restored.resume();
     if (sharing) {
+      // The sharing approval was signed before the stop, so the engine refuses it for the stop.
       expect(await restored.answer(sharing.ask, sharing.jws)).toMatchObject({
-        reason: "approval-denied",
+        reason: "stopped-by-principal",
         outbound: [],
       });
     } else {

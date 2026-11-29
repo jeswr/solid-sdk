@@ -10469,6 +10469,10 @@
                 "type": "string",
                 "const": "receive"
               },
+              "redeliver": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
               "from": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9-]*$"
@@ -10541,6 +10545,10 @@
                 "type": "string",
                 "const": "approve"
               },
+              "step": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
               "decision": {
                 "type": "string",
                 "enum": [
@@ -10611,7 +10619,8 @@
                 "enum": [
                   "invoke",
                   "deliver",
-                  "receipt"
+                  "receipt",
+                  "accept"
                 ]
               },
               "body": {
@@ -11588,6 +11597,54 @@
               },
               "type": {
                 "type": "string",
+                "const": "principal-stop"
+              },
+              "sequence": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "agent",
+              "type",
+              "sequence"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "agent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "atStep": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "segment": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "segmentEnd": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "type": {
+                "type": "string",
                 "const": "mint"
               }
             },
@@ -11916,6 +11973,10 @@
               "issuer": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "signer": {
+                "type": "string",
+                "const": "unregistered"
               },
               "value": {
                 "type": "object",

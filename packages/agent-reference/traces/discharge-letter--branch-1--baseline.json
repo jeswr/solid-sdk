@@ -87,8 +87,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:5b56879ceaf085d74e844b9a716bb93bf73479c1585f78b9ff22f57d4a6b58d8"
   },
   "standIns": [
     {
@@ -262,7 +263,7 @@
       "caption": "The hospital's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2cbb2f2598eb9ad789df99100aadafca6b1a16fef2120440ebabbc0b1000e97e"
+        "sha-256:60600d8bc68e32a2df044fead29fa01581d2fc1fa6a764070be4471e1cde68d6"
       ]
     },
     {
@@ -452,7 +453,7 @@
       "caption": "The hospital's clinical diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d871fd2658f15ffeaf43d6091122aeb8668457e50a42b98399e048155a6951b4"
+        "sha-256:d3b2b64fbddd4977d0f54518e9e1bd65b4911186de67f4a0894ea5df04013c17"
       ]
     },
     {
@@ -881,7 +882,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a31e7ca2869fd8ac3062ee1e285fd21d5e31befe4a89d0452d4bdaf9aa54a88"
+        "sha-256:f8b3a37b8a8bbc1172c2f94eda4a1dfa453da8474780b74cf897f57a2e3ef580"
       ]
     },
     {
@@ -1449,7 +1450,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a0be3c42862b0626d6f73e946b72f89fb37101ddf613c967b4924ae806e3e514"
+        "sha-256:cf27ad3279f053c6bc4d1b05bae18ea28e379ac327cb4de494b0b52454f37b61"
       ]
     },
     {
@@ -1504,7 +1505,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:8a6d3211ff32ce891e8cae6b1e2845474e6d4fbd75f93ec8c99140e8031518d3; claim clinical diagnosis.",
       "linked": [
-        "sha-256:0b344231c335c5356776f32388970532103822f812a560728bda77f556d20ecd"
+        "sha-256:b398d64ca3c7327f229919787966ce0ab7029355067c8affb4ddfe8ab7ffb782"
       ]
     },
     {
@@ -1600,7 +1601,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4199a2e69c7d5f0a00a39446ccbcbfa2818f94328942138aa4fc44255156aaf3"
+        "sha-256:a648eca6cd8dee98e154705d240d88960bfab8a27e7595c20590bb607572e1ae"
       ]
     }
   ],

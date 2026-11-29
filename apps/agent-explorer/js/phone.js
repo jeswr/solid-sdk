@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // Sam's phone: what the principal sees at the current step of a recorded run, drawn in the
 // visual language of the Errand consumer app (apps/agent-chat). Everything shown is read from
 // the trace: the chat, the mandate the agent holds, the approval it asks for and the answer.
@@ -61,6 +62,7 @@
 
   // The agent that talks to the principal: the one whose events sit on the principal part.
   P.principalAgent = function (t) {
+    if (t.local) return t.events.find(function (e) { return e.chat; })?.agent;
     var e = (t.events || []).filter(function (x) { return x.part === 'principal'; })[0];
     if (e) return e.agent;
     var a = (t.agents || []).filter(function (x) { return x.id === 'sams-agent'; })[0] || (t.agents || [])[0];
@@ -191,8 +193,8 @@
     var ev = t.events || [];
     idx = Math.max(0, Math.min(ev.length - 1, idx));
     var agentId = P.principalAgent(t);
-    var mandate = P.mandate(t, agentId);
-    var pairs = P.asks(t);
+    var mandate = t.local ? null : P.mandate(t, agentId);
+    var pairs = t.local ? [] : P.asks(t);
     var byAsk = {};
     var byReply = {};
     pairs.forEach(function (p) { byAsk[p.ask] = p; if (p.reply != null) byReply[p.reply] = p; });
@@ -200,15 +202,16 @@
     for (var k = 0; k <= idx; k++) {
       var e = ev[k];
       if (e.chat) {
-        var item = { type: 'bubble', who: e.chat.who === 'principal' ? 'principal' : 'agent', text: P.displayText(t, e.chat.text), i: k, now: k === idx };
+        const item = { type: 'bubble', who: e.chat.who === 'principal' ? 'principal' : 'agent', text: t.local ? e.chat.text : P.displayText(t, e.chat.text), i: k, now: k === idx };
         feed.push(item);
+        if (t.local) continue;
         if (e.kind === 'ask-principal' && byAsk[k]) {
           var p = byAsk[k];
           var answered = p.reply != null && p.reply <= idx;
           feed.push({ type: 'ask-chip', i: k, state: answered ? (P.declined(ev[p.reply]) ? 'declined' : 'approved') : 'waiting' });
         }
         if (e.kind === 'principal-reply') feed.push({ type: 'signed', i: k, declined: P.declined(e), caption: P.displayText(t, e.caption) });
-      } else if (e.agent === agentId && e.kind === 'decision' && (e.outcome === 'stop' || e.outcome === 'refuse')) {
+      } else if (!t.local && e.agent === agentId && e.kind === 'decision' && (e.outcome === 'stop' || e.outcome === 'refuse')) {
         feed.push({ type: 'stopped', i: k, outcome: e.outcome, caption: P.displayText(t, e.caption) });
       }
     }
@@ -251,13 +254,14 @@
       principal: P.shortName(opt.principal),
       agentName: opt.agentName || 'The agent',
       mandate: mandate,
-      limits: P.limits(t),
+      limits: t.local ? [] : P.limits(t),
       feed: feed,
       overlay: overlay,
       autoTab: mandate && idx === mandate.i ? 'mandate' : 'chat',
-      now: opt.stepTitle ? opt.stepTitle(idx) : null,
+      now: !t.local && opt.stepTitle ? opt.stepTitle(idx) : null,
       atEnd: idx === ev.length - 1,
       idx: idx,
+      recordedOnly: t.local,
     };
   };
 
@@ -375,13 +379,14 @@
   var lastOverlay = null;
   // opts: { tab: 'chat' | 'mandate' | null }
   P.render = function (host, m, opts) {
-    var tab = (opts && opts.tab) || m.autoTab;
+    if (m.recordedOnly && !m.feed.length) { host.innerHTML = ''; return; }
+    var tab = m.recordedOnly ? 'chat' : (opts && opts.tab) || m.autoTab;
     var h = '<div class="phone"><div class="ph-screen">';
     h += '<div class="ph-top"><span class="ph-avatar lg" aria-hidden="true">' + esc(m.agentName.charAt(0)) + '</span><div class="ph-title"><strong>' + esc(m.agentName) + '</strong><span>acts for ' + esc(m.principal) + '</span></div></div>';
-    h += '<div class="ph-tabs" role="group" aria-label="Phone screen"><button type="button" data-ph-tab="chat" aria-pressed="' + (tab === 'chat') + '">Chat</button><button type="button" data-ph-tab="mandate" aria-pressed="' + (tab === 'mandate') + '">What it can do</button></div>';
+    if (!m.recordedOnly) h += '<div class="ph-tabs" role="group" aria-label="Phone screen"><button type="button" data-ph-tab="chat" aria-pressed="' + (tab === 'chat') + '">Chat</button><button type="button" data-ph-tab="mandate" aria-pressed="' + (tab === 'mandate') + '">What it can do</button></div>';
     h += '<div class="ph-body">' + (tab === 'mandate' ? mandateHtml(m) : feedHtml(m)) + '</div>';
     if (m.now) h += '<div class="ph-now"><span class="ph-dot' + (m.atEnd ? ' done' : '') + '"></span><span>' + esc(m.atEnd ? 'Finished: ' + trimDot(m.now) : trimDot(m.now)) + '</span></div>';
-    h += '<div class="ph-composer" aria-hidden="true">Message ' + esc(m.agentName.replace(/^The /, 'the ')) + '</div>';
+    if (!m.recordedOnly) h += '<div class="ph-composer" aria-hidden="true">Message ' + esc(m.agentName.replace(/^The /, 'the ')) + '</div>';
     var o = m.overlay;
     if (o && tab === 'chat') {
       if (o.type === 'sheet') h += sheetHtml(o, m);

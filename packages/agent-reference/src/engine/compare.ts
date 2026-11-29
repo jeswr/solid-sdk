@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 import { bitstringStatusListEntry } from "@jeswr/solid-vc";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
@@ -170,6 +171,8 @@ export interface ComparisonRun {
   readonly effectSupport?: ReadonlyMap<number, readonly string[]>;
   /** Statement identity and content by the sequence of its standalone inbound refusal. */
   readonly standaloneRefusals?: ReadonlyMap<number, RefusedStatement>;
+  /** Statement identity by the sequence of a failed check within message admission. */
+  readonly withheldStatements?: ReadonlyMap<number, RefusedStatement>;
   readonly admissions?: ReadonlyMap<
     number,
     Extract<TraceObservation, { kind: "admitted-statements" }>
@@ -377,6 +380,16 @@ function admittedStatementChecks(run: ComparisonRun, judgedAgent: string | undef
           );
     return admission ? [{ check, admission }] : [];
   });
+}
+
+export function witnessedStatementWithholding(run: ComparisonRun, witness: DecisionWitness) {
+  return admittedStatementChecks(run, undefined).find(
+    ({ check, admission }) =>
+      admission.messageId !== undefined &&
+      check.check === witness.check &&
+      check.reason === witness.reason &&
+      run.withheldStatements?.has(check.seq),
+  );
 }
 
 function firstStatementDifference(main: ComparisonRun, branch: ComparisonRun, agent?: string) {

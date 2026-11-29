@@ -265,7 +265,12 @@ export interface GateContext {
     actor: string,
     mandate: string | undefined,
   ) =>
-    | { readonly version: number; readonly validFrom: string; readonly validUntil: string }
+    | {
+        readonly id: string;
+        readonly version: number;
+        readonly validFrom: string;
+        readonly validUntil: string;
+      }
     | undefined;
 
   readonly accessPod?: import("../standins/pod-access.js").EvidencePod;

@@ -874,12 +874,12 @@ export async function createWorld(
           throw new Error("The saved representation does not match the mandate checkpoint");
         const gates: GateContext = {
           name,
-          representationMandate: (party, actor, mandate) =>
-            party === SAM &&
-            actor === ERRAND &&
-            (mandate === undefined || mandate === currentMandate?.id)
-              ? currentMandate
-              : undefined,
+          representationMandate: (party, actor, mandate) => {
+            if (party !== SAM || actor !== ERRAND || !currentMandate) return undefined;
+            const { id, version, validFrom, validUntil } = currentMandate;
+            if (mandate !== undefined && mandate !== id) return undefined;
+            return { id, version, validFrom, validUntil };
+          },
           sink: recorder.sink(id === SAM ? "errand" : id),
           configuration: BASELINE,
           taskLabel: (op) => {

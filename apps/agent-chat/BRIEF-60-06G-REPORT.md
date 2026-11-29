@@ -262,3 +262,36 @@ and desktop Playwright rerun remains for the lead.
   and 95.5% lines. App typecheck, Biome and `git diff --check` passed.
 - The unchanged phone and desktop Playwright takeover test could not start in this
   sandbox because loopback access to the Vite server was denied (`EPERM`).
+
+## Review round 1 fixes (60-06g-e)
+
+- Inbound verification returns `malformed` for invalid envelope timestamps and uses the
+  same clock ticks for the time window and lifetime. The signed and unsigned JSON-LD
+  regressions reproduced the acceptance of timestamps without an offset. A verified
+  owner approval also now refuses an invalid verification clock, which the pre-fix
+  test showed could admit it. Approval attestations compare issuance and expiry against
+  one clock reading and require both comparisons to succeed.
+- Peer representation now checks the resolved mandate ID along with its version and
+  validity window. The test reproduced acceptance when the resolver returned a
+  same-version mandate for a different ID.
+- The host carries either saved Stop state through discard, signs a fresh Stop, and
+  persists it. The engine-only Stop case resumed before the fix. Both control mismatch
+  tests now require Stop to survive the next reload with the same signed record.
+- The boundary test checks namespace imports, re-exports, and literal dynamic imports,
+  and bars UI imports of agent-reference and its subpaths. A temporary source fixture
+  demonstrated that the original check missed the violations and the new check reports
+  them. A host-level replay test presents the same verified passkey result for identical
+  draft bytes. It fails if the used-challenge guard is removed.
+- The injected-upsell browser test asserts the exact gate heading for the product card's
+  default size 9, grey. The gate builds the payment question, and the approval sheet
+  renders it as its heading. A local demo session confirmed the exact heading string.
+- Agent-reference compiled via `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
+  Graph ingress, payment mandate reload, challenge approval, and principal Stop passed
+  all 60 focused tests in four files with one worker. Git confirmed zero changes to
+  committed traces, outlines, and `scenario-runs.json`.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1`
+  passed all 224 tests in 11 files. Coverage cleared every threshold with 91.71%
+  statements, 85.84% branches, 96.56% functions, and 95.51% lines.
+- Both TypeScript checks, Biome at error level, and `git diff --check` passed.
+- Payment-approval Stop reason parity remains with PR #705. The browser assertion
+  awaits the lead's Playwright run.

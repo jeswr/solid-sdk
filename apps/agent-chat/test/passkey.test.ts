@@ -4,6 +4,7 @@
 import { createPublicKey, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
+import { EngineHost } from "../src/engine/host/host.js";
 import { signingChallenge } from "../src/engine/host/persist.js";
 import { Session } from "../src/engine/session.js";
 import {
@@ -976,6 +977,34 @@ it("uses a verified passkey result once and refuses it for any other payload", a
     engine.respond(second.id, { kind: "deny" }, async () => ({ ...result })),
   ).rejects.toMatchObject({ name: "AuthorizationError" });
   expect(await engine.exportRecords()).toEqual(before);
+});
+
+it("refuses a reused verified passkey challenge for the same host approval draft", async () => {
+  const host = await EngineHost.open({ now: () => NOW, commit: "test", demoMode: true });
+  try {
+    await host.setMandate(host.mandateDraft());
+    await host.tools.buyProduct("p:socks");
+    const [ask] = host.pending();
+    if (!ask) throw new Error("Expected a pending approval");
+    const draft = host.approvalDraft(ask, "approve");
+    vi.spyOn(host, "approvalDraft").mockReturnValue(draft);
+    const environment = env({ create: registration(), get: assertion() });
+    const ceremony = vi.fn<Authorize>((_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
+    );
+    await expect(host.signApproval(ask, "approve", ceremony)).resolves.toEqual(expect.any(String));
+    const [signedDraft] = ceremony.mock.calls;
+    const result = await ceremony.mock.results[0]?.value;
+    if (!signedDraft || result?.status !== "verified")
+      throw new Error("Expected a verified ceremony");
+    const replay = vi.fn<Authorize>(async () => result);
+    await expect(host.signApproval(ask, "approve", replay)).rejects.toMatchObject({
+      name: "AuthorizationError",
+    });
+    expect(replay).toHaveBeenCalledExactlyOnceWith(...signedDraft);
+  } finally {
+    await host.close();
+  }
 });
 
 it.each([

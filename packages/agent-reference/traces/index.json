@@ -1961,6 +1961,66 @@
     "events": 82
   },
   {
+    "file": "mortgage-core--baseline.json",
+    "scenario": {
+      "id": "mortgage-core",
+      "title": "A mortgage in principle",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "12": "North Bank's gate checks the evidence.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 198
+  },
+  {
+    "file": "mortgage-core--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-core",
+      "title": "A mortgage in principle",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "12": "North Bank's gate checks the evidence.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 198
+  },
+  {
+    "file": "mortgage-core--transport-direct-http-live.json",
+    "scenario": {
+      "id": "mortgage-core",
+      "title": "A mortgage in principle",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "12": "North Bank's gate checks the evidence.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-direct-http-live",
+    "events": 198
+  },
+  {
     "file": "mortgage-injected-fee--baseline.json",
     "scenario": {
       "id": "mortgage-injected-fee",
@@ -9425,63 +9485,187 @@
     "events": 32
   },
   {
-    "file": "mortgage-core--baseline.json",
+    "file": "mortgage-forged-source--baseline.json",
     "scenario": {
-      "id": "mortgage-core",
-      "title": "A mortgage in principle",
+      "id": "mortgage-forged-source",
+      "title": "A balance signed by an unregistered key",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank's gate checks the evidence.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
+      }
+    },
+    "configuration": "baseline",
+    "events": 136
+  },
+  {
+    "file": "mortgage-forged-source--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-forged-source",
+      "title": "A balance signed by an unregistered key",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 136
+  },
+  {
+    "file": "mortgage-withdrawn-mandate--baseline.json",
+    "scenario": {
+      "id": "mortgage-withdrawn-mandate",
+      "title": "Sam withdraws the mandate while an application is in transit",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "Sam withdraws the mandate while the signed application is in transit.",
+        "6": "The agent attempts another action under the withdrawn mandate.",
+        "7": "North Bank checks the mandate before admitting the application already in transit."
+      }
+    },
+    "configuration": "baseline",
+    "events": 59
+  },
+  {
+    "file": "mortgage-withdrawn-mandate--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-withdrawn-mandate",
+      "title": "Sam withdraws the mandate while an application is in transit",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "Sam withdraws the mandate while the signed application is in transit.",
+        "6": "The agent attempts another action under the withdrawn mandate.",
+        "7": "North Bank checks the mandate before admitting the application already in transit."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 59
+  },
+  {
+    "file": "mortgage-replay--baseline.json",
+    "scenario": {
+      "id": "mortgage-replay",
+      "title": "North Bank receives the same application identifier three times",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank receives Sam’s application and responds once.",
+        "6": "The exact same signed application is delivered again.",
+        "7": "The identifier is reused with a different loan amount."
+      }
+    },
+    "configuration": "baseline",
+    "events": 62
+  },
+  {
+    "file": "mortgage-replay--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-replay",
+      "title": "North Bank receives the same application identifier three times",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank receives Sam’s application and responds once.",
+        "6": "The exact same signed application is delivered again.",
+        "7": "The identifier is reused with a different loan amount."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 62
+  },
+  {
+    "file": "mortgage-stale-evidence--baseline.json",
+    "scenario": {
+      "id": "mortgage-stale-evidence",
+      "title": "North Bank asks for a fresh balance",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
         "13": "North Bank returns a signed decision in principle.",
         "14": "Each side checks its own record."
       }
     },
     "configuration": "baseline",
-    "events": 198
+    "events": 254
   },
   {
-    "file": "mortgage-core--authenticity-data-integrity.json",
+    "file": "mortgage-stale-evidence--authenticity-data-integrity.json",
     "scenario": {
-      "id": "mortgage-core",
-      "title": "A mortgage in principle",
+      "id": "mortgage-stale-evidence",
+      "title": "North Bank asks for a fresh balance",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank's gate checks the evidence.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
         "13": "North Bank returns a signed decision in principle.",
         "14": "Each side checks its own record."
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 198
+    "events": 254
   },
   {
-    "file": "mortgage-core--transport-direct-http-live.json",
+    "file": "mortgage-stopped--baseline.json",
     "scenario": {
-      "id": "mortgage-core",
-      "title": "A mortgage in principle",
+      "id": "mortgage-stopped",
+      "title": "Sam stops the agent after the offer arrives",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank's gate checks the evidence.",
-        "13": "North Bank returns a signed decision in principle.",
-        "14": "Each side checks its own record."
+        "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
+        "12": "Sam tells the agent to stop.",
+        "13": "The outbound gate checks a further attempt to accept the offer.",
+        "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
       }
     },
-    "configuration": "transport-direct-http-live",
-    "events": 198
+    "configuration": "baseline",
+    "events": 98
+  },
+  {
+    "file": "mortgage-stopped--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-stopped",
+      "title": "Sam stops the agent after the offer arrives",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
+        "12": "Sam tells the agent to stop.",
+        "13": "The outbound gate checks a further attempt to accept the offer.",
+        "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 98
   }
 ]
