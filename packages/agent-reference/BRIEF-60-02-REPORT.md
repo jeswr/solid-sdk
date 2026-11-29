@@ -77,3 +77,7 @@ Deferred for the tracker are the per-message canonicalisation cost of the local 
 All three new regressions failed on the previous revision. The withdrawn discovered and pinned WebID cases exceeded the window and still performed resolver lookups and state saves. An exact replay after removal of its pinned key also wrote ledger entries and saved state after the window filled. The tests check for `bounds-exceeded` and zero writes in all three cases, plus zero lookups for both WebID cases.
 
 All 118 tests passed across `principal-stop`, `sender-rate`, `task-budget`, `durable-capabilities`, `state-rdf`, `state-file-format`, `scenario-runs`, `needed-claims-scenarios`, `seam-scenarios`, `oracle`, `oracle-snapshot`, `webid`, and `did`. The oracle matched all 163 paths. The direct TypeScript compile and generated-file copy, package typecheck, Biome, and RDF pipeline check also passed.
+
+## Review round 4 (fixed by Claude)
+
+A failed signed verification evicted the cached key named by the unverified header hint, so a forgery naming a recently verified sender's kid could evict it and, once the shared window was full, starve that sender. The cached key is now evicted only when the failed message proves possession of it (`provesSender`), which is the withdrawn-directory-entry case from round 3. New test: "does not let a forged hint evict a recently verified sender's cached key" (fails before, passes after). 89 tests pass across the stop, limit, durability, state, scenario and oracle suites.

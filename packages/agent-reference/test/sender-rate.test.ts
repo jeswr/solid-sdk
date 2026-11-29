@@ -128,6 +128,50 @@ it("throttles forged pinned and recently verified hints without disabling their 
   }
 });
 
+it("does not let a forged hint evict a recently verified sender's cached key", async () => {
+  const f = await controlsFixture();
+  const key = await testKey("fictional-discovered-victim");
+  const actor = "urn:agent:fictional-discovered-victim";
+  const resolve = vi.fn(async (jws: string) =>
+    peekHeader(jws).kid === key.kid
+      ? {
+          ok: true as const,
+          key: {
+            kid: key.kid,
+            alg: key.alg,
+            publicJwk: key.publicJwk,
+            role: "actor" as const,
+            subject: actor,
+          },
+        }
+      : undefined,
+  );
+  const runtime = await f.make({
+    limits: { maxMessagesPerSenderWindow: 2 },
+    gates: {
+      webId: { ...compactDirectory(resolve), resolveDeclared: vi.fn(async () => undefined) },
+    },
+  });
+  const discovered = (i: number, signingKey = key) =>
+    compact(signingKey, { ...f.message(i), from: { actor }, to: { actor: "urn:agent:elsewhere" } });
+  expect((await runtime.receive(await discovered(1))).reason).toBe("wrong-audience");
+
+  // While the unattributed window is open, a forgery naming the victim's kid fails
+  // verification. It is charged to the shared window but must not evict the victim.
+  const forged = { ...(await testKey("fictional-evicting-forger")), kid: key.kid };
+  expect((await runtime.receive(await discovered(2, forged))).reason).toBe("bad-signature");
+  const junk = await testKey("fictional-junk-sender");
+  expect((await runtime.receive(await compact(junk, f.message(3)))).reason).toBe("unknown-key");
+  expect(
+    (await runtime.receive(await compact(await testKey("fictional-junk-2"), f.message(4)))).reason,
+  ).toBe("bounds-exceeded");
+
+  // The shared window is full, yet the genuine sender still proves itself locally.
+  resolve.mockClear();
+  const genuine = await runtime.receive(await discovered(5));
+  expect(genuine.reason).not.toBe("bounds-exceeded");
+});
+
 it.each([
   "discovered",
   "pinned",

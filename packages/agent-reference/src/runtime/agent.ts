@@ -1572,7 +1572,10 @@ export class AgentRuntime {
     if (verified || checked.ok || checked.rateRefused) return checked;
     const { signed, kid } = gate.senderHint(wire);
     if (signed) {
-      if (kid) this.recentSenders.delete(kid);
+      // Evict a cached key only when this message proves possession of it (its directory
+      // entry was withdrawn). A forged hint naming someone else's kid must not evict them.
+      const cached = kid ? this.recentSenders.get(kid) : undefined;
+      if (kid && cached && (await gate.provesSender(wire, cached))) this.recentSenders.delete(kid);
       if (!this.chargeShared("unattributed")) return INBOUND_RATE_REFUSAL;
     }
     if (failure) this.record(failure);
