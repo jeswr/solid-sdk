@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // Brief 31 item 4: range-proving record segments. A segment may carry only the entries
 // after an anchor entry, with the anchor's chain hash and the other party's receipt for it.
 import { expect, it } from "vitest";
@@ -8,7 +9,12 @@ import { LocalForum, RECORD_LIMITS } from "../src/mechanisms/forum.js";
 import { signStatement, TYP, verifyStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
-import { LEDGER_GENESIS, MemoryLedger, verifyLedgerRange } from "../src/store/ledger.js";
+import {
+  LEDGER_GENESIS,
+  MemoryLedger,
+  verifyLedger,
+  verifyLedgerRange,
+} from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
@@ -21,6 +27,8 @@ type Attack =
   | "unlinked"
   | "empty"
   | "truncated"
+  | "v2-anchor"
+  | "v2-wrong-statement"
   | "fee-match"
   | "fee-unrelated"
   | "fee-reversed";
@@ -127,15 +135,21 @@ async function fixture(attack: Attack) {
   async function segment(actor: number) {
     const peer = actor === 1 ? 2 : 1;
     const ledger = new MemoryLedger();
+    const statement = attack.startsWith("v2-") ? digestOf("implementation in force") : undefined;
+    if (statement)
+      ledger.append({ type: "implementation-statement", digest: statement }, AT, statement);
     // Earlier history that a range segment leaves out.
     for (const n of [1, 2, 3]) ledger.append({ type: "earlier", n }, AT);
     const head = required(ledger.entries().at(-1));
+    const activeStatement =
+      attack === "v2-wrong-statement" && actor === 2 ? digestOf("never activated") : statement;
     const archived = [];
     for (const [i, m] of messages.entries()) {
       const direction = m.from.actor === `urn:actor:${actor}` ? "out" : "in";
       ledger.append(
         { type: `message-${direction}`, conversation: common.conversation, digest: digestOf(m) },
         AT,
+        activeStatement,
       );
       archived.push({ direction, digest: digestOf(m), jws: wires[i] });
     }
@@ -158,6 +172,7 @@ async function fixture(attack: Attack) {
     const witness = attack === "forged-anchor" && victim ? actor : peer;
     const receipt = await signStatement(required(keys[witness]), "awp-record-anchor+jws", {
       type: "RecordAnchorReceipt",
+      ...(statement && { statement }),
       actor: `urn:actor:${witness}`,
       party: `urn:party:${witness}`,
       subject: `urn:actor:${actor}`,
@@ -305,6 +320,78 @@ it("checks the first range entry against the anchor and the chain after it", () 
     "sequence gap",
   );
   expect(verifyLedgerRange(all.slice(3), anchor, ledger.head()).problem).toBe("sequence gap");
+});
+
+it("rejects a sealed range that names a statement never brought into force", () => {
+  const ledger = new MemoryLedger();
+  const statement = digestOf("never activated");
+  ledger.append({ type: "first" }, AT, statement);
+  ledger.append({ type: "second" }, AT, statement);
+  const entries = ledger.entries();
+  const expected = {
+    ok: false,
+    problem: "implementation statement is not in force",
+    firstBadSeq: 1,
+  };
+  expect(verifyLedger(entries)).toMatchObject(expected);
+  expect(verifyLedgerRange(entries, LEDGER_GENESIS, ledger.head())).toMatchObject(expected);
+});
+
+it("checks the signed anchor statement before accepting a forum range", async () => {
+  expect(await (await fixture("v2-anchor")).run()).toMatchObject({ reason: "evidence-missing" });
+  expect(await (await fixture("v2-wrong-statement")).run()).toMatchObject({
+    reason: "record-unavailable",
+    point: { problem: "implementation statement is not in force" },
+  });
+});
+
+it("checks statement changes and refuses legacy seals after activation in a range", () => {
+  const ledger = new MemoryLedger();
+  ledger.enableRangeCommitments();
+  const initial = digestOf("initial implementation");
+  const updated = digestOf("updated implementation");
+  ledger.append({ type: "implementation-statement", digest: initial }, AT, initial);
+  const anchor = ledger.head();
+  const note = ledger.append({ type: "note" }, AT, initial);
+  const activation = ledger.append(
+    { type: "implementation-statement", digest: updated },
+    AT,
+    updated,
+  );
+  const latest = ledger.append({ type: "note" }, AT, updated);
+  expect(
+    verifyLedgerRange(
+      [note, activation, { ...latest, record: null }],
+      anchor,
+      latest,
+      undefined,
+      initial,
+    ).ok,
+  ).toBe(true);
+  expect(
+    verifyLedgerRange(
+      [note, { ...activation, record: null }, latest],
+      anchor,
+      latest,
+      undefined,
+      initial,
+    ),
+  ).toMatchObject({
+    ok: false,
+    firstBadSeq: activation.seq,
+    problem: "implementation statement is not in force",
+  });
+  const payload = {
+    seq: latest.seq + 1,
+    at: AT,
+    prev: latest.hash,
+    record: { type: "implementation-statement" },
+  };
+  const legacy = { ...payload, hash: digestOf(payload) };
+  expect(verifyLedgerRange([legacy], latest, legacy, undefined, updated)).toMatchObject({
+    ok: false,
+    problem: "legacy entry after implementation activation",
+  });
 });
 
 function required<T>(value: T | undefined): T {

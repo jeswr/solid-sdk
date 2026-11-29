@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { OdrlAction } from "@jeswr/solid-odrl";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -281,11 +282,22 @@ for (const [scenario, configuration] of [
           ? baseline
           : committed(`${scenario}--${path.path}`, configuration);
       const emitted = { "x-authored-by": fixture["x-authored-by"], ...plain };
+      expect(plain.generated.statement).toMatch(/^sha-256:[a-f0-9]{64}$/);
       const expected = withoutLinked({
         ...fixture,
         generated: { ...fixture.generated, commit: (baseline ?? fixture).generated.commit },
       });
-      expect(bytes(emitted), `${scenario}/${path.path}`).toBe(bytes(expected));
+      // The legacy header lacks the statement. Linked and plain runs still match above.
+      const { statement: _statement, ...generated } = emitted.generated;
+      expect(bytes({ ...emitted, generated }), `${scenario}/${path.path}`).toBe(
+        bytes({
+          ...expected,
+          generated: {
+            ...expected.generated,
+            statement: undefined,
+          },
+        }),
+      );
     }
     expect(Object.keys(linked.table ?? {})).toEqual([...sharedKeys].sort());
     expect(categories).toEqual(new Set(["memory-item", "record-entry", "policy", "trust-entry"]));

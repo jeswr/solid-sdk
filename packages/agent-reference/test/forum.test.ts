@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
@@ -293,6 +294,34 @@ function beforeClaimantRecord(addRow: (runtime: AgentRuntime) => void) {
     return head.call(this);
   });
 }
+
+it("withholds a whole record containing an activation with an invalid implementation signature", async () => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "fee-dispute");
+  scenario.branches = [];
+  scenario.stopAfter = "file-claim";
+  const head = beforeClaimantRecord((runtime) => {
+    // biome-ignore lint/complexity/useLiteralKeys: simulate a corrupted activation below the runtime record boundary
+    const ledger = runtime["ledger"];
+    const entry = required(
+      ledger.entries().findLast(({ record }) => record.type === "implementation-statement"),
+    );
+    const [header, payload, signature] = String(entry.record.jws).split(".");
+    const invalid = (signature?.startsWith("A") ? "B" : "A") + signature?.slice(1);
+    ledger.append({ ...entry.record, jws: [header, payload, invalid].join(".") }, AT);
+  });
+  try {
+    const [path] = await runScenario(profile, scenario, { compare: false });
+    expect(head).toHaveBeenCalled();
+    expect(path?.trace?.events.findLast(({ kind }) => kind === "decision")).toMatchObject({
+      agent: "owner-agent",
+      part: "outbound-gate",
+      outcome: "stop",
+      reason: "evidence-invalid",
+    });
+  } finally {
+    head.mockRestore();
+  }
+});
 
 it("exports a legacy approval through the scenario witness without releasing its original bytes", async () => {
   const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "fee-dispute");

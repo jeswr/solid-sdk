@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 import { DataFactory } from "n3";
@@ -407,9 +408,11 @@ it("preserves the fee acceptance and the P4 stop in the recorded invoice branch"
   expect(branch?.trace?.events[35]).toMatchObject({ seq: 36, kind: "decision", outcome: "go" });
   expect(released?.[0]?.seq).toBe(37);
   expect(JSON.stringify(released)).not.toContain("urn:account:supplier");
-  // The committed trace carries linked-view keys (written with the linked switch on); this
-  // run has the switch off, so compare every other byte.
+  // Compare the plain trace against the legacy fixture, allowing the new statement header.
   const { linkedTable: _table, ...committed } = JSON.parse(traceBytes);
+  const statement = branch?.trace?.generated.statement;
+  expect(statement).toMatch(/^sha-256:[a-f0-9]{64}$/);
+  committed.generated = { ...committed.generated, statement };
   committed.events = committed.events.map(
     ({ linked: _keys, ...event }: { linked?: unknown }) => event,
   );
