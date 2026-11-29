@@ -65,5 +65,5 @@ describe("UC-01 mortgage workflow on the shared runtime", () => {
       underwriter: true,
       northbankPep: true,
     });
-  }, 20_000);
+  }, 60_000); // 14 s on one CI gate run, over 20 s on a runner about 1.5 times slower.
 });
