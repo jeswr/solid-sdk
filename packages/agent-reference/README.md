@@ -42,6 +42,26 @@ Engine code imports Node built-ins, `Buffer` and `process` through
 bundled files, with paths relative to the package root. The platform seam
 test checks import boundaries, Node object identity and bundled file bytes.
 
+The package's `browser` map points bundlers at the compiled browser platform.
+It provides the engine's byte operations and synchronous SHA-256, HMAC and gzip.
+The browser requires a secure context for `crypto.randomUUID()`. Browser byte allocations
+are zero-initialized. Gzip verifies member framing, CRC and size, and checks the decompressed
+size against `maxOutputLength` before allocating the output. Compressed bytes and the ledger hashes
+that include them can differ between Node and the browser.
+
+Browser deep equality covers acyclic JSON-like data, `undefined`, arrays, plain
+objects and `Uint8Array`. The browser async store is visible during the synchronous
+part of `run`. The runtime detects synchronous re-entry. An asynchronous re-entrant
+call waits on the runtime's queue. Browser file, OS and subprocess operations throw.
+
+Run `pnpm run embed` after changing the bundled assets. The generator embeds their exact
+bytes, and `node scripts/embed-package-files.mjs --check` checks for drift.
+
+Run `pnpm exec vitest run --config vitest.browser-platform.config.ts` to exercise the
+browser platform in Node. The direct `AgentRuntime` stop and task-budget tests pass.
+The scenario outline tests currently fail at the eager mortgage profile import, which
+calls `fileURLToPath` before the runner receives the scenario and profile objects.
+
 ## Gates, suites and traces
 
 - `suites/` — `SuiteRegistry`: one interface per layer (ids from the explorer model),

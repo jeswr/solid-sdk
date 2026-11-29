@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 
-import { loadProfile } from "../engine/load.js";
-import { fileURLToPath } from "../platform/index.js";
+import { loadProfileText } from "../engine/load.js";
+import { packageText } from "../platform/index.js";
 
-export const MORTGAGE_PROFILE = loadProfile(
-  fileURLToPath(new URL("../../profiles/mortgage.json", import.meta.url)),
+// Read through the platform seam so the browser build uses the embedded copy.
+export const MORTGAGE_PROFILE = loadProfileText(
+  "profiles/mortgage.json",
+  packageText("profiles/mortgage.json"),
 );
 export const MORTGAGE_CONTENT = {
   vocabulary: MORTGAGE_PROFILE.vocabulary,

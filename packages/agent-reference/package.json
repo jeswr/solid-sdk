@@ -10,6 +10,9 @@
   "engines": {
     "node": ">=24"
   },
+  "browser": {
+    "./dist/platform/index.js": "./dist/platform/browser.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -58,7 +61,8 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs && node scripts/export-schemas.mjs --check && node scripts/generate-traces.mjs && node scripts/run-scenarios.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check src test scripts eval/e0/run.mjs eval/e0/vitest.config.ts && pnpm run check:rdf-pipeline",
-    "test": "vitest run && vitest run --config eval/e0/vitest.config.ts",
+    "test": "vitest run --exclude test/platform/scenarios.browser.test.ts && vitest run --config eval/e0/vitest.config.ts && vitest run --config vitest.browser-platform.config.ts",
+    "embed": "node scripts/embed-package-files.mjs",
     "scenarios": "node scripts/run-scenarios.mjs",
     "schemas": "node scripts/export-schemas.mjs",
     "proofs": "node scripts/generate-proofs.mjs",
