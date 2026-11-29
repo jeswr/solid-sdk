@@ -41,7 +41,7 @@ import {
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { randomUUID } from "crypto";
 import { constants } from "fs";
-import { lstat, mkdir, open, readdir, rename, unlink } from "fs/promises";
+import { lstat, open, readdir, unlink } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 import { z } from "zod";
 import { readPrivate, syncDirectory, writePrivate } from "./local.js";
@@ -126,6 +126,9 @@ const decisionFields = z.object({
   conversation: z.string().optional(),
 });
 const pendingDecisionName = "pending.json";
+const decisionAttemptType = "suite-gate-attempt";
+const decisionResultType = "suite-gate-result";
+const decisionType = "suite-gate-decision";
 const pendingDecisionSchema = z.strictObject({
   binding: z.string(),
   fields: decisionFields.strict(),
@@ -211,19 +214,24 @@ type VerdictStore = {
   digests(): Promise<string[]>;
 };
 
+async function verdictConfirmed(base: string, digest: string) {
+  return (
+    (await readPrivate(`${base}.prepared`)) === undefined &&
+    (await readPrivate(`${base}.commit`)) === digest &&
+    (await readPrivate(`${base}.confirmed`)) === digest
+  );
+}
+
 function fileVerdicts(directory: string): VerdictStore {
   return {
     async get(hex) {
-      const text = await readPrivate(join(directory, `verdict-${hex}.json`));
+      const base = join(directory, `verdict-${hex}`);
+      const text = await readPrivate(`${base}.json`);
       if (text === undefined) return undefined;
       const verdict = storedVerdict.parse(JSON.parse(text));
       if (verdict.outcome === "checking") return verdict;
       const { transaction, ...decision } = verdict;
-      const commit = await readPrivate(join(directory, `verdict-${hex}.commit`));
-      if (transaction && commit === digestBytes(text)) {
-        const confirmed = await readPrivate(join(directory, `verdict-${hex}.confirmed`));
-        if (confirmed === commit) return decision;
-      }
+      if (transaction && (await verdictConfirmed(base, digestBytes(text)))) return decision;
       return { outcome: "checking", time: verdict.time };
     },
     async put(hex, verdict, prepare) {
@@ -238,19 +246,22 @@ function fileVerdicts(directory: string): VerdictStore {
       const staged = `verdict-${hex}.prepared`;
       await writePrivate(directory, staged, digest);
       await writePrivate(directory, name, record);
-      // Publish proof only after both writes have completed their directory syncs.
-      const commit = join(directory, `verdict-${hex}.commit`);
-      await rename(join(directory, staged), commit);
+      const commit = `verdict-${hex}.commit`;
+      const confirmed = `verdict-${hex}.confirmed`;
       try {
-        await syncDirectory(directory);
-        // A surviving commit alone cannot prove that its directory sync succeeded.
-        await writePrivate(directory, `verdict-${hex}.confirmed`, digest);
+        // Keep the synced fence until both proof files have been synced.
+        await writePrivate(directory, commit, digest);
+        await writePrivate(directory, confirmed, digest);
+        await unlink(join(directory, staged));
       } catch (error) {
-        await unlink(commit)
-          .then(() => syncDirectory(directory))
-          .catch(() => {});
+        // A failed cleanup can leave both proof files visible. The fence still blocks them.
+        await unlink(join(directory, confirmed)).catch(() => {});
+        await unlink(join(directory, commit)).catch(() => {});
+        await syncDirectory(directory).catch(() => {});
         throw error;
       }
+      // All positive evidence is durable. If a crash restores the fence, it only holds the retry.
+      await syncDirectory(directory).catch(() => {});
     },
     async digests() {
       return (await readdir(directory)).flatMap((name) => filePattern.exec(name)?.[1] ?? []).sort();
@@ -341,18 +352,19 @@ type GateRuntime = Pick<
   | "close"
 >;
 type RecordHead = ReturnType<GateRuntime["recordHead"]>;
-const decisionType = "suite-gate-decision";
 
 function persistDecision(
   rt: GateRuntime,
-  { binding, fields, replayKey, transaction }: PendingDecision,
+  { binding, fields, replayKey, transaction, completion }: PendingDecision,
+  type = decisionType,
 ) {
   return rt.commitBindingEvent({
-    type: decisionType,
+    type,
     binding,
     ...fields,
     ...(replayKey && { replayKey }),
     transaction,
+    ...(type === decisionResultType && completion && { completion }),
   });
 }
 
@@ -372,27 +384,18 @@ async function decisionCompleted(directory: string, completion: DecisionCompleti
   return (
     verdict !== undefined &&
     digestBytes(verdict) === completion.digest &&
-    (await readPrivate(`${base}.commit`)) === completion.digest &&
-    (await readPrivate(`${base}.confirmed`)) === completion.digest
+    (await verdictConfirmed(base, completion.digest))
   );
 }
 
-async function openDecisionJournal(directory: string) {
+async function recoverLegacyDecision(rt: GateRuntime, ledger: FileLedger, directory: string) {
   const journal = join(directory, "decision-journal");
-  await mkdir(journal, { mode: 0o700, recursive: true });
-  const stat = await lstat(journal);
+  const stat = await lstat(journal).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!stat) return;
   if (!stat.isDirectory() || (stat.mode & 0o777) !== 0o700 || stat.uid !== process.getuid?.())
     throw new Error("Unsafe gate decision journal");
-  await syncDirectory(directory);
-  return journal;
-}
-
-async function recoverDecision(
-  rt: GateRuntime,
-  ledger: FileLedger,
-  directory: string,
-  journal: string,
-) {
   const text = await readPrivate(join(journal, pendingDecisionName));
   if (text === undefined) return;
   const decision = pendingDecisionSchema.parse(JSON.parse(text));
@@ -408,6 +411,38 @@ async function recoverDecision(
 }
 
 type ReferenceEntries = Parameters<typeof verifyLedger>[0];
+
+async function recoverGateDecision(rt: GateRuntime, entries: ReferenceEntries, directory: string) {
+  const records = entries.map(({ record }) => record);
+  // The gate serializes checks and releases and fences new work after a decision write fails.
+  const lastDecision = records.findLastIndex(({ type }) => type === decisionType);
+  const unfinished = records.slice(lastDecision + 1);
+  const result = unfinished.findLast(({ type }) => type === decisionResultType);
+  const attempt = unfinished.findLast(({ type }) => type === decisionAttemptType);
+
+  function read(record: NonNullable<typeof result>): PendingDecision {
+    return pendingDecisionSchema.parse({
+      binding: record.binding,
+      fields: decisionFields.parse(record),
+      replayKey: record.replayKey,
+      transaction: record.transaction,
+      completion: record.completion,
+    });
+  }
+
+  if (result) {
+    const decision = read(result);
+    if (attempt && decision.transaction !== attempt.transaction)
+      throw new Error("Gate decision does not match its attempt");
+    if (await decisionCompleted(directory, decision.completion)) {
+      await persistDecision(rt, decision);
+      return;
+    }
+  }
+  // An interrupted operation with no completed receipt remains a refusal or stop.
+  if (attempt) await persistDecision(rt, read(attempt));
+}
+
 const witnessSeq = z.number().int().positive();
 function gateWitnesses(entries: ReferenceEntries, { actor, party }: Partial<GateIdentity>) {
   return entries.flatMap(({ record }) => {
@@ -448,7 +483,7 @@ export function createGate(
   now: () => Date,
   admittedReceipts = new Set<string>(),
   outbound?: Awaited<ReturnType<typeof createOutboundGate>>,
-  durable?: { journal: string },
+  durable = false,
 ) {
   let pending: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -462,39 +497,46 @@ export function createGate(
 
   function decisionWriter(binding: string, replayKey?: string) {
     const key = replayKey === undefined ? undefined : decisionDigest.parse(replayKey);
-    let staged: PendingDecision | undefined;
+    const transaction = randomUUID();
+    let started = false;
     let stagedFingerprint: string | undefined;
-    async function prepare(fields: DecisionFields, completion?: DecisionCompletion) {
-      if (!durable) return;
-      const fingerprint = digestOf(fields);
-      if (
-        stagedFingerprint === fingerprint ||
-        (!staged && key && recorded.get(key) === fingerprint)
-      )
-        return;
-      const decision = { binding, fields, replayKey: key, transaction: randomUUID(), completion };
-      await writePrivate(durable.journal, pendingDecisionName, JSON.stringify(decision));
-      staged = decision;
-      stagedFingerprint = fingerprint;
-    }
-    async function commit(fields: DecisionFields) {
-      const fingerprint = digestOf(fields);
+    async function write(fields: DecisionFields, type: string, completion?: DecisionCompletion) {
       try {
-        if (!key || recorded.get(key) !== fingerprint) {
-          await prepare(fields);
-          await persistDecision(
-            rt,
-            staged ?? { binding, fields, replayKey: key, transaction: randomUUID() },
-          );
-          if (key) recorded.set(key, fingerprint);
-        }
-        if (staged && durable) await clearPendingDecision(durable.journal);
+        await persistDecision(
+          rt,
+          { binding, fields, replayKey: key, transaction, completion },
+          type,
+        );
       } catch (error) {
         decisionFault = { error };
         throw error;
       }
     }
-    return { prepare, commit };
+    async function begin(fields: DecisionFields) {
+      if (!durable) return;
+      await write(fields, decisionAttemptType);
+      started = true;
+    }
+    async function prepare(fields: DecisionFields, completion?: DecisionCompletion) {
+      if (!durable) return;
+      const fingerprint = digestOf(fields);
+      if (
+        stagedFingerprint === fingerprint ||
+        (!started && !stagedFingerprint && key && recorded.get(key) === fingerprint)
+      )
+        return;
+      await write(fields, decisionResultType, completion);
+      stagedFingerprint = fingerprint;
+    }
+    async function commit(fields: DecisionFields) {
+      if (decisionFault) throw decisionFault.error;
+      const fingerprint = digestOf(fields);
+      if (!started && !stagedFingerprint && key && recorded.get(key) === fingerprint) return;
+      await prepare(fields);
+      await write(fields, decisionType);
+      if (key) recorded.set(key, fingerprint);
+    }
+    return { begin, prepare, commit };
   }
 
   async function checked(input: InboundInput) {
@@ -502,9 +544,14 @@ export function createGate(
       input.binding,
       "replayKey" in input ? input.replayKey : undefined,
     );
-    const { admissionReceipt, ...verdict } = await check(input, (verdict, completion) =>
-      writer.prepare(inboundAuditDecision(verdict), completion),
-    );
+    const { admissionReceipt, ...verdict } = await check(
+      input,
+      (verdict, completion) => writer.prepare(inboundAuditDecision(verdict), completion),
+      (digest) => writer.begin(inboundAuditDecision({ ...refused("indeterminate"), digest })),
+    ).catch((error) => {
+      decisionFault = { error };
+      throw error;
+    });
     await writer.commit(inboundAuditDecision(verdict));
     if (admissionReceipt) admittedReceipts.add(admissionReceipt);
     return verdict;
@@ -513,6 +560,7 @@ export function createGate(
   async function check(
     input: InboundInput,
     prepare: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
+    begin: (digest: string) => Promise<void>,
   ): Promise<GateVerdict & { admissionReceipt?: string }> {
     const { binding } = input;
     const message = "message" in input ? input.message : undefined;
@@ -581,6 +629,7 @@ export function createGate(
         await event("binding-rejection", "human-parity-mismatch");
         decision = refused("human-parity-mismatch");
       } else {
+        await begin(digest);
         decision = inboundDecision(
           await rt.receive(delivery ?? { format: "awp-jws-compact/0.1", jws }, {
             binding,
@@ -598,6 +647,7 @@ export function createGate(
       );
       return { ...decision, ...receipt, digest };
     } catch {
+      if (decisionFault) throw decisionFault.error;
       try {
         await event("binding-rejection", "indeterminate");
       } catch {
@@ -647,8 +697,11 @@ export function createGate(
           ...audit?.task,
         });
         const result = (await outbound
-          ?.release(proposal, (result, name, digest) =>
-            writer.prepare(fields(result), { type: "release", name, digest }),
+          ?.release(
+            proposal,
+            (result, name, digest) =>
+              writer.prepare(fields(result), { type: "release", name, digest }),
+            () => writer.begin(fields({ ok: false, reason: "indeterminate" })),
           )
           .catch((error) => {
             decisionFault = { error };
@@ -857,8 +910,8 @@ async function openStoredGate(
   );
   const { runtime, ledger } = await openRuntime(stored, options);
   try {
-    const journal = await openDecisionJournal(stored.dir);
-    await recoverDecision(runtime, ledger, stored.dir, journal);
+    await recoverLegacyDecision(runtime, ledger, stored.dir);
+    await recoverGateDecision(runtime, ledger.entries(), stored.dir);
     const verdicts = fileVerdicts(stored.dir);
     const admittedReceipts = new Set<string>();
     if (admission) {
@@ -877,7 +930,7 @@ async function openStoredGate(
       now,
       admittedReceipts,
       outboundGate,
-      { journal },
+      true,
     );
   } catch (error) {
     runtime.close();

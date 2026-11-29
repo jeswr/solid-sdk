@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 
 export type { CliHost, CliHostOptions, CliIo } from "./cli.js";
 export { configureCli, createCliHost, runCli, runConfiguredCli } from "./cli.js";
@@ -21,6 +22,6 @@ export { installLaunchd, launchdPlist } from "./launchd.js";
 export { createLocalState, createProcessLease } from "./local.js";
 export { scrubLog } from "./logging.js";
 export { createRuntimeMemory, type RecallResult, type RuntimeMemoryOptions } from "./memory.js";
-export { createDaemonOutboxProjector } from "./outbound.js";
+export { createDaemonOutboxProjector, summarizeGateDecision } from "./outbound.js";
 export type * from "./types.js";
 export { PodWorkspace } from "./workspace.js";

@@ -1,0 +1,104 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "19-accountability.md",
+  "requirements": [
+    {
+      "id": "AC-1",
+      "status": "document-only",
+      "code": ["src/store/ledger.ts", "src/model/store/record.ts"],
+      "tests": ["test/record-rdf.test.ts", "test/ledger-file-format.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The accountability suite specifies the form and contents of its record entries."
+    },
+    {
+      "id": "AC-2",
+      "status": "partly",
+      "code": [
+        "src/store/ledger.ts",
+        "src/domains/purpose-store.ts",
+        "src/mechanisms/merkle-log.ts"
+      ],
+      "tests": [
+        "test/ledger-file-format.test.ts",
+        "test/record-audit.test.ts",
+        "test/merkle-log.test.ts"
+      ],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--accountability-pod-mirror.json"],
+      "reasons": [],
+      "note": "Hash chaining and anchoring exist, but legacy rows admit unknown fields, negative zero and duplicate keys, and the purpose store loads unverified rows at startup.",
+      "bead": "sst-ans.38"
+    },
+    {
+      "id": "AC-3",
+      "status": "document-only",
+      "code": ["src/standins/pod-mirror.ts", "src/mechanisms/merkle-log.ts"],
+      "tests": ["test/pod-mirror.test.ts", "test/merkle-log.test.ts"],
+      "traces": ["mortgage-main--accountability-pod-mirror.json"],
+      "reasons": [],
+      "note": "The suite describes custody, mirror copies or commitments and access when the operator disappears."
+    },
+    {
+      "id": "AC-4",
+      "status": "document-only",
+      "code": [
+        "src/mechanisms/record-audit.ts",
+        "src/mechanisms/forum.ts",
+        "src/runtime/retention.ts"
+      ],
+      "tests": ["test/record-audit.test.ts", "test/forum-range.test.ts"],
+      "traces": ["mortgage-main--entry-withheld--accountability-regulator-claim.json"],
+      "reasons": [],
+      "note": "The suite defines entry access, retention and what survives deletion of underlying data."
+    },
+    {
+      "id": "AC-5",
+      "status": "document-only",
+      "code": ["src/mechanisms/record-audit.ts", "src/mechanisms/forum.ts"],
+      "tests": ["test/record-audit.test.ts", "test/forum.test.ts"],
+      "traces": ["mortgage-main--accountability-vendor-fault.json"],
+      "reasons": [],
+      "note": "The suite defines the inputs and matching rules a third party needs to reconstruct a decision."
+    },
+    {
+      "id": "AC-6",
+      "status": "document-only",
+      "code": ["src/mechanisms/record-audit.ts", "src/mechanisms/forum.ts"],
+      "tests": ["test/vendor-fault-alternative.test.ts", "test/forum.test.ts"],
+      "traces": ["mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json"],
+      "reasons": [],
+      "note": "The accountability suite states who answers for an act given the mandate and recorded findings."
+    },
+    {
+      "id": "AC-7",
+      "status": "document-only",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/record-audit.ts"],
+      "tests": ["test/regulator-claim-alternative.test.ts", "test/forum-range.test.ts"],
+      "traces": ["mortgage-main--accountability-regulator-claim.json"],
+      "reasons": [],
+      "note": "The claim route states what a claimant files and what evidence the respondent must produce."
+    },
+    {
+      "id": "AC-8",
+      "status": "document-only",
+      "code": ["src/standins/reputation.ts", "src/suites/trust-reputation.ts"],
+      "tests": [
+        "test/reputation-post-alternative.test.ts",
+        "test/reputation-score-not-offered.test.ts"
+      ],
+      "traces": ["mortgage-main--accountability-reputation-post.json"],
+      "reasons": [],
+      "note": "The reputation route defines which outcomes can be published and how a concerned party can reply."
+    },
+    {
+      "id": "AC-9",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The reference engine lacks principal stop control and an accountability entry for stopping."
+    }
+  ]
+}

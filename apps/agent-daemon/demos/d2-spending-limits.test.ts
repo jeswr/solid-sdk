@@ -1,9 +1,11 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { AuditWriter, loadTrace, MemoryLedger, PodMirror } from "@jeswr/agent-audit";
 import type { BridgeMessage, ChannelBinding } from "@jeswr/agent-channels";
 import {
   type AccountingMandate,
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   proposalApprovalTerms,
@@ -151,7 +153,7 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
     }));
     const binding: SendBinding = {
       id: "fixture",
-      carriage: { id: "d2/1", structured: "native", footer: "none", maxBytes: 65536 },
+      carriage: { id: "d2/1", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
       send: {
         preview: async (wire) => wire.bytes,
         render: async (renderable) => {
@@ -176,7 +178,9 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
         throw new Error("D-2 never obtains provider credentials");
       }),
     };
+    const summarize = () => "Synthetic deposit commitment";
     const executor = createExecutor({
+      summarize,
       ownerWebId: owner,
       agentWebId: agent,
       ...stores,
@@ -282,7 +286,7 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
       gate: {
         ...testRecordPort(agent, owner),
         async release(proposal) {
-          return { ok: true, renderable: render(proposal), preview: proposal.renderedPreview };
+          return { ok: true, renderable: render(proposal), preview: summarize() };
         },
         async check({ message }) {
           return { outcome: "unstructured", digest: `sha-256:${message.rawSha256}` };
@@ -319,7 +323,10 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
           proposalId: proposal.id,
           conversation: proposal.intent.conversation,
         });
-        proposal.renderedPreview = await binding.send.preview(wire);
+        proposal.renderedPreview = composeApprovalPreview(
+          released.preview,
+          await binding.send.preview(wire),
+        );
         const entry: OutboxEntry = { proposal, renderable, account, wire, wireDigest: wire.digest };
         proposal.intent.termsDigest = proposalTermsDigest(entry);
         stores.entries.set(proposal.id, entry);

@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { readFile } from "node:fs/promises";
+import { verifyRecord } from "@jeswr/agent-consent";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 async function holdUntil(page: Page, name: RegExp, ready: Locator) {
@@ -41,16 +44,98 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   await holdUntil(page, /Hold to set limit/, page.getByText(/This demo signs fictional approvals/));
   await confirmDemo(page);
   await expect(page.getByText(/New rule: up to \$100\/month at Stride & Co/)).toBeVisible();
+  await expect(page.locator(".limit-chip").last()).toContainText("$20 of $100");
+  await page.reload();
+  await expect(page.locator(".receipt-head")).toHaveCount(1);
   await send(page, "Reorder my usual socks");
   await expect(page.locator(".limit-chip").last()).toContainText("$32 of $100");
+  await page.reload();
+  await expect(page.locator(".receipt-head")).toHaveCount(2);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await send(page, "Get the Stormshell jacket too");
+  const privateChatText = "Get the Stormshell jacket too, for the rainy trail";
+  await send(page, privateChatText);
+  await expect(page.getByText(privateChatText, { exact: true })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: /This goes over your \$100 a month at Stride & Co by \$17/ }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Not now" }).last().click();
   await expect(page.getByText(/Nothing was charged/)).toBeVisible();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download my records" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("errand-records.json");
+  const contents = await readFile(await download.path(), "utf8");
+  expect(contents).not.toContain(privateChatText);
+  const exported = JSON.parse(contents);
+  expect(Object.keys(exported).sort()).toEqual(["instructions", "mode", "publicKey", "records"]);
+  expect(exported.records.length).toBeGreaterThan(0);
+  const verified = await Promise.all(
+    exported.records.map((record: string) => verifyRecord(record, exported.publicKey)),
+  );
+  expect(verified.map((record) => record?.type)).toContain("spending-rule");
+  expect(verified).not.toContain(undefined);
+  expect(JSON.stringify(verified)).not.toContain(privateChatText);
+  await page.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
+  await expect(page.locator(".stopped-banner")).toContainText("until you resume");
+  await page.reload();
+  await expect(page.locator(".stopped-banner")).toContainText("until you resume");
+  await page.getByRole("button", { name: /^(What it can do|Can do)$/ }).click();
+  await expect(page.getByText("$32 of $100", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await expect(page.getByText("$32 of $100", { exact: false })).toBeVisible();
+  await holdUntil(page, /^Hold to start over/, page.getByText(/No spending limits yet/));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /What should I take care of/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accounts" })).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("a read-only page can stop the owner, then takes over when the owner closes", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/?demo=1");
+  await send(page, "help with my errand");
+  await expect(page.getByText(/In this demo I can shop/)).toBeVisible();
+
+  const second = await context.newPage();
+  await second.goto("/?demo=1");
+  await expect(second.getByText("Errand is open in another tab", { exact: false })).toBeVisible();
+  await expect(second.getByRole("textbox")).toBeDisabled();
+  await expect(second.locator(".bubble").filter({ hasText: "help with my errand" })).toBeVisible();
+
+  await send(page, "buy socks");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await second.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
+  await expect(second.locator(".stopped-banner")).toBeVisible();
+  await expect(page.locator(".stopped-banner")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".receipt-head")).toHaveCount(0);
+  await expect(second.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^(What it can do|Can do)$/ }).click();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await holdUntil(
+    page,
+    /^Hold to start over/,
+    second.getByRole("heading", { name: /What should I take care of/ }),
+  );
+  await expect(second.locator(".stopped-banner")).toHaveCount(0);
+  await expect(second.getByRole("textbox")).toBeDisabled();
+  await page.getByRole("button", { name: "New chat" }).first().click();
+  await send(page, "help before closing");
+  await expect(page.getByText(/In this demo I can shop/)).toBeVisible();
+  await page.close();
+  await expect(second.getByText("Errand is open in another tab", { exact: false })).toHaveCount(0);
+  await expect(second.getByRole("textbox")).toBeEnabled();
+  await expect(second.locator(".bubble").filter({ hasText: "help before closing" })).toBeVisible();
+});
+
+test("Accounts is visible only in preview", async ({ page }) => {
+  await page.goto("/?preview=accounts");
+  await page.getByRole("button", { name: "Accounts" }).click();
+  await expect(page.getByText(/These rows are examples/)).toBeVisible();
 });
 
 test("mortgage: share only what is needed, face check, signed decision", async ({ page }) => {
@@ -66,9 +151,21 @@ test("mortgage: share only what is needed, face check, signed decision", async (
   await expect(
     page.getByRole("heading", { name: /Harbour Bank needs a face check/ }),
   ).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/A task was interrupted when the page reloaded/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Go with North Bank" }).click();
+  await holdUntil(page, /^Share 3/, page.getByText(/This demo signs fictional approvals/));
+  await confirmDemo(page);
   await page.getByRole("button", { name: "Start face check" }).click();
   await confirmDemo(page);
   await expect(page.getByText("up to $285,000")).toBeVisible({ timeout: 20_000 });
+  await page.reload();
+  await expect(page.getByText("up to $285,000")).toBeVisible();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await expect(
+    page.getByText("Shared income, bank balance, employer with North Bank", { exact: true }),
+  ).toHaveCount(2);
 });
 
 test("editing a disclosure during a keyboard hold requires a fresh hold", async ({ page }) => {

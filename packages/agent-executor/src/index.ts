@@ -1,5 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-export { createExecutor, proposalApprovalTerms, proposalTermsDigest } from "./executor.js";
+// AUTHORED-BY Codex GPT-6.2 Sol
+export {
+  composeApprovalPreview,
+  createExecutor,
+  GATE_DECISION_HEADING,
+  proposalApprovalTerms,
+  proposalTermsDigest,
+} from "./executor.js";
 export {
   createFileTransmissionStore,
   createHaltFileCheck,

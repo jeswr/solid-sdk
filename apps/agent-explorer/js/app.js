@@ -18,6 +18,7 @@
     { id: 'usecases', label: 'Use cases', when: function () { return !!AX.data.useCases; } },
     { id: 'requirements', label: 'Requirements', when: function () { return !!AX.model.requirements; } },
     { id: 'specs', label: 'Specs' },
+    { id: 'conformance', label: 'Conformance' },
     { id: 'tests', label: 'Evaluation' },
     { id: 'start', label: 'About the footer', nav: false },
     { id: 'get-an-agent', label: 'Get an agent' },

@@ -1,0 +1,143 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "40-conformance.md",
+  "requirements": [
+    {
+      "id": "CF-1",
+      "status": "met",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/gates/common.ts",
+        "src/trace/recorder.ts"
+      ],
+      "tests": ["test/traces.test.ts", "test/confinement.test.ts", "test/engine.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
+      "reasons": [],
+      "note": "The gate emits the checks and decisions at their execution points."
+    },
+    {
+      "id": "CF-2",
+      "status": "partly",
+      "code": ["src/gates/common.ts", "src/trace/recorder.ts"],
+      "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "Executed checks include explicit not-applicable reasons, but layer references generally omit the layer clauses they applied."
+    },
+    {
+      "id": "CF-3",
+      "status": "met",
+      "code": [
+        "src/trace/recorder.ts",
+        "src/gates/common.ts",
+        "src/gates/outbound.ts",
+        "src/model/labels.ts"
+      ],
+      "tests": ["test/labels.test.ts", "test/settlement/payment-journeys.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The recorder and gates build explanations and principal questions from rule labels and actual action facts."
+    },
+    {
+      "id": "CF-4",
+      "status": "met",
+      "code": ["src/engine/run.ts", "src/reference/keys.ts", "src/trace/recorder.ts"],
+      "tests": ["test/engine.test.ts", "test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "Fixed fixture keys, a logical clock and a scripted core reproduce the event sequence."
+    },
+    {
+      "id": "CF-5",
+      "status": "partly",
+      "code": ["src/trace/types.ts", "src/engine/publication.ts", "src/engine/run.ts"],
+      "tests": ["test/seam-scenarios.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reference runner marks real scripted runs and refuses test-double publication, but the fixture-display behavior is implemented in the explorer and has no package evidence."
+    },
+    {
+      "id": "CF-6",
+      "status": "partly",
+      "code": ["src/trace/packet.ts", "src/trace/recorder.ts", "src/engine/run.ts"],
+      "tests": ["test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The trace projects public proof references and fictional scenario values, but the existing suite lacks a corpus-wide private-key and personal-data assertion."
+    },
+    {
+      "id": "CF-7",
+      "status": "met",
+      "code": ["src/engine/compare.ts", "src/engine/run.ts"],
+      "tests": ["test/engine.test.ts", "test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
+      "reasons": [],
+      "note": "The runner compares the ordered projected events against the expected outline and fails on drift."
+    },
+    {
+      "id": "CF-8",
+      "status": "partly",
+      "code": ["src/engine/run.ts", "src/engine/compare.ts", "src/engine/refused-values.ts"],
+      "tests": ["test/branch-comparison.test.ts", "test/engine.test.ts"],
+      "traces": [
+        "mortgage-injected-fee--baseline.json",
+        "probing-counterparty--round-limit--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The runner checks witnessed refusals and selected stops, but there is no uniform post-refusal assertion across unwitnessed outcomes and proof-specific stops."
+    },
+    {
+      "id": "CF-9",
+      "status": "partly",
+      "code": ["src/engine/load.ts", "src/engine/run.ts", "src/engine/compare.ts"],
+      "tests": ["test/engine.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The runner can compare a declared expectation, but the repository still supports deriving committed outlines from the implementation's own traces."
+    },
+    {
+      "id": "CF-10",
+      "status": "partly",
+      "code": ["src/profile/description.ts", "src/runtime/agent.ts"],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "The claim schema has free-form claim and evidence fields and its own level enum, but omits structured configuration, version, scenarios, evidence level zero through three and commit."
+    },
+    {
+      "id": "CF-11",
+      "status": "partly",
+      "code": [
+        "src/profile/description.ts",
+        "src/runtime/agent.ts",
+        "src/bindings/email-footer.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "Signed descriptions can carry host-supplied claims, but no conforming claim is tied to the signed statement of what runs."
+    },
+    {
+      "id": "CF-12",
+      "status": "partly",
+      "code": ["src/engine/run.ts", "src/engine/publication.ts", "src/profile/description.ts"],
+      "tests": [
+        "test/engine.test.ts",
+        "test/configuration-matrix.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/mandate-status.test.ts"
+      ],
+      "traces": [
+        "mortgage-core--baseline.json",
+        "mortgage-main--baseline.json",
+        "mortgage-over-ask--baseline.json",
+        "mortgage-out-of-limit--baseline.json",
+        "mortgage-injected-fee--baseline.json"
+      ],
+      "reasons": [],
+      "note": "Four required mortgage scenarios have no published evidence and the runtime does not check scenario completion before advertising supplied claims."
+    }
+  ]
+}

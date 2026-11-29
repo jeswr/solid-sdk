@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { type CheckLine, formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../engine/session.js";
@@ -186,7 +187,7 @@ function Message({
                 key={p.id}
                 p={p}
                 chosen={chosen === p.id}
-                disabled={state.working || state.stopped || Boolean(chosen)}
+                disabled={state.working || state.stopped || state.readOnly || Boolean(chosen)}
                 onChoose={(variant) => {
                   setChosen(p.id);
                   void session.choose(p.id, variant, `${p.name}, ${variant.split(",")[0]}`);
@@ -243,7 +244,7 @@ function Message({
                   key={c.id}
                   type="button"
                   className="chip"
-                  disabled={state.working}
+                  disabled={state.working || state.stopped || state.readOnly}
                   onClick={() => void session.send(`Go with ${c.party}`)}
                 >
                   Go with {c.party}
@@ -427,7 +428,7 @@ function Message({
           <div className={`rule-change ${m.change === "revoked" ? "revoked" : ""}`}>
             <Icon name={m.change === "revoked" ? "x" : "check"} size={16} />
             <span>{m.summary}</span>
-            {live && active && (
+            {live && active && !state.readOnly && (
               <button
                 type="button"
                 className="link-btn"
@@ -471,7 +472,7 @@ export function FactRow({
 export function Composer({ session, state }: { session: Session; state: EngineState }) {
   const [text, setText] = useState("");
   const send = () => {
-    if (!text.trim() || state.stopped) return;
+    if (!text.trim() || state.stopped || state.readOnly) return;
     void session.send(text);
     setText("");
   };
@@ -492,11 +493,13 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           rows={1}
           value={text}
           placeholder={
-            state.stopped
-              ? `${AGENT_NAME} is stopped`
-              : `Ask ${AGENT_NAME} to find, buy, book or apply`
+            state.readOnly
+              ? "Read-only in this tab"
+              : state.stopped
+                ? `${AGENT_NAME} is stopped`
+                : `Ask ${AGENT_NAME} to find, buy, book or apply`
           }
-          disabled={state.stopped}
+          disabled={state.stopped || state.readOnly}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -509,7 +512,7 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           type="submit"
           className="send"
           aria-label="Send"
-          disabled={!text.trim() || state.stopped}
+          disabled={!text.trim() || state.stopped || state.readOnly}
         >
           <Icon name="send" />
         </button>
@@ -559,7 +562,13 @@ export function Conversation({
           </p>
           <div className="chips">
             {STARTERS.map((s) => (
-              <button key={s} type="button" className="chip" onClick={() => void session.send(s)}>
+              <button
+                key={s}
+                type="button"
+                className="chip"
+                disabled={state.stopped || state.readOnly}
+                onClick={() => void session.send(s)}
+              >
                 {s}
               </button>
             ))}
