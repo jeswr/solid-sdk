@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { fileURLToPath } from "url";
+
 import { loadProfile } from "../engine/load.js";
+import { fileURLToPath } from "../platform/index.js";
 
 export const MORTGAGE_PROFILE = loadProfile(
   fileURLToPath(new URL("../../profiles/mortgage.json", import.meta.url)),

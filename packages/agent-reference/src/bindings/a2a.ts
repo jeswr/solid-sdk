@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 /** A2A 1.0 JSON-RPC subset, solely from the supplied research snapshot. */
+
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { z } from "zod";
 import { canonicalJson } from "../core/canonical.js";
 import type { PublicKeyRecord, SigningKey } from "../mechanisms/jws.js";
+import { Buffer } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import {
   type ByteMessage,

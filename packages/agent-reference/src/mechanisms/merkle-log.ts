@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 /** RFC 9162 domain-separated SHA-256 tree hashing and bounded audit paths. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash } from "crypto";
+import { Buffer, createHash } from "../platform/index.js";
 
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const validHash = (value: string) => /^[a-f0-9]{64}$/.test(value);

@@ -3,8 +3,6 @@
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { digestQuads } from "@jeswr/solid-vc";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
 import jsonld from "jsonld";
 import { DataFactory, type Store } from "n3";
 import SHACLValidator from "rdf-validate-shacl";
@@ -12,6 +10,7 @@ import { digestBytes } from "../core/canonical.js";
 import { BoundsError, DEFAULT_LIMITS, type PilotLimits, parseBoundedJson } from "../core/limits.js";
 import { MESSAGE_KINDS } from "../core/types.js";
 import { IndexedStore } from "../model/indexed-store.js";
+import { Buffer, packageText } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import {
   ANSWERABLE_CONTEXT,
@@ -43,10 +42,7 @@ let shapesPromise: Promise<Store> | undefined;
 // counters belong to one admission; never share those between concurrent calls.
 const validators: SHACLValidator[] = [];
 function shapes(): Promise<Store> {
-  shapesPromise ??= parseRdf(
-    readFileSync(new URL("../../vocab/answerable.shacl.ttl", import.meta.url), "utf8"),
-    "text/turtle",
-  );
+  shapesPromise ??= parseRdf(packageText("vocab/answerable.shacl.ttl"), "text/turtle");
   return shapesPromise;
 }
 

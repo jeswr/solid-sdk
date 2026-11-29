@@ -1,14 +1,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 /** A source answers an approved closed rule. The reader never receives dataset rows. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
+
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { id, iso } from "../core/schema.js";
 import type { Json, JsonObject, ReasonCode } from "../core/types.js";
 import { evaluateRule, ruleInputs, ruleSchema, validateRules } from "../derive/rules.js";
 import { type ContextItem, GateMemory } from "../gates/common.js";
+import { randomUUID } from "../platform/index.js";
 import type { StateStore } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
 import { type ServiceContext, ServiceGate } from "./service-gate.js";

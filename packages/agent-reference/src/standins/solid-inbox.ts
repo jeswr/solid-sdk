@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 /** Linked Data Notifications subset: discover, POST, list, GET. Bytes stay opaque. */
+
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
 import type { ByteMessage } from "../bindings/bytes.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import { inboxDescription, readInboxDescription } from "../model/solid-storage.js";
+import { Buffer } from "../platform/index.js";
 import type { FictionalSolidStorage } from "./storage.js";
 
 export const SOLID_INBOX_BINDING = "solid-inbox/0.1";

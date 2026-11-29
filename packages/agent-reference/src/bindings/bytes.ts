@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 /** Carriage is opaque bytes plus a media type; envelopes never inspect the signed document. */
+
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { Buffer } from "../platform/index.js";
 import { DOCUMENT_MEDIA_TYPE } from "../wire/carriage.js";
 import { MAX_DOCUMENT_COPY_BASE64, readCarrierEnvelope } from "../wire/carrier-envelope.js";
 

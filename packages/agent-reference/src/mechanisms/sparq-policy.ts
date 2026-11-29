@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { decodeAdapterJson } from "../wire/inspect.js";
 /**
  * SPARQ policy engine: the pilot's ODRL policies decided by the Rust `sparq-policy`
@@ -17,12 +18,9 @@ import { decodeAdapterJson } from "../wire/inspect.js";
  */
 
 import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { spawnSync } from "child_process";
 import { DataFactory, type Quad, type Term, Writer } from "n3";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { basename } from "path";
 import { derivedUrn } from "../core/canonical.js";
+import { basename, spawnSync } from "../platform/index.js";
 import type { EngineRequest, EngineVerdict, PolicyEngine } from "./policy-engine.js";
 
 const { namedNode, literal, quad, blankNode } = DataFactory;

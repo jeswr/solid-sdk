@@ -3,6 +3,7 @@
 // Moved here from src/settlement/http.ts by Claude Opus 5.5: payment protocol bytes are
 // foreign, and foreign bytes are parsed only in src/wire.
 /** Bounded UTF-8 JSON with duplicate member names and non-finite numbers refused. */
+import { Buffer } from "../platform/index.js";
 export function strictJson(value: string | Uint8Array, maxBytes = 65_536): unknown {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error("invalid size limit");
   const bytes = typeof value === "string" ? Buffer.from(value, "utf8") : value;

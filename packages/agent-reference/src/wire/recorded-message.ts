@@ -1,12 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 /** Original full-document proofs carried inside payment contracts and record disclosures. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { gunzipSync, gzipSync } from "zlib";
+
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import { TYP } from "../mechanisms/statements.js";
 import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
 import { MessageNode } from "../model/message-nodes.js";
+import { Buffer, gunzipSync, gzipSync } from "../platform/index.js";
 import { configurationById } from "../profile/configurations.js";
 import { verifyCompact } from "./jws-compact.js";
 import {

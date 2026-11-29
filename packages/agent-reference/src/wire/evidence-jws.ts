@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 /** Decode only at the wire boundary. Projection is NOT signature verification. */
+
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
 import type { JsonObject } from "../core/types.js";
+import { Buffer } from "../platform/index.js";
 import { assertUniqueKeys } from "./document.js";
 export function inspectEvidenceJws(
   jws: string,

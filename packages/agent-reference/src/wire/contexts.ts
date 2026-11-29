@@ -1,10 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import type { DocumentLoader } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash } from "crypto";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
+import { createHash, packageFile } from "../platform/index.js";
 
 export const ANSWERABLE_CONTEXT = "https://w3id.org/jeswr/awp/context/v1";
 export const VC_CONTEXT = "https://www.w3.org/ns/credentials/v2";
@@ -48,7 +45,7 @@ export function bundledContext(iri: string): Record<string, unknown> {
   const pin = pins.get(iri);
   if (!pin) throw new DocumentError("context-not-accepted");
   const [file, expected] = pin;
-  const bytes = readFileSync(new URL(`../../vocab/context/${file}`, import.meta.url));
+  const bytes = packageFile(`vocab/context/${file}`);
   const context = readPinnedContext(bytes.toString("utf8"), expected as string);
   bundled.set(iri, structuredClone(context));
   return context;

@@ -11,12 +11,12 @@
  * A fee payable by the acceptor turns acceptance into a `compensate` action, which a
  * scheduling mandate does not grant.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, readFileSync, writeFileSync } from "fs";
+
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { iso } from "../core/schema.js";
 import type { ActionIntent, Agreement, JsonObject, ProposeBody } from "../core/types.js";
+import { existsSync, readFileSync, writeFileSync } from "../platform/index.js";
 import type { ContentProfile } from "../profile/content.js";
 import type { OperationDescription } from "../profile/description.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";

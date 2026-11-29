@@ -17,23 +17,25 @@
  * a managed deployment must set these bounds from its retention policy (and archive before
  * pruning); the pilot defaults are only a safety bound.
  */
+
+import { DataFactory } from "n3";
+import { digestOf } from "../core/canonical.js";
+import { recordEntryDataset, recordEntryFrom } from "../model/store/record.js";
 import {
   appendFileSync,
+  Buffer,
+  basename,
   closeSync,
+  dirname,
   existsSync,
   fsyncSync,
+  join,
   openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-} from "fs";
-import { DataFactory } from "n3";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { basename, dirname, join } from "path";
-import { digestOf } from "../core/canonical.js";
-import { recordEntryDataset, recordEntryFrom } from "../model/store/record.js";
+} from "../platform/index.js";
 import { decodeLocalStoreUtf8, readNQuads, writeNQuads } from "../wire/store-quads.js";
 import { fsyncDir, writeFileDurable } from "./state.js";
 

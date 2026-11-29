@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import type { DocumentLoader } from "@jeswr/fetch-rdf";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
+import { packageText } from "../platform/index.js";
 import {
   bundledContext,
   DocumentError,
@@ -23,7 +22,7 @@ let scenario: Record<string, unknown> | undefined;
 export function scenarioContext(iri: string): Record<string, unknown> {
   if (iri === SCENARIO_CONTEXT) {
     scenario ??= readPinnedContext(
-      readFileSync(new URL("../../vocab/context/scenario-v1.jsonld", import.meta.url), "utf8"),
+      packageText("vocab/context/scenario-v1.jsonld"),
       SCENARIO_CONTEXT_SHA256,
     );
     return structuredClone(scenario);
@@ -49,7 +48,7 @@ export const storeDocumentLoader: DocumentLoader = {
   async load(iri) {
     if (iri === STORE_CONTEXT) {
       storeContext ??= readPinnedContext(
-        readFileSync(new URL("../../vocab/context/store-v1.jsonld", import.meta.url), "utf8"),
+        packageText("vocab/context/store-v1.jsonld"),
         STORE_CONTEXT_SHA256,
       );
       return structuredClone(storeContext);

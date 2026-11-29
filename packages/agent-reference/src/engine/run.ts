@@ -4,8 +4,6 @@
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { Store } from "n3";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { isDeepStrictEqual } from "util";
 import { ScriptedMailbox } from "../bindings/email.js";
 import { digestBytes, digestContent, digestOf, scopedUrn } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -74,6 +72,7 @@ import { LabelIndex } from "../model/labels.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { PaymentFacts } from "../model/payment.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
+import { Buffer, isDeepStrictEqual } from "../platform/index.js";
 import {
   alternativeWireId,
   CONFIG_AGREEMENT,
