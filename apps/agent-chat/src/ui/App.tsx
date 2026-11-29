@@ -52,19 +52,8 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
     void engine.ready.then(() => setOpened(true));
   }, [engine]);
 
-  if (state.startupError)
-    return (
-      <p className="column muted" role="alert">
-        {state.startupError}
-      </p>
-    );
-
-  if (!opened)
-    return (
-      <p className="column muted" role="status">
-        Opening Errand…
-      </p>
-    );
+  const starting = !opened && !state.startupError;
+  const ready = opened && !state.startupError;
 
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
@@ -143,7 +132,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
           onClick={() => void engine.stop()}
-          disabled={state.resetting}
+          disabled={!ready || state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
         >
           <span className="dot" /> Stop
@@ -151,7 +140,20 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
       </header>
 
       <main className="main">
-        {(state.readOnly || state.storageNotice || state.restoreNotice) && (
+        {starting && (
+          <p className="column muted" role="status">
+            Starting the agent
+          </p>
+        )}
+        {state.startupError && (
+          <div className="column">
+            <p role="alert">Could not start the agent. {state.startupError}</p>
+            <button type="button" className="btn" onClick={() => window.location.reload()}>
+              Retry
+            </button>
+          </div>
+        )}
+        {ready && (state.readOnly || state.storageNotice || state.restoreNotice) && (
           <div className="column muted" role="status">
             {state.readOnly && (
               <div>
@@ -205,13 +207,13 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
               onWhy={openRecord}
               onOpenApproval={() => setHiddenRequest(undefined)}
             />
-            <Composer session={session} state={state} />
+            <Composer session={session} state={state} starting={!ready} />
           </>
         )}
-        {view === "can-do" && (
+        {ready && view === "can-do" && (
           <CanDo session={session} state={state} onStop={() => engine.stop()} />
         )}
-        {view === "activity" && (
+        {ready && view === "activity" && (
           <Activity session={session} state={state} open={record} onOpen={setRecord} />
         )}
         {view === "accounts" && accountsPreview && <Accounts />}

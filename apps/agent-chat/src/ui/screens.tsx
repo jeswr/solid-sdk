@@ -1,13 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney } from "@jeswr/agent-consent";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AGENT_NAME, PERSONAS, SIGN_INS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
 import type { ActivityEntry, EngineState } from "../engine/types.js";
 import { HoldToConfirm, MandateRules, useSigning } from "./approval.js";
 import { Icon, Seal } from "./art.js";
-import { CheckList, Meter } from "./chat.js";
+import { CheckList, Meter, useActivityChecks } from "./chat.js";
 
 const EXPLORER = "https://claude.ai/artifact/CeeevpC9wCwDyzcGDMrpPw";
 
@@ -147,7 +147,16 @@ function time(at: string): string {
   return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export function ActivityDetail({ entry, onBack }: { entry: ActivityEntry; onBack: () => void }) {
+export function ActivityDetail({
+  entry,
+  onBack,
+  session,
+}: {
+  entry: ActivityEntry;
+  onBack: () => void;
+  session: Session;
+}) {
+  const checks = useActivityChecks(session, entry);
   return (
     <div className="scroll">
       <div className="column screen">
@@ -170,21 +179,25 @@ export function ActivityDetail({ entry, onBack }: { entry: ActivityEntry; onBack
             <Seal /> {entry.authority}
           </div>
         )}
-        {entry.checks.length > 0 && (
+        {!checks && <p role="status">Loading gate checks…</p>}
+        {checks?.outbound.length ? (
           <>
             <h2>Why: the outbound gate</h2>
             <div className="card card-pad">
-              <CheckList checks={entry.checks} />
+              <CheckList checks={checks.outbound} />
             </div>
           </>
-        )}
-        {entry.inbound && entry.inbound.length > 0 && (
+        ) : null}
+        {checks?.inbound.length ? (
           <>
             <h2>What came back: the inbound gate</h2>
             <div className="card card-pad">
-              <CheckList checks={entry.inbound} />
+              <CheckList checks={checks.inbound} />
             </div>
           </>
+        ) : null}
+        {checks && !checks.outbound.length && !checks.inbound.length && (
+          <p>Gate checks are unavailable.</p>
         )}
         <h2>Record</h2>
         <div
@@ -226,6 +239,160 @@ export function ActivityDetail({ entry, onBack }: { entry: ActivityEntry; onBack
   );
 }
 
+const TRACE_BUDGET = 4_000_000;
+const TRACE_KEY = "agent-explorer:local-trace";
+const EXPLORER_ROUTE = "../#/explore?local=session";
+
+declare const ERRAND_EXPLORER_ORIGIN: string;
+
+/** Both actions use the same compact JSON, including its exact UTF-8 bytes. */
+export function traceTransfer(
+  json: string,
+  page: URL,
+  explorerOrigin: string,
+  { dropped = 0, hasEvents = true } = {},
+) {
+  const download = new Blob([json], { type: "application/json" });
+  const here = page.origin === explorerOrigin && page.pathname.endsWith("/app/");
+  const tooLarge = here && download.size > TRACE_BUDGET;
+  return {
+    download,
+    dropped,
+    tooLarge,
+    stage:
+      here && hasEvents && !tooLarge
+        ? (storage: Pick<Storage, "setItem">) => {
+            storage.setItem(TRACE_KEY, json);
+            return EXPLORER_ROUTE;
+          }
+        : undefined,
+  };
+}
+
+function downloadJson(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function TraceControls({
+  live,
+  transfer,
+  failed,
+}: {
+  live?: boolean;
+  transfer?: ReturnType<typeof traceTransfer>;
+  failed?: boolean;
+}) {
+  const [error, setError] = useState(false);
+  if (live)
+    return (
+      <p className="muted">
+        Trace export is unavailable because the trace format has no value for a live model yet.
+      </p>
+    );
+  if (failed) return <p role="alert">This session trace could not be prepared.</p>;
+  if (!transfer)
+    return (
+      <p className="muted" role="status">
+        Preparing the session trace…
+      </p>
+    );
+  const { download, dropped, stage, tooLarge } = transfer;
+  return (
+    <div>
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => downloadJson(download, "errand-session.json")}
+        >
+          Download this session as a trace
+        </button>
+        {stage && (
+          <a
+            className="btn"
+            href={EXPLORER_ROUTE}
+            target="_top"
+            onClick={(event) => {
+              if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+                event.preventDefault();
+                return;
+              }
+              try {
+                stage(window.sessionStorage);
+              } catch {
+                event.preventDefault();
+                setError(true);
+              }
+            }}
+          >
+            Open in the explorer
+          </a>
+        )}
+      </div>
+      {dropped > 0 && (
+        <p className="muted">
+          {dropped} earlier {dropped === 1 ? "event was" : "events were"} omitted.
+        </p>
+      )}
+      {tooLarge && (
+        <p className="muted">This trace is too large to open directly in the explorer.</p>
+      )}
+      {error && (
+        <p role="alert">
+          Browser storage could not hold the trace. Download it to open it in the explorer.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SessionTraceControls({ session, state }: { session: Session; state: EngineState }) {
+  const { working, resetting, core, usedLive, readOnly, traceRevision } = state;
+  const [snapshot, setSnapshot] = useState<{
+    revision: number;
+    transfer?: ReturnType<typeof traceTransfer>;
+  }>();
+  const live = core === "live" || usedLive;
+  useEffect(() => {
+    if (live || readOnly || resetting || working) return;
+    let current = true;
+    void session.engine.sessionTrace().then(
+      (trace) => {
+        if (current && trace)
+          setSnapshot({
+            revision: traceRevision,
+            transfer: traceTransfer(
+              JSON.stringify(trace),
+              new URL(window.location.href),
+              ERRAND_EXPLORER_ORIGIN,
+              { dropped: trace.droppedEvents, hasEvents: trace.events.length > 0 },
+            ),
+          });
+      },
+      () => {
+        if (current) setSnapshot({ revision: traceRevision });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [session, live, readOnly, resetting, working, traceRevision]);
+  if (readOnly) return <p className="muted">Open the active tab to export this session.</p>;
+  const ready = !resetting && !working && snapshot?.revision === traceRevision;
+  return (
+    <TraceControls
+      live={live}
+      transfer={ready ? snapshot?.transfer : undefined}
+      failed={ready && !snapshot?.transfer}
+    />
+  );
+}
+
 export function Activity({
   session,
   state,
@@ -239,7 +406,15 @@ export function Activity({
 }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
   const entry = state.activity.find((a) => a.id === open);
-  if (entry) return <ActivityDetail entry={entry} onBack={() => onOpen(undefined)} />;
+  if (entry)
+    return (
+      <ActivityDetail
+        key={entry.id}
+        session={session}
+        entry={entry}
+        onBack={() => onOpen(undefined)}
+      />
+    );
   const rows = state.activity.filter((a) => filter === "all" || a.filter === filter);
   return (
     <div className="scroll">
@@ -255,18 +430,15 @@ export function Activity({
           onClick={async () => {
             const records = await session.engine.exportRecords();
             if (!records) return;
-            const url = URL.createObjectURL(
+            downloadJson(
               new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
+              "errand-records.json",
             );
-            const link = document.createElement("a");
-            link.href = url;
-            link.download = "errand-records.json";
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
           }}
         >
           Download my records
         </button>
+        <SessionTraceControls session={session} state={state} />
         <fieldset className="filters" aria-label="Filter">
           {FILTERS.map((f) => (
             <button
@@ -420,9 +592,9 @@ export function Glance({
       <section>
         <h3>How this works</h3>
         <div className="empty" style={{ fontSize: 13, lineHeight: "19px" }}>
-          The AI only proposes. Every purchase or share passes six checks: mandate, recipient,
-          disclosure, data terms, limits and approval, evidence. Text from websites can inform it
-          but never instruct it.
+          The AI only proposes. The outbound gate checks each purchase or share, including limits,
+          approvals, and what data can be shared. The gate treats instructions from websites as
+          untrusted content.
         </div>
       </section>
       <section>

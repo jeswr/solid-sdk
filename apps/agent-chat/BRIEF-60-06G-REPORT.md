@@ -31,7 +31,7 @@ chosen variant is part of the signed checkout terms and is displayed on its appr
 | sst-ans.83 | Every newly signed Errand representation names the mandate ID and version. Paired runtime startup and reload check the binding and window. Peers compare the signed binding and window to their verified mandate. The tests refuse superseded and overlong representations. |
 | sst-ans.85 | Verified stopped snapshots retain their original stop statement. A discarded stopped snapshot gets a fresh key and a signed stop. Host persistence tests exercise both and compare the exported stop records. |
 | sst-ans.86 | Host persistence tests exercise unknown-runtime rows (P1), v3 inline rows (P4), v2 with separate rows (P5), non-verified results carrying the correct challenge, malformed results and boxed challenges (P8) and cancellation through the WebAuthn adapter (P11). The passkey test verifies the WebAuthn prefix for every changed byte of a draft (P10). |
-| sst-ans.89 | A verified pre-stop trust approval is refused with `stopped-by-principal` in the returned result and the ledger. App and engine tests check these outcomes. |
+| sst-ans.89 | A verified pre-stop trust approval is refused with `stopped-by-principal` in the returned result and the ledger. Since the merge of PR #705, a pre-stop payment approval is refused with the same reason. App and engine tests check these outcomes. |
 | sst-ans.93 | R4 changes the saved display list and checks both the restored question and the actual release. The host derives offered fields from the intent under the approval digest. |
 | sst-ans.95 | Host tests substitute a correctly signed representation with a different digest, return a signature over an altered representation draft, and flip the saved stop bit in either direction. The reference startup test supplies a valid signature on a superseded representation. |
 | sst-ans.97 | The blocked card uses the implementation-statement gate's check caption when the gate event has no rule object. The live tool proposal test checks the displayed reason and caption. |
@@ -293,5 +293,5 @@ and desktop Playwright rerun remains for the lead.
   passed all 224 tests in 11 files. Coverage cleared every threshold with 91.71%
   statements, 85.84% branches, 96.56% functions, and 95.51% lines.
 - Both TypeScript checks, Biome at error level, and `git diff --check` passed.
-- Payment-approval Stop reason parity remains with PR #705. The browser assertion
-  awaits the lead's Playwright run.
+- Payment-approval Stop reason parity arrived with the merge of PR #705. The lead's
+  Playwright run passed 22 of 22 tests.

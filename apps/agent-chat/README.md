@@ -6,10 +6,10 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 # Errand: consumer agent app
 
-`@jeswr/app-agent-chat` is a chat app for a personal agent that buys things, shares
-data and applies for things on your behalf. The reference engine checks each proposed
-action and counterparty message. The built-in demo uses fictional people, stores, banks
-and products, with no network required.
+Errand runs the Answerable reference engine in the browser. The built-in demo proposes
+purchases, disclosures and mortgage applications through the engine's tools. The outbound
+gate checks proposed actions and the inbound gate checks counterparty messages. The
+demo runs with fictional people, stores, banks and products and can run offline.
 
 ## Demo flows
 
@@ -30,8 +30,8 @@ verification waits for **Confirm simulated Face ID**.
    balance field, confirm the denial of the original proposal, and approve the new proposal
    once. The lender returns a signed, non-binding decision in principle.
 
-Per-purchase and monthly limits are available. Weekly budgets and allowances wait on a
-mandate vocabulary decision. **What it can do** shows the active mandate rules and the
+The mandate supports per-purchase and calendar-month limits. Weekly budgets and allowances
+require a mandate vocabulary change. **What it can do** shows the active mandate rules and the
 engine's spending meters. Setting, raising, or turning off a limit signs a new mandate
 version and its matching representation. **Stop** signs a control instruction immediately
 without a passkey. **Resume** requires a passkey. **Start over** clears both modes' saved
@@ -48,9 +48,36 @@ and saved session. The bank's fictional face check is a separate simulated step.
 
 The engine host checks the saved runtime state and ledger on reload. Pending sheets can
 return after a reload and their disclosure is rebuilt from the signed action intent.
-Storage is local to IndexedDB. A browser without IndexedDB can run in memory, and the app
-displays a notice. An Ed25519-capable WebCrypto implementation is required. Web Locks
-guard the writing tab while other tabs can send Stop.
+IndexedDB keeps the ledger, runtime state, recent trace events and chats on this device.
+The host retains up to 10,000 trace events and records how many earlier events it dropped.
+A browser without IndexedDB can run in memory. An Ed25519-capable WebCrypto implementation
+is required. Web Locks guard the writing tab while other tabs can send Stop.
+
+## Session traces
+
+Activity and chat cards show the reference engine's check verdicts, reasons and captions.
+**Download this session as a trace** saves a compact `agent-trace/0.1` file. Repeated
+settlement payloads and packet RDF serialisations, including RDF invocation payloads,
+are kept at their first byte-for-byte occurrence for the same action or packet. The
+export records a session with a real clock and session keys. It cannot be reproduced
+and cannot serve as conformance evidence.
+
+To find the kept copy of a removed settlement, look in earlier retained events with
+the same `actionDigest` or packet ID (`packet.id` or `messageId`). When the packet
+has a `message-out` event with an action digest, follow that digest. An inbound event
+without a packet ID uses the preceding `message-in` for the same `step`, `agent` and
+`gateRun`. A remaining unlinked copy is associated with a payment action if its
+`settlement.facts` matched the recorded facts for exactly one payment action digest.
+For those copies, use the surrounding payment events to find the action and look for
+the earlier settlement with the matching facts. Distinct payload versions are kept
+separately.
+
+Visitor messages appear in `chat.text`. Private keys, passkey credential IDs and
+assertions stay out of the trace. On the explorer's origin under `/app/`, Errand can
+hand over a trace of up to 4 MB through browser session storage. The explorer reads it
+once and removes it. Larger traces can still be downloaded from the active tab.
+Sessions that use a live model have no trace export because the format has no value
+for a live-model run yet.
 
 **Download my records** saves the principal's signed statements as compact JWS, the
 public device JWK and verification instructions. Exports contain no chat text or private
@@ -59,7 +86,8 @@ key. **Accounts** at `?preview=accounts` shows fictional example sign-ins.
 ## Engine host
 
 Both the built-in script and a live model in a host with the `sample` capability propose
-actions through the same tools. The browser loads `EngineHost` on demand. The host runs
+actions through the same tools. The app paints its shell before starting `EngineHost`. Hosted pages
+load the host in a separate chunk. The artifact packages the app as one HTML file. The host runs
 the fictional counterparties in-process, drives the reference engine, and publishes
 checked results after checkpointing. The router uses the verified payee when applying
 per-purchase and monthly limits. Stride is pinned, Peak is admitted through the retail

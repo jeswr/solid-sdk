@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney } from "@jeswr/agent-consent";
+import type { TraceEvent } from "@jeswr/agent-reference/host";
 import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
 import type { Authorize, EngineOpenOptions, SettledPurchase } from "./host/persist.js";
 import type {
@@ -14,6 +15,7 @@ import type {
 } from "./host/tools.js";
 import { type EngineStorage, indexedDbEngineStorage, type SavedChat } from "./storage.js";
 import type {
+  ActivityChecks,
   ActivityEntry,
   Chat,
   ChatMessage,
@@ -46,6 +48,7 @@ export type ApprovalResponse =
 
 export interface EngineOptions extends Omit<EngineOpenOptions, "commit"> {
   readonly commit?: string;
+  readonly openHost?: typeof EngineHost.open;
 }
 
 export class StoppedError extends Error {}
@@ -68,8 +71,10 @@ function initialState() {
     stopped: false,
     readOnly: true,
     working: false,
+    traceRevision: 0,
     core: "scripted",
     liveAvailable: false,
+    usedLive: false,
   } satisfies EngineState;
 }
 
@@ -80,6 +85,7 @@ export class Engine {
   readonly #storage: EngineStorage;
   #host?: EngineHost;
   #unsubscribe?: () => void;
+  #trace?: ReturnType<EngineHost["trace"]>;
   #state: EngineState = initialState();
   #listeners = new Set<() => void>();
   #current?: { ask: PrincipalAsk; chatId: string };
@@ -110,8 +116,8 @@ export class Engine {
       return;
     }
     try {
-      const { EngineHost } = await import("./host/host.js");
-      const host = await EngineHost.open({
+      const openHost = this.#options.openHost ?? (await import("./host/host.js")).EngineHost.open;
+      const host = await openHost({
         ...this.#options,
         storage: this.#storage,
         commit: this.#options.commit ?? "local",
@@ -121,7 +127,11 @@ export class Engine {
         return;
       }
       this.#host = host;
-      this.#unsubscribe = host.subscribe(() => this.#sync());
+      this.#unsubscribe = host.subscribe(() => {
+        this.#trace = undefined;
+        this.#sync();
+        this.#update({ traceRevision: this.#state.traceRevision + 1 });
+      });
       await this.#refreshChat();
       this.#sync();
       await this.#writes;
@@ -175,7 +185,7 @@ export class Engine {
         ? { ...entry, authority: "Simulated face check" }
         : entry,
     );
-    const chat = { ...saved, activity };
+    const chat = { ...saved, activity, usedLive: host.usedLive || saved.usedLive === true };
     if (
       activity.some((entry, index) => entry !== saved.activity[index]) &&
       kid &&
@@ -198,11 +208,11 @@ export class Engine {
       const state = this.#state;
       const patch = change?.(state);
       if (change && !patch) return;
-      const { chats, activeChat, activity } = { ...state, ...patch };
+      const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
       let saveFailed = this.#chatSaveFailed;
       if (kid && this.#host?.readOnly === false && this.#storage.saveChat) {
         try {
-          await this.#storage.saveChat(kid, { chats, activeChat, activity });
+          await this.#storage.saveChat(kid, { chats, activeChat, activity, usedLive });
           saveFailed = false;
         } catch {
           saveFailed = true;
@@ -243,10 +253,12 @@ export class Engine {
       clearTimeout(this.#expiry);
       this.#cancelRun();
       this.#current = undefined;
+      this.#trace = undefined;
       this.#questionChat = undefined;
       this.#chatSaveFailed = false;
       this.#update({
         ...initialState(),
+        traceRevision: this.#state.traceRevision + 1,
         pending: undefined,
         liveAvailable: this.#state.liveAvailable,
       });
@@ -280,6 +292,7 @@ export class Engine {
       ...(stopped ? { working: false } : {}),
       stopped,
       readOnly,
+      usedLive: host.usedLive || this.#state.usedLive,
       deviceKid,
       resumeBlocked: halted,
       needsSetup: !host.hasMandate && !readOnly && !stopped,
@@ -400,7 +413,7 @@ export class Engine {
           if (result.signedDecision === "approve")
             this.#resolve(chatId, requestId, "approved-once");
           if (result.purchase) this.#purchase(chatId, result.purchase);
-          if (result.mortgage) this.#mortgage(chatId, result.mortgage);
+          if (result.mortgage) this.#mortgage(chatId, result.mortgage, ask.actionDigest);
         }
         break;
       }
@@ -509,12 +522,14 @@ export class Engine {
       await this.#writes;
       this.#update({
         ...initialState(),
+        traceRevision: this.#state.traceRevision + 1,
         resetting: true,
         pending: undefined,
         deviceKid: undefined,
         liveAvailable: this.#state.liveAvailable,
       });
       this.#current = undefined;
+      this.#trace = undefined;
       this.#questionChat = undefined;
       this.#actionError = undefined;
       await this.#host.startOver(true);
@@ -538,6 +553,59 @@ export class Engine {
 
   exportRecords() {
     return this.#getHost().exportRecords();
+  }
+
+  recordInstruction(text: string) {
+    return this.#getHost().recordInstruction(text);
+  }
+
+  markLiveUsed() {
+    return this.#getHost().markLiveUsed();
+  }
+
+  #hostTrace() {
+    this.#trace ??= this.#getHost().trace();
+    return this.#trace;
+  }
+
+  #canExportTrace() {
+    return (
+      !this.#closed &&
+      !this.#chatLoad &&
+      !this.#state.readOnly &&
+      this.#state.core === "scripted" &&
+      !this.#state.usedLive &&
+      this.#host?.readOnly === false &&
+      !this.#host.usedLive
+    );
+  }
+
+  async sessionTrace() {
+    if (!this.#canExportTrace()) return;
+    const kid = this.#sessionKid;
+    const trace = await this.#getHost().trace();
+    if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
+    return {
+      ...trace,
+      generated: {
+        ...trace.generated,
+        notice: [
+          trace.generated.notice,
+          "For a removed settlement, look for the first byte-identical copy in the retained events for the same actionDigest or packet identified by packet.id or messageId.",
+          "A packet takes the actionDigest of its message-out when available.",
+          "An inbound event without a packet ID uses the preceding message-in with the same step, agent and gateRun.",
+          "A remaining unlinked copy uses the action digest when exactly one payment action has matching settlement.facts.",
+          "Look at that action's earlier events for the kept copy. Distinct settlement values are kept separately.",
+          "Repeated packet RDF serialisations and RDF invocation payloads keep their first byte-for-byte occurrence for the same packet.",
+        ].join(" "),
+      },
+      events: compactTraceEvents(trace.events),
+    };
+  }
+
+  async activityChecks(entry: ActivityEntry): Promise<ActivityChecks> {
+    const { events } = await this.#hostTrace();
+    return traceChecks(events, entry);
   }
 
   setCore(core: EngineState["core"]) {
@@ -651,17 +719,18 @@ export class Engine {
     this.#update({ storageNotice: this.#storageNotice() });
   }
 
-  #newActivity(entry: Omit<ActivityEntry, "id" | "at" | "checks">): ActivityEntry {
-    return { ...entry, checks: [], id: crypto.randomUUID(), at: this.#now() };
+  #newActivity(entry: Omit<ActivityEntry, "id" | "at">): ActivityEntry {
+    return { ...entry, id: crypto.randomUUID(), at: this.#now() };
   }
 
-  #blocked(chatId: string, stop: GateStop) {
+  #blocked(chatId: string, { traceSeq, ...stop }: GateStop) {
     const title = "The gate stopped this action";
     const entry = this.#newActivity({
       outcome: "stop",
       filter: "blocked",
       summary: stop.ruleText,
       detail: stop.reason,
+      traceSeq,
     });
     this.#appendMessage(
       chatId,
@@ -682,7 +751,6 @@ export class Engine {
       at,
       outcome: "go",
       filter: "purchases",
-      checks: [],
       summary: `Bought ${receipt.items[0]?.name ?? "item"} at ${receipt.store}`,
       detail: formatMoney(receipt.total),
       orderRef: receipt.orderRef,
@@ -722,7 +790,7 @@ export class Engine {
     });
   }
 
-  #mortgage(chatId: string, result: MortgageProgress) {
+  #mortgage(chatId: string, result: MortgageProgress, digest?: string) {
     if (result.status !== "decided") return;
     const { decision, sent } = result;
     const party = this.#getHost().partyName(decision.lender);
@@ -733,6 +801,7 @@ export class Engine {
       summary: headline,
       detail: party,
       authority: "Simulated face check",
+      digest,
     });
     this.#appendMessage(
       chatId,
@@ -785,14 +854,14 @@ export class Engine {
     }
   }
 
-  tools(chatId: string, signal: AbortSignal) {
+  tools(chatId: string, signal: AbortSignal, takeInstruction?: () => string | undefined) {
     const host = this.#getHost();
     return {
       searchProducts: async (query: ProductQuery, excludeSocks = false) => {
         const hits = await this.#progress(
           chatId,
           "Finding products",
-          () => host.tools.searchProducts(query),
+          () => host.tools.searchProducts(query, takeInstruction?.()),
           signal,
         );
         const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
@@ -806,7 +875,7 @@ export class Engine {
         const result = await this.#progress(
           chatId,
           "Checking the purchase",
-          () => host.tools.buyProduct(productId, variant, chatId),
+          () => host.tools.buyProduct(productId, variant, chatId, takeInstruction?.()),
           signal,
         );
         this.#purchase(chatId, result);
@@ -816,7 +885,7 @@ export class Engine {
         const products = await this.#progress(
           chatId,
           "Finding mortgages",
-          () => host.tools.compareLenders(),
+          () => host.tools.compareLenders(takeInstruction?.()),
           signal,
         );
         this.push(chatId, {
@@ -840,7 +909,7 @@ export class Engine {
         const result = await this.#progress(
           chatId,
           "Applying for a decision in principle",
-          () => host.tools.applyForDecision(lenderId),
+          () => host.tools.applyForDecision(lenderId, takeInstruction?.()),
           signal,
         );
         this.#mortgage(chatId, result);
@@ -850,7 +919,7 @@ export class Engine {
         const limits = await this.#progress(
           chatId,
           "Reading your mandate",
-          () => host.tools.explainRules(),
+          () => host.tools.explainRules(takeInstruction?.()),
           signal,
         );
         this.say(
@@ -873,6 +942,201 @@ export class Engine {
       },
     };
   }
+}
+
+/** Keep distinct versions and retain the first copy in the retained event window. */
+function compactTraceEvents(events: readonly TraceEvent[]): TraceEvent[] {
+  const payActions = new Map<string, string | null>();
+  const packetActions = new Map<string, string>();
+  for (const event of events) {
+    if (event.actionScope?.action === "pay" && event.actionDigest && event.settlement) {
+      const key = JSON.stringify(event.settlement.facts);
+      const previous = payActions.get(key);
+      // The same wire document can appear on a core proposal without an action digest.
+      payActions.set(
+        key,
+        previous === undefined || previous === event.actionDigest ? event.actionDigest : null,
+      );
+    }
+    if (event.kind === "message-out" && event.packet && event.actionDigest)
+      packetActions.set(event.packet.id, event.actionDigest);
+  }
+
+  const seen = new Set<string>();
+  const repeated = (field: string, scope: string | undefined, value: unknown) => {
+    if (!scope || value === undefined) return false;
+    const key = JSON.stringify([field, scope, value]);
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  };
+  const inboundPackets = new Map<string, string>();
+  return events.map((event) => {
+    const { packet, settlement } = event;
+    const run = JSON.stringify([event.step, event.agent, event.gateRun]);
+    if (event.kind === "message-in" && packet && event.gateRun !== undefined)
+      inboundPackets.set(run, packet.id);
+    const message =
+      packet?.id ??
+      event.messageId ??
+      (event.part === "inbound-gate" ? inboundPackets.get(run) : undefined);
+    const action =
+      event.actionDigest ??
+      (message && packetActions.get(message)) ??
+      (settlement && payActions.get(JSON.stringify(settlement.facts)));
+    let copy = event;
+    if (
+      settlement &&
+      repeated(
+        "settlement",
+        action ? `action:${action}` : message && `packet:${message}`,
+        settlement,
+      )
+    ) {
+      const { settlement: _duplicate, ...rest } = copy;
+      copy = rest;
+    }
+    if (!packet) return copy;
+    const { jsonld, rdf, context, attachments, ...metadata } = packet;
+    // The schema admits the RDF representation as a group, or the packet metadata alone.
+    let document =
+      rdf !== undefined && repeated("rdf", packet.id, { jsonld, rdf, context, attachments })
+        ? metadata
+        : packet;
+    const { raw, ...content } = packet.layers.content;
+    const body = property(raw, "body") ?? raw;
+    if (
+      property(property(body, "input"), "format") === "awp-rdf-packet/0.1" &&
+      repeated("rdf invocation", packet.id, raw)
+    ) {
+      document = { ...document, layers: { ...document.layers, content } };
+    }
+    return { ...copy, packet: document };
+  });
+}
+
+function property(value: unknown, key: string): unknown {
+  return value && typeof value === "object" && key in value
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function paymentFacts(event: TraceEvent): unknown {
+  const facts = event.settlement?.facts;
+  if (property(facts, "format") !== "awp-rdf-packet/0.1") return facts;
+  const jsonld = property(facts, "jsonld");
+  if (typeof jsonld !== "string") return;
+  try {
+    return JSON.parse(jsonld) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function purchaseGates(events: readonly TraceEvent[], orderRef: string | undefined) {
+  if (!orderRef) return;
+  const receipt = events.findLast(
+    (e) =>
+      e.part === "inbound-gate" &&
+      e.kind === "check" &&
+      e.check === "receipt" &&
+      e.verdict === "pass" &&
+      property(property(paymentFacts(e), "paymentAbout"), "paymentObject") === orderRef,
+  );
+  if (receipt?.gateRun === undefined) return;
+  // The receipt check matched this payment order ID against the shopper's recorded order.
+  const orderId = property(property(paymentFacts(receipt), "paymentAbout"), "id");
+  if (typeof orderId !== "string") return;
+  const [outbound, duplicate] = events.filter((e) => {
+    if (
+      e.part !== "outbound-gate" ||
+      e.kind !== "decision" ||
+      e.outcome !== "go" ||
+      e.actionScope?.action !== "pay" ||
+      e.seq >= receipt.seq
+    )
+      return false;
+    const facts = paymentFacts(e);
+    return property(facts, "id") === orderId && property(facts, "paymentObject") === orderRef;
+  });
+  if (!outbound || duplicate) return;
+  const inbound = events.find(
+    (e) =>
+      e.part === "inbound-gate" &&
+      e.kind === "decision" &&
+      e.outcome === "admit" &&
+      e.step === receipt.step &&
+      e.gateRun === receipt.gateRun &&
+      e.seq > receipt.seq,
+  );
+  if (inbound) return { outbound, inbound };
+}
+
+function traceChecks(events: readonly TraceEvent[], entry: ActivityEntry): ActivityChecks {
+  const errand = events.filter(({ agent }) => agent === "errand");
+  const purchase = entry.filter === "purchases";
+  const gates = purchase ? purchaseGates(errand, entry.orderRef) : undefined;
+  const question =
+    entry.filter === "asked" &&
+    errand.findLast((e) => e.kind === "ask-principal" && e.actionDigest === entry.digest);
+  const activityDecision = (e: TraceEvent) => {
+    if (e.kind !== "decision") return false;
+    if (entry.traceSeq !== undefined) return e.seq === entry.traceSeq;
+    if (
+      question &&
+      e.step === question.step &&
+      e.seq < question.seq &&
+      e.outcome === "ask-principal"
+    )
+      return (
+        e.actionDigest === entry.digest ||
+        (e.part === "inbound-gate" && e.reason === question.reason)
+      );
+    return (
+      entry.filter === "shared" &&
+      entry.digest !== undefined &&
+      e.actionDigest === entry.digest &&
+      e.outcome === "go"
+    );
+  };
+  const decision = purchase ? gates?.outbound : errand.findLast(activityDecision);
+  if (!decision) return { outbound: [], inbound: [] };
+  const inbound = purchase
+    ? gates?.inbound
+    : errand.findLast(
+        (e) =>
+          e.kind === "decision" &&
+          e.part === "inbound-gate" &&
+          e.step === decision.step &&
+          (entry.filter === "shared" || e.seq <= decision.seq),
+      );
+  const paymentOnly =
+    decision.actionScope?.action === "pay" &&
+    (decision.outcome === "go" || decision.outcome === "ask-principal");
+  const checksFor = (gate: TraceEvent | undefined) => {
+    if (gate?.gateRun === undefined) return [];
+    return errand.flatMap(({ seq, kind, step, part, gateRun, check, verdict, reason, caption }) =>
+      kind === "check" &&
+      check &&
+      verdict &&
+      reason &&
+      step === gate.step &&
+      part === gate.part &&
+      gateRun === gate.gateRun &&
+      seq < gate.seq &&
+      (part !== "outbound-gate" ||
+        !paymentOnly ||
+        verdict !== "pass" ||
+        /^P[1-8]$/.test(check) ||
+        check === "receipt")
+        ? [{ seq, check, verdict, reason, caption }]
+        : [],
+    );
+  };
+  return {
+    outbound: decision.part === "outbound-gate" ? checksFor(decision) : [],
+    inbound: checksFor(inbound),
+  };
 }
 
 export function fieldLabel(claimType: string): string {

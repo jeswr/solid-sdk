@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { createPublicKey, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
 import { EngineHost } from "../src/engine/host/host.js";
@@ -21,108 +21,27 @@ import {
   registrationKey,
   verifyAssertionSignature,
 } from "../src/ui/passkey-keys.js";
+import {
+  assertion,
+  authData,
+  b64url,
+  clientData,
+  coseKey,
+  ec,
+  env,
+  memoryStorage,
+  otherEc,
+  RAW,
+  RP,
+  registration,
+  rsaCoseKey,
+  subtle,
+} from "./helpers/passkey.js";
 
-const RP = "errand.example";
 const DIGEST = "sha-256:abc123";
-const subtle = globalThis.crypto.subtle;
-
-function b64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-async function rpHash(rp = RP): Promise<Uint8Array> {
-  return new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(rp)));
-}
-async function authData(flags: number, rp = RP): Promise<ArrayBuffer> {
-  const out = new Uint8Array(37);
-  out.set(await rpHash(rp), 0);
-  out[32] = flags;
-  return out.buffer;
-}
-function clientData(type: string, challenge: BufferSource, origin = `https://${RP}`): ArrayBuffer {
-  const c = new Uint8Array(ArrayBuffer.isView(challenge) ? challenge.buffer : challenge);
-  return new TextEncoder().encode(JSON.stringify({ type, challenge: b64url(c), origin }))
-    .buffer as ArrayBuffer;
-}
-function memoryStorage(initial: Record<string, string> = {}) {
-  const m = new Map(Object.entries(initial));
-  return {
-    getItem: (k: string) => m.get(k) ?? null,
-    setItem: (k: string, v: string) => void m.set(k, v),
-    removeItem: (k: string) => void m.delete(k),
-    map: m,
-  };
-}
-
-interface Fake {
-  create?: (o: CredentialCreationOptions) => Promise<unknown>;
-  get?: (o: CredentialRequestOptions) => Promise<unknown>;
-}
-function env(fake: Fake, over: Partial<PasskeyEnv> = {}): PasskeyEnv & { calls: string[] } {
-  const calls: string[] = [];
-  return {
-    credentials: {
-      create: async (o) => {
-        calls.push("create");
-        if (!fake.create) throw new Error("no create");
-        return (await fake.create(o as CredentialCreationOptions)) as Credential;
-      },
-      get: async (o) => {
-        calls.push("get");
-        if (!fake.get) throw new Error("no get");
-        return (await fake.get(o as CredentialRequestOptions)) as Credential;
-      },
-    },
-    platformAvailable: async () => true,
-    allows: () => true,
-    rpId: RP,
-    origin: `https://${RP}`,
-    storage: memoryStorage(),
-    subtle,
-    random: (b) => globalThis.crypto.getRandomValues(b),
-    calls,
-    ...over,
-  };
-}
-const RAW = new Uint8Array([1, 2, 3, 4]);
-const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const otherEc = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const otherRsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const shortRsa = generateKeyPairSync("rsa", { modulusLength: 1024 });
-
-function coseKey(publicKey: KeyObject): Buffer {
-  const jwk = publicKey.export({ format: "jwk" });
-  if (jwk.x && jwk.y) {
-    return Buffer.concat([
-      Buffer.from("a5010203262001215820", "hex"),
-      Buffer.from(jwk.x, "base64url"),
-      Buffer.from("225820", "hex"),
-      Buffer.from(jwk.y, "base64url"),
-    ]);
-  }
-  if (!jwk.n || !jwk.e) throw new Error("expected a test RSA key");
-  return rsaCoseKey(jwk.n, jwk.e);
-}
-
-function rsaCoseKey(modulus: string, exponent: string): Buffer {
-  const byteString = (value: string) => {
-    const bytes = Buffer.from(value, "base64url");
-    const length = bytes.length;
-    const header =
-      length < 24
-        ? [0x40 + length]
-        : length < 256
-          ? [0x58, length]
-          : [0x59, length >> 8, length & 0xff];
-    return Buffer.concat([Buffer.from(header), bytes]);
-  };
-  return Buffer.concat([
-    Buffer.from("a401030339010020", "hex"),
-    byteString(modulus),
-    Buffer.from([0x21]),
-    byteString(exponent),
-  ]);
-}
 
 function passkeyRecord(publicKey = ec.publicKey, pending = false) {
   return JSON.stringify({
@@ -138,103 +57,6 @@ function storedPasskey(publicKey = ec.publicKey) {
 
 const verifyUser = (digest: string, displayName: string, environment: PasskeyEnv) =>
   runVerification(digest, displayName, () => environment);
-
-function registration(
-  options: {
-    flags?: number;
-    tamper?: boolean;
-    legacy?: boolean;
-    coseOnly?: boolean;
-    noKey?: boolean;
-    publicKey?: KeyObject;
-    extensionsHex?: string;
-  } = {},
-) {
-  return async (o: CredentialCreationOptions) => {
-    const challenge = options.tamper
-      ? new Uint8Array(48)
-      : (o.publicKey?.challenge as BufferSource);
-    const key = options.publicKey ?? ec.publicKey;
-    const header = Buffer.from(await authData(options.flags ?? 0x45));
-    const cose = options.noKey ? Buffer.alloc(0) : coseKey(key);
-    const extensions = Buffer.from(options.extensionsHex ?? "", "hex");
-    const ad = Uint8Array.from(
-      Buffer.concat([
-        header,
-        Buffer.alloc(16),
-        Buffer.from([0, RAW.length]),
-        RAW,
-        cose,
-        extensions,
-      ]),
-    ).buffer;
-    const length =
-      ad.byteLength < 256
-        ? [0x58, ad.byteLength]
-        : [0x59, ad.byteLength >> 8, ad.byteLength & 0xff];
-    const attestationObject = Uint8Array.from(
-      Buffer.concat([
-        Buffer.from("a363666d74646e6f6e656761747453746d74a0686175746844617461", "hex"),
-        Buffer.from(length),
-        Buffer.from(ad),
-      ]),
-    ).buffer;
-    return {
-      rawId: RAW.buffer,
-      response: {
-        clientDataJSON: clientData("webauthn.create", challenge),
-        attestationObject,
-        ...(options.legacy ? {} : { getAuthenticatorData: () => ad }),
-        ...(options.legacy || options.coseOnly || options.noKey
-          ? {}
-          : {
-              getPublicKey: () =>
-                Uint8Array.from(key.export({ type: "spki", format: "der" })).buffer,
-              getPublicKeyAlgorithm: () => (key.asymmetricKeyType === "rsa" ? -257 : -7),
-            }),
-      },
-    };
-  };
-}
-
-function assertion(
-  flags = 0x05,
-  opts: {
-    type?: string;
-    rp?: string;
-    raw?: Uint8Array;
-    tamper?: boolean;
-    signature?: "missing" | "invalid" | "malformed" | "wrong-key";
-    privateKey?: KeyObject;
-  } = {},
-) {
-  return async (o: CredentialRequestOptions) => {
-    const pk = o.publicKey as PublicKeyCredentialRequestOptions;
-    expect(pk.userVerification).toBe("required");
-    const challenge = opts.tamper ? new Uint8Array(48) : (pk.challenge as Uint8Array);
-    const clientDataJSON = clientData(opts.type ?? "webauthn.get", challenge);
-    const authenticatorData = await authData(flags, opts.rp);
-    let signature: ArrayBuffer | undefined;
-    if (opts.signature !== "missing") {
-      const hash = await subtle.digest("SHA-256", clientDataJSON);
-      const signed = Buffer.concat([Buffer.from(authenticatorData), Buffer.from(hash)]);
-      if (opts.signature === "invalid") signed[36] = 1;
-      const key =
-        opts.signature === "wrong-key" ? otherEc.privateKey : (opts.privateKey ?? ec.privateKey);
-      const der = sign("sha256", signed, key);
-      if (opts.signature === "malformed") der[0] = 0x31;
-      signature = Uint8Array.from(der).buffer;
-    }
-    return {
-      rawId: (opts.raw ?? RAW).buffer,
-      response: {
-        clientDataJSON,
-        authenticatorData,
-        signature,
-      },
-    };
-  };
-}
 
 describe("browser WebAuthn policy", () => {
   it.each([
@@ -890,6 +712,44 @@ it.each([
   ).rejects.toMatchObject({ name: "AuthorizationError" });
   expect(await engine.exportRecords()).toEqual(before);
   expect(engine.getState().pending?.request).toEqual(request);
+});
+
+it("keeps the verified passkey credential and assertion out of the session trace", async () => {
+  const { engine, request } = await askForSocks();
+  const get = assertion();
+  const proof: ArrayBuffer[] = [];
+  const environment = env({
+    create: registration(),
+    get: async (options) => {
+      const response = await get(options);
+      const { clientDataJSON, authenticatorData, signature } = response.response;
+      if (!signature) throw new Error("Expected a signed assertion");
+      proof.push(clientDataJSON, authenticatorData, signature);
+      return response;
+    },
+  });
+  try {
+    await engine.respond(request.id, { kind: "deny" }, (_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
+    );
+    expect(environment.calls).toEqual(["create", "get"]);
+    expect(proof).toHaveLength(3);
+    const trace = await engine.sessionTrace();
+    expect(trace?.events.some(({ approvalDecision }) => approvalDecision === "deny")).toBe(true);
+    expect(trace?.standIns).not.toContainEqual({
+      what: "Device verification",
+      replacedBy: "Simulated passkey",
+    });
+    const json = JSON.stringify(trace);
+    expect(json).not.toMatch(/"d"\s*:|"credentialId"|"authenticatorData"|"clientDataJSON"/);
+    expect(json).not.toContain(`"${b64url(RAW)}"`);
+    for (const bytes of proof) {
+      expect(json).not.toContain(Buffer.from(bytes).toString("base64url"));
+      expect(json).not.toContain(Buffer.from(bytes).toString("base64"));
+    }
+  } finally {
+    await engine.close();
+  }
 });
 
 it("changes the WebAuthn prefix when any draft byte changes", async () => {

@@ -81,6 +81,7 @@ export interface SettledPurchase {
 
 export interface TraceCheckpoint {
   readonly events: readonly TraceEvent[];
+  readonly usedLive?: boolean;
   readonly dropped: number;
   readonly step: number;
   readonly steps: Readonly<Record<number, string>>;
@@ -146,6 +147,7 @@ export function readSnapshot(saved: StoredEngine): EngineSnapshot | undefined {
     !snapshot.questions ||
     !Array.isArray(snapshot.payments) ||
     !trace ||
+    (trace.usedLive !== undefined && typeof trace.usedLive !== "boolean") ||
     !Array.isArray(trace.events) ||
     trace.events.length > TRACE_LIMIT ||
     !Number.isSafeInteger(trace.dropped) ||

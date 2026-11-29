@@ -245,6 +245,7 @@ export class EngineHost {
   #commit: string;
   #recorder: TraceRecorder;
   #steps: string[] = [];
+  #usedLive = false;
   #queue: Promise<unknown> = Promise.resolve();
   #currentMandate?: OwnerMandate;
   get #mandate(): OwnerMandate {
@@ -268,11 +269,11 @@ export class EngineHost {
     this.#now = now;
     this.#commit = commit;
     const tools: ShoppingTools = {
-      searchProducts: (query: string | ProductQuery) =>
-        this.#tool("Search products", () => this.#search(query)),
-      buyProduct: (productId: string, variant?: string, chatId?: string) =>
-        this.#tool("Buy a product", () => this.#buy(productId, variant, chatId)),
-      explainRules: () =>
+      searchProducts: (query, instruction) =>
+        this.#tool("Search products", () => this.#search(query), true, instruction),
+      buyProduct: (productId, variant, chatId, instruction) =>
+        this.#tool("Buy a product", () => this.#buy(productId, variant, chatId), true, instruction),
+      explainRules: (instruction) =>
         this.#tool(
           "Explain spending rules",
           async () => {
@@ -284,10 +285,12 @@ export class EngineHost {
             );
           },
           false,
+          instruction,
         ),
-      compareLenders: () => this.#tool("Compare lenders", () => this.#compare()),
-      applyForDecision: (id: string) =>
-        this.#tool("Apply for a decision in principle", () => this.#apply(id)),
+      compareLenders: (instruction) =>
+        this.#tool("Compare lenders", () => this.#compare(), true, instruction),
+      applyForDecision: (id, instruction) =>
+        this.#tool("Apply for a decision in principle", () => this.#apply(id), true, instruction),
     };
     // Preserve enumeration for callers using the original shopping-only tools listing.
     Object.defineProperties(tools, {
@@ -416,6 +419,10 @@ export class EngineHost {
 
   get readOnly(): boolean {
     return !!this.#options && (!this.#writer || (!this.#ready && !this.#halted));
+  }
+
+  get usedLive(): boolean {
+    return this.#options ? this.#archive.usedLive === true : this.#usedLive;
   }
 
   get halted(): boolean {
@@ -1089,7 +1096,24 @@ export class EngineHost {
     );
   }
 
-  trace(): Promise<TraceFile> {
+  recordInstruction(text: string): Promise<void> {
+    return this.#tool("Message Errand", async () => {
+      this.#world.shopper.instruct(text);
+    });
+  }
+
+  markLiveUsed(): Promise<void> {
+    if (this.usedLive) return Promise.resolve();
+    return this.#tool(
+      "Start a live model turn",
+      async () => {
+        this.#usedLive = true;
+      },
+      false,
+    );
+  }
+
+  trace(): Promise<TraceFile & { readonly droppedEvents: number }> {
     return this.#serial(async () => {
       if (this.#halted) throw new Error(SAVE_FAILED);
       if (!this.#options) await this.#recorder.complete();
@@ -1107,7 +1131,7 @@ export class EngineHost {
         schema: "agent-trace/0.1",
         useCase: "shopping-agent",
         path: "main",
-        scenario: { id: "errand-session", title: "Errand shopping session", steps },
+        scenario: { id: "errand-session", title: "Errand session", steps },
         configuration: BASELINE,
         parties: traceParties(),
         agents: traceAgents(),
@@ -1119,6 +1143,9 @@ export class EngineHost {
             replacedBy: "Simulated face check in the wider Errand demo",
           },
           { what: "Payment settlement", replacedBy: "Fictional payment provider ledger" },
+          ...(this.#options?.demoMode || this.#external?.demoMode
+            ? [{ what: "Device verification", replacedBy: "Simulated passkey" }]
+            : []),
         ],
         generated: {
           commit: this.#commit,
@@ -1126,7 +1153,8 @@ export class EngineHost {
           notice: dropped === 0 ? NOTICE : `${NOTICE} ${dropped} earlier events were omitted.`,
         },
         events: recent,
-      } satisfies TraceFile);
+        droppedEvents: dropped,
+      });
     });
   }
 
@@ -1314,6 +1342,7 @@ export class EngineHost {
     this.#published = [];
     this.#questionWords = {};
     this.#archive = EMPTY_TRACE;
+    this.#usedLive = false;
     this.#receipts = [];
     this.#newReceipt = undefined;
     this.#recorder = new TraceRecorder();
@@ -1437,6 +1466,7 @@ export class EngineHost {
     }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
     this.#archive = snapshot?.trace ?? EMPTY_TRACE;
+    this.#usedLive = this.#archive.usedLive === true;
     this.#receipts = snapshot?.receipts ?? [];
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
@@ -1500,6 +1530,7 @@ export class EngineHost {
     const withEvents = new Set(recent.map(({ step }) => step));
     const trace: TraceCheckpoint = {
       events: recent,
+      ...(this.#usedLive ? { usedLive: true } : {}),
       dropped: this.#archive.dropped + dropped,
       step,
       steps: Object.fromEntries(
@@ -1662,7 +1693,12 @@ export class EngineHost {
       throw new MandateChanged();
   }
 
-  #tool<T>(title: string, run: () => Promise<T>, requiresMandate = true): Promise<T> {
+  #tool<T>(
+    title: string,
+    run: () => Promise<T>,
+    requiresMandate = true,
+    instruction?: string,
+  ): Promise<T> {
     const epoch = this.#epoch;
     const wasStopped = this.stopped;
     return this.#step(title, async () => {
@@ -1670,6 +1706,7 @@ export class EngineHost {
       if (wasStopped || this.#epoch !== epoch) throw stopped();
       if (requiresMandate && !this.#installedMandate)
         throw new Error("Set the principal's mandate first");
+      if (instruction !== undefined) this.#world.shopper.instruct(instruction);
       const result = await run();
       await this.#guard();
       return result;
@@ -2100,6 +2137,8 @@ export class EngineHost {
     const decision = events.findLast(
       (event) =>
         event.agent === "errand" &&
+        event.part === "outbound-gate" &&
+        event.kind === "decision" &&
         event.outcome === "stop" &&
         event.actionScope?.conversation === taskId,
     );
@@ -2118,6 +2157,7 @@ export class EngineHost {
           outcome: "stop",
           reason: decision.reason,
           ruleText: check.rule?.text ?? check.caption,
+          traceSeq: this.#archive.dropped + this.#archive.events.length + decision.seq,
           quoted,
           source,
         }
