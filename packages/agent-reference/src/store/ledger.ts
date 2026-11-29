@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 /**
  * The evidence ledger: an append-only, hash-chained log of the separate records
  * (verification, representation, source authority, authorisation, agreement, grant,
@@ -182,6 +183,11 @@ function validSeal(entry: LedgerRangeEntry, rowIndex: number): boolean {
       ledgerDigest({ ...header, recordDigest }, rowIndex) === hash
     );
   return record !== null && ledgerDigest({ ...header, record }, rowIndex) === hash;
+}
+
+/** Check a disclosed row's seal independently of its chain and statement continuity. */
+export function verifyLedgerEntrySeal(entry: LedgerEntry): boolean {
+  return validSeal(entry, 0);
 }
 
 export interface MemoryLedgerOptions {
@@ -670,13 +676,24 @@ export interface LedgerCheck {
   readonly scope: string;
 }
 
-function isImplementationActivation(entry: LedgerEntry): boolean {
+function isImplementationActivation(entry: LedgerRangeEntry): boolean {
   return (
     entry.sealVersion === 2 &&
-    entry.record.type === "implementation-statement" &&
+    entry.record?.type === "implementation-statement" &&
     entry.record.producer !== "core" &&
     entry.record.digest === entry.statement
   );
+}
+
+function implementationContinuityProblem(
+  entry: LedgerRangeEntry,
+  statement: string | undefined,
+): string | undefined {
+  if (entry.sealVersion === undefined)
+    return statement === undefined ? undefined : "legacy entry after implementation activation";
+  if (entry.record?.type === "implementation-statement")
+    return isImplementationActivation(entry) ? undefined : "invalid implementation activation";
+  if (entry.statement !== statement) return "implementation statement is not in force";
 }
 
 function prefixCheckpoint(entries: readonly LedgerEntry[]): LedgerEntry | undefined {
@@ -750,14 +767,9 @@ export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
     if (e.seq !== (first?.seq ?? 1) + i) return fail(i, "sequence gap");
     if (e.prev !== prev) return fail(i, "broken link");
     if (!validSeal(e, i)) return fail(i, "hash mismatch");
-    if (e.record.type === "implementation-statement") {
-      if (!isImplementationActivation(e)) return fail(i, "invalid implementation activation");
-      statement = e.statement;
-    } else if (e.sealVersion === 2 && (!statement || e.statement !== statement)) {
-      return fail(i, "implementation statement is not in force");
-    } else if (e.sealVersion === undefined && statement !== undefined) {
-      return fail(i, "legacy entry after implementation activation");
-    }
+    const problem = implementationContinuityProblem(e, statement);
+    if (problem) return fail(i, problem);
+    statement = e.statement;
     prev = e.hash;
   }
   return {
@@ -793,13 +805,14 @@ export function verifyLedgerAtHead(
 /**
  * Brief 31 item 4: recompute a range of the chain that starts after an anchor entry. The
  * first entry must follow the anchor's sequence and link to its hash; the rest must link
- * through. Whether the anchor itself is attested is the caller's check.
+ * through. The caller verifies the anchor and its statement in force, if any.
  */
 export function verifyLedgerRange(
   entries: readonly LedgerRangeEntry[],
   anchor: LedgerHead,
   terminal?: LedgerHead,
   witnessedApprovals?: ReadonlySet<string>,
+  anchorStatement?: string,
 ): LedgerCheck {
   const scope =
     "chain integrity of the entries after an attested anchor; does not establish entries before the anchor or after the last one";
@@ -813,7 +826,13 @@ export function verifyLedgerRange(
   const tail = entries.at(-1);
   if (!tail || !terminal)
     return { ok: false, entries: entries.length, problem: "missing range terminal", scope };
+  if (
+    anchorStatement !== undefined &&
+    (anchor.seq === 0 || !STATEMENT_DIGEST.test(anchorStatement))
+  )
+    return fail(entries[0], "invalid anchor implementation statement");
   let prev = anchor.hash;
+  let statement = anchorStatement;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (!e) return fail(e, "invalid ledger entry");
@@ -829,6 +848,9 @@ export function verifyLedgerRange(
       )
     )
       return fail(e, "hash mismatch");
+    const problem = implementationContinuityProblem(e, statement);
+    if (problem) return fail(e, problem);
+    statement = e.statement;
     prev = e.hash;
   }
   if (terminal.seq !== tail.seq || terminal.hash !== tail.hash)

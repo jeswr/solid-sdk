@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 /**
  * Implementation descriptions and configuration selection (framework A3, A9, D).
  *
@@ -114,6 +115,12 @@ export interface ScenarioRunManifest {
   }[];
 }
 
+const scenarioRunManifestSchema = z.object({
+  paths: z.array(
+    z.object({ scenario: z.string(), status: z.string(), configuration: z.string().optional() }),
+  ),
+});
+
 export class ConformanceClaimError extends Error {
   override readonly name = "ConformanceClaimError";
 
@@ -151,9 +158,12 @@ export function requireConformanceClaim(
   const configuration = claimConfiguration(current.configuration);
   if (!includesRequiredScenarios(current))
     throw new ConformanceClaimError("missing required scenarios");
+  const evidence = scenarioRunManifestSchema.optional().safeParse(manifest);
+  if (!evidence.success)
+    throw new ConformanceClaimError("expected a well-formed scenario manifest");
   const runs = new Set<string>();
   const failures = new Set<string>();
-  for (const row of manifest?.paths ?? []) {
+  for (const row of evidence.data?.paths ?? []) {
     const id = row.configuration ?? "baseline";
     if (claimConfiguration(id.includes("/") ? id : `${id}/0.1`) !== configuration) continue;
     (row.status === "runs" ? runs : failures).add(row.scenario);

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -70,6 +71,7 @@ export const anchorReceiptSchema = z.strictObject({
   subjectParty: id,
   seq: z.number().int().positive(),
   hash: z.string(),
+  statement: chainDigest.optional(),
   at: iso,
   interval: z
     .strictObject({
@@ -354,7 +356,8 @@ export class LocalForum {
       };
     const range = segment.entries.map((s) => s.entry) as LedgerRangeEntry[];
     const entries = range.filter((entry): entry is LedgerEntry => entry.record !== null);
-    if (segment.anchor && !(await this.anchorAttested(segment.anchor, segment, peer)))
+    const anchor = segment.anchor && (await this.anchorAttested(segment.anchor, segment, peer));
+    if (segment.anchor && !anchor)
       return {
         ok: false,
         reason: "evidence-invalid",
@@ -379,7 +382,13 @@ export class LocalForum {
         point: { problem: "terminal-not-attested" },
       };
     const approvals = new Set(terminal.approvalRedactions);
-    const chain = verifyLedgerRange(range, segment.anchor ?? LEDGER_GENESIS, terminal, approvals);
+    const chain = verifyLedgerRange(
+      range,
+      segment.anchor ?? LEDGER_GENESIS,
+      terminal,
+      approvals,
+      anchor?.statement,
+    );
     if (!chain.ok)
       return {
         ok: false,

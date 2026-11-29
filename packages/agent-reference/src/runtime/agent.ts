@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -192,6 +193,7 @@ import {
   MemoryLedger,
   verifyLedger,
   verifyLedgerAtHead,
+  verifyLedgerEntrySeal,
   verifyLedgerRange,
 } from "../store/ledger.js";
 import type {
@@ -3530,7 +3532,9 @@ export class AgentRuntime {
         record.recipient === intent.recipient &&
         record.purpose === intent.purpose,
     );
-    if (!entry || !verifyLedgerRange([entry], { seq: entry.seq - 1, hash: entry.prev }, entry).ok)
+    if (!entry) return false;
+    const anchor = { seq: entry.seq - 1, hash: entry.prev };
+    if (!verifyLedgerRange([entry], anchor, entry, undefined, this.statementAt(entries, anchor)).ok)
       return false;
     const statement = entry.record.statement as JsonObject | undefined;
     if (!statement || statement.claimType !== claimType) return false;
@@ -4118,6 +4122,21 @@ export class AgentRuntime {
     return head;
   }
 
+  private statementAt(entries: readonly LedgerEntry[], point: LedgerHead): string | undefined {
+    const first = entries[0];
+    if (first && first.seq === point.seq + 1 && first.prev === point.hash)
+      return checkpointedImplementation(entries)?.statement;
+    return entries.find(({ seq, hash }) => seq === point.seq && hash === point.hash)?.statement;
+  }
+
+  /** Statement at a verified record point, for a peer to include in its anchor receipt. */
+  recordStatementAt(point: LedgerHead): string | undefined {
+    const entries = this.auditEntries();
+    if (!verifyLedgerAtHead(entries, this.trustedAuditHead()).ok)
+      throw Error("this agent's record head is unavailable");
+    return this.statementAt(entries, point);
+  }
+
   /** Original approval rows a peer needs to attest legacy redactions for this interval. */
   legacyApprovalsForRecord(from: LedgerHead, through: LedgerHead): readonly LedgerEntry[] {
     const all = this.auditEntries();
@@ -4125,7 +4144,7 @@ export class AgentRuntime {
       throw Error("this agent's record head is unavailable");
     if (from.seq === through.seq && from.hash === through.hash) return [];
     const rows = all.filter(({ seq }) => seq > from.seq && seq <= through.seq);
-    if (!verifyLedgerRange(rows, from, through).ok)
+    if (!verifyLedgerRange(rows, from, through, undefined, this.statementAt(all, from)).ok)
       throw Error("the retained record does not match the witnessed interval");
     return copyData(rows.filter((entry) => !entry.recordDigest && legacyApprovalRedaction(entry)));
   }
@@ -4140,6 +4159,7 @@ export class AgentRuntime {
       party: string;
       seq: number;
       hash: string;
+      statement?: string;
       interval?: { conversation: string; from: LedgerHead };
     },
     legacyApprovals: readonly LedgerEntry[] = [],
@@ -4155,7 +4175,7 @@ export class AgentRuntime {
           !head.interval ||
           entry.seq > head.seq ||
           entry.seq <= head.interval.from.seq ||
-          !verifyLedgerRange([entry], { seq: entry.seq - 1, hash: entry.prev }, entry).ok
+          !verifyLedgerEntrySeal(entry)
         )
           throw Error("invalid approval row for the witnessed interval");
         return digestOf(redacted);
@@ -4170,6 +4190,7 @@ export class AgentRuntime {
         subjectParty: head.party,
         seq: head.seq,
         hash: head.hash,
+        ...(head.statement !== undefined ? { statement: head.statement } : {}),
         ...(head.interval ? { interval: head.interval } : {}),
         ...redactions,
         at,
@@ -4205,7 +4226,11 @@ export class AgentRuntime {
       const entries = all.filter(
         (entry) => entry.seq > (anchor?.seq ?? 0) && (!terminal || entry.seq <= terminal.seq),
       );
-      if (terminal && !verifyLedgerRange(entries, anchor ?? LEDGER_GENESIS, terminal).ok)
+      const from = anchor ?? LEDGER_GENESIS;
+      if (
+        terminal &&
+        !verifyLedgerRange(entries, from, terminal, undefined, this.statementAt(all, from)).ok
+      )
         throw Error("the retained record does not match the witnessed interval");
       let witnessedApprovals: readonly string[] = [];
       if (
@@ -4261,6 +4286,7 @@ export class AgentRuntime {
           if (
             approval ||
             (anchor &&
+              !(entry.sealVersion === 2 && entry.record.type === "implementation-statement") &&
               !messages.some(
                 ({ direction, digest }) =>
                   this.rangeMessageRecord(entry.record, conversation) &&
@@ -4802,14 +4828,15 @@ export class AgentRuntime {
       const items = new Set<string>();
       for (const { entry, proof } of segment.entries) {
         const payload = await this.readOwnRecordProof(proof, "awp-record-entry+jws");
+        if (!payload || digestOf(payload) !== digestOf(entry)) return undefined;
+        if (entry.sealVersion === 2 && entry.record?.type === "implementation-statement") {
+          if (!(await this.verifiedImplementationRecord(entry))) return undefined;
+          continue;
+        }
         if (
-          !payload ||
-          digestOf(payload) !== digestOf(entry) ||
-          (entry.record &&
-            (!this.rangeMessageRecord(entry.record, segment.conversation) ||
-              !segment.messages.some(({ digest, direction }) =>
-                hasMessage(entry, digest, direction),
-              )))
+          entry.record &&
+          (!this.rangeMessageRecord(entry.record, segment.conversation) ||
+            !segment.messages.some(({ digest, direction }) => hasMessage(entry, digest, direction)))
         )
           return undefined;
       }

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
@@ -13,6 +14,7 @@ import {
   baselineClaim,
   ConformanceClaimError,
   conformanceClaimSchema,
+  type ScenarioRunManifest,
 } from "../src/profile/description.js";
 import { controlsFixture } from "./helpers/runtime-controls.js";
 
@@ -178,6 +180,23 @@ it.each([
   await expect(
     f.make({ description: { conformance: [candidate] }, scenarioRuns }),
   ).rejects.toBeInstanceOf(ConformanceClaimError);
+  expect(f.ledger.entries()).toEqual([]);
+});
+
+it.each([
+  ["non-array paths", { paths: 5 }],
+  ["missing paths", {}],
+  ["non-string scenario", { paths: [...manifest.paths, { scenario: 5, status: "runs" }] }],
+  ["non-string status", { paths: [...manifest.paths, { scenario: "other", status: 5 }] }],
+  [
+    "non-string configuration",
+    { paths: [...manifest.paths, { scenario: "other", status: "runs", configuration: 5 }] },
+  ],
+] as const)("raises the typed manifest error for %s", async (_label, malformed) => {
+  const f = await controlsFixture();
+  const attempt = f.make({ conformance: [claim], scenarioRuns: malformed as ScenarioRunManifest });
+  await expect(attempt).rejects.toBeInstanceOf(ConformanceClaimError);
+  await expect(attempt).rejects.toThrow("expected a well-formed scenario manifest");
   expect(f.ledger.entries()).toEqual([]);
 });
 

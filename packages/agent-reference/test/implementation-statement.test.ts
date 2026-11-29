@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -11,7 +12,8 @@ import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { verifyCompact } from "../src/mechanisms/jws.js";
 import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
-import { TYP } from "../src/mechanisms/statements.js";
+import { auditReleases } from "../src/mechanisms/record-audit.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { operationKey } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
@@ -181,6 +183,83 @@ it.each([
     expect(
       verifyLedger([oldEntry, { ...entry, statement: digestOf("other") }, ...entries.slice(2)]).ok,
     ).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each(["memory", "file"])("upgrades a %s ledger with a legacy reading", async (backend) => {
+  const dir = mkdtempSync(join(tmpdir(), "awp-legacy-reading-"));
+  try {
+    const f = await controlsFixture();
+    const at = f.now().toISOString();
+    const path = join(dir, "ledger.jsonl");
+    const old = backend === "memory" ? new MemoryLedger() : new FileLedger(path);
+    old.append({ type: "mandate-loaded" }, at);
+    const implementation = {
+      id: "urn:test:legacy-reading-implementation",
+      issuer: f.receiver.identity.actor,
+      core: { id: "urn:test:legacy-reader", version: "1", kind: "model" },
+      description: { describes: f.receiver.identity.actor },
+    };
+    const implementationDigest = digestOf(implementation);
+    old.append(
+      {
+        type: "implementation-statement",
+        id: implementation.id,
+        digest: implementationDigest,
+        jws: await signStatement(f.receiver.actorKey, TYP.implementation, implementation),
+        at,
+      },
+      at,
+    );
+    const reading = {
+      id: "urn:test:legacy-reading",
+      issuer: f.receiver.identity.actor,
+      subject: "urn:test:document",
+      claimType: "test-summary",
+      value: "Fictional summary",
+      method: "model-output",
+      asOf: at,
+      originalDigest: digestOf("fictional document"),
+      implementation: implementation.id,
+      implementationDigest,
+    };
+    old.append({ type: "reading", statement: reading, digest: digestOf(reading), at }, at);
+    const reopen = (ledger: MemoryLedger | FileLedger) =>
+      backend === "memory"
+        ? MemoryLedger.from(ledger.entries(), { expectedHead: ledger.head() })
+        : new FileLedger(path);
+    const legacyEntries = old.entries();
+    const legacyHead = old.head();
+    expect(legacyEntries.map(({ sealVersion }) => sealVersion)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect.soft(verifyLedger(legacyEntries)).toMatchObject({ ok: true });
+    expect
+      .soft(await auditReleases(legacyEntries, () => undefined, { head: legacyHead }))
+      .toMatchObject({
+        chain: "intact",
+      });
+    f.store.save({ ...f.store.load(), ledgerAuditHead: legacyHead });
+    const ledger = reopen(old);
+    const runtime = await f.make({ ledger });
+    expect((await runtime.receive(await f.signed(1))).disposition).toBe("accepted");
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, judged: 1, inside: 1 });
+    const head = runtime.recordHead();
+    await runtime.close();
+    const entries = reopen(ledger).entries();
+    expect(entries.slice(0, legacyEntries.length)).toEqual(legacyEntries);
+    expect(entries[legacyEntries.length]).toMatchObject({
+      sealVersion: 2,
+      statement: runtime.implementationStatementDigest,
+      record: { type: "implementation-statement" },
+    });
+    expect(entries.at(-1)).toMatchObject({ record: { type: "record-audit" } });
+    expect(verifyLedgerAtHead(entries, head)).toMatchObject({ ok: true });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

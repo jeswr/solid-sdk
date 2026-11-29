@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 
 import {
   AuditWriter,
@@ -1184,12 +1185,14 @@ it("opens the durable gate under the process lease and closes it after executor 
   }
 });
 
-it("signs the daemon gate program and a host-declared model as distinct implementations", async () => {
+it.each([
+  undefined,
+  { id: "urn:test:proposal-model", version: "1", kind: "model" } as const,
+])("signs the configured Proposer implementation %j", async (proposerImplementation) => {
+  const h = harness();
   const root = await mkdtemp(join(tmpdir(), "awp-gate-core-"));
   const directory = join(root, "gate");
   const now = () => new Date(AT);
-  const program = { id: "urn:jeswr:agent-daemon:gate-program", version: "0.1.0", kind: "program" };
-  const model = { id: "urn:test:proposal-model", version: "1", kind: "model" } as const;
   try {
     await initGate({
       directory,
@@ -1200,24 +1203,27 @@ it("signs the daemon gate program and a host-declared model as distinct implemen
       confirm: async () => true,
     });
     const key = (await readGate(directory)).actorKey;
-    for (const core of [undefined, model]) {
-      const gate = await openGate({ directory, now, core });
-      await gate.close();
-      const entry = readLedgerSegment(join(directory, "ledger.jsonl")).findLast(
-        ({ record }) => record.type === "implementation-statement",
-      );
-      expect(
-        await verifyCompact(String(entry?.record.jws), {
-          typ: "awp-implementation+jws",
-          allowedAlgs: [key.alg],
-          limits: DEFAULT_LIMITS,
-          resolve: (kid) => (kid === key.kid ? key : undefined),
-        }),
-      ).toMatchObject({
-        outcome: "valid",
-        payload: { issuer: AGENT_ID, core: core ?? program },
-      });
-    }
+    const options = {
+      ...h.options,
+      accounts: [],
+      gate: createInboundGate({ directory, now }),
+      proposerImplementation,
+    };
+    await createDaemon(options).once();
+    const entry = readLedgerSegment(join(directory, "ledger.jsonl")).findLast(
+      ({ record }) => record.type === "implementation-statement",
+    );
+    expect(
+      await verifyCompact(String(entry?.record.jws), {
+        typ: "awp-implementation+jws",
+        allowedAlgs: [key.alg],
+        limits: DEFAULT_LIMITS,
+        resolve: (kid) => (kid === key.kid ? key : undefined),
+      }),
+    ).toMatchObject({
+      outcome: "valid",
+      payload: { issuer: AGENT_ID, core: proposerImplementation ?? { kind: "undeclared" } },
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

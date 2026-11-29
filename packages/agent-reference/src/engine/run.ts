@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -3545,6 +3546,7 @@ async function runPath(
             actor: actor.actor,
             party: required(actor.party),
             ...head,
+            ...(!from ? { statement: runtime.recordStatementAt(head) } : {}),
             ...(step.interval && from
               ? {
                   interval: {

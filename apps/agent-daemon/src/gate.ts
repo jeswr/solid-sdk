@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 import {
   type AuditRecord,
   GATE_DECISION_REASONS,
@@ -48,6 +49,7 @@ import { basename, dirname, join, resolve } from "path";
 import { z } from "zod";
 import { readPrivate, syncDirectory, writePrivate } from "./local.js";
 import { createOutboundGate, type OutboundMapping } from "./outbound.js";
+import type { ProposerImplementation } from "./types.js";
 
 export type { OutboundMapping } from "./outbound.js";
 
@@ -59,7 +61,11 @@ export interface GateVerdict {
   readonly conversation?: string;
   readonly digest: string;
 }
-type GateIdentity = { actor: string; party: string };
+type GateIdentity = {
+  actor: string;
+  party: string;
+  proposerImplementation?: ProposerImplementation;
+};
 export interface InboundGatePort {
   check(input: {
     binding: string;
@@ -960,11 +966,7 @@ async function openRuntime(
       mandateJws: stored.mandateJws,
       representationJws: stored.representationJws,
       accepted: [CONFIG_ED25519],
-      core: core ?? {
-        id: "urn:jeswr:agent-daemon:gate-program",
-        version: "0.1.0",
-        kind: "program",
-      },
+      core,
       handlers: [...new Set([...(admission?.handlers ?? []), ...(outbound?.handlers ?? [])])],
       ...(admission && { gates: { taskId: admission.taskId, reliance: admission.reliance } }),
       store,
@@ -1049,7 +1051,10 @@ export function createInboundGate(
       const stored = await readGate(options.directory);
       if (stored.identity.actor !== identity.actor || stored.identity.party !== identity.party)
         throw new Error("Inbound gate identity does not match daemon configuration");
-      const gate = await openStoredGate(stored, options);
+      const gate = await openStoredGate(stored, {
+        ...options,
+        core: identity.proposerImplementation ?? options.core,
+      });
       active = gate;
       return {
         ...gate,

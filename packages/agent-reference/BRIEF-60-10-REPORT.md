@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
 # Brief 60-10 report
 
 ## Implementation
@@ -257,3 +258,29 @@ mutation run failed during transform because the scratch copy could not resolve 
 tsconfig. The retry used the absolute base config and caught all five mutations. An initial
 formatting invocation found a misplaced provenance marker above the personal CLI's shebang.
 The marker was moved below the existing one and the CLI suite passed.
+
+## Review round 2 fixes (60-10-c)
+
+- Whole-ledger verification accepts the legacy implementation and reading rows emitted on main. A V2 activation establishes the active digest. Subsequent legacy rows and V2 rows outside the current activation's interval fail verification. The migration tests reopen the old ledger in memory and on disk, receive a signed message, audit the new release, and reopen against the new head.
+- `verifyLedgerRange` uses the same continuity rules. The forum takes the starting digest from the peer's signed anchor receipt. A range can also establish or change the active digest with a disclosed V2 activation row. The exporter keeps those signed activations available and continues redacting unrelated records. A range whose V2 rows precede any disclosed activation needs the digest in its anchor receipt.
+- The daemon passes the trusted `proposerImplementation` declaration from its configuration through the durable gate. Without a declaration the runtime signs `{ kind: "undeclared" }`. The D-2 configuration identifies its scripted proposer as a program, and the daemon README documents the setting.
+- Claim validation parses the manifest's row fields and raises `ConformanceClaimError` for malformed evidence. Baseline and suite scenario requirements follow the existing rules.
+
+### Verification
+
+The failing-first tests reproduced the legacy verification and audit rejection, the memory import failure, the file-backed write failure, and the acceptance of a range naming an unactivated statement. The manifest tests reproduced plain `TypeError`s for invalid `paths` and `configuration`, and acceptance of rows with invalid `scenario` or `status`. Both daemon cases initially signed the fallback program. These regressions pass with the fixes. The existing legacy approval witness test caught an intermediate regression and passed after the witness resumed checking the individual seal.
+
+All commands used Node 24. Vitest used `--maxWorkers=1`.
+
+| Check | Result |
+|---|---|
+| Reference `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, and `pnpm exec tsc -p tsconfig.json --noEmit` | Passed. |
+| Reference `pnpm exec vitest run test/implementation-statement.test.ts test/conformance-claim.test.ts test/ledger*.test.ts test/content.test.ts test/forum.test.ts test/forum-range.test.ts test/record-rdf.test.ts test/record-audit.test.ts test/email.test.ts --maxWorkers=1` | 213 passed across 10 files. |
+| Reference `pnpm exec vitest run test/regulator-claim-alternative.test.ts --maxWorkers=1` | 4 passed, including the witnessed range claim and the missing-entry refusal. |
+| Daemon `pnpm exec tsc -p apps/agent-daemon/tsconfig.json` and `pnpm exec tsc -p apps/agent-daemon/tsconfig.test.json` | Passed. |
+| `pnpm -w exec vitest run --root apps/agent-daemon --maxWorkers=1` | 313 passed, 42 failed in the sandbox. See the failures below. The initial filtered daemon command from the app directory could not find the workspace Vitest binary. The workspace invocation ran both regressions. |
+| Agent-chat `NODE_OPTIONS=--max-old-space-size=3072 ../../node_modules/.bin/vitest run --maxWorkers=1` from `apps/agent-chat` | 215 passed. The initial invocation from the workspace root failed two `host-boundary.test.ts` checks that use the working directory. Both passed on the app-directory rerun. |
+| `pnpm exec biome check --diagnostic-level=error` | Whole daemon package and changed packages' source, tests and demos passed. Checking the entire reference directory also surfaced 320 existing formatting errors outside this scope, including the committed traces and JSON-LD vocabulary. |
+| `node scripts/check-no-trace-change.mjs` | Both scratch runs reported 278 runs, zero disagreements and five blocked paths. Exit 1 reflected the existing `generated.statement` addition in the same five traces listed above. A scratch comparison confirmed that field was the sole difference after the guard's normalizations. Git verified that scenarios, traces, outlines and `scenario-runs.json` match `HEAD`. |
+
+The daemon's loopback `listen EPERM` affected 37 cases in `test/cloud.test.ts`, the in-memory CSS composition test in `test/css.test.ts`, and the D-2 end-to-end test in `demos/d2-spending-limits.test.ts`. `test/host.test.ts` failed to spawn Python for the launchd plist validation. The packaged CLI test in `test/cli.test.ts` and the production dependency test in `test/production.test.ts` both received empty subprocess stdout. A minimal Node subprocess reproduced that behavior. Both the CLI help and the production dependency listing printed normally when invoked directly. The lead can rerun these tests outside the sandbox. The trace header regeneration and re-import remain with the orchestrator.
