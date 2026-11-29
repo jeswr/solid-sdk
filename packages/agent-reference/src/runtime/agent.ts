@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -99,7 +100,14 @@ import {
 } from "../mechanisms/forum.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
-import { type KeyAlg, type SigningKey, signCompact, verifyCompact } from "../mechanisms/jws.js";
+import {
+  checkPinnedRecord,
+  generateSigningKey,
+  type KeyAlg,
+  type SigningKey,
+  signCompact,
+  verifyCompact,
+} from "../mechanisms/jws.js";
 import {
   actionDigest,
   evaluateIntent,
@@ -156,10 +164,12 @@ import {
 } from "../profile/content.js";
 import {
   buildDescription,
-  type ConformanceClaim,
   type DescribedPolicyModule,
+  type DescriptionClaim,
   type ImplementationDescription,
   readPeerDescription,
+  requireBaselineClaim,
+  type ScenarioRunManifest,
   selectConfiguration,
 } from "../profile/description.js";
 import { PILOT_PROFILE } from "../profile/vocabulary.js";
@@ -230,6 +240,7 @@ import {
   type EffectResult,
   type HandlerContext,
   type HandlerReply,
+  type ImplementationTools,
   type OperationHandler,
   type OutboundPlan,
   operationKey,
@@ -283,7 +294,7 @@ export interface AgentRuntimeOptions {
   readonly core?: {
     readonly id: Iri;
     readonly version: string;
-    readonly kind: "scripted" | "model";
+    readonly kind: "scripted" | "model" | "program";
   };
   readonly effects?: readonly EffectAdapter[];
   readonly store: StateStore;
@@ -295,7 +306,13 @@ export interface AgentRuntimeOptions {
   readonly limits?: Partial<PilotLimits>;
   readonly messageLifetimeMs?: number;
   readonly bindings?: readonly { id: string; endpoint?: string }[];
-  readonly conformance?: readonly ConformanceClaim[];
+  readonly conformance?: readonly DescriptionClaim[];
+  /** Host-provided claims from a description. Runtime capabilities are derived locally. */
+  readonly description?: Pick<ImplementationDescription, "conformance">;
+  /** Evidence for any host-supplied baseline claim, loaded by the host. */
+  readonly scenarioRuns?: ScenarioRunManifest;
+  /** Defaults to an actor key, or a record-only key for anonymous hosts. */
+  readonly gateKey?: SigningKey;
   /** Max execute attempts per effect key (reconciliation bounds retries). */
   readonly maxEffectAttempts?: number;
   /** An adapter call that takes longer is concluded `uncertain` (then reconciled). */
@@ -389,6 +406,21 @@ type Continuation =
       after?: { plan: AgreementPlan; agreement: Agreement };
     };
 
+interface ImplementationStatement {
+  readonly id: Iri;
+  readonly issuer: Iri;
+  readonly key: string;
+  readonly core: NonNullable<AgentRuntimeOptions["core"]>;
+  readonly description: ImplementationDescription;
+  readonly tools: ImplementationTools;
+}
+
+interface SignedImplementation {
+  readonly statement: ImplementationStatement;
+  readonly digest: string;
+  readonly jws: string;
+}
+
 interface StartPlan {
   readonly conditions?: readonly DisclosureCondition[];
   readonly content?: readonly import("../core/types.js").ContentPart[];
@@ -480,6 +512,9 @@ export class AgentRuntime {
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private readonly newId: () => string;
+  #implementation!: SignedImplementation;
+  #implementationKey!: SigningKey;
+  #implementationPending = false;
   private readonly handlers = new Map<string, OperationHandler>();
   private readonly effectAdapters = new Map<string, EffectAdapter>();
   private readonly keysByAlg = new Map<KeyAlg, SigningKey>();
@@ -494,7 +529,6 @@ export class AgentRuntime {
   private readonly inside = new AsyncLocalStorage<true>();
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
   private readonly inFlight = new Set<Iri>();
-  private readonly descriptionRegistryChanged: boolean;
   private closed = false;
   private readonly inbound: InboundGate;
   private readonly outbound: OutboundGate;
@@ -522,11 +556,16 @@ export class AgentRuntime {
   private proposalOrigin: ProposalOrigin | undefined;
   private readonly gateMemory: GateMemory;
   private readonly contentProfiles = new Map<string, ContentProfile>();
-  private readonly protocolVocabulary: ContentVocabulary;
+  private protocolVocabulary: ContentVocabulary = {};
+  private readonly installedReliance: NonNullable<ContentProfile["reliance"]>["rules"][number][] =
+    [];
 
   private constructor(private readonly options: AgentRuntimeOptions) {
     options = {
       ...options,
+      accepted: copyData(options.accepted),
+      core: copyData(options.core),
+      bindings: copyData(options.bindings),
       gates: {
         ...options.gates,
         vocabulary: copyData(options.gates?.vocabulary),
@@ -584,32 +623,12 @@ export class AgentRuntime {
     this.clock = options.now ?? (() => new Date());
     const idSource = options.newId ?? newUrn;
     this.newId = () => this.registerIdentifier(idSource());
-    for (const h of options.handlers) {
-      const key = operationKey(h.description);
-      this.handlers.set(key, h);
-      const profile = h.contentProfile;
-      if (profile)
-        this.contentProfiles.set(key, {
-          vocabulary: copyData(profile.vocabulary),
-          ...(profile.identifiers ? { identifiers: [...profile.identifiers] } : {}),
-          ...(profile.purposes ? { purposes: copyData(profile.purposes) } : {}),
-          ...(profile.reliance ? { reliance: copyData(profile.reliance) } : {}),
-          ...(profile.protectedTerms
-            ? {
-                protectedTerms: Object.fromEntries(
-                  Object.entries(profile.protectedTerms).map(([path, term]) => [
-                    path,
-                    {
-                      ...term,
-                      vocabulary: copyData(term.vocabulary),
-                      schema: term.schema.clone(),
-                    },
-                  ]),
-                ),
-              }
-            : {}),
-        });
-    }
+    for (const handler of options.handlers)
+      this.registerHandler(
+        operationKey(handler.description),
+        handler,
+        this.snapshotContentProfile(handler),
+      );
     for (const e of options.effects ?? []) this.effectAdapters.set(e.id, e);
     if (options.gates?.accessPod?.actor === options.identity.actor)
       this.effectAdapters.set(POD_ACCESS_ADAPTER, {
@@ -711,7 +730,7 @@ export class AgentRuntime {
     const gate: GateContext = {
       reliance: {
         id: "urn:awp:installed-domain-reliance",
-        rules: [...this.contentProfiles.values()].flatMap((p) => p.reliance?.rules ?? []),
+        rules: this.installedReliance,
       },
       ...(options.gates ?? {}),
       derivedRequests: this.state.domain.derivedRequests as unknown as Record<
@@ -741,7 +760,6 @@ export class AgentRuntime {
     if (this.identity.descriptionUrl !== undefined)
       descriptionAddresses.add(this.identity.descriptionUrl);
     this.state.descriptionAddresses = [...descriptionAddresses];
-    let removed = false;
     for (const [scope, identifiers] of Object.entries(this.state.knownIdentifiers)) {
       // Older snapshots have no provenance for the global HTTPS entries. Rebuild those
       // from the configured anchors and retained context below.
@@ -751,10 +769,7 @@ export class AgentRuntime {
       );
       if (retained.length === identifiers.length) continue;
       this.state.knownIdentifiers[scope] = retained;
-      removed = true;
     }
-    this.descriptionRegistryChanged =
-      removed || descriptionAddresses.size > (priorAddresses?.length ?? 0);
     const memory = new GateMemory(
       this.state.contextItems,
       this.state.knownIdentifiers,
@@ -850,6 +865,7 @@ export class AgentRuntime {
       },
     });
     this.outbound = new OutboundGate({
+      listedTool: (kind, tool) => this.#implementation.statement.tools[kind].includes(tool),
       stopped: () => this.stopped,
       recordStopped: (subject, conversation) =>
         this.record({
@@ -1118,6 +1134,36 @@ export class AgentRuntime {
         };
       },
     });
+  }
+
+  private snapshotContentProfile(handler: OperationHandler): ContentProfile | undefined {
+    const profile = handler.contentProfile;
+    if (!profile) return undefined;
+    return {
+      vocabulary: copyData(profile.vocabulary),
+      ...(profile.identifiers ? { identifiers: [...profile.identifiers] } : {}),
+      ...(profile.purposes ? { purposes: copyData(profile.purposes) } : {}),
+      ...(profile.reliance ? { reliance: copyData(profile.reliance) } : {}),
+      ...(profile.protectedTerms
+        ? {
+            protectedTerms: Object.fromEntries(
+              Object.entries(profile.protectedTerms).map(([path, term]) => [
+                path,
+                { ...term, vocabulary: copyData(term.vocabulary), schema: term.schema.clone() },
+              ]),
+            ),
+          }
+        : {}),
+    };
+  }
+
+  private registerHandler(key: string, handler: OperationHandler, profile?: ContentProfile): void {
+    this.handlers.set(key, handler);
+    if (profile) this.contentProfiles.set(key, profile);
+    this.installedReliance.push(...(profile?.reliance?.rules ?? []));
+  }
+
+  private descriptionVocabulary(description: ImplementationDescription): ContentVocabulary {
     const metadata: Record<string, import("../profile/content.js").ContentType> = {};
     const declare = (value: unknown, path: string) => {
       if (typeof value === "string") metadata[path] = { type: "term", values: [value] };
@@ -1130,11 +1176,20 @@ export class AgentRuntime {
             `${path}.${key.replaceAll("~", "~0").replaceAll(".", "~1").replaceAll("*", "~2")}`,
           );
     };
-    declare(this.description(), "description");
-    this.protocolVocabulary = metadata;
+    declare(description, "description");
+    metadata["description.policyModule.status"] = {
+      type: "term",
+      values: ["ready", "unavailable"],
+    };
+    return metadata;
   }
 
   static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
+    const conformance = copyData([
+      ...(options.conformance ?? []),
+      ...(options.description?.conformance ?? []),
+    ]);
+    for (const claim of conformance) requireBaselineClaim(claim, options.scenarioRuns);
     const selfKeys = (options.actorKeys ?? [])
       .filter((key) => !options.trust.data.keys.some((known) => known.kid === key.kid))
       .map((key) => ({
@@ -1151,13 +1206,33 @@ export class AgentRuntime {
           keys: [...options.trust.data.keys, ...selfKeys],
         })
       : options.trust;
-    const rt = new AgentRuntime({ ...options, trust });
+    const rt = new AgentRuntime({ ...options, conformance, trust });
+    rt.#implementationKey =
+      options.gateKey ??
+      rt.keysByAlg.get("EdDSA") ??
+      rt.keysByAlg.get("ES256") ??
+      (await generateSigningKey()).key;
+    rt.#implementation = await rt.signImplementation(rt.buildRuntimeDescription(), [
+      ...rt.handlers.keys(),
+    ]);
+    rt.protocolVocabulary = rt.descriptionVocabulary(rt.#implementation.statement.description);
+    rt.#implementationPending = true;
+    const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
     // Establish the recovery anchor before startup appends its first mandate records.
     if (rt.ledger.requiresTrustedCheckpoint && rt.ledgerAuditTrusted && !rt.state.ledgerAuditHead)
       rt.persist();
-    const learnedMandateVersion = await rt.loadInitialMandate(
-      !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix,
-    );
+    if (!deferRecords) {
+      const entries = rt.ledger.entries();
+      const prior = entries.findLast(({ record }) => record.type === "implementation-statement");
+      if (
+        entries.at(-1)?.statement === rt.#implementation.digest &&
+        prior?.record.digest === rt.#implementation.digest &&
+        (await rt.verifiedImplementationRecord(prior))
+      )
+        rt.#implementationPending = false;
+      rt.writeImplementation();
+    }
+    await rt.loadInitialMandate(deferRecords);
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
         const message = await inspectMessagePacket(entry.wire);
@@ -1190,15 +1265,10 @@ export class AgentRuntime {
         }
       }
     }
-    if (rt.ledgerAuditTrusted || !rt.ledger.recoverUncommittedSuffix) rt.notificationDuties();
-    if (
-      rt.ledger.requiresTrustedCheckpoint
-        ? rt.ledgerAuditTrusted
-        : learnedMandateVersion ||
-          rt.descriptionRegistryChanged ||
-          (rt.ledger instanceof MemoryLedger && rt.ledger.reloaded)
-    )
+    if (!deferRecords) {
+      rt.notificationDuties();
       rt.persist();
+    }
     return rt;
   }
 
@@ -1368,11 +1438,11 @@ export class AgentRuntime {
     };
   }
 
-  private async loadInitialMandate(deferRecord: boolean): Promise<boolean> {
+  private async loadInitialMandate(deferRecord: boolean): Promise<void> {
     const source = this.options.mandateJws;
     if (!source) {
       this.mandateFailure = "no mandate configured";
-      return false;
+      return;
     }
     const grant = this.options.gates?.authorizationGrant;
     const result = grant?.load
@@ -1396,18 +1466,18 @@ export class AgentRuntime {
     if (!result.ok) {
       recordMandate(result.verification);
       this.mandateFailure = result.reason;
-      return false;
+      return;
     }
     const { loaded } = result;
     const { mandate, digest } = loaded;
     const floor = this.state.mandateVersions?.[mandate.id];
     if (floor && mandate.version < floor.version) {
       this.mandateFailure = "mandate version is below the saved version";
-      return false;
+      return;
     }
     if (floor && mandate.version === floor.version && digest !== floor.digest) {
       this.mandateFailure = "mandate version differs from the saved mandate";
-      return false;
+      return;
     }
     recordMandate(loaded.verification);
     this.installMandate({ ...loaded, jws: source });
@@ -1421,9 +1491,8 @@ export class AgentRuntime {
       mandateWindowFailure(mandate, this.now()) ||
       this.isRevoked(loaded)
     )
-      return false;
+      return;
     this.rememberMandateVersion(loaded);
-    return true;
   }
 
   private get stopped(): boolean {
@@ -1747,6 +1816,71 @@ export class AgentRuntime {
   }
 
   description(extensions?: JsonObject): ImplementationDescription {
+    return copyData({
+      ...this.#implementation.statement.description,
+      policyModule: this.describedPolicyModule(),
+      ...(extensions ? { extensions } : {}),
+    });
+  }
+
+  get implementationStatementDigest(): string {
+    return this.#implementation.digest;
+  }
+
+  /** Host-only registration. A tool becomes callable after its signed activation is recorded. */
+  installHandler(handler: OperationHandler): Promise<void> {
+    const description = copyData(handler.description);
+    const key = operationKey(description);
+    const profile = this.snapshotContentProfile(handler);
+    return this.exclusive(async () => {
+      if (this.closed) throw new Error("Cannot install a handler in a closed runtime");
+      if (this.handlers.has(key)) throw new Error(`Operation handler already installed: ${key}`);
+      const current = this.#implementation.statement;
+      const updated = await this.signImplementation(
+        {
+          ...current.description,
+          policyModule: this.describedPolicyModule(),
+          operations: [...current.description.operations, description],
+        },
+        [...current.tools.operations, key],
+      );
+      this.ensureRecordWritable();
+      this.appendImplementation(updated);
+      this.#implementation = updated;
+      this.registerHandler(key, handler, profile);
+      this.protocolVocabulary = this.descriptionVocabulary(updated.statement.description);
+      this.gateMemory.rememberIdentifiers("*", description);
+      this.persist();
+    });
+  }
+
+  private async signImplementation(
+    description: ImplementationDescription,
+    operations: readonly string[],
+  ): Promise<SignedImplementation> {
+    const body = copyData({
+      issuer: this.identity.actor,
+      key: this.#implementationKey.kid,
+      core: this.options.core ?? {
+        id: "urn:agent-reference:scripted-core",
+        version: "0.1",
+        kind: "scripted" as const,
+      },
+      description,
+      tools: {
+        operations: [...operations].sort(),
+        effects: [...this.effectAdapters.keys()].sort(),
+      },
+    });
+    const statement = { id: derivedUrn("implementation", body), ...body };
+    return {
+      statement,
+      digest: digestOf(statement),
+      jws: await signCompact(this.#implementationKey, TYP.implementation, statement),
+    };
+  }
+
+  private buildRuntimeDescription(): ImplementationDescription {
     const implemented = Object.values(CONFIGURATIONS)
       .filter((c) => alternativeInstalled(this.options.gates ?? {}, c.id))
       .filter(
@@ -1771,14 +1905,8 @@ export class AgentRuntime {
       accepted: this.options.accepted,
       operations: [...this.handlers.values()].map((h) => h.description),
       bindings: this.options.bindings ?? [{ id: "direct-local/0.1" }],
-      // Shared with peers: profile, evaluator and status only — never the local reason/path.
-      policyModule: (({ policyProfile, evaluator, status }) => ({
-        policyProfile,
-        evaluator,
-        status,
-      }))(this.policyModule()),
+      policyModule: this.describedPolicyModule(),
       conformance: this.options.conformance ?? [],
-      ...(extensions ? { extensions } : {}),
     });
   }
 
@@ -1790,6 +1918,11 @@ export class AgentRuntime {
       isAgentDescriptionAddress(address)
       ? address
       : undefined;
+  }
+
+  private describedPolicyModule(): DescribedPolicyModule {
+    const { policyProfile, evaluator, status } = this.policyModule();
+    return { policyProfile, evaluator, status };
   }
 
   /**
@@ -3790,25 +3923,9 @@ export class AgentRuntime {
       }
       const key = this.keysByAlg.get("EdDSA");
       if (!key) throw new RejectError("unknown-key", "no authoring agent key");
-      if (!this.options.core)
-        throw new RejectError("missing-context", "a reading needs a declared core implementation");
-      const implementation = {
-        issuer: this.identity.actor,
-        core: this.options.core,
-        description: this.description(),
-      };
-      const implementationId = this.registerIdentifier(
-        derivedUrn("implementation", implementation),
-      );
-      const implementationStatement = { id: implementationId, ...implementation };
-      const implementationJws = await signCompact(key, TYP.implementation, implementationStatement);
-      this.record({
-        type: "implementation-statement",
-        id: implementationId,
-        digest: digestOf(implementationStatement),
-        jws: implementationJws,
-        at: this.now(),
-      });
+      const implementation = this.#implementation;
+      const implementationId = this.registerIdentifier(implementation.statement.id);
+
       const statement: JsonObject = {
         id: this.newId(),
         issuer: this.identity.actor,
@@ -3819,7 +3936,7 @@ export class AgentRuntime {
         asOf: this.now(),
         originalDigest: input.originalDigest,
         implementation: implementationId,
-        implementationDigest: digestOf(implementationStatement),
+        implementationDigest: implementation.digest,
       };
       // A reading inherits the original's terms. The caller cannot loosen them.
       if (original.terms) statement.terms = original.terms as unknown as Json;
@@ -4259,6 +4376,41 @@ export class AgentRuntime {
     return checked.outcome === "valid" ? checked.payload : undefined;
   }
 
+  /** Verify the only public JWS carried inline in an implementation activation row. */
+  private async verifiedImplementationRecord(entry: LedgerRangeEntry): Promise<boolean> {
+    if (
+      entry.record?.type !== "implementation-statement" ||
+      entry.record.producer === "core" ||
+      entry.sealVersion !== 2
+    )
+      return false;
+    const { jws, kid, publicJwk, id, digest } = entry.record;
+    if (
+      typeof jws !== "string" ||
+      typeof kid !== "string" ||
+      typeof id !== "string" ||
+      digest !== entry.statement ||
+      !publicJwk ||
+      typeof publicJwk !== "object"
+    )
+      return false;
+    const jwk = publicJwk as JWK;
+    const alg: KeyAlg | undefined =
+      jwk.crv === "Ed25519" ? "EdDSA" : jwk.crv === "P-256" ? "ES256" : undefined;
+    if (!alg) return false;
+    const key = { kid, alg, publicJwk: jwk };
+    if (!(await checkPinnedRecord(key))) return false;
+    const checked = await verifyCompact(jws, {
+      typ: TYP.implementation,
+      limits: RECORD_LIMITS,
+      allowedAlgs: [alg],
+      resolve: (requested) => (requested === kid ? key : undefined),
+    });
+    if (checked.outcome !== "valid" || digestOf(checked.payload) !== digest) return false;
+    const statement = checked.payload as ImplementationStatement;
+    return statement.id === id && statement.issuer === this.identity.actor && statement.key === kid;
+  }
+
   /** Whole-record rows may repeat original statements. Inspect both the row and its proof. */
   private wholeRecordItems(
     value: unknown,
@@ -4572,11 +4724,18 @@ export class AgentRuntime {
           const signed = rangeEntrySchema.parse(
             await this.readOwnRecordProof(proof, "awp-record-entry+jws"),
           );
-          if (
-            digestOf(signed) !== digestOf(entry) ||
-            !this.wholeRecordItems(entry.record, items, content)
-          )
+          if (digestOf(signed) !== digestOf(entry)) return undefined;
+          const record = entry.record;
+          if (record?.type === "implementation-statement") {
+            const { jws: _jws, ...metadata } = record;
+            if (
+              !(await this.verifiedImplementationRecord(entry)) ||
+              !this.wholeRecordItems(metadata, items, content)
+            )
+              return undefined;
+          } else if (!this.wholeRecordItems(record, items, content)) {
             return undefined;
+          }
         }
         const inventory = await this.recordReleaseProofs(
           segment,
@@ -4978,15 +5137,16 @@ export class AgentRuntime {
     attributions: readonly { digest: string; signer: string }[];
   } {
     const v = verifyLedger(entries);
+    const evidence = entries.filter(({ record }) => record.type !== "implementation-statement");
     this.options.gates?.sink?.emit({
       part: "record",
       kind: "record",
       ...this.linkedRecord(
         v.ok && this.options.gates?.sink?.linked
-          ? entries.findLast((entry) => entry.record.type !== "gate-check")
+          ? evidence.findLast((entry) => entry.record.type !== "gate-check")
           : undefined,
       ),
-      caption: `${entries.length} entries in this agent's hash-chained record; the chain ${
+      caption: `${evidence.length} entries in this agent's hash-chained record; the chain ${
         v.ok ? "verifies" : "does not verify"
       }.`,
     });
@@ -5173,8 +5333,11 @@ export class AgentRuntime {
         ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
       });
     } catch (error) {
-      if (error instanceof MessageReleaseError && error.result.reason === "stopped-by-principal")
-        this.closeLocally(this.mustConversation(id), "refused", error.result.reason);
+      if (error instanceof MessageReleaseError) {
+        const reason = error.result.reason;
+        if (reason === "stopped-by-principal" || reason === "unsupported-operation")
+          this.closeLocally(this.mustConversation(id), "refused", reason);
+      }
       throw error;
     }
   }
@@ -5194,6 +5357,46 @@ export class AgentRuntime {
   }
 
   /** Emit the opening propose/invoke once the configuration is known. */
+  private operationListed(conversation: Iri, operation: OperationRef): boolean {
+    return this.outbound.checkTool("operations", operationKey(operation), conversation);
+  }
+
+  private requireOperation(conversation: Iri, operation: OperationRef): void {
+    if (this.operationListed(conversation, operation)) return;
+    throw new MessageReleaseError(
+      this.result("rejected", { conversation, reason: "unsupported-operation", outbound: [] }),
+    );
+  }
+
+  private requireMessageOperation(conversation: Iri, kind: MessageKind, body: unknown): void {
+    if (kind !== "invoke" && kind !== "propose" && kind !== "deliver") return;
+    const operation = (body as { operation?: OperationRef }).operation;
+    if (operation) this.requireOperation(conversation, operation);
+  }
+
+  private rejectUnlistedEffect(plan: EffectPlan): boolean {
+    const { intent, adapter } = plan;
+    const action = actionDigest(intent);
+    if (this.outbound.checkTool("effects", adapter, action, intent)) return false;
+    const decision: AuthorisationDecision = {
+      type: "authorisation-decision",
+      decider: this.identity.actor,
+      at: this.now(),
+      actionDigest: action,
+      action: intent,
+      policy: {
+        id: this.#implementation.statement.id,
+        digest: this.#implementation.digest,
+        evaluator: "implementation-statement",
+      },
+      outcome: "deny",
+      reason: "unsupported-operation",
+    };
+    this.record(decision);
+    this.decisions.push(decision);
+    return true;
+  }
+
   private async continueStart(conversationId: Iri): Promise<{
     messages: OutboundMessage[];
     pending?: { actionDigest: string; intent: ActionIntent };
@@ -5202,6 +5405,7 @@ export class AgentRuntime {
     const conv = this.mustConversation(conversationId);
     this.carriage = conv.configuration;
     if (!plan) return { messages: [] };
+    this.requireOperation(conv.id, plan.operation);
     const handler = this.handlers.get(operationKey(plan.operation));
     if (!handler) throw new Error(`no local handler for ${operationKey(plan.operation)}`);
     const ctx = this.context(conv);
@@ -5340,6 +5544,7 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const conv = this.mustConversation(input.conversation);
       if (!conv.agreement) throw new Error("conversation has no agreement");
+      this.requireOperation(conv.id, input.operation);
       const handler = this.handlers.get(operationKey(input.operation));
       const intent = handler?.intentForInvoke?.(this.context(conv), input.input);
       const evidence = [...this.ownEvidence(), ...(input.evidence ?? [])];
@@ -6577,6 +6782,9 @@ export class AgentRuntime {
     // conversation's negotiated operation (e.g. a transfer under a data-offer agreement).
     const operation =
       answeringOperation ?? (msg.kind === "invoke" ? msg.body.operation : undefined);
+    const replyOperation = operation ?? conv.operation;
+    if (replyOperation && (reply.type === "deliver" || reply.type === "counter"))
+      this.requireOperation(conv.id, replyOperation);
     const intent = "intent" in reply ? reply.intent : undefined;
     if (intent) {
       const decision = this.authorise(
@@ -6806,7 +7014,8 @@ export class AgentRuntime {
     });
     // Record every effect as `planned` before anything runs, so the first write-ahead
     // snapshot already contains the whole plan: recover() can finish it after a crash.
-    for (const e of plan.effects ?? []) this.planEffect(conversationId, e, agreement.id);
+    const effects = (plan.effects ?? []).filter((effect) => !this.rejectUnlistedEffect(effect));
+    for (const e of effects) this.planEffect(conversationId, e, agreement.id);
     const outbound: OutboundMessage[] = [];
     for (const [index, message] of (plan.messages ?? []).entries()) {
       try {
@@ -6830,7 +7039,7 @@ export class AgentRuntime {
         throw error;
       }
     }
-    for (const e of plan.effects ?? []) {
+    for (const e of effects) {
       outbound.push(...(await this.runEffect(conversationId, e, agreement.id)));
     }
     return { disposition: "accepted" as const, outbound };
@@ -6884,6 +7093,7 @@ export class AgentRuntime {
     m: OutboundPlan,
     compactJws?: boolean,
   ): Promise<OutboundMessage[]> {
+    this.requireMessageOperation(conversationId, m.kind, m.body);
     if (m.intent) {
       const decision = this.authorise(m.intent, false, m.evidence, undefined, conversationId);
       this.refuseControlledAction(decision, conversationId);
@@ -7866,6 +8076,7 @@ export class AgentRuntime {
     basis: Iri,
     newChallenge?: EmailChallenge,
   ): Promise<OutboundMessage[]> {
+    if (this.rejectUnlistedEffect(plan)) return [];
     if (this.stopped) {
       this.authorise(plan.intent, false, [], undefined, ownerId);
       return [];
@@ -8126,6 +8337,13 @@ export class AgentRuntime {
 
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
     const intent = this.findEffectIntent(effect);
+    const plan = this.planOf(effect);
+    if (
+      plan
+        ? this.rejectUnlistedEffect(plan)
+        : !this.outbound.checkTool("effects", effect.adapter, effect.key)
+    )
+      return [];
     if (this.stopped) {
       if (intent) this.authorise(intent, true);
       else this.outbound.stopBoundary(effect.key, effect.conversation);
@@ -8148,15 +8366,9 @@ export class AgentRuntime {
     if (result.conclusion === "not-executed" && effect.attempts < max) {
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
-      const plan = intent && {
-        key: effect.key,
-        adapter: effect.adapter,
-        intent,
-        params: effect.params as JsonObject,
-        activityType: effect.activityType ?? "",
-      };
       let decision: AuthorisationDecision | undefined;
       if (plan && (await this.publicationMatches(adapter, plan))) {
+        const { intent } = plan;
         const record = adapter.releasesRecord
           ? await this.recordEvidenceFor(adapter, plan)
           : undefined;
@@ -8700,12 +8912,29 @@ export class AgentRuntime {
     });
   }
 
+  private unlistedTransmission(message: AnyMessage): [TransmissionRefusal, string] | undefined {
+    if (
+      (message.kind === "invoke" || message.kind === "propose" || message.kind === "deliver") &&
+      !this.operationListed(message.conversation, message.body.operation)
+    )
+      return [
+        "unsupported-operation",
+        "The operation is absent from the implementation statement.",
+      ];
+    return undefined;
+  }
+
   private stoppedTransmission(req: TransmitRequest): [TransmissionRefusal, string] | undefined {
     if (!this.stopped) return undefined;
     const entry = this.state.outbox[req.messageId];
-    if (entry?.intent)
-      this.authorise(entry.intent, true, this.outboundFromEntry(entry).message.evidence);
-    else this.outbound.stopBoundary(req.messageId, entry?.conversation);
+    if (entry?.intent) {
+      const message = this.outboundFromEntry(entry).message;
+      const unlisted = this.unlistedTransmission(message);
+      if (unlisted) return unlisted;
+      this.authorise(entry.intent, true, message.evidence);
+    } else {
+      this.outbound.stopBoundary(req.messageId, entry?.conversation);
+    }
     return ["stopped-by-principal", "The principal stopped the agent."];
   }
 
@@ -8721,6 +8950,8 @@ export class AgentRuntime {
     if (wireDigest(entry.wire) !== req.wireDigest)
       return ["wire-mismatch", "payload differs from the outbox entry"];
     const message = this.outboundFromEntry(entry).message;
+    const unlisted = this.unlistedTransmission(message);
+    if (unlisted) return unlisted;
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
     const condition = this.conditionFailure(entry);
@@ -8878,7 +9109,10 @@ export class AgentRuntime {
         }
       }
       let after = this.state.tasks[task.id] as TaskState;
-      if (this.stopped && !this.state.effects[input.plan.key]) {
+      if (
+        !this.state.effects[input.plan.key] &&
+        (this.stopped || this.decisions.some(({ reason }) => reason === "unsupported-operation"))
+      ) {
         after = { ...after, status: "denied", updatedAt: this.now() };
         this.state.tasks[task.id] = after;
       }
@@ -8990,6 +9224,25 @@ export class AgentRuntime {
           jws,
           at: this.now(),
         });
+        const continuation = waiting.continuation as unknown as Continuation;
+        if (continuation.type === "effect" && this.rejectUnlistedEffect(continuation.plan)) {
+          this.persist();
+          return this.result("rejected", { reason: "unsupported-operation", outbound: [] });
+        }
+        if (continuation.type === "invoke" || continuation.type === "propose")
+          this.requireOperation(waiting.conversation, continuation.operation);
+        if (continuation.type === "message")
+          this.requireMessageOperation(
+            waiting.conversation,
+            continuation.plan.kind,
+            continuation.plan.body,
+          );
+        if (continuation.type === "release-message")
+          this.requireMessageOperation(
+            waiting.conversation,
+            continuation.message.kind,
+            continuation.message.body,
+          );
         const decision = this.authorise(
           waiting.intent,
           false,
@@ -9235,6 +9488,7 @@ export class AgentRuntime {
         ? String(prepared.document.id ?? prepared.document["@id"])
         : cont.message.id;
       const message = new MessageNode(root, prepared.dataset).live;
+      this.requireMessageOperation(conv.id, message.kind, message.body);
       const config = configurationById(message.configuration);
       const suite =
         config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
@@ -9434,6 +9688,7 @@ export class AgentRuntime {
       step?: boolean;
     },
   ): Promise<OutboundMessage> {
+    this.requireMessageOperation(conversationId, kind, opts.resume?.body ?? body);
     const proposedTerms =
       kind === "propose" ? ((body as JsonObject).terms as JsonObject | undefined) : undefined;
     if (
@@ -10540,7 +10795,8 @@ export class AgentRuntime {
     message?: AnyMessage,
     representation?: RepresentationAssessment,
   ): HandlerContext {
-    const opKey = conv.operation ? operationKey(conv.operation) : "_";
+    // Preserve the existing state-store key independently of the tool identifier encoding.
+    const opKey = conv.operation ? `${conv.operation.id}@${conv.operation.version}` : "_";
     return {
       self: this.identity,
       peer: conv.peer,
@@ -10629,7 +10885,11 @@ export class AgentRuntime {
       },
       setState: (key: string, value: Json, owner?: Iri | null) =>
         this.setDomain(`${opKey}:${key}`, value, owner === null ? undefined : (owner ?? conv.id)),
-      record: (r) => this.record({ ...r, producer: "core" }),
+      record: (r) => {
+        if (r.type === "implementation-statement")
+          throw new RejectError("unsupported-operation", "the implementation record is gate-owned");
+        this.record({ ...r, producer: "core" });
+      },
       verify: async (jws, o) => {
         const selective =
           this.options.gates?.selectiveAnnual &&
@@ -10762,7 +11022,43 @@ export class AgentRuntime {
     this.state.domain[key] = owner === undefined ? value : { owner, value };
   }
 
-  private record<T extends LedgerRecord>(record: T): LedgerEntry {
+  private appendSealedRecord<T extends LedgerRecord>(
+    record: T,
+    at: string,
+    statement: string,
+  ): LedgerEntry {
+    const entry = this.ledger.append(record, at, statement);
+    if (entry.sealVersion !== 2 || entry.statement !== statement)
+      throw new Error("The ledger did not seal the implementation statement digest");
+    return entry;
+  }
+
+  private appendImplementation(implementation: SignedImplementation): void {
+    const { statement, digest, jws } = implementation;
+    const at = this.now();
+    const { kty, crv, x, y } = this.#implementationKey.publicJwk;
+    this.appendSealedRecord(
+      {
+        type: "implementation-statement",
+        id: statement.id,
+        digest,
+        jws,
+        kid: this.#implementationKey.kid,
+        publicJwk: { kty, crv, x, ...(y ? { y } : {}) },
+        at,
+      },
+      at,
+      digest,
+    );
+  }
+
+  private writeImplementation(): void {
+    if (!this.#implementationPending) return;
+    this.appendImplementation(this.#implementation);
+    this.#implementationPending = false;
+  }
+
+  private ensureRecordWritable(): void {
     if (!this.ledgerAuditTrusted && this.ledger.recoverUncommittedSuffix) {
       const head = this.ledger.head?.();
       const saved = this.state.ledgerAuditHead;
@@ -10770,13 +11066,26 @@ export class AgentRuntime {
         throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
       this.ledger.recoverUncommittedSuffix(saved);
       this.ledgerAuditTrusted = true;
-      for (const pending of this.deferredMandateRecords) {
-        const entry = this.ledger.append(jointLogView(pending.record), pending.at);
-        pending.onRecorded?.(entry);
-      }
-      this.deferredMandateRecords.length = 0;
     }
-    return this.ledger.append(jointLogView(record), this.now());
+    this.writeImplementation();
+    for (
+      let pending = this.deferredMandateRecords[0];
+      pending;
+      pending = this.deferredMandateRecords[0]
+    ) {
+      const entry = this.appendSealedRecord(
+        jointLogView(pending.record),
+        pending.at,
+        this.#implementation.digest,
+      );
+      this.deferredMandateRecords.shift();
+      pending.onRecorded?.(entry);
+    }
+  }
+
+  private record<T extends LedgerRecord>(record: T): LedgerEntry {
+    this.ensureRecordWritable();
+    return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
   }
 
   private trustedAuditHead(): LedgerHead | undefined {
@@ -10809,7 +11118,7 @@ export class AgentRuntime {
     }
     let prune: (() => void) | undefined;
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
-      prune = this.ledger.preparePruning?.(this.now());
+      prune = this.ledger.preparePruning?.(this.now(), this.#implementation.digest);
       this.state.ledgerAuditHead = this.trustedAuditHead();
     } else if (this.ledger instanceof MemoryLedger) {
       this.state.ledgerAuditHead = this.ledger.head();

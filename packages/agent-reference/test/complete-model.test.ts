@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { canonicalNQuads } from "@jeswr/solid-vc";
@@ -64,7 +65,8 @@ async function roundTripCorpus(): Promise<void> {
   // remain unchanged and every refusal at those bounds is recorded separately.
   const expandedLimits = resolveLimits({
     maxEnvelopeBytes: 1_048_576,
-    maxStringLength: 262_144,
+    // A whole-record forum proof includes the statement digest in each signed entry.
+    maxStringLength: 512 * 1024,
     maxJsonNodes: 50_000,
     maxArrayLength: 8192,
   });

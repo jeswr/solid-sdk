@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -27,6 +28,8 @@ const CHECKS = AWP + "recordChecks";
 const ORIGINAL_DIGESTS = AWP + "recordOriginalDigests";
 const SUBJECT = AWP + "subject";
 const TRANSFER_SUBJECT_TEXT = AWP + "transferSubjectText";
+const ENTRY_SEAL_VERSION = AWP + "entrySealVersion";
+const ENTRY_STATEMENT = AWP + "implementationStatementDigest";
 const ENTRY_TIME = PROV + "generatedAtTime";
 const APPROVAL_JWS = AWP + "approvalJws";
 const APPROVAL_JWS_DIGEST = AWP + "approvalJwsDigest";
@@ -457,6 +460,23 @@ class RecordHeaderNode extends RdfNode {
     // Validate without canonicalizing the timestamp spelling committed by the seal.
     void this.at;
   }
+  get seal(): Pick<LedgerRangeEntry, "sealVersion" | "statement"> {
+    const version = this.text(ENTRY_SEAL_VERSION, XSD + "integer");
+    const statement = this.text(ENTRY_STATEMENT);
+    if (version === undefined && statement === undefined) return {};
+    if (version !== "2" || statement === undefined || !DIGEST.test(statement))
+      throw new TypeError("Invalid V2 record seal");
+    return { sealVersion: 2, statement };
+  }
+
+  set seal({ sealVersion, statement }: Pick<LedgerRangeEntry, "sealVersion" | "statement">) {
+    if (sealVersion === undefined && statement === undefined) return;
+    if (sealVersion !== 2 || statement === undefined || !DIGEST.test(statement))
+      throw new TypeError("Invalid V2 record seal");
+    setTerm(this, ENTRY_SEAL_VERSION, literal("2", namedNode(XSD + "integer")));
+    this.setText(ENTRY_STATEMENT, statement);
+  }
+
   get payload(): string | undefined {
     return this.iri(RECORD);
   }
@@ -490,6 +510,7 @@ function header(entry: LedgerRangeEntry, dataset: Store): RecordHeaderNode {
     wrapper.recordDigest = entry.recordDigest;
   }
   node.at = entry.at;
+  node.seal = entry;
   return node;
 }
 
@@ -586,6 +607,7 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     prev: previousEntryHash,
     hash: entryHash,
     record,
+    ...root.seal,
     ...(recordDigest === undefined ? {} : { recordDigest }),
   } as LedgerRangeEntry;
   const canonical = rangeEntryDataset(entry);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 import { createHash } from "node:crypto";
 import { FOOTER_LINK, footerHtml, footerText } from "@jeswr/agent-reference/bindings/email-footer";
 import {
@@ -229,10 +230,34 @@ describe("email binding", () => {
   });
 
   it("checks each footer variant exactly and rejects different plain and HTML variants", async () => {
-    const { start, bob, clock } = await setup();
+    const { start, bob, clock } = await setup(CONFIG_TRANSPORT_EMAIL);
     const out = start.outbound[0] as OutboundMessage;
     const reply = (await bob.runtime.receive(out.wire)).outbound[0];
-    if (reply?.kind !== "description") throw new Error("No signed description reply");
+    if (reply?.message.kind !== "description") throw new Error("No signed description reply");
+    const message = {
+      ...reply.message,
+      body: {
+        description: {
+          ...reply.message.body.description,
+          conformance: [
+            {
+              configuration: CONFIG_TRANSPORT_EMAIL,
+              scenarios: ["fictional-scheduling-email"],
+              level: 1,
+              commit: "0123456789abcdef",
+              evidence: "src/pilot/email.test.ts",
+            },
+          ],
+        },
+      },
+    };
+    const key = bob.provisioned.actorKey;
+    const wire = await writeMessagePacket(MessageNode.toNode(message), {
+      suite: "jws",
+      key,
+      verificationMethod: `urn:awp:key:${key.kid}`,
+      created: message.createdAt,
+    });
     const agentDescription = "https://alice.example/agent-description";
     const input = {
       out,
@@ -243,7 +268,7 @@ describe("email binding", () => {
     };
     const replyInput = {
       ...input,
-      out: reply,
+      out: { ...reply, message, wire },
       from: input.to,
       to: input.from,
       agentDescription: "https://agents.hostco.example/bob/description",

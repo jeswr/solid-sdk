@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 import type { AnyMessage } from "../core/types.js";
-import { conformanceClaimSchema } from "../profile/description.js";
+import { claimConfiguration, conformanceClaimSchema } from "../profile/description.js";
 
 export type FooterVariant = "neutral" | "named";
 export const FOOTER_LINK = "https://answerableagents.org/#/start";
@@ -18,7 +19,13 @@ export function footerVariant(message: AnyMessage): FooterVariant {
     !Array.isArray(description.conformance)
   )
     return "neutral";
-  return description.conformance.some((claim) => conformanceClaimSchema.safeParse(claim).success)
+  return description.conformance.some((claim) => {
+    const parsed = conformanceClaimSchema.safeParse(claim);
+    return (
+      parsed.success &&
+      claimConfiguration(parsed.data.configuration) === claimConfiguration(message.configuration)
+    );
+  })
     ? "named"
     : "neutral";
 }

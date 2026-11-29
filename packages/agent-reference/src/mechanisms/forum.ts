@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -38,6 +39,8 @@ export const recordEntrySchema = z
     record: z.object({ type: z.string() }).passthrough(),
     hash: z.string(),
     recordDigest: chainDigest.optional(),
+    sealVersion: z.literal(2).optional(),
+    statement: chainDigest.optional(),
   })
   .strict();
 export const rangeEntrySchema = z.union([
