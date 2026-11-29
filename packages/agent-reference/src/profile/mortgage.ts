@@ -1,13 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 
-import { loadProfileText } from "../engine/load.js";
-import { packageText } from "../platform/index.js";
+import mortgageProfile from "../../profiles/mortgage.json" with { type: "json" };
+import { parseDomainProfile } from "../engine/schema.js";
 
-// Read through the platform seam so the browser build uses the embedded copy.
-export const MORTGAGE_PROFILE = loadProfileText(
-  "profiles/mortgage.json",
-  packageText("profiles/mortgage.json"),
-);
+export const MORTGAGE_PROFILE = parseDomainProfile(mortgageProfile, "profiles/mortgage.json");
 export const MORTGAGE_CONTENT = {
   vocabulary: MORTGAGE_PROFILE.vocabulary,
   reliance: {

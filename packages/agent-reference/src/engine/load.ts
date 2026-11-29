@@ -10,46 +10,24 @@ import { gateFaultPlacementProblem } from "./faulty-gate.js";
 import { fixtureContextResolver } from "./fixture-context-resolver.js";
 import {
   type DomainProfile,
-  domainProfileSchema,
+  fixtureEnvelope,
+  parseDomainProfile,
   type Scenario,
   scenarioSchema,
 } from "./schema.js";
 
-function parseFixture(path: string, text: string): Record<string, unknown> {
-  const document: unknown = JSON.parse(text);
+function readFixture(path: string): Record<string, unknown> {
+  const document: unknown = JSON.parse(readFileSync(path, "utf8"));
   if (!document || typeof document !== "object" || Array.isArray(document))
     throw new Error(`${path}: invalid fixture envelope`);
   return document as Record<string, unknown>;
 }
 
-function readFixture(path: string): Record<string, unknown> {
-  return parseFixture(path, readFileSync(path, "utf8"));
-}
-
-function loadFixture(path: string, kind: "profile" | "scenario", text?: string) {
-  const document = text === undefined ? readFixture(path) : parseFixture(path, text);
-  if (document.schema === `agent-${kind}/0.2` && document["@context"] === SCENARIO_CONTEXT) {
-    delete document["@context"];
-    document.schema = `agent-${kind}/0.1`;
-  } else if (document.schema !== `agent-${kind}/0.1` || "@context" in document) {
-    throw new Error(`${path}: invalid agent-${kind} schema or @context`);
-  }
-  return document;
-}
-
 export function loadProfile(path: string): DomainProfile {
-  const profile = domainProfileSchema.parse(loadFixture(path, "profile"));
-  validateRules(profile.rules.filter((r) => "template" in r));
-  return profile;
-}
-/** The same checks as loadProfile, over text the caller already has (a bundled profile). */
-export function loadProfileText(label: string, text: string): DomainProfile {
-  const profile = domainProfileSchema.parse(loadFixture(label, "profile", text));
-  validateRules(profile.rules.filter((r) => "template" in r));
-  return profile;
+  return parseDomainProfile(readFixture(path), path);
 }
 export function loadScenario(path: string): Scenario {
-  return scenarioSchema.parse(loadFixture(path, "scenario"));
+  return scenarioSchema.parse(fixtureEnvelope(readFixture(path), "scenario", path));
 }
 
 function typeTrustEntries(trust: Scenario["trust"]): void {

@@ -9,7 +9,7 @@ import {
   UnderwriterHandler,
   type WalletItem,
 } from "../domains/mortgage.js";
-import type { PurposeBoundStore } from "../domains/purpose-store.js";
+import type { PurposeBoundStore } from "../domains/purpose-store-core.js";
 import {
   BalanceRequestHandler,
   BalanceStatementHandler,

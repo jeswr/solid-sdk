@@ -170,6 +170,7 @@ import {
   type LedgerRangeEntry,
   type LedgerRecord,
   legacyApprovalRedaction,
+  MemoryLedger,
   verifyLedger,
   verifyLedgerAtHead,
   verifyLedgerRange,
@@ -607,12 +608,19 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    const head = this.ledger.head?.();
+    const savedHead = this.state.ledgerAuditHead;
+    const memoryLedger = this.ledger instanceof MemoryLedger ? this.ledger : undefined;
+    if (
+      memoryLedger?.reloaded &&
+      (!savedHead || head?.seq !== savedHead.seq || head.hash !== savedHead.hash)
+    )
+      throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
     for (const [id, seen] of Object.entries(this.state.seen))
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
     this.state.auditApprovalProofs ??= {};
     this.state.emailChallenges ??= {};
-    const head = this.ledger.head?.();
-    const checkpoint = this.state.ledgerAuditHead ?? LEDGER_GENESIS;
+    const checkpoint = savedHead ?? LEDGER_GENESIS;
     this.ledgerAuditTrusted =
       !!head &&
       (!this.ledger.requiresTrustedCheckpoint ||
@@ -1171,7 +1179,11 @@ export class AgentRuntime {
       }
     }
     if (rt.ledgerAuditTrusted || !rt.ledger.recoverUncommittedSuffix) rt.notificationDuties();
-    if (rt.ledger.requiresTrustedCheckpoint ? rt.ledgerAuditTrusted : rt.descriptionRegistryChanged)
+    if (
+      rt.ledger.requiresTrustedCheckpoint
+        ? rt.ledgerAuditTrusted
+        : rt.descriptionRegistryChanged || (rt.ledger instanceof MemoryLedger && rt.ledger.reloaded)
+    )
       rt.persist();
     return rt;
   }
@@ -10667,6 +10679,8 @@ export class AgentRuntime {
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
       prune = this.ledger.preparePruning?.(this.now());
       this.state.ledgerAuditHead = this.trustedAuditHead();
+    } else if (this.ledger instanceof MemoryLedger) {
+      this.state.ledgerAuditHead = this.ledger.head();
     }
     this.store.save(copyData(this.state));
     this.inboundCheckpointPending = false;

@@ -358,6 +358,32 @@ are unsigned, fetched only at register-bound addresses and cannot be forwarded a
 The two recorded branch disagreements and the supported protocol subsets are explained in
 [ENGINE-REPORT.md](ENGINE-REPORT.md#brief-26d).
 
+## Embedding the runtime
+
+Import the runtime, memory stores, signing helpers, direct carriage, tracing,
+and scenario handlers from `@jeswr/agent-reference/host`.
+
+Before creating a runtime, load its saved JSON snapshot and ledger entries.
+Pass the snapshot to `MemoryStateStore.from(snapshot)` and the entries to
+`MemoryLedger.from(entries, { expectedHead: head })`. The ledger verifies the
+chain and requires the saved head to match its last entry. Each runtime save
+records the ledger head in the state snapshot. Runtime creation refuses a restored
+ledger if that snapshot has a missing or different head. On the first run, create
+empty stores with `new MemoryStateStore()` and `new MemoryLedger()`.
+
+After a step finishes, check that the head in `state.snapshot()` matches
+`ledger.head()` before writing the checkpoint. Save the snapshot, the new
+entries from `ledger.entriesSince(lastSavedHead)`, and the head together in
+one host transaction. Use `LEDGER_GENESIS` as the cursor before the first save.
+`state.revision` starts at zero on construction or load and increases
+on every save, even when the JSON text is identical. Compare it with the value
+at the previous checkpoint to decide whether the snapshot needs writing.
+
+The hash chain is unkeyed. It detects corruption. Someone with write access to
+storage can deliberately change the data and recompute the hashes. Detecting the
+rollback of an older state, ledger and head restored together requires a monotonic
+counter kept outside browser storage. That work belongs to host persistence (60-06f).
+
 ## Durable evidence ledger
 
 The runtime batches inbound rate-limit refusals for the next checkpoint or normal close.

@@ -357,7 +357,15 @@ function assertSameSnapshot(expected: RuntimeState, actual: RuntimeState): void 
 }
 
 export class MemoryStateStore implements StateStore {
-  private snapshot = JSON.stringify(emptyState());
+  private text = JSON.stringify(emptyState());
+  private saves = 0;
+
+  static from(state: unknown): MemoryStateStore {
+    const store = new MemoryStateStore();
+    const saved = typeof state === "string" ? decodeSnapshotEntry(state) : state;
+    store.text = JSON.stringify(normaliseState(saved));
+    return store;
+  }
 
   constructor() {
     if (process.env.AWP_STORE_RDF === "1") {
@@ -373,10 +381,22 @@ export class MemoryStateStore implements StateStore {
   }
 
   load(): RuntimeState {
-    return normaliseState(JSON.parse(this.snapshot));
+    return normaliseState(JSON.parse(this.text));
   }
+
+  /** Current JSON snapshot for a host-managed checkpoint. */
+  snapshot(): string {
+    return this.text;
+  }
+
+  /** Number of saves made by this store instance since construction or load. */
+  get revision(): number {
+    return this.saves;
+  }
+
   save(state: RuntimeState): void {
-    this.snapshot = JSON.stringify(state);
+    this.text = JSON.stringify(state);
+    this.saves++;
   }
   close(): void {}
 }
