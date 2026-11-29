@@ -170,7 +170,11 @@ it("a profile-refused opener leaves the conversation available to a different pi
   expect(actual.outbound.map((out) => out.message)).toEqual(
     expected.outbound.map((out) => out.message),
   );
-  expect(afterRefusal).toEqual(before);
+  // The refused opener passed integrity, so CORE-IN-18 counts it against its verified key;
+  // nothing else in the state may change.
+  const { senderWindows, ...afterRest } = afterRefusal;
+  expect(afterRest).toEqual(before);
+  expect(Object.values(senderWindows ?? {})).toEqual([[Date.parse(at)]]);
 
   const admittedState = store.load();
   const conflicting = MessageNode.toNode({ ...opener, profile: "urn:test:unsupported-profile" });
@@ -178,7 +182,13 @@ it("a profile-refused opener leaves the conversation available to a different pi
     disposition: "rejected",
     reason: "replay-conflict",
   });
-  expect(store.load()).toEqual(admittedState);
+  // A replay is charged to the separate replay quota; nothing else in the state changes.
+  const { senderWindows: replayWindows, ...replayRest } = store.load();
+  const { senderWindows: admittedWindows, ...admittedRest } = admittedState;
+  expect(replayRest).toEqual(admittedRest);
+  expect(
+    Object.keys(replayWindows ?? {}).filter((bucket) => !(bucket in (admittedWindows ?? {}))),
+  ).toEqual([expect.stringMatching(/^duplicate:/)]);
 });
 
 it("admits live wrappers, checks original projections, and explicitly resolves prior credentials", async () => {
