@@ -1,10 +1,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 
 export { DirectBus, type Interceptor, type TraceEntry } from "./bindings/direct.js";
+export { digestContent, digestOf } from "./core/canonical.js";
 export {
   applicationTermsFor,
+  CLAIM,
   ConsumerMortgageHandler,
+  DISCLOSURE_TARGET,
   LenderPrequalHandler,
   MODEL_ANNUAL,
   MODEL_MONTHLY,
@@ -40,9 +44,12 @@ export {
   type TrustStoreData,
 } from "./mechanisms/trust.js";
 export { MORTGAGE_CONTENT, MORTGAGE_PROFILE } from "./profile/mortgage.js";
+export { PURPOSE as PROFILE_PURPOSE } from "./profile/vocabulary.js";
 export {
+  DECISION_CLAIM,
   decisionInPrinciple,
   HARBOUR,
+  issuerTerms,
   PAYWELL,
   referenceLenderRules,
   referenceWallet,
@@ -50,6 +57,8 @@ export {
 } from "./reference/fixtures.js";
 export {
   BALANCE_OP,
+  BalanceRequestHandler,
+  BalanceStatementHandler,
   FACE_CHECK,
   faceCheckAttestation,
   HARBOUR_AGENT,
@@ -60,6 +69,8 @@ export {
   mainTrustRoot,
   PRODUCT_QUERY,
   PRODUCT_SEARCH_OP,
+  ProductIndexHandler,
+  ProductSearchHandler,
   productRecord,
   samMainMandate,
 } from "./reference/main-fixtures.js";
@@ -87,6 +98,7 @@ export {
 } from "./store/ledger.js";
 export { MemoryStateStore, type RuntimeState, type WireMessage } from "./store/state.js";
 export { BASELINE } from "./suites/baseline.js";
+export { PUBLIC_READ } from "./suites/public-read.js";
 export { TraceRecorder, type TraceSink } from "./trace/recorder.js";
 export type * from "./trace/types.js";
 export { TrustResolver, type TrustResolverOptions } from "./trust/resolver.js";
