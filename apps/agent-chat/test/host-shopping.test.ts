@@ -5,7 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { AgentRuntime, digestOf, TraceRecorder } from "@jeswr/agent-reference/host";
+import { AgentRuntime, TraceRecorder } from "@jeswr/agent-reference/host";
 import {
   base64url,
   CompactSign,
@@ -458,7 +458,10 @@ it("opens without signing and checks both exact mandate drafts in one passkey st
     base64url.encode(new TextEncoder().encode(JSON.stringify(draft))),
   );
   expect(verify).toHaveBeenCalledTimes(2);
-  expect(verify.mock.calls[1]?.[0]).toBe(digestOf(byteStrings));
+  const bytes = new TextEncoder().encode(JSON.stringify(byteStrings));
+  expect(verify.mock.calls[1]?.[0]).toBe(
+    base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))),
+  );
   const [firstSignature] = sign.mock.invocationCallOrder;
   if (firstSignature === undefined) throw new Error("Expected a principal signature");
   expect(verify.mock.invocationCallOrder[1]).toBeLessThan(firstSignature);
@@ -493,4 +496,31 @@ it("keeps a lender outside shopping trust", async () => {
   } finally {
     create.mockRestore();
   }
+});
+
+it("refuses a valid device signature whose representation payload differs from the draft", async () => {
+  const principal = await signer();
+  const host = await EngineHost.create({
+    ...principal,
+    now: () => new Date(month),
+    commit: "test",
+    demoMode: true,
+    sign: (bytes, kind) => {
+      if (kind !== "awp-representation+jws") return principal.sign(bytes, kind);
+      const draft = JSON.parse(new TextDecoder().decode(bytes));
+      return principal.sign(
+        new TextEncoder().encode(
+          JSON.stringify({
+            ...draft,
+            id: "urn:representation:substituted",
+          }),
+        ),
+        kind,
+      );
+    },
+  });
+  await expect(host.setMandate(host.mandateDraft())).rejects.toThrow(
+    "The signature must cover the exact representation draft",
+  );
+  expect(host.hasMandate).toBe(false);
 });

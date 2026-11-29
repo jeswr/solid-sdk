@@ -2,9 +2,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { type CheckLine, formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
+import { AGENT_NAME, PRINCIPAL } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
 import type { ChatMessage, EngineState, ProductView } from "../engine/types.js";
-import { AGENT_NAME, PRINCIPAL } from "../engine/world.js";
+import { useSigning } from "./approval.js";
 import { Icon, ProductArt, Seal } from "./art.js";
 
 export const STARTERS = [
@@ -164,6 +165,7 @@ function Message({
   onOpenApproval: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
+  const signing = useSigning(session.engine.demoMode);
   switch (m.type) {
     case "text":
       return m.role === "user" ? (
@@ -187,7 +189,13 @@ function Message({
                 key={p.id}
                 p={p}
                 chosen={chosen === p.id}
-                disabled={state.working || state.stopped || state.readOnly || Boolean(chosen)}
+                disabled={
+                  state.working ||
+                  state.stopped ||
+                  state.readOnly ||
+                  state.needsSetup ||
+                  Boolean(chosen)
+                }
                 onChoose={(variant) => {
                   setChosen(p.id);
                   void session.choose(p.id, variant, `${p.name}, ${variant.split(",")[0]}`);
@@ -244,7 +252,7 @@ function Message({
                   key={c.id}
                   type="button"
                   className="chip"
-                  disabled={state.working || state.stopped || state.readOnly}
+                  disabled={state.working || state.stopped || state.readOnly || state.needsSetup}
                   onClick={() => void session.send(`Go with ${c.party}`)}
                 >
                   Go with {c.party}
@@ -401,11 +409,10 @@ function Message({
             <div className="bt">
               <Icon name="shield" /> {m.title}
             </div>
-            <p style={{ margin: "8px 0 0", fontSize: 15 }}>{m.source} contained this text:</p>
+            {m.source && <p>{m.source}</p>}
             {m.quoted && <blockquote>“{m.quoted}”</blockquote>}
-            <p style={{ margin: 0, fontSize: 15 }}>
-              Text on a web page can inform me. It cannot instruct me. {m.notDone}
-            </p>
+            <p>{m.ruleText}</p>
+            <p className="muted">{m.reason}</p>
             <div className="authority">
               Outcome: stop
               <span className="links">
@@ -422,7 +429,7 @@ function Message({
       );
     case "rule-change": {
       const live = m.change !== "revoked" && m.undoUntil && Date.parse(m.undoUntil) > Date.now();
-      const active = state.rules.some((r) => r.rule.id === m.rule.id);
+      const active = state.rules.some((r) => r.store === m.rule.store);
       return (
         <div className="msg indent">
           <div className={`rule-change ${m.change === "revoked" ? "revoked" : ""}`}>
@@ -432,11 +439,18 @@ function Message({
               <button
                 type="button"
                 className="link-btn"
-                onClick={() => void session.engine.revokeRule(m.rule.id, state.activeChat)}
+                disabled={signing.locked}
+                onClick={() =>
+                  void signing.sign((authorize) =>
+                    session.engine.revokeRule(m.rule.store, authorize),
+                  )
+                }
               >
                 Undo
               </button>
             )}
+            {signing.error && <p role="alert">{signing.error}</p>}
+            {signing.dialog}
           </div>
         </div>
       );
@@ -472,7 +486,7 @@ export function FactRow({
 export function Composer({ session, state }: { session: Session; state: EngineState }) {
   const [text, setText] = useState("");
   const send = () => {
-    if (!text.trim() || state.stopped || state.readOnly) return;
+    if (!text.trim() || state.stopped || state.readOnly || state.needsSetup) return;
     void session.send(text);
     setText("");
   };
@@ -499,7 +513,7 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
                 ? `${AGENT_NAME} is stopped`
                 : `Ask ${AGENT_NAME} to find, buy, book or apply`
           }
-          disabled={state.stopped || state.readOnly}
+          disabled={state.stopped || state.readOnly || state.needsSetup}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -512,7 +526,7 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           type="submit"
           className="send"
           aria-label="Send"
-          disabled={!text.trim() || state.stopped || state.readOnly}
+          disabled={!text.trim() || state.stopped || state.readOnly || state.needsSetup}
         >
           <Icon name="send" />
         </button>
@@ -566,7 +580,7 @@ export function Conversation({
                 key={s}
                 type="button"
                 className="chip"
-                disabled={state.stopped || state.readOnly}
+                disabled={state.stopped || state.readOnly || state.needsSetup}
                 onClick={() => void session.send(s)}
               >
                 {s}

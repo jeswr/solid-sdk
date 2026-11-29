@@ -53,7 +53,7 @@ import {
   resolveLimits,
   withinWindow,
 } from "../core/limits.js";
-import { validateMessage } from "../core/schema.js";
+import { instantClockTick, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   Agreement,
@@ -1469,6 +1469,8 @@ export class AgentRuntime {
       !statement ||
       check.signer?.subject !== mandate.issuer ||
       statement.party !== mandate.issuer ||
+      statement.mandateId !== mandate.id ||
+      statement.mandateVersion !== mandate.version ||
       statement.actor !== this.identity.actor ||
       ![...this.keysByAlg.values()].some(({ kid }) => kid === statement.actorKid) ||
       Date.parse(statement.issuedAt) > Date.parse(at) ||
@@ -3151,10 +3153,19 @@ export class AgentRuntime {
         limits: this.limits,
         at: this.now(),
       });
+      if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
+        this.record({
+          type: "approval-refused",
+          reason: "stopped-by-principal",
+          id: approval.approval.id,
+          at: this.now(),
+        });
+        this.persist();
+        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+      }
       if (
         !hold ||
         !approval.ok ||
-        this.approvalBeforeStop(approval.approval.issuedAt) ||
         approval.approval.actionDigest !== hold.digest ||
         approval.approval.conversation !== hold.message.conversation ||
         this.state.usedApprovals[approval.approval.id] ||
@@ -9457,6 +9468,8 @@ export class AgentRuntime {
     extra: {
       /** Statements that show the approval was given in a stronger form (CORE-OUT-8). */
       evidence?: readonly EvidenceItem[];
+      /** Consume a submitted answer after the host rolls back a failed exchange. */
+      consumeOnly?: boolean;
     } = {},
   ): Promise<StepResult> {
     return this.exclusive(async () => {
@@ -9479,7 +9492,14 @@ export class AgentRuntime {
       const statement = unverifiedEvidenceClaim(evidence);
       const approves = statement.approves as JsonObject | undefined;
       const cited = approves?.challenge as JsonObject | undefined;
+      if (typeof statement.issuedAt !== "string" || typeof statement.validUntil !== "string")
+        return false;
+      const now = Date.parse(this.now());
+      const issued = instantClockTick(statement.issuedAt);
+      const expires = instantClockTick(statement.validUntil);
       return (
+        issued <= now &&
+        expires > now &&
         statement.claimType === "identity.approval" &&
         statement.level === level &&
         this.gateMemory.facts.get(String(statement.id))?.digest === digestOf(statement) &&
@@ -9489,11 +9509,7 @@ export class AgentRuntime {
         approves.actionDigest === digest &&
         cited?.id === challenge.id &&
         cited.nonce === challenge.nonce &&
-        typeof statement.validUntil === "string" &&
-        Date.parse(statement.validUntil) > Date.parse(this.now()) &&
-        !this.approvalBeforeStop(
-          typeof statement.issuedAt === "string" ? statement.issuedAt : undefined,
-        )
+        !this.approvalBeforeStop(statement.issuedAt)
       );
     } catch {
       return false;
@@ -9502,7 +9518,7 @@ export class AgentRuntime {
 
   private async submitApprovalInner(
     jws: string,
-    extra: { evidence?: readonly EvidenceItem[] } = {},
+    extra: { evidence?: readonly EvidenceItem[]; consumeOnly?: boolean } = {},
   ): Promise<StepResult> {
     const v = await verifyApproval(jws, {
       trust: this.trust,
@@ -9628,6 +9644,14 @@ export class AgentRuntime {
       at: this.now(),
     });
     const pending = this.state.pending[a.actionDigest];
+    if (extra.consumeOnly) {
+      delete this.state.pending[a.actionDigest];
+      this.state.usedApprovals[a.id] = true;
+      this.record({ type: "approval-consumed", id: a.id, actionDigest: a.actionDigest });
+      if (conv) this.closeLocally(conv, "refused", "execution-failed");
+      this.persist();
+      return this.result("local", { reason: "execution-failed", outbound: [] });
+    }
     this.outbound.principal(
       a.note ?? (a.decision === "approve" ? "Yes, go ahead." : "No."),
       `${a.decision === "approve" ? "Approves" : "Declines"} by signing an answer bound to the exact action${

@@ -16,7 +16,7 @@ import {
 } from "@jeswr/agent-reference/host";
 import { base64url, CompactSign, calculateJwkThumbprint, compactVerify, importJWK } from "jose";
 import type { EngineStorage, SessionPeers, StoredEngine } from "../storage.js";
-import type { DisclosureField } from "./tools.js";
+import type { DisclosureField, PurchaseReceipt } from "./tools.js";
 import type { PrincipalSignKind } from "./world.js";
 
 export const SAVE_FAILED = "This session could not be saved. The agent has stopped.";
@@ -38,6 +38,12 @@ export async function signingChallenge(bytes: Uint8Array<ArrayBuffer>): Promise<
   return base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 }
 
+export type Authorize = (
+  bytes: Uint8Array<ArrayBuffer>,
+  kind: SignedKind,
+  challenge: string,
+) => Promise<AuthorizationResult>;
+
 export interface EngineOpenOptions {
   readonly commit: string;
   readonly demoMode?: boolean;
@@ -45,11 +51,7 @@ export interface EngineOpenOptions {
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
   /** Verify the digest of these draft bytes. Mandate bytes encode the two base64url drafts. */
-  readonly authorize?: (
-    bytes: Uint8Array<ArrayBuffer>,
-    kind: SignedKind,
-    challenge: string,
-  ) => Promise<AuthorizationResult>;
+  readonly authorize?: Authorize;
 }
 
 export interface RuntimeCheckpoint {
@@ -63,9 +65,18 @@ export interface RuntimeCheckpoint {
 
 export interface PausedPurchase {
   readonly productId: string;
+  readonly variant?: string;
   readonly checkout: string;
   readonly invoice: string;
   readonly payment?: string;
+  readonly chatId?: string;
+}
+
+export interface SettledPurchase {
+  readonly receipt: PurchaseReceipt;
+  readonly receiptJws: string;
+  readonly chatId?: string;
+  readonly at: string;
 }
 
 export interface TraceCheckpoint {
@@ -89,9 +100,11 @@ interface MortgageCheckpoint {
 
 interface CheckpointData {
   readonly principal: DeviceKey;
+  readonly principalRecords?: readonly string[];
   readonly trace: TraceCheckpoint;
   readonly payments: PaymentLedger["entries"];
   readonly purchase?: PausedPurchase;
+  readonly receipts?: readonly SettledPurchase[];
   readonly mortgage?: MortgageCheckpoint;
   readonly questions: Readonly<
     Record<
@@ -99,7 +112,6 @@ interface CheckpointData {
       {
         chatText: string;
         ruleText?: string;
-        disclosure?: { offered: readonly DisclosureField[]; withheld: readonly string[] };
       }
     >
   >;

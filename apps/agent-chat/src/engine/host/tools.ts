@@ -32,6 +32,7 @@ export interface SpendingMeter {
   readonly kind: SpendingLimit["kind"];
   readonly limit: ToolMoney;
   readonly used: ToolMoney;
+  readonly perPurchaseMax?: ToolMoney;
   readonly remaining: ToolMoney;
   readonly resetsAt?: string;
 }
@@ -73,17 +74,43 @@ export interface GateStop {
   readonly outcome: "stop";
   readonly reason: string;
   readonly ruleText: string;
+  readonly quoted?: string;
+  readonly source?: string;
+}
+
+export interface PurchaseReceipt {
+  readonly orderRef: string;
+  readonly store: string;
+  readonly storeId: string;
+  readonly items: readonly { name: string; price: ToolMoney }[];
+  readonly total: ToolMoney;
 }
 
 export interface PurchaseProgress {
   readonly status: "approval" | "trust" | "settled" | "blocked";
   readonly intervention?: GateStop;
+  readonly receipt?: PurchaseReceipt;
+}
+
+export interface ProductQuery {
+  readonly category?: string;
+  readonly maxPrice?: ToolMoney;
 }
 
 export interface ShoppingTools {
-  searchProducts(query: string): Promise<readonly ShoppingProduct[]>;
-  buyProduct(productId: string): Promise<PurchaseProgress>;
+  searchProducts(query: string | ProductQuery): Promise<readonly ShoppingProduct[]>;
+  buyProduct(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress>;
   compareLenders(): Promise<readonly LenderProduct[]>;
   applyForDecision(lenderId: string): Promise<MortgageProgress>;
   explainRules(): Promise<readonly SpendingMeter[]>;
+}
+
+export interface CoreTools {
+  chooseVariant(productId: string, variant?: string): string;
+  searchProducts(query: ProductQuery, excludeSocks?: boolean): Promise<readonly ShoppingProduct[]>;
+  buyProduct(productId: string, variant?: string): Promise<PurchaseProgress["status"]>;
+  compareLenders(): Promise<readonly LenderProduct[]>;
+  applyForDecision(lenderId: string): Promise<MortgageProgress["status"]>;
+  explainRules(): Promise<readonly SpendingMeter[]>;
+  unlistedTool(name: string): Promise<GateStop | undefined>;
 }

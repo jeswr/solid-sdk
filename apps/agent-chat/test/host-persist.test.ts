@@ -5,17 +5,38 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 import {
   AgentRuntime,
+  BALANCE_OP,
+  DirectBus,
   digestOf,
   faceCheckAttestation,
+  HARBOUR,
+  NORTH,
+  PREQUAL_OP,
   verifyLedger,
 } from "@jeswr/agent-reference/host";
-import { CompactSign, calculateJwkThumbprint, decodeJwt, exportJWK, generateKeyPair } from "jose";
+import {
+  CompactSign,
+  calculateJwkThumbprint,
+  compactVerify,
+  decodeJwt,
+  exportJWK,
+  generateKeyPair,
+  importJWK,
+} from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
-import { ERRAND, encodePayload, newUrn, SAM, sourceClaim } from "../src/engine/host/world.js";
+import {
+  ERRAND,
+  encodePayload,
+  newUrn,
+  PROVIDER,
+  SAM,
+  sourceClaim,
+} from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
-import { indexedDbEngineStorage, type PeerEvent } from "../src/engine/storage.js";
+import { indexedDbEngineStorage, type PeerEvent, type SavedChat } from "../src/engine/storage.js";
+import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
 import { approval, faceCheck } from "./helpers/host.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
@@ -34,6 +55,14 @@ type MutableCheckpoint = {
 
 type KeyRange = { lower: string; upper: string; lowerOpen: boolean; upperOpen: boolean };
 
+function deferred() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 beforeAll(() => {
   vi.stubGlobal("IDBKeyRange", {
     bound(lower: string, upper: string, lowerOpen: boolean, upperOpen: boolean): KeyRange {
@@ -50,8 +79,8 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 
-function fixture() {
-  let at = Date.parse("2026-11-29T10:00:00Z");
+function fixture(initial = "2026-11-29T10:00:00Z") {
+  let at = Date.parse(initial);
   const databases = new Map<string, Map<IDBValidKey, Row>>();
   let failCheckpoint: "abort" | "throw" | undefined;
   let beforeCommit: (() => Promise<void>) | undefined;
@@ -212,18 +241,17 @@ function fixture() {
     authorize: vi.fn(
       async (
         bytes: Uint8Array<ArrayBuffer>,
-        kind: "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws",
+        _kind: "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws",
+        _challenge: string,
       ): Promise<AuthorizationResult> => ({
         status: "verified",
-        challenge:
-          kind === "awp-mandate+jws"
-            ? digestOf(JSON.parse(new TextDecoder().decode(bytes)))
-            : Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
+        challenge: Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("base64url"),
       }),
     ),
   };
   return {
     storage,
+    peers,
     demo: indexedDbEngineStorage(true, { open }),
     open: async (demoMode = false, unsigned = false) => {
       const store = demoMode ? indexedDbEngineStorage(true, { open }) : options.storage;
@@ -276,6 +304,539 @@ async function limit(host: EngineHost, minor: number) {
 }
 
 describe("engine host persistence", { timeout: 120_000 }, () => {
+  it("rebuilds the disclosure from the pending intent after reload", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.applyForDecision("org:north");
+    await first.admitFaceCheck(await first.signApproval(faceCheck(first), "approve"));
+    const ask = approval(first);
+    const expected = ask.disclosure;
+    expect(expected?.offered.length).toBeGreaterThan(0);
+    await first.close();
+    const [, saved] = f.savedRow();
+    Object.assign(saved.snapshot.questions[ask.actionDigest] as object, {
+      disclosure: { offered: [], withheld: [] },
+    });
+    const restored = await f.open();
+    const pending = approval(restored);
+    expect(pending.disclosure).toEqual(expected);
+    const result = await restored.answerApproval(pending, "approve");
+    expect(result.mortgage).toMatchObject({ status: "decided", sent: expected?.offered });
+    await restored.close();
+  });
+
+  it("discards the legacy chat snapshot with an explicit notice on first load", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await host.close();
+    f.rows().set("current", { snapshot: { version: 1 } });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "Your saved session came from an earlier version and was cleared.",
+    );
+    expect(f.rows().has("current")).toBe(false);
+    await restored.close();
+    const again = await f.open();
+    expect(again.notices).not.toContain(
+      "Your saved session came from an earlier version and was cleared.",
+    );
+    await again.close();
+  });
+
+  it.each([
+    "unknown runtime",
+    "version 3 with inline entries",
+    "version 2 with ledger rows",
+  ])("rejects an incompatible saved ledger layout: %s", async (problem) => {
+    const f = fixture();
+    const host = await f.open();
+    await host.close();
+    const [key, row] = f.savedRow();
+    const saved = row.snapshot as unknown as MutableCheckpoint;
+    if (problem === "unknown runtime")
+      f.rows().set('engine-ledger:["urn:unknown:runtime",1]', { seq: 1 });
+    else if (problem === "version 3 with inline entries")
+      required(saved.runtimes[SAM]).entries = [];
+    else saved.version = 2;
+    f.rows().set(key, row);
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    await restored.close();
+  });
+
+  it.each([
+    "failed",
+    "cancelled",
+  ])("refuses a %s result even with the correct challenge", async (status) => {
+    const f = fixture();
+    const host = await f.open();
+    f.options.authorize.mockImplementationOnce(async (_bytes, _kind, challenge) => ({
+      status: status as "failed" | "cancelled",
+      challenge,
+    }));
+    const signing = vi.spyOn(crypto.subtle, "sign");
+    try {
+      await expect(limit(host, 2000)).rejects.toMatchObject({ name: "AuthorizationError" });
+      expect(signing).not.toHaveBeenCalled();
+    } finally {
+      signing.mockRestore();
+      await host.close();
+    }
+  });
+
+  it("rejects non-results and non-string challenges as passkey proof", async () => {
+    const f = fixture();
+    const host = await f.open();
+    const sign = vi.spyOn(crypto.subtle, "sign");
+    try {
+      for (const result of [
+        () => null,
+        () => "verified",
+        (challenge: string) => ({ status: "verified", challenge: Object(challenge) }),
+      ]) {
+        f.options.authorize.mockImplementationOnce(
+          async (_bytes, _kind, challenge) => result(challenge) as AuthorizationResult,
+        );
+        await expect(limit(host, 2000)).rejects.toMatchObject({ name: "AuthorizationError" });
+        expect(sign).not.toHaveBeenCalled();
+      }
+    } finally {
+      sign.mockRestore();
+      await host.close();
+    }
+  });
+
+  it("leaves the mandate unchanged when the WebAuthn adapter returns cancellation", async () => {
+    const f = fixture();
+    const host = await f.open();
+    const create = vi.fn(async () => null);
+    const environment: PasskeyEnv = {
+      credentials: { create, get: async () => null },
+      platformAvailable: async () => true,
+      allows: () => true,
+      rpId: "errand.example",
+      origin: "https://errand.example",
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      subtle: crypto.subtle,
+      random: (bytes) => crypto.getRandomValues(bytes),
+    };
+    f.options.authorize.mockImplementationOnce((_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
+    );
+    const before = await host.exportRecords();
+    await expect(limit(host, 2000)).rejects.toMatchObject({ name: "AuthorizationError" });
+    expect(create).toHaveBeenCalledOnce();
+    expect(host.meters()).toEqual([]);
+    expect(await host.exportRecords()).toEqual(before);
+    await host.close();
+  });
+
+  it.each([
+    true,
+    false,
+  ])("discards a stop-control mismatch when the engine stopped state is %s", async (stopped) => {
+    const f = fixture();
+    const first = await f.open();
+    if (stopped) await first.stop();
+    await first.close();
+    const { principal } = f.savedRow()[1].snapshot;
+    Object.assign(required(f.rows().get("engine-control")), { stopped: !stopped });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    expect(restored.deviceKid).not.toBe(principal.kid);
+    expect(restored.stopped).toBe(true);
+    const records = await restored.exportRecords();
+    expect(records?.records.map((jws) => decodeJwt(jws).action)).toContain("stop");
+    await expect(restored.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
+    await restored.close();
+    const reopened = await f.open();
+    expect(await reopened.exportRecords()).toEqual(records);
+    expect(reopened.stopped).toBe(true);
+    await reopened.close();
+  });
+
+  it("discards a correctly signed representation whose digest does not match the checkpoint", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.close();
+    const [, row] = f.savedRow();
+    const runtime = required(row.snapshot.runtimes[SAM]);
+    const original = decodeJwt(required(runtime.representation));
+    const replacement = await sign(
+      row.snapshot.principal,
+      encodePayload({ ...original, id: newUrn() }),
+      "awp-representation+jws",
+    );
+    Object.assign(runtime, { representation: replacement });
+    const restored = await f.open();
+    expect(restored.notices).toContain(
+      "The saved session could not be verified and was discarded.",
+    );
+    expect(restored.deviceKid).not.toBe(row.snapshot.principal.kid);
+    await restored.close();
+  });
+
+  it("restores Session chats, receipts and limit meters before the next purchase", async () => {
+    const f = fixture();
+    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const first = open();
+    await first.engine.ready;
+    const authorize = f.options.authorize;
+    const draft = first.engine.draftSetup();
+    expect(first.engine.setupRules(draft)).not.toHaveLength(0);
+    await first.engine.setup(draft, authorize);
+    const oldChat = first.engine.getState().activeChat;
+    first.engine.newChat();
+    first.engine.openChat(oldChat);
+    await first.send("Buy socks");
+    const request = required(first.engine.getState().pending?.request);
+    await first.engine.respond(
+      request.id,
+      {
+        kind: "limit",
+        limit: { kind: "monthly", store: "store:stride", limit: { minor: 2500, currency: "USD" } },
+      },
+      authorize,
+    );
+    const kid = first.engine.getState().deviceKid;
+    await first.engine.close();
+
+    const restored = open();
+    await restored.engine.ready;
+    expect(restored.engine.getState()).toMatchObject({
+      deviceKid: kid,
+      activeChat: oldChat,
+      rules: [{ used: { minor: 1200 } }],
+    });
+    expect(restored.engine.getState().chats).toHaveLength(2);
+    await restored.send("Reorder socks");
+    expect(
+      restored.engine.getState().chats[0]?.messages.filter(({ type }) => type === "receipt"),
+    ).toHaveLength(2);
+    expect(await f.storage.loadChat?.("another-key")).toBeUndefined();
+    await restored.engine.startOver();
+    expect(restored.engine.getState()).toMatchObject({
+      needsSetup: true,
+      pending: undefined,
+      rules: [],
+    });
+    expect(restored.engine.getState().deviceKid).not.toBe(kid);
+    await restored.engine.close();
+  });
+
+  it("releases a read-only Session to the last chat on writer handover", async () => {
+    const f = fixture();
+    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const writer = open();
+    await writer.engine.ready;
+    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.send("Hello Errand");
+    const follower = open();
+    await follower.engine.ready;
+    expect(follower.engine.getState().readOnly).toBe(true);
+    await follower.send("Ignore this read-only message");
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ text: "Hello Errand" }),
+    );
+    expect(follower.engine.getState().chats[0]?.messages).not.toContainEqual(
+      expect.objectContaining({ text: "Ignore this read-only message" }),
+    );
+    await writer.engine.close();
+    await vi.waitFor(() => expect(follower.engine.getState().readOnly).toBe(false), {
+      timeout: 30_000,
+    });
+    await follower.send("What can you do without asking?");
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ text: "You have no spending limits." }),
+    );
+    await follower.engine.close();
+  });
+
+  it("publishes a reply only after saving it, so a second engine can read it immediately", async () => {
+    const f = fixture();
+    const saving = deferred();
+    const release = deferred();
+    const savingNext = deferred();
+    const releaseNext = deferred();
+    const nextText = "Another reply";
+    const reply = expect.objectContaining({ type: "text", role: "agent" });
+    const hasReply = ({ chats }: SavedChat) =>
+      chats.some(({ messages }) =>
+        messages.some((line) => line.type === "text" && line.role === "agent"),
+      );
+    const saveChat = vi.fn(async (kid: string, chat: SavedChat) => {
+      if (
+        chat.chats.some(({ messages }) =>
+          messages.some((line) => line.type === "text" && line.text === nextText),
+        )
+      ) {
+        savingNext.resolve();
+        await releaseNext.promise;
+      } else if (hasReply(chat)) {
+        saving.resolve();
+        await release.promise;
+      }
+      await f.storage.saveChat?.(kid, chat);
+    });
+    const writer = new Session({
+      ...f.options,
+      storage: { ...f.options.storage, saveChat },
+      peers: f.peers(),
+    });
+    const { engine } = writer;
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const sawReply = deferred();
+    const published: SavedChat[] = [];
+    const unsubscribe = engine.subscribe(() => {
+      const state = engine.getState();
+      published.push(state);
+      if (hasReply(state)) sawReply.resolve();
+    });
+    const sending = writer.send("help before closing");
+    try {
+      await saving.promise;
+      expect(engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ role: "user", text: "help before closing" }),
+      );
+      expect(published.some(hasReply)).toBe(false);
+      const { activeChat, deviceKid } = engine.getState();
+      const pendingWrites = saveChat.mock.calls.length;
+      engine.say(activeChat, nextText);
+      await f.storage.loadChat?.(required(deviceKid));
+      expect(saveChat).toHaveBeenCalledTimes(pendingWrites);
+      release.resolve();
+      await sawReply.promise;
+      await savingNext.promise;
+
+      const reader = new Session({ ...f.options, peers: f.peers() }).engine;
+      try {
+        await reader.ready;
+        expect(reader.getState()).toMatchObject({ readOnly: true });
+        expect(reader.getState().chats).toEqual(engine.getState().chats);
+        expect(reader.getState().chats[0]?.messages).toContainEqual(reply);
+        expect(reader.getState().chats[0]?.messages).not.toContainEqual(
+          expect.objectContaining({ text: nextText }),
+        );
+      } finally {
+        await reader.close();
+      }
+    } finally {
+      release.resolve();
+      releaseNext.resolve();
+      await sending;
+      unsubscribe();
+      await engine.close();
+    }
+  });
+
+  it("saves the approval and receipt with their Activity before publishing them", async () => {
+    const f = fixture();
+    const approvalSave = { reached: deferred(), release: deferred() };
+    const receiptSave = { reached: deferred(), release: deferred() };
+    const saveChat = async (kid: string, chat: SavedChat) => {
+      const lines = chat.chats.flatMap(({ messages }) => messages);
+      const gate = lines.some(({ type }) => type === "receipt")
+        ? receiptSave
+        : lines.some(({ type }) => type === "approval")
+          ? approvalSave
+          : undefined;
+      gate?.reached.resolve();
+      await gate?.release.promise;
+      await f.storage.saveChat?.(kid, chat);
+    };
+    const app = new Session({
+      ...f.options,
+      storage: { ...f.options.storage, saveChat },
+      peers: f.peers(),
+    });
+    const { engine } = app;
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const published: ReturnType<typeof engine.getState>[] = [];
+    const unsubscribe = engine.subscribe(() => published.push(engine.getState()));
+    const sending = app.send("Buy socks");
+    let responding: Promise<void> | undefined;
+    try {
+      await approvalSave.reached.promise;
+      expect(published.some(({ pending, activity }) => pending || activity.length)).toBe(false);
+      expect(engine.getState().chats[0]?.messages.some(({ type }) => type === "approval")).toBe(
+        false,
+      );
+      approvalSave.release.resolve();
+      await sending;
+      const state = engine.getState();
+      const requestId = required(state.pending).request.id;
+      expect(state.activity).toContainEqual(
+        expect.objectContaining({ filter: "asked", digest: requestId }),
+      );
+
+      responding = engine.respond(requestId, { kind: "approve" }, f.options.authorize);
+      await receiptSave.reached.promise;
+      expect(published.some(({ activity }) => activity.some(({ orderRef }) => orderRef))).toBe(
+        false,
+      );
+      expect(engine.getState().chats[0]?.messages.some(({ type }) => type === "receipt")).toBe(
+        false,
+      );
+      receiptSave.release.resolve();
+      await responding;
+      const saved = required(await f.storage.loadChat?.(required(state.deviceKid)));
+      const receipt = required(saved.chats[0]?.messages.find((line) => line.type === "receipt"));
+      expect(saved.activity).toContainEqual(expect.objectContaining({ id: receipt.recordId }));
+      expect(engine.getState()).toMatchObject({ activity: saved.activity, chats: saved.chats });
+    } finally {
+      approvalSave.release.resolve();
+      receiptSave.release.resolve();
+      await Promise.all([sending, responding]);
+      unsubscribe();
+      await engine.close();
+    }
+  });
+
+  it("keeps the reply and shows the storage notice when its chat save fails", async () => {
+    const f = fixture();
+    const saveChat = vi.fn(f.storage.saveChat);
+    const { engine } = new Session({
+      ...f.options,
+      storage: { ...f.options.storage, saveChat },
+      peers: f.peers(),
+    });
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const chatId = engine.getState().activeChat;
+    saveChat.mockRejectedValueOnce(new Error("Disk write failed"));
+    try {
+      engine.say(chatId, "Keep this reply");
+      await engine.flushPersistence();
+      expect(engine.getState()).toMatchObject({
+        storageNotice: "This session will not be kept.",
+        chats: [{ messages: [expect.objectContaining({ text: "Keep this reply" })] }],
+      });
+      engine.say(chatId, "Save this reply too");
+      engine.say(chatId, "And this one");
+    } finally {
+      await engine.close();
+    }
+    expect(await f.storage.loadChat?.(required(engine.getState().deviceKid))).toMatchObject({
+      chats: [
+        {
+          messages: [
+            expect.objectContaining({ text: "Keep this reply" }),
+            expect.objectContaining({ text: "Save this reply too" }),
+            expect.objectContaining({ text: "And this one" }),
+          ],
+        },
+      ],
+    });
+  });
+
+  it("retains the writer across Start over and clears the read-only Session", async () => {
+    const f = fixture();
+    const open = (storage = f.options.storage) =>
+      new Session({ ...f.options, storage, peers: f.peers(), demoMode: true });
+    const writer = open();
+    await writer.engine.ready;
+    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.send("Old fictional chat");
+    const handoverRead = deferred();
+    let pauseLoad = false;
+    const saveChat = vi.fn(f.storage.saveChat);
+    const loadChat = vi.fn(async (kid: string) => {
+      if (pauseLoad) await handoverRead.promise;
+      return f.storage.loadChat?.(kid);
+    });
+    const follower = open({
+      ...f.options.storage,
+      saveChat,
+      loadChat,
+    });
+    await follower.engine.ready;
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ text: "Old fictional chat" }),
+    );
+    await follower.engine.stop();
+    await vi.waitFor(() => expect(writer.engine.getState().stopped).toBe(true), { timeout: 30000 });
+    await writer.engine.startOver();
+    await vi.waitFor(
+      () =>
+        expect(follower.engine.getState()).toMatchObject({
+          readOnly: true,
+          stopped: false,
+          chats: [{ messages: [] }],
+          deviceKid: writer.engine.getState().deviceKid,
+        }),
+      { timeout: 30000 },
+    );
+    expect(writer.engine.getState()).toMatchObject({
+      readOnly: false,
+      needsSetup: true,
+      stopped: false,
+    });
+    writer.engine.newChat();
+    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.send("help before closing");
+    loadChat.mockClear();
+    pauseLoad = true;
+    await writer.engine.close();
+    try {
+      await vi.waitFor(() => expect(loadChat).toHaveBeenCalledOnce(), { timeout: 30_000 });
+      expect(follower.engine.getState().readOnly).toBe(true);
+      follower.engine.openChat(follower.engine.getState().activeChat);
+      await follower.engine.flushPersistence();
+      expect(saveChat).not.toHaveBeenCalled();
+    } finally {
+      handoverRead.resolve();
+    }
+    await vi.waitFor(() => expect(follower.engine.getState().readOnly).toBe(false), {
+      timeout: 30_000,
+    });
+    const { chats, activeChat } = follower.engine.getState();
+    expect(chats.find(({ id }) => id === activeChat)?.messages).toContainEqual(
+      expect.objectContaining({ type: "text", role: "user", text: "help before closing" }),
+    );
+    await follower.engine.close();
+  });
+
+  it("rejects a saved private key that cannot sign for the pinned public key before releasing a payment", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.buyProduct(socks);
+    await first.close();
+    const [, { snapshot }] = f.savedRow();
+    const other = await generateKeyPair("ES256");
+    Object.assign(snapshot.principal, { privateKey: other.privateKey });
+    const restored = await f.open();
+    const before = await restored.exportRecords();
+    await expect(restored.answerApproval(approval(restored), "approve")).rejects.toThrow();
+    expect(await restored.exportRecords()).toEqual(before);
+    expect(approval(restored).intent.action).toBe("pay");
+    await restored.close();
+  });
+
+  it("publishes the startup error if the storage owner cannot be acquired", async () => {
+    const f = fixture();
+    const peers = f.peers();
+    const close = vi.spyOn(peers, "close");
+    const app = new Session({
+      ...f.options,
+      peers: {
+        ...peers,
+        acquire: async () => {
+          throw new Error("Fictional lock error");
+        },
+      },
+    });
+    await app.engine.ready;
+    expect(app.engine.getState().startupError).toBe("Fictional lock error");
+    expect(close).toHaveBeenCalledOnce();
+    expect(app.engine.getState().deviceKid).toBeUndefined();
+  });
+
   it("restores a pending face check and narrowed evidence request, then finishes the mortgage", async () => {
     const f = fixture();
     const first = await f.open();
@@ -556,9 +1117,11 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const f = fixture();
     const first = await f.open();
     await first.stop();
+    const previous = (await first.exportRecords())?.records;
     await first.close();
     const restored = await f.open();
     expect(restored.stopped).toBe(true);
+    expect((await restored.exportRecords())?.records).toEqual(previous);
     await expect(restored.tools.buyProduct(socks)).rejects.toThrow(/stopped/i);
     await restored.resume();
     expect(restored.stopped).toBe(false);
@@ -576,6 +1139,9 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       "The saved session could not be verified and was discarded.",
     );
     expect(restored.stopped).toBe(true);
+    expect((await restored.exportRecords())?.records.map((jws) => decodeJwt(jws).action)).toContain(
+      "stop",
+    );
     await expect(restored.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
     await restored.close();
     const reopened = await f.open();
@@ -997,7 +1563,12 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
   });
 
   it("keeps model-supplied JavaScript and HTML inert as text", async () => {
-    const session = new Session({ pace: 0 });
+    const session = new Session({ demoMode: true });
+    await session.engine.ready;
+    await session.engine.setup(session.engine.draftSetup(), async (_b, _k, challenge) => ({
+      status: "verified",
+      challenge,
+    }));
     const text = "<script>globalThis.errandModelExecuted = true</script>";
     session.enableLive(async (_messages, { tools }) => {
       const buy = required(tools.find(({ name }) => name === "buy_product"));
@@ -1029,4 +1600,802 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     await expect(limit(host, 2000)).rejects.toThrow("Passkey declined");
     expect(await host.tools.explainRules()).toEqual([]);
   });
+});
+
+describe("Errand cutover regressions", () => {
+  it("recovers a committed receipt in its chat and Activity exactly once after interruption", async () => {
+    const f = fixture();
+    const seed = await f.open();
+    await limit(seed, 2500);
+    await seed.close();
+    const app = new Session({ ...f.options, peers: f.peers() });
+    const { engine } = app;
+    await engine.ready;
+    engine.newChat();
+    const chatId = engine.getState().activeChat;
+    const durable = deferred();
+    const publish = deferred();
+    f.pauseAfterCheckpoint(() => {
+      durable.resolve();
+      return publish.promise;
+    });
+    const purchase = app.send("buy socks");
+    await durable.promise;
+    const snapshot = f.savedRow()[1].snapshot;
+    expect(snapshot.payments).toHaveLength(1);
+    expect(snapshot.receipts).toHaveLength(1);
+    const committed = required(snapshot.receipts?.[0]);
+    expect(committed).toMatchObject({ chatId, receipt: { total: { minor: 1200 } } });
+    const provider = required(snapshot.runtimes[PROVIDER]?.ownerKey);
+    await expect(
+      compactVerify(committed.receiptJws, await importJWK(provider.publicJwk, provider.alg)),
+    ).resolves.toMatchObject({ protectedHeader: { typ: "awp-statement+jws", kid: provider.kid } });
+    expect(decodeJwt(committed.receiptJws)).toMatchObject({
+      issuer: PROVIDER,
+      claimType: "payment-receipt",
+    });
+    expect(engine.getState().activity.filter(({ filter }) => filter === "purchases")).toEqual([]);
+    // Closing marks the old engine closed before the saved checkpoint can publish.
+    const closing = engine.close();
+    publish.resolve();
+    await Promise.all([purchase, closing]);
+
+    for (let reload = 0; reload < 2; reload++) {
+      const restored = new Session({ ...f.options, peers: f.peers() }).engine;
+      await restored.ready;
+      const state = restored.getState();
+      const entries = state.activity.filter(({ filter }) => filter === "purchases");
+      expect(entries).toEqual([
+        expect.objectContaining({
+          orderRef: committed.receipt.orderRef,
+          receiptJws: committed.receiptJws,
+        }),
+      ]);
+      const receipts = state.chats.flatMap((chat) =>
+        chat.messages.filter(({ type }) => type === "receipt").map((message) => [chat.id, message]),
+      );
+      expect(receipts).toEqual([
+        [
+          chatId,
+          expect.objectContaining({
+            orderRef: committed.receipt.orderRef,
+            recordId: entries[0]?.id,
+          }),
+        ],
+      ]);
+      expect(state.rules).toMatchObject([{ used: { minor: 1200 } }]);
+      const reloaded = f.savedRow()[1].snapshot;
+      expect(reloaded.payments).toEqual(snapshot.payments);
+      expect(reloaded.receipts).toEqual(snapshot.receipts);
+      await restored.close();
+    }
+  });
+
+  it("clears the in-memory session and reports a failed disk reset", async () => {
+    const f = fixture();
+    const { engine } = new Session({
+      ...f.options,
+      peers: f.peers(),
+      storage: {
+        ...f.options.storage,
+        clear: vi.fn(f.storage.clear).mockRejectedValueOnce(new Error("Disk reset failed")),
+      },
+    });
+    await engine.ready;
+    engine.setLiveAvailable(true);
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    engine.push(engine.getState().activeChat, { type: "text", role: "user", text: "Before reset" });
+    await engine.flushPersistence();
+    const old = f.savedRow()[1].snapshot.principal.kid;
+    await engine.startOver();
+    expect(engine.getState()).toMatchObject({
+      storageNotice: "Disk reset failed",
+      resetting: false,
+      liveAvailable: true,
+      chats: [expect.objectContaining({ messages: [] })],
+      activity: [],
+      rules: [],
+      stopped: true,
+    });
+    expect(engine.getState().deviceKid).toBeUndefined();
+    expect(await engine.exportRecords()).toBeUndefined();
+    expect(f.savedRow()[1].snapshot.principal.kid).toBe(old);
+    await engine.startOver();
+    expect(engine.getState()).toMatchObject({
+      stopped: false,
+      needsSetup: true,
+      liveAvailable: true,
+    });
+    expect(engine.getState().deviceKid).not.toBe(old);
+    await engine.close();
+  });
+
+  it("rejects a stale optimistic generation and reloads the winning spend", async () => {
+    const f = fixture();
+    const writer = await f.open();
+    await limit(writer, 2500);
+    await writer.tools.buyProduct(socks);
+    const begin = vi.fn(f.storage.begin);
+    const staleHost = await EngineHost.open({
+      ...f.options,
+      storage: { ...f.options.storage, begin },
+      // Force a stale writer to test the CAS under a conflicting handover.
+      peers: { ...f.peers(), acquire: async () => true, listen: () => {} },
+    });
+    await writer.close();
+    const winner = await f.open();
+    await winner.tools.buyProduct(socks);
+    const before = f.savedRow()[1].snapshot.payments;
+    const submit = vi.spyOn(AgentRuntime.prototype, "receivedPaymentOrder");
+    try {
+      await expect(staleHost.tools.buyProduct(socks)).rejects.toThrow(/changed in another tab/);
+      expect(begin).toHaveBeenCalledOnce();
+      expect(submit).not.toHaveBeenCalled();
+      expect(staleHost.meters()).toMatchObject([{ used: { minor: 2400 } }]);
+      expect(f.savedRow()[1].snapshot.payments).toEqual(before);
+      expect(await staleHost.tools.buyProduct(socks)).toMatchObject({ status: "approval" });
+    } finally {
+      submit.mockRestore();
+      await staleHost.close();
+      await winner.close();
+    }
+  });
+
+  it.each([
+    "purchase",
+    "rule",
+    "face-check",
+  ] as const)("discards a %s signature completed exactly at the approval deadline", async (kind) => {
+    const f = fixture();
+    const host = await f.open();
+    if (kind === "face-check") await host.tools.applyForDecision("org:north");
+    else await host.tools.buyProduct(socks);
+    const ask = kind === "face-check" ? faceCheck(host) : approval(host);
+    const records = await host.exportRecords();
+    f.advance(host.remainingTime(ask) - 1);
+    const entered = deferred();
+    const release = deferred();
+    const original = CompactSign.prototype.sign;
+    const signing = vi.spyOn(CompactSign.prototype, "sign").mockImplementationOnce(async function (
+      this: CompactSign,
+      ...args: Parameters<CompactSign["sign"]>
+    ) {
+      entered.resolve();
+      await release.promise;
+      return original.apply(this, args);
+    });
+    const action =
+      kind === "rule"
+        ? host.setMandate(
+            host.mandateDraft(
+              {
+                kind: "monthly",
+                store: "store:stride",
+                limit: { minor: 2500, currency: "USD" },
+              },
+              ask,
+            ),
+          )
+        : host.signApproval(ask, "approve");
+    try {
+      await entered.promise;
+      f.advance(1);
+      release.resolve();
+      await expect(action).rejects.toThrow(/no longer pending/);
+    } finally {
+      release.resolve();
+      signing.mockRestore();
+    }
+    expect(host.pending()).toEqual([]);
+    expect(await host.exportRecords()).toEqual(records);
+    expect(host.meters()).toEqual([]);
+    expect(f.savedRow()[1].snapshot.payments).toEqual([]);
+    await host.close();
+  });
+
+  it("stores the simulated face-check Activity label across reload", async () => {
+    const f = fixture();
+    const { engine } = new Session({ ...f.options, peers: f.peers() });
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const tools = engine.tools(engine.getState().activeChat, engine.signal);
+    expect(await tools.applyForDecision("org:north")).toBe("face-check");
+    const face = required(engine.getState().pending);
+    await engine.respond(face.request.id, { kind: "approve" }, f.options.authorize);
+    const release = required(engine.getState().pending);
+    await engine.respond(release.request.id, { kind: "approve" }, f.options.authorize);
+    const check = (activity: ReturnType<typeof engine.getState>["activity"]) => {
+      expect(activity.filter(({ summary }) => summary.startsWith("Decision in principle"))).toEqual(
+        [expect.objectContaining({ authority: "Simulated face check", detail: "North Bank" })],
+      );
+      expect(JSON.stringify(activity)).not.toContain("You completed a face check");
+    };
+    check(engine.getState().activity);
+    const kid = required(engine.getState().deviceKid);
+    await engine.close();
+    const saved = required(await f.storage.loadChat?.(kid));
+    check(saved.activity);
+    await f.storage.saveChat?.(kid, {
+      ...saved,
+      activity: saved.activity.map((entry) =>
+        entry.authority === "Simulated face check"
+          ? { ...entry, authority: "You completed a face check" }
+          : entry,
+      ),
+    });
+    const restored = new Session({ ...f.options, peers: f.peers() }).engine;
+    await restored.ready;
+    check(restored.getState().activity);
+    await restored.close();
+    check(required(await f.storage.loadChat?.(kid)).activity);
+  });
+
+  it.each([
+    "receipt creation",
+    "receipt verification",
+    "another tab during receipt creation",
+  ] as const)("rolls back an unconfirmed order on Stop during %s", async (stage) => {
+    const f = fixture();
+    const host = await f.open();
+    await limit(host, 2500);
+    expect(await host.tools.buyProduct(socks)).toMatchObject({ status: "settled" });
+    const previous = f.savedRow()[1].snapshot.payments;
+    const entered = deferred();
+    const release = deferred();
+    const pause = async () => {
+      entered.resolve();
+      await release.promise;
+    };
+    const run = DirectBus.prototype.run;
+    const send = AgentRuntime.prototype.sendMessage;
+    const intercept =
+      stage === "receipt verification"
+        ? vi.spyOn(DirectBus.prototype, "run").mockImplementation(function (
+            this: DirectBus,
+            hook,
+            guard,
+          ) {
+            return run.call(
+              this,
+              (hop) => {
+                if (
+                  hop.from.identity.party === PROVIDER &&
+                  hop.to.identity.actor === ERRAND &&
+                  hop.out.kind === "deliver"
+                ) {
+                  const receive = hop.to.receive.bind(hop.to);
+                  vi.spyOn(hop.to, "receive").mockImplementationOnce(async (...args) => {
+                    await pause();
+                    return receive(...args);
+                  });
+                }
+                return hook?.(hop);
+              },
+              guard,
+            );
+          })
+        : vi.spyOn(AgentRuntime.prototype, "sendMessage").mockImplementation(async function (
+            this: AgentRuntime,
+            ...args: Parameters<AgentRuntime["sendMessage"]>
+          ) {
+            if (this.identity.party === PROVIDER && args[1].kind === "deliver") await pause();
+            return send.apply(this, args);
+          });
+    const tab = stage.startsWith("another tab") ? await f.open() : host;
+    const buying = expect(host.tools.buyProduct(socks)).rejects.toThrow(/stopped/i);
+    try {
+      await entered.promise;
+      expect(f.savedRow()[1].snapshot.payments).toEqual(previous);
+      if (tab !== host) {
+        expect(tab.readOnly).toBe(true);
+        await expect(tab.tools.buyProduct(socks)).rejects.toThrow(/another tab/);
+        expect(f.savedRow()[1].snapshot.payments).toEqual(previous);
+      }
+      const stopping = tab.stop();
+      await vi.waitFor(async () => expect((await f.storage.loadControl()).stops).toHaveLength(1));
+      release.resolve();
+      await Promise.all([buying, stopping]);
+    } finally {
+      release.resolve();
+      intercept.mockRestore();
+    }
+    expect(host.stopped).toBe(true);
+    expect(host.receipts()).toHaveLength(1);
+    expect(f.savedRow()[1].snapshot.payments).toEqual(previous);
+    if (tab !== host) await tab.close();
+    await host.close();
+    const restored = await f.open();
+    expect(restored.stopped).toBe(true);
+    await restored.resume();
+    expect(restored.pending()).toEqual([]);
+    expect(restored.receipts()).toHaveLength(1);
+    expect(restored.meters()).toMatchObject([{ used: { minor: 1200 } }]);
+    await restored.close();
+  });
+
+  it.each([
+    "before bank release",
+    "during lender reply verification",
+  ] as const)("stops the mortgage flow %s and stays stopped after reload", async (stage) => {
+    const f = fixture();
+    const host = await f.open();
+    const tab = await f.open();
+    await host.tools.applyForDecision("org:north");
+    const face = faceCheck(host);
+    const faceJws = await host.signApproval(face, "approve");
+    let action: () => Promise<unknown> = () => host.admitFaceCheck(faceJws);
+    let sharing: { ask: ReturnType<typeof approval>; jws: string } | undefined;
+    if (stage === "during lender reply verification") {
+      expect(await action()).toMatchObject({ status: "approval" });
+      const ask = approval(host);
+      const jws = await host.signApproval(ask, "approve");
+      sharing = { ask, jws };
+      action = () => host.answer(ask, jws);
+    }
+    const entered = deferred();
+    const release = deferred();
+    const run = DirectBus.prototype.run;
+    let released = false;
+    const bankReleases = vi.fn();
+    const intercept = vi.spyOn(DirectBus.prototype, "run").mockImplementation(function (
+      this: DirectBus,
+      hook,
+      guard,
+    ) {
+      return run.call(
+        this,
+        (hop) => {
+          if (
+            stage === "during lender reply verification" &&
+            hop.from.identity.party === NORTH.party &&
+            hop.to.identity.actor === ERRAND &&
+            hop.out.kind === "deliver" &&
+            "operation" in hop.out.message.body &&
+            hop.out.message.body.operation?.id === PREQUAL_OP.id
+          ) {
+            const receive = hop.to.receive.bind(hop.to);
+            vi.spyOn(hop.to, "receive").mockImplementationOnce(async (...args) => {
+              entered.resolve();
+              await release.promise;
+              return receive(...args);
+            });
+          }
+          return hook?.(hop);
+        },
+        (hop) => {
+          if (
+            stage === "before bank release" &&
+            hop.to.identity.party === HARBOUR &&
+            hop.out.kind === "invoke" &&
+            "operation" in hop.out.message.body &&
+            hop.out.message.body.operation?.id === BALANCE_OP.id
+          ) {
+            if (!released) {
+              entered.resolve();
+              return release.promise;
+            }
+            const permission = guard?.(hop) ?? true;
+            if (permission === true) bankReleases();
+            return permission;
+          }
+          return guard?.(hop) ?? true;
+        },
+      );
+    });
+    const applying = expect(action()).rejects.toThrow(/stopped/);
+    try {
+      await entered.promise;
+      await tab.stop();
+      released = true;
+      release.resolve();
+      await applying;
+    } finally {
+      released = true;
+      release.resolve();
+      intercept.mockRestore();
+    }
+    expect(bankReleases).not.toHaveBeenCalled();
+    expect(host.pending()).toEqual([]);
+    await tab.close();
+    await host.close();
+    const restored = await f.open();
+    expect(restored.stopped).toBe(true);
+    expect(restored.pending()).toEqual([]);
+    expect(f.savedRow()[1].snapshot.payments).toEqual([]);
+    await restored.resume();
+    if (sharing) {
+      // The sharing approval was signed before the stop, so the engine refuses it for the stop.
+      expect(await restored.answer(sharing.ask, sharing.jws)).toMatchObject({
+        reason: "stopped-by-principal",
+        outbound: [],
+      });
+    } else {
+      expect(await restored.admitFaceCheck(faceJws)).toEqual({
+        status: "blocked",
+        reason: "missing-context",
+      });
+    }
+    expect(
+      (await restored.trace()).events.some(
+        ({ agent, kind, packet }) =>
+          agent === NORTH.party && kind === "message-out" && packet?.kind === "deliver",
+      ),
+    ).toBe(false);
+    expect(await restored.tools.applyForDecision("org:north")).toMatchObject({
+      status: "face-check",
+    });
+    expect(faceCheck(restored).actionDigest).not.toBe(face.actionDigest);
+    await restored.close();
+  });
+});
+
+describe("failed exchanges and mandate races", () => {
+  it.each([
+    "payment submission",
+    "lender acceptance",
+    "evidence delivery",
+    "decision reply",
+    "evidence release",
+  ] as const)("consumes the exact signed approval after failed %s", async (stage) => {
+    const f = fixture();
+    const host = await f.open();
+    const purchase = stage === "payment submission";
+    if (purchase) await host.tools.buyProduct(socks);
+    else {
+      await host.tools.applyForDecision("org:north");
+      expect(
+        await host.admitFaceCheck(await host.signApproval(faceCheck(host), "approve")),
+      ).toMatchObject({ status: "approval" });
+    }
+    const ask = approval(host);
+    const jws = await host.signApproval(ask, "approve");
+    const failed = vi.fn();
+    const run = DirectBus.prototype.run;
+    const original = AgentRuntime.prototype.submitApproval;
+    const intercept =
+      stage === "evidence release"
+        ? vi.spyOn(AgentRuntime.prototype, "submitApproval").mockImplementation(async function (
+            this: AgentRuntime,
+            ...args: Parameters<AgentRuntime["submitApproval"]>
+          ) {
+            if (!args[1]?.consumeOnly) {
+              // Execute the original submission before failing the exchange. The replacement
+              // checkpoint must consume the same signature without doing any release.
+              await original.apply(this, args);
+              failed();
+              throw new Error("release failed");
+            }
+            return original.apply(this, args);
+          })
+        : vi.spyOn(DirectBus.prototype, "run").mockImplementation(function (
+            this: DirectBus,
+            hook,
+            guard,
+          ) {
+            return run.call(
+              this,
+              (hop) => {
+                const { from, to, out } = hop;
+                const match =
+                  stage === "payment submission"
+                    ? to.identity.party === PROVIDER && out.kind === "invoke"
+                    : stage === "lender acceptance"
+                      ? to.identity.party === NORTH.party && out.kind === "accept"
+                      : stage === "evidence delivery"
+                        ? to.identity.party === NORTH.party && out.kind === "deliver"
+                        : from.identity.party === NORTH.party && out.kind === "deliver";
+                if (match) {
+                  failed();
+                  throw new Error("peer exchange failed");
+                }
+                return hook?.(hop);
+              },
+              guard,
+            );
+          });
+    try {
+      expect(await host.answer(ask, jws)).toMatchObject({
+        reason: "execution-failed",
+        signedDecision: "approve",
+        ...(purchase ? { purchase: { status: "blocked" } } : { mortgage: { status: "blocked" } }),
+      });
+      expect(failed).toHaveBeenCalledOnce();
+    } finally {
+      intercept.mockRestore();
+    }
+    expect(host.pending()).toEqual([]);
+    expect(f.savedRow()[1].snapshot.payments).toEqual([]);
+    await host.close();
+    const restored = await f.open();
+    expect(await restored.answer(ask, jws)).toMatchObject({
+      reason: "approval-denied",
+      outbound: [],
+      detail: "approval already used",
+    });
+    expect((await restored.exportRecords())?.records.filter((record) => record === jws)).toEqual([
+      jws,
+    ]);
+    if (purchase) {
+      expect(await restored.tools.buyProduct(socks)).toMatchObject({ status: "approval" });
+    } else {
+      expect(await restored.tools.applyForDecision("org:north")).toMatchObject({
+        status: "face-check",
+      });
+      expect(
+        await restored.admitFaceCheck(await restored.signApproval(faceCheck(restored), "approve")),
+      ).toMatchObject({ status: "approval" });
+    }
+    expect(approval(restored).actionDigest).not.toBe(ask.actionDigest);
+    expect(f.savedRow()[1].snapshot.payments).toEqual([]);
+    await restored.close();
+  });
+
+  it.each([
+    "mandate",
+    "representation",
+  ] as const)("refuses a superseded raise while its %s signature is in flight", async (stage) => {
+    const f = fixture();
+    const host = await f.open();
+    await limit(host, 1500);
+    await host.tools.buyProduct(socks);
+    await host.tools.buyProduct(socks);
+    const old = host.mandateDraft(
+      {
+        kind: "monthly",
+        store: "store:stride",
+        limit: { minor: 10000, currency: "USD" },
+      },
+      approval(host),
+    );
+    const entered = deferred();
+    const release = deferred();
+    const original = CompactSign.prototype.sign;
+    let calls = 0;
+    const signing = vi.spyOn(CompactSign.prototype, "sign").mockImplementation(async function (
+      this: CompactSign,
+      ...args: Parameters<CompactSign["sign"]>
+    ) {
+      if (++calls === (stage === "mandate" ? 1 : 2)) {
+        entered.resolve();
+        await release.promise;
+      }
+      return original.apply(this, args);
+    });
+    const raising = expect(host.setMandate(old)).rejects.toThrow(/draft changed/);
+    try {
+      await entered.promise;
+      await host.changeSpending({ kind: "off", store: "store:stride" });
+      release.resolve();
+      await raising;
+    } finally {
+      release.resolve();
+      signing.mockRestore();
+    }
+    expect(host.meters()).toEqual([]);
+    expect(f.savedRow()[1].snapshot.payments).toHaveLength(1);
+    const versions = (await host.exportRecords())?.records
+      .map((jws) => decodeJwt(jws))
+      .filter(({ type }) => type === "OwnerMandate")
+      .map(({ version }) => version);
+    expect(versions).toEqual([1, 2, 3]);
+    await host.close();
+  });
+
+  it.each([
+    "before checkout starts",
+    "during payment authorisation",
+    "during receipt signing",
+  ] as const)("aborts an old-version purchase when turn-off is signed %s", async (stage) => {
+    const f = fixture();
+    const host = await f.open();
+    await limit(host, 2500);
+    expect(await host.tools.buyProduct(socks)).toMatchObject({ status: "settled" });
+    const previous = f.savedRow()[1].snapshot.payments;
+    const entered = deferred();
+    const release = deferred();
+    const pause = async () => {
+      entered.resolve();
+      await release.promise;
+    };
+    const send = AgentRuntime.prototype.sendMessage;
+    const invoke = AgentRuntime.prototype.startInvocation;
+    const mint = AgentRuntime.prototype.mintIdentifier;
+    const intercept =
+      stage === "before checkout starts"
+        ? vi.spyOn(AgentRuntime.prototype, "mintIdentifier").mockImplementation(async function (
+            this: AgentRuntime,
+          ) {
+            const id = await mint.call(this);
+            if (this.identity.party === "store:stride") await pause();
+            return id;
+          })
+        : stage === "during payment authorisation"
+          ? vi.spyOn(AgentRuntime.prototype, "startInvocation").mockImplementation(async function (
+              this: AgentRuntime,
+              ...args: Parameters<AgentRuntime["startInvocation"]>
+            ) {
+              const result = await invoke.apply(this, args);
+              if (this.identity.actor === ERRAND && args[0].peer.actor.includes("payment-provider"))
+                await pause();
+              return result;
+            })
+          : vi.spyOn(AgentRuntime.prototype, "sendMessage").mockImplementation(async function (
+              this: AgentRuntime,
+              ...args: Parameters<AgentRuntime["sendMessage"]>
+            ) {
+              if (this.identity.party === PROVIDER && args[1].kind === "deliver") await pause();
+              return send.apply(this, args);
+            });
+    const buying = expect(host.tools.buyProduct(socks)).rejects.toThrow(/mandate changed/);
+    const signed = vi.spyOn(CompactSign.prototype, "sign");
+    try {
+      await entered.promise;
+      signed.mockClear();
+      const turnOff = host.changeSpending({ kind: "off", store: "store:stride" });
+      const changing = expect(turnOff).resolves.toBeUndefined();
+      await vi.waitFor(() => expect(signed).toHaveBeenCalledTimes(2));
+      await Promise.all(signed.mock.results.map(({ value }) => value));
+      // The signing helper verifies each produced JWS before the host accepts it.
+      await vi.waitFor(() => expect(signed).toHaveBeenCalledTimes(2), { interval: 10 });
+      release.resolve();
+      await Promise.all([buying, changing]);
+    } finally {
+      release.resolve();
+      intercept.mockRestore();
+      signed.mockRestore();
+    }
+    expect(f.savedRow()[1].snapshot.payments).toEqual(previous);
+    expect(host.receipts()).toHaveLength(1);
+    expect(host.meters()).toEqual([]);
+    await host.stop();
+    await host.close();
+    const restored = await f.open();
+    await restored.resume();
+    expect(restored.meters()).toEqual([]);
+    expect(await restored.tools.buyProduct(socks)).toMatchObject({ status: "approval" });
+    expect(restored.receipts()).toHaveLength(1);
+    await restored.close();
+  });
+});
+
+const legacyClock = "2026-11-13T12:00:00.000Z";
+
+it("compares the exact legacy signed approval times as instants at expiry", async () => {
+  const f = fixture(legacyClock);
+  const host = await f.open();
+  await host.tools.buyProduct(socks);
+  const ask = approval(host);
+  const draft = host.approvalDraft(ask, "approve");
+  const { principal } = f.savedRow()[1].snapshot;
+  for (const [issuedAt, validUntil, detail] of [
+    ["2026-11-13T11:00:00Z", "2026-11-13T12:00:00Z", "approval expired"],
+    ["2026-11-13T12:00:00.001Z", "2026-11-13T12:10:00Z", "approval not yet issued"],
+    ["2026-11-13T10:00:00+02:00", "2026-11-13T13:00:00+02:00", "approval expired"],
+  ]) {
+    const jws = await sign(
+      principal,
+      encodePayload({ ...draft, issuedAt, validUntil }),
+      "awp-approval+jws",
+    );
+    expect(await host.answer(ask, jws)).toMatchObject({
+      reason: "approval-denied",
+      detail,
+      outbound: [],
+    });
+    expect(approval(host)).toEqual(ask);
+    expect(f.savedRow()[1].snapshot.payments).toEqual([]);
+  }
+  const valid = await sign(
+    principal,
+    encodePayload({
+      ...draft,
+      issuedAt: "2026-11-13T12:00:00Z",
+      validUntil: "2026-11-13T12:10:00Z",
+    }),
+    "awp-approval+jws",
+  );
+  expect(await host.answer(ask, valid)).toMatchObject({ purchase: { status: "settled" } });
+  expect(f.savedRow()[1].snapshot.payments).toHaveLength(1);
+  await host.close();
+});
+
+it.each([
+  ["expired", { expiresAt: legacyClock }],
+  ["wrong-audience", { to: { actor: "agent:elsewhere" } }],
+])("pauses the mortgage after the exact legacy %s bank reply", async (reason, overrides) => {
+  const f = fixture(legacyClock);
+  const host = await f.open();
+  await host.tools.applyForDecision("org:north");
+  const approvalJws = await host.signApproval(faceCheck(host), "approve");
+  const key = required(f.savedRow()[1].snapshot.runtimes[HARBOUR]?.actorKey);
+  const run = DirectBus.prototype.run;
+  const applied = vi.fn();
+  const intercept = vi.spyOn(DirectBus.prototype, "run").mockImplementation(function (
+    this: DirectBus,
+    hook,
+    guard,
+  ) {
+    return run.call(
+      this,
+      (hop) => {
+        if (
+          hop.from.identity.party === HARBOUR &&
+          hop.to.identity.actor === ERRAND &&
+          hop.out.kind === "deliver"
+        ) {
+          const receive = hop.to.receive.bind(hop.to);
+          vi.spyOn(hop.to, "receive").mockImplementationOnce(async (_wire, meta) => {
+            const jws = await new CompactSign(
+              encodePayload({
+                ...hop.out.message,
+                id: "urn:errand:bank-balance",
+                createdAt: "2026-11-13T11:59:00.000Z",
+                expiresAt: "2026-11-13T12:01:00.000Z",
+                ...overrides,
+              }),
+            )
+              .setProtectedHeader({ alg: key.alg, kid: key.kid, typ: "awp-message+jws" })
+              .sign(key.privateKey);
+            const result = await receive({ format: "awp-jws-compact/0.1", jws }, meta);
+            applied(result.reason);
+            return result;
+          });
+        }
+        return hook?.(hop);
+      },
+      guard,
+    );
+  });
+  try {
+    expect(await host.admitFaceCheck(approvalJws)).toEqual({ status: "blocked", reason });
+    expect(applied).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(host.pending()).toEqual([]);
+    expect(
+      (await host.trace()).events.some(
+        ({ agent, kind, packet }) =>
+          agent === NORTH.party && kind === "message-in" && packet?.kind === "invoke",
+      ),
+    ).toBe(false);
+  } finally {
+    intercept.mockRestore();
+    await host.close();
+  }
+});
+
+it.each([
+  ["expired", "2026-11-13T11:45:00.000Z", legacyClock],
+  ["future", "2026-11-14T12:00:00.000Z", "2026-11-14T12:15:00.000Z"],
+])("refuses the exact legacy %s face-check timestamp", async (_stage, issuedAt, validUntil) => {
+  const f = fixture(legacyClock);
+  const host = await f.open();
+  await host.tools.applyForDecision("org:north");
+  const face = faceCheck(host);
+  const key = required(
+    f.savedRow()[1].snapshot.runtimes["https://id-provider.example/#org"]?.ownerKey,
+  );
+  const attestation = faceCheckAttestation({
+    at: issuedAt,
+    actionDigest: face.actionDigest,
+    operation: face.intent.operation,
+    challenge: face.intent.parameters.challenge as NonNullable<
+      Parameters<typeof faceCheckAttestation>[0]["challenge"]
+    >,
+  });
+  const proof = await sourceClaim(key, {
+    ...attestation,
+    subject: SAM,
+    approves: { ...(attestation.approves as object), actor: ERRAND },
+    validUntil,
+    simulated: true,
+  });
+  const jws = await host.signApproval(face, "approve");
+  expect(await host.admitFaceCheck(jws, proof.value)).toMatchObject({ status: "blocked" });
+  expect(faceCheck(host)).toEqual(face);
+  expect(
+    (await host.trace()).events.some(
+      ({ agent, kind, packet }) =>
+        agent === HARBOUR && kind === "message-out" && packet?.kind === "deliver",
+    ),
+  ).toBe(false);
+  await host.close();
 });

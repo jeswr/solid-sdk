@@ -174,6 +174,9 @@ it("voids a merchant trust ask while the state store cannot be read", async () =
     actionDigest: decodeJwt(old).actionDigest,
   });
   if (live?.kind !== "trust") throw new Error("Expected the reopened trust question");
-  expect(await host.answer(live, old)).toMatchObject({ reason: "approval-denied", outbound: [] });
+  expect(await host.answer(live, old)).toMatchObject({
+    reason: "stopped-by-principal",
+    outbound: [],
+  });
   expect(host.pending()).toContainEqual(live);
 }, 60_000);

@@ -29,10 +29,7 @@ import { writeMessagePacket } from "../src/wire/message-packet.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 
-it.each([
-  "native",
-  "legacy",
-])("refuses an operator-only sender on a %s unsigned request", async (format) => {
+async function unsignedRequestFixture() {
   const receiver = "urn:test:receiver";
   const gate = new InboundGate({
     identity: { actor: receiver },
@@ -60,6 +57,14 @@ it.each([
       basis: { kind: "public" },
     },
   } as const;
+  return { gate, request };
+}
+
+it.each([
+  "native",
+  "legacy",
+])("refuses an operator-only sender on a %s unsigned request", async (format) => {
+  const { gate, request } = await unsignedRequestFixture();
   const verify = async (message: typeof request) => {
     const wire =
       format === "native"
@@ -72,6 +77,24 @@ it.each([
     ok: false,
     reason: "unsigned-not-allowed",
   });
+});
+
+it.each([
+  ["createdAt", "2026-11-13T09:30:00", "not-yet-valid"],
+  ["expiresAt", "2026-11-13T08:30:00", "expired"],
+] as const)("requires an offset in %s on an unsigned public graph request", async (field, time, reason) => {
+  const { gate, request } = await unsignedRequestFixture();
+  const verify = async (value: string) => {
+    const node = MessageNode.toNode({
+      ...request,
+      createdAt: "2026-11-13T08:00:00Z",
+      [field]: value,
+    });
+    const wire = await writeMessagePacket(node, { unsigned: true });
+    return gate.verifyIntegrity(wire, {}, () => false);
+  };
+  expect(await verify(`${time}Z`)).toMatchObject({ ok: false, reason });
+  expect(await verify(time)).toMatchObject({ ok: false, reason: "malformed" });
 });
 
 async function credentialFixture() {
@@ -118,6 +141,37 @@ async function credentialFixture() {
   };
   return { trust, jws, packet, peer };
 }
+
+it("refuses an expired graph message without offsets even when signed by a pinned sender", async () => {
+  const { trust, packet } = await credentialFixture();
+  const gate = new InboundGate({
+    identity: { actor: "urn:test:receiver" },
+    trust,
+    limits: DEFAULT_LIMITS,
+    now: () => at,
+    record: () => {},
+    gate: {},
+    memory: new GateMemory(),
+    agreementTerms: () => undefined,
+  });
+  const verify = async (offset: string) => {
+    const node = MessageNode.toNode({
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      id: "urn:test:signed-old",
+      conversation: "urn:test:conversation",
+      kind: "describe",
+      from: { actor: "urn:test:sender" },
+      to: { actor: "urn:test:receiver" },
+      createdAt: `2026-11-12T08:00:00${offset}`,
+      expiresAt: `2026-11-12T08:05:00${offset}`,
+      body: {},
+    });
+    return gate.verifyIntegrity(await packet(node), {}, () => false);
+  };
+  expect(await verify("Z")).toMatchObject({ ok: false, reason: "expired" });
+  expect(await verify("")).toMatchObject({ ok: false, reason: "malformed" });
+});
 
 it("a profile-refused opener leaves the conversation available to a different pinned peer", async () => {
   const { trust, jws, packet, peer } = await credentialFixture();
@@ -491,4 +545,206 @@ it("leaves credential references unresolved after a refused message and restores
       detail: "A retained legacy credential has no matching recorded admission.",
     });
   }
+});
+
+const legacyNow = "2026-11-13T12:00:00.000Z";
+const legacyRecipient = "agent:errand";
+
+async function legacyMessageFixture(initial = legacyNow) {
+  let now = initial;
+  const senders = await Promise.all(
+    ["store:stride", "store:peak"].map(async (subject) => ({
+      subject,
+      key: await testKey(`legacy-errand/${subject}`),
+    })),
+  );
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: legacyRecipient,
+    keys: senders.map(({ subject, key: { kid, alg, publicJwk } }) => ({
+      subject,
+      kid,
+      alg,
+      publicJwk,
+      role: "actor",
+    })),
+    sourceAuthority: [],
+  });
+  const receiveKey = await testKey("legacy-errand/receiver");
+  const receiver = await AgentRuntime.create({
+    identity: { actor: legacyRecipient },
+    actorKeys: [receiveKey],
+    accepted: [CONFIG_ED25519],
+    handlers: [],
+    trust,
+    store: new MemoryStateStore(),
+    ledger: new MemoryLedger(),
+    now: () => new Date(now),
+    limits: { maxClockSkewMs: 0 },
+  });
+  const gate = new InboundGate({
+    identity: { actor: legacyRecipient },
+    trust,
+    limits: { ...DEFAULT_LIMITS, maxClockSkewMs: 0 },
+    now: () => now,
+    record: () => {},
+    gate: {},
+    memory: new GateMemory(),
+    agreementTerms: () => undefined,
+  });
+  return {
+    receiver,
+    gate,
+    setClock: (value: string) => {
+      now = value;
+    },
+    async signed(overrides: Record<string, unknown> = {}, sender = "store:stride", price = 1200) {
+      const key = senders.find(({ subject }) => subject === sender)?.key;
+      if (!key) throw new Error("Missing pinned sender");
+      const jws = await signCompact(key, "awp-message+jws", {
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:errand:fixture-message",
+        conversation: `urn:errand:fixture:${sender}`,
+        kind: "describe",
+        from: { actor: sender },
+        to: { actor: legacyRecipient },
+        createdAt: legacyNow,
+        expiresAt: "2026-11-13T12:01:00.000Z",
+        body: { want: [String(price)] },
+        ...overrides,
+      });
+      return { format: "awp-jws-compact/0.1" as const, jws };
+    },
+  };
+}
+
+it.each([
+  ["expired", { createdAt: "2026-11-13T11:59:00.000Z", expiresAt: legacyNow }],
+  ["not-yet-valid", { createdAt: "2026-11-13T12:00:00.001Z" }],
+  ["wrong-audience", { to: { actor: "agent:elsewhere" } }],
+  ["malformed", { createdAt: "invalid" }],
+  ["malformed", { createdAt: "2026-02-29T12:00:00-05:00" }],
+  ["malformed", { expiresAt: "2026-11-31T12:00:00.000Z" }],
+  ["malformed", { expiresAt: undefined }],
+  ["malformed", { id: undefined }],
+])("refuses the legacy signed envelope with %s (%j)", async (reason, overrides) => {
+  const { gate, signed } = await legacyMessageFixture();
+  const fitness = vi.fn(() => false);
+  expect(await gate.verifyIntegrity(await signed(overrides), {}, fitness)).toMatchObject({
+    ok: false,
+    reason,
+  });
+  expect(fitness).not.toHaveBeenCalled();
+});
+
+it("uses the instants of the exact legacy offsets, including fractional expiry", async () => {
+  const { gate, signed, setClock } = await legacyMessageFixture("2026-11-13T12:00:00.100Z");
+  const wire = await signed({
+    createdAt: "2026-11-13T07:00:00-05:00",
+    expiresAt: "2026-11-13T13:00:00.1001+01:00",
+  });
+  expect(await gate.verifyIntegrity(wire, {}, () => false)).toMatchObject({ ok: true });
+  setClock("2026-11-13T12:00:00.101Z");
+  expect(await gate.verifyIntegrity(wire, {}, () => false)).toMatchObject({
+    ok: false,
+    reason: "expired",
+  });
+});
+
+it("deduplicates the legacy delivery and refuses changed signed price content", async () => {
+  const { receiver, signed } = await legacyMessageFixture();
+  const wire = await signed();
+  expect(await receiver.receive(wire)).toMatchObject({ admitted: true });
+  const duplicate = await receiver.receive(wire);
+  expect(duplicate).toMatchObject({ disposition: "duplicate" });
+  expect(duplicate.admitted).toBeUndefined();
+  expect(await receiver.receive(await signed({}, "store:stride", 1250))).toMatchObject({
+    disposition: "rejected",
+    reason: "replay-conflict",
+  });
+});
+
+it("verifies two pinned senders independently and detects reuse of a protocol message IRI", async () => {
+  const { gate, receiver, signed } = await legacyMessageFixture();
+  const first = await signed();
+  const second = await signed({}, "store:peak");
+  for (const [wire, subject] of [
+    [first, "store:stride"],
+    [second, "store:peak"],
+  ] as const) {
+    expect(await gate.verifyIntegrity(wire, {}, () => false)).toMatchObject({
+      ok: true,
+      signedBy: { subject },
+    });
+  }
+  expect(await receiver.receive(first)).toMatchObject({ admitted: true });
+  expect(await receiver.receive(second)).toMatchObject({ reason: "replay-conflict" });
+  const scoped = await signed({ id: "urn:errand:store:peak:fixture-message" }, "store:peak");
+  expect(await receiver.receive(scoped)).toMatchObject({ admitted: true });
+  for (const wire of [first, scoped]) {
+    const duplicate = await receiver.receive(wire);
+    expect(duplicate.disposition).toBe("duplicate");
+    expect(duplicate.admitted).toBeUndefined();
+  }
+});
+
+it("signs fresh message IDs, the exact audience and a 15-minute clock window", async () => {
+  const { gate, setClock } = await legacyMessageFixture();
+  const key = await testKey("legacy-errand/store:stride");
+  const principalKey = await testKey("legacy-errand/receiver");
+  const sender = await AgentRuntime.create({
+    identity: { actor: "store:stride" },
+    actorKeys: [key],
+    accepted: [CONFIG_ED25519],
+    handlers: [],
+    now: () => new Date(legacyNow),
+    messageLifetimeMs: 15 * 60_000,
+    trust: await TrustStore.load({
+      version: 1,
+      owner: "store:stride",
+      keys: [
+        {
+          role: "actor",
+          subject: legacyRecipient,
+          kid: principalKey.kid,
+          alg: principalKey.alg,
+          publicJwk: principalKey.publicJwk,
+        },
+      ],
+      sourceAuthority: [],
+    }),
+    store: new MemoryStateStore(),
+    ledger: new MemoryLedger(),
+  });
+  const messages = [];
+  for (const id of [1, 2]) {
+    const jws = await signCompact(principalKey, "awp-message+jws", {
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      id: `urn:legacy:description:${id}`,
+      conversation: `urn:legacy:conversation:${id}`,
+      kind: "describe",
+      from: { actor: legacyRecipient },
+      to: { actor: "store:stride" },
+      createdAt: legacyNow,
+      expiresAt: "2026-11-13T12:01:00.000Z",
+      body: {},
+    });
+    messages.push(await sender.receive({ format: "awp-jws-compact/0.1", jws }));
+  }
+  setClock("2026-11-13T12:00:00.001Z");
+  const ids = new Set<string>();
+  for (const result of messages) {
+    const [out] = result.outbound;
+    if (!out) throw new Error("Expected a signed description reply");
+    expect(out.message).toMatchObject({
+      to: { actor: legacyRecipient },
+      createdAt: legacyNow,
+      expiresAt: "2026-11-13T12:15:00.000Z",
+    });
+    expect(await gate.verifyIntegrity(out.wire, {}, () => false)).toMatchObject({ ok: true });
+    ids.add(out.id);
+  }
+  expect(ids.size).toBe(2);
 });

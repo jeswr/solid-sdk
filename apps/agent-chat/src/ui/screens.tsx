@@ -1,18 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { formatMoney, shortDate } from "@jeswr/agent-consent";
+import { formatMoney } from "@jeswr/agent-consent";
 import { useState } from "react";
+import { AGENT_NAME, PERSONAS, SIGN_INS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
 import type { ActivityEntry, EngineState } from "../engine/types.js";
-import {
-  AGENT_NAME,
-  FIXED_RULES,
-  PERSONAS,
-  SHARING_RULES,
-  SIGN_INS,
-  STORES,
-} from "../engine/world.js";
-import { HoldToConfirm } from "./approval.js";
+import { HoldToConfirm, MandateRules, useSigning } from "./approval.js";
 import { Icon, Seal } from "./art.js";
 import { CheckList, Meter } from "./chat.js";
 
@@ -29,6 +22,7 @@ export function CanDo({
 }) {
   const [confirming, setConfirming] = useState<string>();
   const [confirmReset, setConfirmReset] = useState(false);
+  const signing = useSigning(session.engine.demoMode);
   return (
     <div className="scroll">
       <div className="column screen">
@@ -45,41 +39,26 @@ export function CanDo({
           </div>
         )}
         {state.rules.map((r) => (
-          <div key={r.rule.id} className="card allowance">
+          <div key={r.store} className="card allowance">
             <div className="top">
               <p>{r.summary}</p>
             </div>
-            {r.rule.kind !== "per-purchase" && (
-              <Meter
-                used={r.used}
-                limit={r.rule.limit}
-                resetsAt={r.resetsAt}
-                drain={r.rule.kind === "allowance"}
-              />
+            {r.kind !== "per-purchase" && (
+              <Meter used={r.used} limit={r.limit} resetsAt={r.resetsAt} />
             )}
             <div className="row">
-              <span className="tag go">
-                {r.rule.scope.kind === "merchant"
-                  ? r.rule.scope.label
-                  : r.rule.scope.kind === "category"
-                    ? r.rule.scope.label
-                    : "Any store"}
-              </span>
-              <span className="grow muted" style={{ fontSize: 12 }}>
-                {r.rule.expiresAt
-                  ? `Ends ${shortDate(r.rule.expiresAt)}`
-                  : r.rule.kind === "allowance"
-                    ? "Ends when used up"
-                    : "Until you turn it off"}
-              </span>
-              {confirming === r.rule.id ? (
+              <span className="tag go">{r.label}</span>
+              <span className="grow" />
+              {confirming === r.store && !signing.locked ? (
                 <div style={{ width: 180 }}>
                   <HoldToConfirm
                     label="Hold to turn off"
                     primary={false}
                     onConfirm={() => {
                       setConfirming(undefined);
-                      void session.engine.revokeRule(r.rule.id);
+                      void signing.sign((authorize) =>
+                        session.engine.revokeRule(r.store, authorize),
+                      );
                     }}
                   />
                 </div>
@@ -87,8 +66,8 @@ export function CanDo({
                 <button
                   type="button"
                   className="btn text"
-                  disabled={state.readOnly || state.resetting}
-                  onClick={() => setConfirming(r.rule.id)}
+                  disabled={state.readOnly || state.resetting || signing.locked}
+                  onClick={() => setConfirming(r.store)}
                 >
                   Turn off
                 </button>
@@ -96,51 +75,10 @@ export function CanDo({
             </div>
           </div>
         ))}
-        <h2>Sharing</h2>
-        <div className="card list">
-          {SHARING_RULES.map((s) => (
-            <div key={s.kind} className="item">
-              <div className="grow">
-                <div>{s.kind}</div>
-                <div className="sub">{s.value}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-        <h2>Trusted stores and organizations</h2>
-        <div className="card list">
-          {STORES.map((s) => (
-            <div key={s.id} className="item">
-              <Icon name="store" />
-              <div className="grow">
-                <div>{s.name}</div>
-                <div className="sub">
-                  {s.established === "own-list"
-                    ? "On your list"
-                    : s.established === "register"
-                      ? "Found through the registered merchants list"
-                      : "Not confirmed: I ask before dealing with it"}
-                </div>
-              </div>
-            </div>
-          ))}
-          <div className="item">
-            <Icon name="bank" />
-            <div className="grow">
-              <div>North Bank, Canal Bank, Mill Street Bank</div>
-              <div className="sub">Found through the sector register of mortgage lenders</div>
-            </div>
-          </div>
-        </div>
-        <h2>Always ask, never do</h2>
-        <div className="card list">
-          {FIXED_RULES.map((f) => (
-            <div key={f.text} className="item">
-              <div className="grow">{f.text}</div>
-              <span className={`tag ${f.value === "Never" ? "stop" : "ask"}`}>{f.value}</span>
-            </div>
-          ))}
-        </div>
+        {signing.error && <p role="alert">{signing.error}</p>}
+        {signing.dialog}
+        <h2>Rules in your mandate</h2>
+        <MandateRules rules={state.mandateRules} />
         <h2>Stop everything</h2>
         <div className="card card-pad">
           <p style={{ margin: "0 0 12px", fontSize: 15 }}>
@@ -316,7 +254,10 @@ export function Activity({
           disabled={state.resetting}
           onClick={async () => {
             const records = await session.engine.exportRecords();
-            const url = URL.createObjectURL(new Blob([records], { type: "application/json" }));
+            if (!records) return;
+            const url = URL.createObjectURL(
+              new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
+            );
             const link = document.createElement("a");
             link.href = url;
             link.download = "errand-records.json";
@@ -448,15 +389,10 @@ export function Glance({
           <div className="empty">None yet. {AGENT_NAME} asks before every purchase.</div>
         )}
         {state.rules.map((r) => (
-          <div key={r.rule.id} style={{ marginBottom: 14 }}>
+          <div key={r.store} style={{ marginBottom: 14 }}>
             <div style={{ fontSize: 14, fontWeight: 600 }}>{r.label}</div>
-            {r.rule.kind !== "per-purchase" && (
-              <Meter
-                used={r.used}
-                limit={r.rule.limit}
-                resetsAt={r.resetsAt}
-                drain={r.rule.kind === "allowance"}
-              />
+            {r.kind !== "per-purchase" && (
+              <Meter used={r.used} limit={r.limit} resetsAt={r.resetsAt} />
             )}
           </div>
         ))}

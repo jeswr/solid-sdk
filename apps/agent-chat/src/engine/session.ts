@@ -1,74 +1,103 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-/** What the UI calls: send a message, choose a product. One task runs at a time. */
 import { type Core, liveCore, type SampleFn, scriptedCore } from "./core.js";
-import { Engine, type EngineOptions, type RunToken, StoppedError } from "./engine.js";
-import { browserPeers, indexedDbStorage } from "./storage.js";
+import { Engine, type EngineOptions, StoppedError } from "./engine.js";
 
 export class Session {
   readonly engine: Engine;
-  private live: Core | undefined;
-  private queue: Promise<void> = Promise.resolve();
-  private readonly persistent: boolean;
+  #live?: Core;
+  #queue: Promise<void> = Promise.resolve();
 
   constructor(options: EngineOptions = {}) {
-    const inBrowser = typeof window !== "undefined";
-    const demoMode = options.demoMode === true;
-    const storage = options.storage ?? (inBrowser ? indexedDbStorage(demoMode) : undefined);
-    const peers = options.peers ?? (inBrowser ? browserPeers(demoMode) : undefined);
-    this.persistent = storage !== undefined;
-    this.engine = new Engine({ ...options, storage, peers });
+    this.engine = new Engine(options);
   }
 
   enableLive(sample: SampleFn): void {
-    this.live = liveCore(sample);
+    this.#live = liveCore(sample);
     this.engine.setLiveAvailable(true);
   }
 
-  private run(chatId: string, task: (run: RunToken) => Promise<unknown>): Promise<void> {
-    const run = this.engine.createRun();
-    this.queue = this.queue
-      .catch(() => undefined)
-      .then(async () => {
-        await this.engine.ready;
-        if (run.signal.aborted || this.engine.getState().stopped) {
-          await this.engine.flushPersistence();
-          return;
-        }
-        this.engine.setWorking(chatId);
+  #run(
+    chatId: string,
+    signal: AbortSignal,
+    task: (tools: ReturnType<Engine["tools"]>) => Promise<unknown>,
+  ): Promise<void> {
+    const { engine } = this;
+    const run = this.#queue.then(async () => {
+      await engine.waitForQuestion(signal);
+      const state = engine.getState();
+      if (signal.aborted || state.readOnly || state.stopped || state.needsSetup || state.pending)
+        return;
+      engine.setWorking(true);
+      try {
+        let complete!: () => void;
+        const stopped = new Promise<void>((resolve) => {
+          complete = resolve;
+        });
+        signal.addEventListener("abort", complete, { once: true });
         try {
-          await this.engine.checkpoint(run);
-          await task(run);
-        } catch (error) {
-          if (!(error instanceof StoppedError)) throw error;
+          await Promise.race([task(engine.tools(chatId, signal)), stopped]);
         } finally {
-          if (!run.signal.aborted) this.engine.setWorking();
-          await this.engine.flushPersistence();
+          signal.removeEventListener("abort", complete);
         }
-      });
-    return this.queue;
+      } catch (error) {
+        if (!signal.aborted && !(error instanceof StoppedError)) engine.reportError(error);
+      } finally {
+        if (!signal.aborted) engine.setWorking(false);
+        await engine.flushPersistence();
+      }
+    });
+    this.#queue = run.catch(() => undefined);
+    return run;
   }
 
-  send(text: string): Promise<void> {
-    const trimmed = text.trim();
-    if (!trimmed) return Promise.resolve();
-    const { deviceKid, readOnly, resetting } = this.engine.getState();
-    if (readOnly || resetting) return Promise.resolve();
-    if (this.persistent && !deviceKid) return this.engine.ready.then(() => this.send(trimmed));
-    const chatId = this.engine.getState().activeChat;
-    this.engine.push(chatId, { type: "text", role: "user", text: trimmed });
-    const core = this.engine.getState().core === "live" && this.live ? this.live : scriptedCore;
-    return this.run(chatId, (run) => core(this.engine, chatId, trimmed, run));
+  async send(input: string): Promise<void> {
+    const text = input.trim();
+    if (!text) return;
+    const { engine } = this;
+    const signal = engine.signal;
+    await engine.ready;
+    const { activeChat, core } = engine.getState();
+    await this.#run(activeChat, signal, async (tools) => {
+      const history = (engine.getState().chats.find(({ id }) => id === activeChat)?.messages ?? [])
+        .flatMap((message) =>
+          message.type === "text"
+            ? [
+                {
+                  role: message.role === "agent" ? ("assistant" as const) : ("user" as const),
+                  content: message.text,
+                },
+              ]
+            : [],
+        )
+        .slice(-12);
+      engine.push(activeChat, { type: "text", role: "user", text });
+      engine.rename(activeChat, text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text);
+      const plan = core === "live" && this.#live ? this.#live : scriptedCore;
+      await plan(
+        {
+          tools,
+          signal,
+          history,
+          say: (answer) => {
+            if (!signal.aborted) engine.say(activeChat, answer);
+          },
+          fallback: () => engine.setCore("scripted"),
+        },
+        text,
+      );
+    });
   }
 
-  choose(productId: string, variant: string, label: string): Promise<void> {
-    const { deviceKid, readOnly, resetting } = this.engine.getState();
-    if (readOnly || resetting) return Promise.resolve();
-    if (this.persistent && !deviceKid)
-      return this.engine.ready.then(() => this.choose(productId, variant, label));
-    const chatId = this.engine.getState().activeChat;
-    this.engine.push(chatId, { type: "text", role: "user", text: label });
-    return this.run(chatId, (run) => this.engine.buy(chatId, productId, variant, run));
+  async choose(productId: string, variant: string, label: string): Promise<void> {
+    const { engine } = this;
+    const signal = engine.signal;
+    await engine.ready;
+    const chatId = engine.getState().activeChat;
+    await this.#run(chatId, signal, (tools) => {
+      engine.push(chatId, { type: "text", role: "user", text: label });
+      return tools.buyProduct(productId, variant);
+    });
   }
 }

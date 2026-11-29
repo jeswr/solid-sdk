@@ -16,12 +16,21 @@ import {
 
 const MAX_ID = 512;
 
-/** An ISO-8601 instant with an explicit offset (`Z` or `±hh:mm`). */
+/** The first millisecond clock tick at or after a valid, explicitly offset ISO instant. */
+export function instantClockTick(value: string): number {
+  const match =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match || match[0] !== value) return NaN;
+  const [, calendar, seconds = "00", fraction = "", offset] = match;
+  const local = `${calendar}:${seconds}.${fraction.slice(0, 3).padEnd(3, "0")}`;
+  const localAsUtc = Date.parse(`${local}Z`);
+  if (!Number.isFinite(localAsUtc) || new Date(localAsUtc).toISOString() !== `${local}Z`)
+    return NaN;
+  return Date.parse(`${local}${offset}`) + Number(/[1-9]/.test(fraction.slice(3)));
+}
+
 export function isIsoInstant(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) {
-    return false;
-  }
-  return Number.isFinite(Date.parse(value));
+  return Number.isFinite(instantClockTick(value));
 }
 
 export const iso = z.string().max(64).refine(isIsoInstant, "expected ISO-8601 instant");

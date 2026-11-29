@@ -67,7 +67,7 @@ import { z } from "zod";
 import { digestBytes, digestContent, digestOf } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
 import { BoundsError, jointLimits, type PilotLimits, parseBoundedJson } from "../core/limits.js";
-import { validateMessage } from "../core/schema.js";
+import { instantClockTick, validateMessage } from "../core/schema.js";
 import type {
   AnyMessage,
   EvidenceItem,
@@ -766,8 +766,13 @@ export class InboundGate {
 
     // Time window.
     const now = Date.parse(at);
-    const created = Date.parse(envelope.createdAt ?? "");
-    const expires = Date.parse(envelope.expiresAt ?? "");
+    // Both the compact message and the RDF envelope retain the written timestamps.
+    const timestamps = msg instanceof MessageNode ? envelope : msg;
+    const created = instantClockTick(timestamps.createdAt ?? "");
+    const expires = instantClockTick(timestamps.expiresAt ?? "");
+    if (!Number.isFinite(created) || !Number.isFinite(expires))
+      return fail("malformed", "createdAt and expiresAt must be explicitly offset instants");
+    if (!Number.isFinite(now)) return fail("malformed", "invalid receiving clock");
     if (created > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
     if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
@@ -846,6 +851,23 @@ export class InboundGate {
         reason: "representation-invalid",
       });
     }
+    const mandate = this.deps.gate.representationMandate?.(s.party, s.actor, s.mandateId);
+    if (
+      (mandate !== undefined || s.mandateId !== undefined || s.mandateVersion !== undefined) &&
+      (!mandate ||
+        s.mandateId === undefined ||
+        s.mandateId !== mandate.id ||
+        s.mandateVersion !== mandate.version ||
+        Date.parse(s.validFrom) < Date.parse(mandate.validFrom) ||
+        Date.parse(s.validUntil) > Date.parse(mandate.validUntil))
+    )
+      return done({
+        ...base,
+        party: s.party,
+        statement: s.id,
+        outcome: "not-accepted",
+        reason: "representation-invalid",
+      });
     const now = Date.parse(at);
     if (now < Date.parse(s.validFrom) || now >= Date.parse(s.validUntil)) {
       return done({
