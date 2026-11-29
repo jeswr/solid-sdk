@@ -89,6 +89,7 @@
     "@jeswr/agent-channels",
     "@jeswr/agent-mandate",
     "@jeswr/agent-reference",
+    "@jeswr/agent-gate-adapter",
     "@jeswr/agent-executor",
     "@jeswr/agent-audit",
     "@jeswr/agent-model-gateway",
