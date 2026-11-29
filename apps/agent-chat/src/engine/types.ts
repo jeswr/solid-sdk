@@ -1,14 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import type {
-  ApprovalRequest,
-  CheckLine,
-  Fact,
-  Money,
-  Outcome,
-  SpendingRule,
-} from "@jeswr/agent-consent";
+import type { Fact, Money, Outcome } from "@jeswr/agent-consent";
+import type { TraceEvent } from "@jeswr/agent-reference/host";
+import type { ApprovalView, LimitView, MandateRuleView } from "./engine.js";
 
 export interface ProductView {
   readonly id: string;
@@ -99,13 +94,13 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
       readonly title: string;
       readonly quoted?: string;
       readonly source: string;
-      readonly notDone: string;
-      readonly checks: readonly CheckLine[];
+      readonly reason: string;
+      readonly ruleText: string;
       readonly recordId: string;
     }
   | {
       readonly type: "rule-change";
-      readonly rule: SpendingRule;
+      readonly rule: LimitView;
       readonly summary: string;
       readonly change: "created" | "raised" | "revoked";
       readonly undoUntil?: string;
@@ -125,6 +120,14 @@ export interface Chat {
   readonly messages: readonly ChatMessage[];
 }
 
+export type ActivityCheck = Pick<TraceEvent, "seq" | "caption"> &
+  Required<Pick<TraceEvent, "check" | "verdict" | "reason">>;
+
+export interface ActivityChecks {
+  readonly outbound: readonly ActivityCheck[];
+  readonly inbound: readonly ActivityCheck[];
+}
+
 export interface ActivityEntry {
   readonly id: string;
   readonly at: string;
@@ -132,8 +135,8 @@ export interface ActivityEntry {
   readonly filter: "purchases" | "shared" | "asked" | "blocked" | "sign-ins";
   readonly summary: string;
   readonly detail?: string;
-  readonly checks: readonly CheckLine[];
-  readonly inbound?: readonly CheckLine[];
+  /** The recorded stop decision for a blocked card. */
+  readonly traceSeq?: number;
   readonly digest?: string;
   readonly authority?: string;
   /** Compact JWS of the principal's consent record behind it, when there is one. */
@@ -143,32 +146,27 @@ export interface ActivityEntry {
   readonly receiptJws?: string;
 }
 
-export interface RuleView {
-  readonly rule: SpendingRule;
-  readonly jws: string;
-  readonly label: string;
-  readonly summary: string;
-  readonly used: Money;
-  readonly remaining: Money;
-  readonly resetsAt?: string;
-}
-
 export interface PendingApproval {
   readonly chatId: string;
-  readonly request: ApprovalRequest;
+  readonly request: ApprovalView;
 }
 
 export interface EngineState {
   readonly chats: readonly Chat[];
   readonly activeChat: string;
   readonly pending?: PendingApproval;
-  readonly rules: readonly RuleView[];
+  readonly rules: readonly LimitView[];
+  readonly mandateRules: readonly MandateRuleView[];
+  readonly needsSetup: boolean;
+  readonly startupError?: string;
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
   readonly readOnly: boolean;
   readonly working: boolean;
+  readonly traceRevision: number;
   readonly core: "scripted" | "live";
   readonly liveAvailable: boolean;
+  readonly usedLive?: boolean;
   readonly deviceKid?: string;
   readonly storageNotice?: string;
   readonly resumeBlocked?: boolean;

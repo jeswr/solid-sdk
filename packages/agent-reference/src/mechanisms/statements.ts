@@ -37,6 +37,8 @@ export const representationSchema = z
   .object({
     type: z.literal("RepresentationStatement"),
     mandate: z.string().optional(),
+    mandateId: iri.optional(),
+    mandateVersion: z.number().int().positive().optional(),
     authorityGrant: z.string().optional(),
     id: iri,
     party: iri,
