@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-05) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-06d) -->
 # Errand: consumer agent app
 
 `@jeswr/app-agent-chat` is a chat app for a personal agent that buys things, shares
@@ -77,6 +78,18 @@ attestations are checked against the signed action, method, issuer and fifteen-m
 then consumed for the bank release. Stop permanently cancels active and queued tasks and
 discards their unused consent; resume starts fresh work. A live-model failure uses the demo
 fallback only if no tool started, and repeated tool calls within one request return the same result.
+
+## Engine host
+
+`src/engine/host` runs Errand, the stores and the fictional payment provider on the
+reference engine in memory. The scripted core interface contains product search,
+purchase and rule explanation. The host takes Sam's public key and a signing callback
+for mandates and approvals. It exports the gates' shared session trace.
+
+The shopping host is headless. The running app still uses the existing consent gate.
+The reference engine currently matches payment mandates against the payment provider's
+identity. Store limits can be signed and displayed, and each payment still asks for
+one-time approval until the engine can apply those limits to the verified payee.
 
 ## Commands
 

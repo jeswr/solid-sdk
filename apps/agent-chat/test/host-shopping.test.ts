@@ -1,0 +1,290 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
+import { describe, expect, it } from "vitest";
+import { EngineHost, type PrincipalSignKind } from "../src/engine/host/index.js";
+import { changeMandate, readMeters } from "../src/engine/host/mandate.js";
+
+async function signer() {
+  const { privateKey, publicKey } = await generateKeyPair("ES256");
+  const publicJwk = await exportJWK(publicKey);
+  const kid = await calculateJwkThumbprint(publicJwk);
+  return {
+    publicKey: publicJwk,
+    sign: (bytes: Uint8Array, kind: PrincipalSignKind) =>
+      new CompactSign(bytes).setProtectedHeader({ alg: "ES256", kid, typ: kind }).sign(privateKey),
+  };
+}
+
+const month = "2026-11-29T10:00:00.000Z";
+async function session() {
+  let at = month;
+  const principal = await signer();
+  const host = await EngineHost.create({ ...principal, now: () => new Date(at), commit: "test" });
+  return { host, principal, advance: (date: string) => (at = date) };
+}
+
+const socks = "p:socks";
+const jacket = "p:stormshell";
+const fleet = "p:tempo";
+const stride = "store:stride";
+
+async function limit(
+  host: EngineHost,
+  principal: Awaited<ReturnType<typeof signer>>,
+  minor: number,
+) {
+  const draft = host.mandateDraft({
+    store: stride,
+    kind: "monthly",
+    limit: { minor, currency: "USD" },
+  });
+  return host.setMandate(
+    await principal.sign(new TextEncoder().encode(JSON.stringify(draft)), "awp-mandate+jws"),
+  );
+}
+
+async function answer(
+  host: EngineHost,
+  principal: Awaited<ReturnType<typeof signer>>,
+  decision: "approve" | "deny",
+) {
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Expected a pending question");
+  const jws = await principal.sign(
+    new TextEncoder().encode(JSON.stringify(host.approvalDraft(ask, decision))),
+    "awp-approval+jws",
+  );
+  return { result: await host.answer(ask, jws), ask, jws };
+}
+
+async function outline(host: EngineHost) {
+  return (await host.trace()).events.map(({ agent, part, kind, check, verdict, outcome, reason }) =>
+    [agent, part, kind, check, verdict, outcome, reason].join(" | "),
+  );
+}
+
+async function paymentMessages(host: EngineHost) {
+  return (await host.trace()).events.filter(
+    (event) =>
+      event.kind === "message-out" &&
+      event.settlement?.objects.some(({ name }) => name === "Payment order"),
+  );
+}
+
+function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
+  // Reuse the workspace's installed JSON Schema validator without adding an app dependency.
+  const require = createRequire(
+    new URL("../../../packages/solid-mcp/package.json", import.meta.url),
+  );
+  const { default: Ajv2020 } = require("ajv/dist/2020");
+  const schema = JSON.parse(
+    readFileSync(
+      new URL("../../../packages/agent-reference/schemas/agent-trace.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const validate = new Ajv2020({ strict: false }).compile(schema);
+  expect(validate(trace), JSON.stringify(validate.errors)).toBe(true);
+  expect(JSON.stringify(trace)).not.toMatch(/"d"\s*:/);
+}
+
+describe("headless shopping", { timeout: 30_000 }, () => {
+  it("searches, explains the rules and holds a purchase within a signed store limit", async () => {
+    const { host, principal } = await session();
+    expect((await host.tools.searchProducts("shoes")).map(({ id }) => id)).toContain(socks);
+    expect(await host.tools.searchProducts("unknown product")).toEqual([]);
+    await limit(host, principal, 5000);
+    expect(await host.tools.explainRules()).toMatchObject([{ store: stride, kind: "monthly" }]);
+    await host.tools.buyProduct(socks);
+    // Engine gap: the transport recipient is the provider, so a merchant rule cannot match.
+    expect(host.pending()).toMatchObject([
+      { kind: "approval", intent: { parameters: { payee: stride, amount: 12 } } },
+    ]);
+    expect(await paymentMessages(host)).toHaveLength(0);
+    expect(await outline(host)).toMatchSnapshot();
+  });
+
+  it("holds the jacket for approval and honours a denial without sending payment", async () => {
+    const { host, principal } = await session();
+    await limit(host, principal, 5000);
+    await host.tools.buyProduct(jacket);
+    expect(await paymentMessages(host)).toHaveLength(0);
+    expect(await outline(host)).toContain(
+      "errand | outbound-gate | check | P6 | ask-principal |  | approval-required",
+    );
+    const { result, ask } = await answer(host, principal, "deny");
+    expect(ask).toMatchObject({ kind: "approval" });
+    const trace = await host.trace();
+    expect(ask.chatText).toBe(
+      trace.events.find(({ kind }) => kind === "ask-principal")?.chat?.text,
+    );
+    expect(result.outbound).toEqual([]);
+    expect(await outline(host)).toContain(
+      "errand | outbound-gate | check | P6 | fail |  | approval-denied",
+    );
+    expect(await paymentMessages(host)).toHaveLength(0);
+    expect(await outline(host)).toMatchSnapshot();
+  });
+
+  it("settles one exact approved order without re-entering a runtime", {
+    timeout: 90_000,
+  }, async () => {
+    const { host, principal } = await session();
+    await host.tools.searchProducts("clothing");
+    await limit(host, principal, 5000);
+    await host.tools.explainRules();
+    await host.tools.buyProduct(jacket);
+    const { ask, jws } = await answer(host, principal, "approve");
+    expect(await paymentMessages(host)).toHaveLength(1);
+    const settledTrace = await host.trace();
+    expect(
+      settledTrace.events.some(
+        ({ agent, check, verdict }) =>
+          agent === "errand" && check === "receipt" && verdict === "pass",
+      ),
+    ).toBe(true);
+    validateTrace(settledTrace);
+    expect(host.pending()).toEqual([]);
+    expect(await host.answer(ask, jws)).toMatchObject({
+      reason: "approval-denied",
+      detail: "approval already used",
+      outbound: [],
+    });
+
+    await host.tools.buyProduct(jacket);
+    const [second] = host.pending();
+    if (!second) throw new Error("Expected another question");
+    const unused = await principal.sign(
+      new TextEncoder().encode(JSON.stringify(host.approvalDraft(second, "approve"))),
+      "awp-approval+jws",
+    );
+    await answer(host, principal, "deny");
+    await host.tools.buyProduct(jacket);
+    const [third] = host.pending();
+    if (!third) throw new Error("Expected another question");
+    expect(third.actionDigest).not.toBe(second.actionDigest);
+    expect(await host.answer(third, unused)).toMatchObject({
+      reason: "approval-denied",
+      detail: "no action is waiting with this digest",
+      outbound: [],
+    });
+    expect(await paymentMessages(host)).toHaveLength(1);
+    expect(await outline(host)).toMatchSnapshot();
+  });
+
+  it("updates a store limit while payments to the provider still require approval", async () => {
+    const { host, principal } = await session();
+    await limit(host, principal, 5000);
+    await host.tools.buyProduct(jacket);
+    await answer(host, principal, "deny");
+    await limit(host, principal, 10_000);
+    expect(await host.tools.explainRules()).toMatchObject([{ limit: { minor: 10_000 } }]);
+    await host.tools.buyProduct(jacket);
+    expect(host.pending()).toMatchObject([{ kind: "approval" }]);
+    expect(await paymentMessages(host)).toHaveLength(0);
+    expect(await outline(host)).toMatchSnapshot();
+  });
+
+  it("asks about Fleet first and honours a refusal", async () => {
+    const { host, principal } = await session();
+    await host.tools.buyProduct(fleet);
+    expect(host.pending()).toMatchObject([{ kind: "trust", intent: { party: "store:fleet" } }]);
+    expect(await paymentMessages(host)).toHaveLength(0);
+    const { result, ask } = await answer(host, principal, "deny");
+    expect(ask.chatText).toContain(ask.actionDigest);
+    expect(result).toMatchObject({ reason: "source-unknown", outbound: [] });
+    expect(await paymentMessages(host)).toHaveLength(0);
+    expect(await outline(host)).toMatchSnapshot();
+  });
+
+  it("continues the held Fleet checkout after a signed trust answer", async () => {
+    const { host, principal } = await session();
+    await host.tools.buyProduct(fleet);
+    const { result } = await answer(host, principal, "approve");
+    expect(result.admitted).toBe(true);
+    expect(host.pending()).toMatchObject([
+      { kind: "approval", intent: { parameters: { payee: "store:fleet" } } },
+    ]);
+    expect(await paymentMessages(host)).toHaveLength(0);
+  });
+
+  it("reaches Peak through the retail register", async () => {
+    const { host } = await session();
+    await host.tools.buyProduct("p:dash2");
+    expect(host.pending()).toMatchObject([{ kind: "approval" }]);
+    expect(
+      (await host.trace()).events.some(
+        (event) =>
+          event.agent === "errand" &&
+          event.check === "recipient" &&
+          event.resolution?.path.some(
+            ({ kind, at }) => kind === "register" && at === "Registered merchants",
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  it("passes an expired approval refusal through without sending a payment", async () => {
+    const { host, principal, advance } = await session();
+    await host.tools.buyProduct(socks);
+    const [ask] = host.pending();
+    if (!ask) throw new Error("Expected an approval");
+    const draft = host.approvalDraft(ask, "approve");
+    const signature = await principal.sign(
+      new TextEncoder().encode(JSON.stringify(draft)),
+      "awp-approval+jws",
+    );
+    advance(draft.validUntil);
+    expect(await host.answer(ask, signature)).toMatchObject({
+      reason: "approval-denied",
+      detail: "approval expired",
+      outbound: [],
+    });
+    expect(await paymentMessages(host)).toHaveLength(0);
+  });
+
+  it("keeps the active rule after a foreign signature and removes it with a signed version", async () => {
+    const { host, principal } = await session();
+    await limit(host, principal, 3000);
+    await expect(limit(host, await signer(), 10_000)).rejects.toThrow();
+    expect(await host.tools.explainRules()).toMatchObject([
+      { limit: { minor: 3000 }, used: { minor: 0 }, remaining: { minor: 3000 } },
+    ]);
+    const draft = host.mandateDraft({ store: stride, kind: "off" });
+    expect(draft.version).toBe(3);
+    await host.setMandate(
+      await principal.sign(new TextEncoder().encode(JSON.stringify(draft)), "awp-mandate+jws"),
+    );
+    expect(await host.tools.explainRules()).toEqual([]);
+  });
+
+  it("projects the current calendar month from the engine's counters", async () => {
+    const { host } = await session();
+    const draft = host.mandateDraft({
+      store: stride,
+      kind: "monthly",
+      limit: { currency: "USD", minor: 3000 },
+    });
+    const perPurchase = changeMandate(draft, {
+      store: "store:peak",
+      kind: "per-purchase",
+      limit: { currency: "USD", minor: 5000 },
+    });
+    const rule = draft.autonomous.permissions?.at(-1);
+    expect(rule?.constraints).toContainEqual({
+      leftOperand: "recipient",
+      operator: "eq",
+      rightOperand: stride,
+    });
+    const totals = { [`${rule?.id}|USD|2026-11`]: 2400, [`${rule?.id}|USD|2026-12`]: 1200 };
+    expect(readMeters(perPurchase, totals, new Date(month))).toMatchObject([
+      { used: { minor: 2400 }, remaining: { minor: 600 }, resetsAt: "2026-12-01T00:00:00.000Z" },
+      { store: "store:peak", kind: "per-purchase", limit: { minor: 5000 } },
+    ]);
+    expect(readMeters(draft, totals, new Date("2026-12-01T08:00:00.000Z"))).toMatchObject([
+      { used: { minor: 1200 }, remaining: { minor: 1800 }, resetsAt: "2027-01-01T00:00:00.000Z" },
+    ]);
+  });
+});
