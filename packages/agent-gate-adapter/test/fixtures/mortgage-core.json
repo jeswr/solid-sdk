@@ -1750,6 +1750,7 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e182203afc78f76224e58d57cd238c3b75f6991046197a2f06e990a268140793",
       "chat": {
         "who": "agent",
         "text": "North Bank asks for two of your statements: Harbour Bank's deposit balance statement (deposit.balance) and Paywell's income gross monthly series statement (income.gross.monthly-series). They would use them for Credit Assessment, keep them for 60 days and pass them on only to the underwriter. May I share them?"
