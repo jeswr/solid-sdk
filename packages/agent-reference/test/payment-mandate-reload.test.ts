@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
-import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
+import { type OwnerMandate, signMandate, verifyApproval } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
@@ -354,6 +354,11 @@ it("admits a version-bound representation only while the peer's verified mandate
   };
   const proof = await signStatement(f.receiver.ownerKey, TYP.representation, binding);
   let version = mandate.version;
+  const representationMandate = vi.fn((party: string, actor: string, id?: string) =>
+    party === principal.party && actor === principal.actor && id === mandate.id
+      ? { ...mandate, version }
+      : undefined,
+  );
   const peer = new InboundGate({
     identity: sender,
     trust: await TrustStore.load(f.cast.trust.get(sender.name)),
@@ -362,12 +367,7 @@ it("admits a version-bound representation only while the peer's verified mandate
     record: () => {},
     memory: new GateMemory(),
     agreementTerms: () => undefined,
-    gate: {
-      representationMandate: (party, actor, id) =>
-        party === principal.party && actor === principal.actor && id === mandate.id
-          ? { ...mandate, version }
-          : undefined,
-    },
+    gate: { representationMandate },
   });
   const expected = { actor: principal.actor, party: principal.party, operation: operation.id };
   expect(await peer.assessRepresentation(proof, expected)).toMatchObject({ outcome: "accepted" });
@@ -379,10 +379,47 @@ it("admits a version-bound representation only while the peer's verified mandate
     outcome: "not-accepted",
     reason: "representation-invalid",
   });
+  const otherId = "urn:mandate:other";
+  const wrongMandate = await signStatement(f.receiver.ownerKey, TYP.representation, {
+    ...binding,
+    mandateId: otherId,
+  });
+  representationMandate.mockReturnValueOnce(mandate);
+  expect(await peer.assessRepresentation(wrongMandate, expected)).toMatchObject({
+    outcome: "not-accepted",
+    reason: "representation-invalid",
+  });
+  expect(representationMandate).toHaveBeenLastCalledWith(principal.party, principal.actor, otherId);
   version++;
   expect(await peer.assessRepresentation(proof, expected)).toMatchObject({
     outcome: "not-accepted",
     reason: "representation-invalid",
+  });
+});
+
+it("refuses a verified owner approval if the verification clock is invalid", async () => {
+  const f = await controlsFixture();
+  const answer = await signStatement(f.receiver.ownerKey, TYP.approval, {
+    type: "OwnerApproval",
+    id: "urn:test:clock:approval",
+    issuer: principal.party,
+    actor: principal.actor,
+    actionDigest: "sha-256:approval",
+    conversation: "urn:test:clock:conversation",
+    decision: "approve",
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+  });
+  const options = {
+    trust: await TrustStore.load(f.cast.trust.get(principal.name)),
+    actor: principal.actor,
+    limits: DEFAULT_LIMITS,
+    at: f.now().toISOString(),
+  };
+  expect(await verifyApproval(answer, options)).toMatchObject({ ok: true });
+  expect(await verifyApproval(answer, { ...options, at: "invalid" })).toMatchObject({
+    ok: false,
+    reason: "malformed",
   });
 });
 

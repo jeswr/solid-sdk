@@ -9490,7 +9490,14 @@ export class AgentRuntime {
       const statement = unverifiedEvidenceClaim(evidence);
       const approves = statement.approves as JsonObject | undefined;
       const cited = approves?.challenge as JsonObject | undefined;
+      if (typeof statement.issuedAt !== "string" || typeof statement.validUntil !== "string")
+        return false;
+      const now = Date.parse(this.now());
+      const issued = instantClockTick(statement.issuedAt);
+      const expires = instantClockTick(statement.validUntil);
       return (
+        issued <= now &&
+        expires > now &&
         statement.claimType === "identity.approval" &&
         statement.level === level &&
         this.gateMemory.facts.get(String(statement.id))?.digest === digestOf(statement) &&
@@ -9500,10 +9507,6 @@ export class AgentRuntime {
         approves.actionDigest === digest &&
         cited?.id === challenge.id &&
         cited.nonce === challenge.nonce &&
-        typeof statement.issuedAt === "string" &&
-        instantClockTick(statement.issuedAt) <= Date.parse(this.now()) &&
-        typeof statement.validUntil === "string" &&
-        instantClockTick(statement.validUntil) > Date.parse(this.now()) &&
         !this.approvalBeforeStop(statement.issuedAt)
       );
     } catch {

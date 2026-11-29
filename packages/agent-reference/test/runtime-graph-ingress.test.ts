@@ -29,10 +29,7 @@ import { writeMessagePacket } from "../src/wire/message-packet.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 
-it.each([
-  "native",
-  "legacy",
-])("refuses an operator-only sender on a %s unsigned request", async (format) => {
+async function unsignedRequestFixture() {
   const receiver = "urn:test:receiver";
   const gate = new InboundGate({
     identity: { actor: receiver },
@@ -60,6 +57,14 @@ it.each([
       basis: { kind: "public" },
     },
   } as const;
+  return { gate, request };
+}
+
+it.each([
+  "native",
+  "legacy",
+])("refuses an operator-only sender on a %s unsigned request", async (format) => {
+  const { gate, request } = await unsignedRequestFixture();
   const verify = async (message: typeof request) => {
     const wire =
       format === "native"
@@ -72,6 +77,24 @@ it.each([
     ok: false,
     reason: "unsigned-not-allowed",
   });
+});
+
+it.each([
+  ["createdAt", "2026-11-13T09:30:00", "not-yet-valid"],
+  ["expiresAt", "2026-11-13T08:30:00", "expired"],
+] as const)("requires an offset in %s on an unsigned public graph request", async (field, time, reason) => {
+  const { gate, request } = await unsignedRequestFixture();
+  const verify = async (value: string) => {
+    const node = MessageNode.toNode({
+      ...request,
+      createdAt: "2026-11-13T08:00:00Z",
+      [field]: value,
+    });
+    const wire = await writeMessagePacket(node, { unsigned: true });
+    return gate.verifyIntegrity(wire, {}, () => false);
+  };
+  expect(await verify(`${time}Z`)).toMatchObject({ ok: false, reason });
+  expect(await verify(time)).toMatchObject({ ok: false, reason: "malformed" });
 });
 
 async function credentialFixture() {
@@ -118,6 +141,37 @@ async function credentialFixture() {
   };
   return { trust, jws, packet, peer };
 }
+
+it("refuses an expired graph message without offsets even when signed by a pinned sender", async () => {
+  const { trust, packet } = await credentialFixture();
+  const gate = new InboundGate({
+    identity: { actor: "urn:test:receiver" },
+    trust,
+    limits: DEFAULT_LIMITS,
+    now: () => at,
+    record: () => {},
+    gate: {},
+    memory: new GateMemory(),
+    agreementTerms: () => undefined,
+  });
+  const verify = async (offset: string) => {
+    const node = MessageNode.toNode({
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      id: "urn:test:signed-old",
+      conversation: "urn:test:conversation",
+      kind: "describe",
+      from: { actor: "urn:test:sender" },
+      to: { actor: "urn:test:receiver" },
+      createdAt: `2026-11-12T08:00:00${offset}`,
+      expiresAt: `2026-11-12T08:05:00${offset}`,
+      body: {},
+    });
+    return gate.verifyIntegrity(await packet(node), {}, () => false);
+  };
+  expect(await verify("Z")).toMatchObject({ ok: false, reason: "expired" });
+  expect(await verify("")).toMatchObject({ ok: false, reason: "malformed" });
+});
 
 it("a profile-refused opener leaves the conversation available to a different pinned peer", async () => {
   const { trust, jws, packet, peer } = await credentialFixture();

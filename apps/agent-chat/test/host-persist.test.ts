@@ -448,8 +448,15 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       "The saved session could not be verified and was discarded.",
     );
     expect(restored.deviceKid).not.toBe(principal.kid);
-    expect(restored.stopped).toBe(!stopped);
+    expect(restored.stopped).toBe(true);
+    const records = await restored.exportRecords();
+    expect(records?.records.map((jws) => decodeJwt(jws).action)).toContain("stop");
+    await expect(restored.tools.searchProducts("shoes")).rejects.toThrow(/stopped/i);
     await restored.close();
+    const reopened = await f.open();
+    expect(await reopened.exportRecords()).toEqual(records);
+    expect(reopened.stopped).toBe(true);
+    await reopened.close();
   });
 
   it("discards a correctly signed representation whose digest does not match the checkpoint", async () => {

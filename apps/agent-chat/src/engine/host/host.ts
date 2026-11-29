@@ -1403,6 +1403,7 @@ export class EngineHost {
     afterRollback?: () => Promise<void>,
   ): Promise<void> {
     let snapshot: EngineSnapshot | undefined;
+    let stoppedOnReload = saved?.stopped ?? false;
     try {
       snapshot = saved && readSnapshot(saved);
       this.#principal = await sessionPrincipal(snapshot?.principal);
@@ -1413,6 +1414,7 @@ export class EngineHost {
       if (snapshot && saved && this.#isStopped() !== saved.stopped)
         throw new Error("The saved stop does not match the engine checkpoint");
     } catch (error) {
+      stoppedOnReload ||= this.#isStopped();
       this.#discard();
       if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
       this.#notices.add(DISCARDED);
@@ -1420,7 +1422,7 @@ export class EngineHost {
       const stopPending = saved.stops.length > 0;
       this.#generation = await this.#storage.clear(this.#generation, {
         halted: stopPending,
-        stopped: saved.stopped || stopPending,
+        stopped: stoppedOnReload || stopPending,
       });
       if (stopPending) {
         this.#halted = true;
@@ -1439,7 +1441,7 @@ export class EngineHost {
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
     if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
-    if (!snapshot && saved?.stopped) {
+    if (!snapshot && stoppedOnReload) {
       if (!this.#principal) throw new Error("No session signing key");
       await this.#applyStop(
         await sign(

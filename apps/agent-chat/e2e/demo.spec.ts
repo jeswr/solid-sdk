@@ -61,7 +61,12 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   await page.getByRole("button", { name: "Find me running sneakers under $25" }).first().click();
   await page.getByRole("button", { name: "Choose" }).first().click();
   const sheet = page.locator(".sheet");
-  await expect(sheet.getByRole("heading")).toBeVisible();
+  await expect(
+    sheet.getByRole("heading", {
+      name: "May I pay 20 USD to Stride & Co for Roadrunner Lite, size 9, grey?",
+      exact: true,
+    }),
+  ).toBeVisible();
   await expect(sheet.getByText("$20", { exact: true })).toBeVisible();
   await expect(page.getByText("The gate stopped this action")).toBeVisible();
   await sheet.getByRole("button", { name: "Set a spending limit" }).click();

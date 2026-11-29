@@ -764,17 +764,16 @@ export class InboundGate {
 
     // Time window.
     const now = Date.parse(at);
-    // Keep the signed lexical form for compact messages. The RDF envelope view
-    // normalizes dateTime values to the millisecond precision of a Date.
+    // Both the compact message and the RDF envelope retain the written timestamps.
     const timestamps = msg instanceof MessageNode ? envelope : msg;
-    const createdAt = timestamps.createdAt ?? "";
-    const expiresAt = timestamps.expiresAt ?? "";
-    const created = Date.parse(createdAt);
-    const expires = Date.parse(expiresAt);
-    if (instantClockTick(createdAt) > now + limits.maxClockSkewMs)
+    const created = instantClockTick(timestamps.createdAt ?? "");
+    const expires = instantClockTick(timestamps.expiresAt ?? "");
+    if (!Number.isFinite(created) || !Number.isFinite(expires))
+      return fail("malformed", "createdAt and expiresAt must be explicitly offset instants");
+    if (!Number.isFinite(now)) return fail("malformed", "invalid receiving clock");
+    if (created > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
-    if (instantClockTick(expiresAt) <= now - limits.maxClockSkewMs)
-      return fail("expired", "message expired");
+    if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
@@ -855,6 +854,7 @@ export class InboundGate {
       (mandate !== undefined || s.mandateId !== undefined || s.mandateVersion !== undefined) &&
       (!mandate ||
         s.mandateId === undefined ||
+        s.mandateId !== mandate.id ||
         s.mandateVersion !== mandate.version ||
         Date.parse(s.validFrom) < Date.parse(mandate.validFrom) ||
         Date.parse(s.validUntil) > Date.parse(mandate.validUntil))
