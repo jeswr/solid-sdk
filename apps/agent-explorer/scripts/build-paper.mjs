@@ -18,18 +18,33 @@ let html = execFileSync('pandoc', ['--from=markdown', '--to=html5', '--wrap=none
 html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 html = html.replace(/<td>●<\/td>/g, '<td class="mark" aria-label="yes">●</td>');
 
-// Number the references and link each in-text citation such as [21, 26] to its entry.
+// Number the references and link each in-text citation such as [21, 26] to its entry. Web
+// sources sit in an optional "## Online supplement" after the references, as paragraphs that
+// start [S1], [S2], ...; citations such as [S4, S6] or [15, S3] link to them.
 const at = html.indexOf('<h2 id="references">');
 if (at < 0) throw new Error('paper.md has no "## References" heading');
 let body = html.slice(0, at);
 let refs = html.slice(at);
+const supAt = refs.indexOf('<h2 id="online-supplement">');
+let supplement = supAt < 0 ? '' : refs.slice(supAt);
+if (supAt >= 0) refs = refs.slice(0, supAt);
 let n = 0;
 refs = refs.replace(/<li>/g, () => `<li id="ref-${++n}">`);
-body = body.replace(/\[(\d+(?:, \d+)*)\]/g, (_, list) =>
+const sources = new Set();
+supplement = supplement.replace(/<p>\[S(\d+)\]/g, (_, k) => {
+  sources.add(k);
+  return `<p class="supplement-entry" id="supp-${k}">[S${k}]`;
+});
+body = body.replace(/\[(S?\d+(?:, S?\d+)*)\]/g, (_, list) =>
   `[${list.split(', ').map((k) => {
+    if (k.startsWith('S')) {
+      if (!sources.has(k.slice(1))) throw new Error(`citation [${k}] has no supplement entry`);
+      return `<a class="cite" href="#supp-${k.slice(1)}">${k}</a>`;
+    }
     if (Number(k) < 1 || Number(k) > n) throw new Error(`citation [${k}] has no reference`);
     return `<a class="cite" href="#ref-${k}">${k}</a>`;
   }).join(', ')}]`);
+refs += supplement;
 
 const template = readFileSync(join(dir, 'template.html'), 'utf8');
 if (template.split('{{BODY}}').length !== 2) throw new Error('template.html needs exactly one {{BODY}}');
@@ -37,4 +52,4 @@ if (template.split('{{BODY}}').length !== 2) throw new Error('template.html need
 const article = (body + refs).replace(/<!--[\s\S]*?-->\n?/g, '');
 const out = template.replace('{{BODY}}', () => article);
 writeFileSync(join(dir, 'index.html'), out);
-console.log(`wrote paper/index.html (${out.length} bytes, ${n} references)`);
+console.log(`wrote paper/index.html (${out.length} bytes, ${n} references, ${sources.size} supplement sources)`);
