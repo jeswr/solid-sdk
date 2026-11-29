@@ -9,22 +9,34 @@ export const DI_CONTEXT = "https://w3id.org/security/data-integrity/v2";
 /** The SDK's supported ODRL context, versioned here; not a copy of the full W3C context. */
 export const ODRL_CONTEXT = "https://w3id.org/jeswr/awp/context/odrl/v1";
 
-const pins = new Map([
+const pins = new Map<string, readonly [read: () => ReturnType<typeof packageFile>, hash: string]>([
   [
     ANSWERABLE_CONTEXT,
-    ["v1.jsonld", "ddc44834897a9cf76e108dc63327355c0aad63cafac264947cf554c8e77cd13f"],
+    [
+      () => packageFile("vocab/context/v1.jsonld"),
+      "ddc44834897a9cf76e108dc63327355c0aad63cafac264947cf554c8e77cd13f",
+    ],
   ],
   [
     VC_CONTEXT,
-    ["credentials-v2.json", "8a9f494a89ecc51db093e90e84713e07e84d6d9204364a9b3c7868b21751236f"],
+    [
+      () => packageFile("vocab/context/credentials-v2.json"),
+      "8a9f494a89ecc51db093e90e84713e07e84d6d9204364a9b3c7868b21751236f",
+    ],
   ],
   [
     DI_CONTEXT,
-    ["data-integrity-v2.json", "0f77743daf5b4e8fc067fc5ba5b21044283053aa717fc6b0219843bed3b00363"],
+    [
+      () => packageFile("vocab/context/data-integrity-v2.json"),
+      "0f77743daf5b4e8fc067fc5ba5b21044283053aa717fc6b0219843bed3b00363",
+    ],
   ],
   [
     ODRL_CONTEXT,
-    ["odrl-v1.jsonld", "1703a1b7f43667646b31e8eb9382e5eb17e08cecda8425727dd46e76202fb2c9"],
+    [
+      () => packageFile("vocab/context/odrl-v1.jsonld"),
+      "1703a1b7f43667646b31e8eb9382e5eb17e08cecda8425727dd46e76202fb2c9",
+    ],
   ],
 ]);
 
@@ -44,9 +56,8 @@ export function bundledContext(iri: string): Record<string, unknown> {
   if (cached) return structuredClone(cached);
   const pin = pins.get(iri);
   if (!pin) throw new DocumentError("context-not-accepted");
-  const [file, expected] = pin;
-  const bytes = packageFile(`vocab/context/${file}`);
-  const context = readPinnedContext(bytes.toString("utf8"), expected as string);
+  const [read, expected] = pin;
+  const context = readPinnedContext(read().toString("utf8"), expected);
   bundled.set(iri, structuredClone(context));
   return context;
 }
