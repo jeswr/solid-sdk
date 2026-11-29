@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // Shared lookups, data indexes and helpers for the agent explorer. Classic script.
 (function () {
   'use strict';
@@ -53,8 +54,8 @@
   // The page that explains a layer: a choice that is part of another layer is explained there.
   AX.layerPage = function (l) { return (l && l.partOf) || (l && l.id); };
   AX.suite = function (layerId, suiteId) {
+    if (!Object.hasOwn(AX.layerById, layerId)) return null;
     var l = AX.layerById[layerId];
-    if (!l) return null;
     for (var i = 0; i < l.suites.length; i++) if (l.suites[i].id === suiteId) return l.suites[i];
     return null;
   };
@@ -166,12 +167,12 @@
   // Decision outcome: fixtures use reason ("ADMIT"); the runtime uses outcome ("admit").
   var OUT_BY_ID = { admit: 'ADMIT', 'ask-more': 'ASK_MORE', refuse: 'REFUSE', go: 'GO', 'ask-principal': 'ASK_PRINCIPAL', stop: 'STOP' };
   AX.outcomeKey = function (e) {
-    if (e.outcome && OUT_BY_ID[e.outcome]) return OUT_BY_ID[e.outcome];
-    if (e.reason && AX.outcomes[e.reason]) return e.reason;
+    if (Object.hasOwn(OUT_BY_ID, e.outcome)) return OUT_BY_ID[e.outcome];
+    if (Object.hasOwn(AX.outcomes, e.reason)) return e.reason;
     var byVerdict = e.part === 'inbound-gate'
       ? { pass: 'ADMIT', 'ask-more': 'ASK_MORE', fail: 'REFUSE' }
       : { pass: 'GO', 'ask-principal': 'ASK_PRINCIPAL', fail: 'STOP' };
-    return byVerdict[e.verdict] || null;
+    return Object.hasOwn(byVerdict, e.verdict) ? byVerdict[e.verdict] : null;
   };
   // Packet ends: an agent id, or a display name such as "North Bank's agent".
   AX.packetEnds = function (t, e) {
@@ -179,10 +180,10 @@
     function norm(s) { return String(s || '').toLowerCase().replace(/[’']/g, "'").trim(); }
     function resolve(v) {
       if (!v) return null;
-      if (ids.indexOf(v) >= 0 || AX.partyById[v]) return v;
+      if (ids.indexOf(v) >= 0 || (!t.local && Object.hasOwn(AX.partyById, v))) return v;
       var n = norm(v);
       var hit = null;
-      (t.agents || []).concat(M.parties || []).some(function (a) {
+      (t.agents || []).concat(t.local ? t.parties || [] : M.parties || []).some(function (a) {
         var an = norm(a.name);
         if (n === an || n === an + "'s agent" || n.replace(/'s agent$/, '') === an.replace(/'s agent$/, '')) { hit = a.id; return true; }
         return false;
@@ -191,7 +192,7 @@
     }
     var from = resolve(e.packet.from);
     var to = resolve(e.packet.to);
-    var others = ids.filter(function (id) { return id !== e.agent && (AX.partyById[id] || {}).kind !== 'person'; });
+    var others = ids.filter(function (id) { return id !== e.agent && (t.local || (AX.partyById[id] || {}).kind !== 'person'); });
     if (!from && !to) {
       if (e.kind === 'message-out') { from = e.agent; to = others.length === 1 ? others[0] : null; }
       else { to = e.agent; from = others.length === 1 ? others[0] : null; }
@@ -207,6 +208,7 @@
   AX.tracePartyName = function (t, id) {
     var agent = (t.agents || []).find(function (a) { return a.id === id; });
     var party = (t.parties || []).find(function (p) { return p.id === id; });
+    if (t.local) return (agent || party || {}).name || id;
     var name = (agent || party || AX.partyById[id] || {}).name || id;
     // The mortgage traces identify these two parties by role in their display metadata.
     var modelParty = mortgageBank(t, agent ? agent.actsFor : id);
@@ -233,8 +235,28 @@
   });
   AX.traceByKey = {};
   AX.traces.forEach(function (t) { AX.traceByKey[t.key] = t; });
-  // The only entry point for full traces. Cache the in-flight promise as well as the
-  // completed document; navigating, tours and concurrent callers share one request.
+  function prepareTrace(t) {
+    var byPacket = new Map();
+    t.events.forEach(function (e, i) {
+      if (e.kind === 'decision') e.outcomeKey = AX.outcomeKey(e);
+      if (e.packet) {
+        const ends = AX.packetEnds(t, e);
+        e.pFrom = ends.from;
+        e.pTo = ends.to;
+        if (/^message-/.test(e.kind)) {
+          if (!byPacket.has(e.packet.id)) byPacket.set(e.packet.id, []);
+          byPacket.get(e.packet.id).push(e);
+        }
+      }
+      e._i = i;
+    });
+    byPacket.forEach(function (list) {
+      list.forEach(function (e, k) { e.leg = [k / list.length, (k + 1) / list.length]; });
+    });
+    return t;
+  }
+
+  // Navigating, tours and concurrent callers share one request per indexed trace.
   var traceLoads = new Map();
   AX.loadTrace = function (trace) {
     var index = typeof trace === 'string' ? AX.traceByKey[trace] : trace;
@@ -249,23 +271,7 @@
             !t.configuration || t.configuration.id !== index.configuration.id || !Array.isArray(t.events) || !t.events.length) {
           throw new Error('The trace file does not match the explorer index.');
         }
-        t = Object.assign({}, index, t);
-        t.events.forEach(function (e, i) {
-          if (e.kind === 'decision') e.outcomeKey = AX.outcomeKey(e);
-          if (e.packet) {
-            var ends = AX.packetEnds(t, e);
-            e.pFrom = ends.from;
-            e.pTo = ends.to;
-          }
-          e._i = i;
-        });
-        // Message events per packet, so the packet animation can split its path between them.
-        var byPacket = {};
-        t.events.forEach(function (e) { if (e.packet && /^message-/.test(e.kind)) (byPacket[e.packet.id] = byPacket[e.packet.id] || []).push(e); });
-        Object.keys(byPacket).forEach(function (id) {
-          var list = byPacket[id];
-          list.forEach(function (e, k) { e.leg = [k / list.length, (k + 1) / list.length]; });
-        });
+        t = prepareTrace(Object.assign({}, index, t));
         return AX.linked.load(t, index.traceUrl).then(function () { return t; });
       }).catch(function (error) {
         traceLoads.delete(index.key); // an explicit retry may try again
@@ -274,6 +280,117 @@
       traceLoads.set(index.key, request);
     }
     return traceLoads.get(index.key);
+  };
+
+  // Local traces use the public format directly. Explorer index metadata and references
+  // to external tables do not participate in a local replay.
+  AX.LOCAL_TRACE_SESSION_KEY = 'agent-explorer:local-trace';
+  const maxTraceBytes = 12_000_000;
+  const maxTraceEvents = 20_000;
+  const traceSizeError = 'Trace files and sessions must be at most 12 MB.';
+  function record(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+  function text(value) { return typeof value === 'string'; }
+  function strings(value, keys) {
+    return record(value) && keys.every(function (key) { return text(value[key]); });
+  }
+  function textMap(value) { return record(value) && Object.values(value).every(text); }
+  function list(value, predicate) { return Array.isArray(value) && value.every(predicate); }
+  function optional(value, predicate) { return value === undefined || predicate(value); }
+  function signedPart(value) {
+    return strings(value, ['summary']) && typeof value.present === 'boolean' && optional(value.digest, text);
+  }
+  function validPacket(p) {
+    return strings(p, ['id', 'from', 'to', 'kind']) && strings(p.carriage, ['suite', 'summary']) &&
+      optional(p.layers, function (layers) { return record(layers) && Object.values(layers).every(signedPart); }) &&
+      optional(p.attachments, Array.isArray) && optional(p.rdf, text) && optional(p.turtle, text) && optional(p.trig, text);
+  }
+  function validResolution(r) {
+    return strings(r, ['question', 'answer']) &&
+      list(r.path, function (hop) { return strings(hop, ['at', 'kind', 'says']); });
+  }
+  function validRef(r) {
+    return strings(r, ['layer', 'suite']) && optional(r.clause, text);
+  }
+  function validFact(f) {
+    return record(f) && optional(f.label, text) && optional(f.claimType, text);
+  }
+  function validSettlement(s) {
+    return strings(s, ['suite']) && optional(s.note, text) &&
+      optional(s.objects, function (objects) {
+        return list(objects, function (o) { return strings(o, ['name']) && optional(o.form, text); });
+      }) &&
+      (!Array.isArray(s.facts) || s.facts.every(function (f) {
+        return !record(f) || ['label', 'name', 'term', 'from'].every(function (key) { return optional(f[key], text); });
+      }));
+  }
+  function validChat(chat) {
+    return strings(chat, ['text']) && (chat.who === 'principal' || chat.who === 'agent');
+  }
+  function validEvent(e) {
+    if (!strings(e, ['agent', 'part', 'kind', 'caption']) ||
+        !Number.isSafeInteger(e.seq) || e.seq < 0 || !Number.isSafeInteger(e.step) || e.step < 0) return false;
+    if (e.kind === 'check' && (!text(e.check) || !e.verdict || !text(e.reason))) return false;
+    if (e.verdict !== undefined && (!text(e.verdict) || !Object.hasOwn(AX.verdicts, e.verdict))) return false;
+    if (!optional(e.check, text) || !optional(e.reason, text) || !optional(e.outcome, text)) return false;
+    if (e.kind === 'decision' && !AX.outcomeKey(e)) return false;
+    if ((e.kind === 'message-in' || e.kind === 'message-out') && !e.packet) return false;
+    return optional(e.packet, validPacket) &&
+      optional(e.chat, validChat) && optional(e.fact, validFact) && optional(e.settlement, validSettlement) &&
+      optional(e.rule, function (r) { return strings(r, ['id', 'text']); }) &&
+      optional(e.refs, function (refs) { return list(refs, validRef); }) &&
+      optional(e.linked, function (keys) { return list(keys, text); }) &&
+      optional(e.resolution, validResolution);
+  }
+  function checkDepth(value, depth) {
+    if (value === null || typeof value !== 'object') return;
+    if (depth > 100) throw new Error('This trace has too many nested JSON levels.');
+    Object.values(value).forEach(function (child) { checkDepth(child, depth + 1); });
+  }
+  function parseLocalTrace(input) {
+    if (input.length > maxTraceBytes || new TextEncoder().encode(input).length > maxTraceBytes) {
+      throw new Error(traceSizeError);
+    }
+    var t;
+    try { t = JSON.parse(input); }
+    catch (e) { throw new Error('This trace is not valid JSON.'); }
+    if (!record(t) || t.schema !== 'agent-trace/0.1') throw new Error('Choose an agent-trace/0.1 file.');
+    if (!Array.isArray(t.events) || !t.events.length) throw new Error('This trace has no events.');
+    if (t.events.length > maxTraceEvents) throw new Error('A trace can have at most 20,000 events.');
+    checkDepth(t, 0);
+    if (!strings(t.scenario, ['id', 'title']) || !textMap(t.scenario.steps) ||
+        !strings(t.configuration, ['id']) || !textMap(t.configuration.layers) ||
+        !strings(t.generated, ['commit', 'core']) ||
+        !list(t.agents, function (a) { return strings(a, ['id', 'name', 'actsFor', 'role']); }) ||
+        !optional(t.parties, function (ps) { return list(ps, function (p) { return strings(p, ['id', 'name']); }); })) {
+      throw new Error('This trace has missing or invalid run details.');
+    }
+    t.events.forEach(function (e, i) {
+      if (!validEvent(e)) throw new Error('Event ' + (i + 1) + ' has missing or invalid fields.');
+    });
+    if (t.linked !== undefined) AX.linked.validateInline(t);
+    return prepareTrace({
+      schema: t.schema, scenario: t.scenario, configuration: t.configuration, generated: t.generated,
+      agents: t.agents, parties: t.parties, events: t.events, linked: t.linked,
+      local: true, isFixture: t.generated.core === 'fixture',
+      layersFull: t.configuration.layers, summary: { diffSteps: {}, segments: {} },
+    });
+  }
+  AX.readTraceFile = async function (file) {
+    if (file.size > maxTraceBytes) throw new Error(traceSizeError);
+    var input;
+    try { input = await file.text(); }
+    catch (e) { throw new Error('This trace file could not be read.'); }
+    return parseLocalTrace(input);
+  };
+  AX.takeTraceSession = function () {
+    var input;
+    try {
+      const store = window.sessionStorage;
+      input = store.getItem(AX.LOCAL_TRACE_SESSION_KEY);
+      if (input !== null) store.removeItem(AX.LOCAL_TRACE_SESSION_KEY);
+    } catch (e) { throw new Error('The handed-over trace could not be read.'); }
+    if (input === null) throw new Error('No handed-over trace is available.');
+    return parseLocalTrace(input);
   };
   AX.scenarioIds = [];
   AX.traces.forEach(function (t) { if (AX.scenarioIds.indexOf(t.scenario.id) < 0) AX.scenarioIds.push(t.scenario.id); });
@@ -331,6 +448,7 @@
     return t ? t.scenario.title : id;
   };
   AX.stepTitle = function (trace, step) {
+    if (trace.local) return trace.scenario.steps[step.n] || step.events[0].caption;
     var titles = trace.summary.stepTitleEvents || {};
     var e = trace.events[titles[step.first]];
     if (e && e.caption) {
@@ -435,7 +553,7 @@
     var list = AX.passesOf(t)[agent + '|' + gate] || [];
     var pass = null;
     for (var k = 0; k < list.length; k++) if (list[k].start <= i) pass = list[k];
-    var res = { checks: {}, outcome: null, idle: true };
+    var res = { checks: Object.create(null), outcome: null, idle: true };
     if (!pass) return res;
     pass.checks.forEach(function (c) { if (c.i <= i) res.checks[c.check] = c.verdict; });
     if (pass.decision && pass.decision.i <= i) res.outcome = pass.decision.reason;
