@@ -60,6 +60,7 @@ import { checkReceipt } from "./payment.js";
  * for replacement evidence, while an optional rejected claim is removed from the message.
  */
 
+import { decodeJwt } from "jose";
 import { z } from "zod";
 import { digestBytes, digestContent, digestOf } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
@@ -92,7 +93,7 @@ import {
   verifyStatement,
 } from "../mechanisms/statements.js";
 import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
-import { configurationById } from "../profile/configurations.js";
+import { CONFIG_WEBID, configurationById } from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import type { OperationHandler } from "../runtime/operations.js";
@@ -158,6 +159,13 @@ export type IntegrityResult =
       readonly rateRefused?: true;
       readonly unverified?: true;
     };
+
+export const INBOUND_RATE_REFUSAL = {
+  ok: false,
+  reason: "bounds-exceeded",
+  detail: "bounds-exceeded",
+  rateRefused: true,
+} as const satisfies IntegrityResult;
 
 /** The minimum a relayed claim must say for the gate to ask who stands behind it. */
 export const claimSchema = z
@@ -414,6 +422,8 @@ export class InboundGate {
     meta: { binding?: string },
     answersOurs: (id: Iri) => boolean,
     rate?: {
+      allowDiscovery?: () => boolean;
+      recordFailure?: (verification: VerificationResult) => void;
       verified: (key: PinnedKey) => void;
       charge: (message: AnyMessage, kid?: string) => boolean;
     },
@@ -422,11 +432,17 @@ export class InboundGate {
     const at = this.deps.now();
     if (!wire || typeof wire !== "object")
       return { ok: false, reason: "malformed", detail: "wire message is not an object" };
+    const recordFailure =
+      rate?.recordFailure ?? ((verification: VerificationResult) => this.deps.record(verification));
     const w = wire as Record<string, unknown>;
     let payload: unknown;
     let verification: VerificationResult;
     let signedBy: { subject: Iri; alg: KeyAlg; kid: string } | undefined;
     const rawDigest = digestBytes(JSON.stringify(w).slice(0, limits.maxEnvelopeBytes * 2));
+    const directory = this.deps.gate.webId;
+    const selectsDiscovery = (configuration: unknown) =>
+      typeof configuration === "string" &&
+      (configuration === CONFIG_WEBID || configuration === directory?.configuration);
 
     let graphMessage: AnyMessage | undefined;
     let webId: Awaited<ReturnType<NonNullable<GateContext["webId"]>["resolve"]>>;
@@ -445,9 +461,11 @@ export class InboundGate {
       // Brief 26b resolver seam, on the document path: the declared kid is a routing hint
       // only; the fetched WebID key must still verify the exact signed document below.
       const hint = declared.signed && suite === "jws" ? declaredJwsKid(wire) : undefined;
-      webId = hint
-        ? await this.deps.gate.webId?.resolveDeclared?.(declared.configuration, hint)
-        : undefined;
+      if (hint && directory?.resolveDeclared) {
+        if (selectsDiscovery(declared.configuration) && rate?.allowDiscovery?.() === false)
+          return INBOUND_RATE_REFUSAL;
+        webId = await directory.resolveDeclared(declared.configuration, hint);
+      }
       if (webId && !webId.ok)
         return {
           ok: false,
@@ -483,7 +501,7 @@ export class InboundGate {
             outcome: checked.reason === "bad-signature" ? "invalid" : "unknown-key",
             limitations: [checked.detail],
           };
-          this.deps.record(failure);
+          recordFailure(failure);
         }
         return { ok: false, reason: checked.reason, detail: checked.detail };
       }
@@ -516,7 +534,17 @@ export class InboundGate {
       };
     } else if (w.format === "awp-jws-compact/0.1" && typeof w.jws === "string") {
       // Brief 26b resolver seam: selected WebID exchanges verify with fetched profile material.
-      webId = await this.deps.gate.webId?.resolve(w.jws);
+      if (directory && rate?.allowDiscovery?.() === false) {
+        // A local proof can only establish possession. Selected identity discovery still
+        // needs a current register and profile, so refuse before contacting the directory.
+        if (Buffer.byteLength(w.jws) > limits.maxEnvelopeBytes) return INBOUND_RATE_REFUSAL;
+        try {
+          if (selectsDiscovery(decodeJwt(w.jws).configuration)) return INBOUND_RATE_REFUSAL;
+        } catch {
+          return INBOUND_RATE_REFUSAL;
+        }
+      }
+      webId = await directory?.resolve(w.jws);
       if (webId && !webId.ok)
         return {
           ok: false,
@@ -554,7 +582,7 @@ export class InboundGate {
             : [v.detail],
       };
       if (v.outcome !== "valid") {
-        this.deps.record(verification);
+        recordFailure(verification);
         return {
           ok: false,
           reason: v.reason === "bounds-exceeded" ? "bounds-exceeded" : v.reason,
@@ -603,7 +631,7 @@ export class InboundGate {
       ? { ok: true as const, message: graphMessage }
       : validateMessage(payload);
     if (checked.ok && rate && !rate.charge(checked.message, signedBy?.kid))
-      return { ok: false, reason: "bounds-exceeded", detail: "bounds-exceeded", rateRefused: true };
+      return INBOUND_RATE_REFUSAL;
     this.deps.record(verification);
     if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };
     const msg = checked.message;

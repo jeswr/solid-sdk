@@ -60,6 +60,7 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
+  VerificationResult,
 } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
@@ -78,6 +79,7 @@ import {
 import {
   type Admission,
   claimSchema,
+  INBOUND_RATE_REFUSAL,
   InboundGate,
   type IntegrityResult,
 } from "../gates/inbound.js";
@@ -1437,11 +1439,19 @@ export class AgentRuntime {
     return active;
   }
 
+  private sharedSenderLimit(bucket: "unsigned" | "unattributed" | "duplicate"): number {
+    const max = bucket === "duplicate" ? MAX_DUPLICATE_MESSAGES : MAX_UNATTRIBUTED_MESSAGES;
+    return Math.min(max, this.limits.maxMessagesPerSenderWindow);
+  }
+
+  private unattributedWindowOpen(now: number): boolean {
+    return this.senderWindow("unattributed", now).length < this.sharedSenderLimit("unattributed");
+  }
+
   private chargeShared(bucket: "unsigned" | "unattributed" | "duplicate"): boolean {
     const now = this.clock().getTime();
     const active = this.senderWindow(bucket, now);
-    const max = bucket === "duplicate" ? MAX_DUPLICATE_MESSAGES : MAX_UNATTRIBUTED_MESSAGES;
-    if (active.length >= Math.min(max, this.limits.maxMessagesPerSenderWindow)) return false;
+    if (active.length >= this.sharedSenderLimit(bucket)) return false;
     this.addSenderCount(bucket, active, now);
     return true;
   }
@@ -1472,11 +1482,7 @@ export class AgentRuntime {
     )
       return refuse();
 
-    if (
-      this.senderWindow("unattributed", now).length <
-      Math.min(MAX_UNATTRIBUTED_MESSAGES, this.limits.maxMessagesPerSenderWindow)
-    )
-      return undefined;
+    if (this.unattributedWindowOpen(now)) return undefined;
 
     // A public kid alone grants no discovery or full gate work. A local proof check is
     // needed to keep genuine pinned and recently verified traffic live during a flood.
@@ -1551,18 +1557,26 @@ export class AgentRuntime {
     replayId?: Iri,
   ): Promise<IntegrityResult> {
     let verified = false;
+    let failure: VerificationResult | undefined;
     const checked = await gate.verifyIntegrity(wire, meta, answersOurs, {
+      allowDiscovery: () => this.unattributedWindowOpen(this.clock().getTime()),
+      recordFailure: (verification) => {
+        failure = verification;
+      },
       verified: (key) => {
         verified = true;
         this.rememberSender(key);
       },
       charge: (message, kid) => this.chargeSender(message, kid, replayId),
     });
-    if (!verified && !checked.ok && this.inbound.senderHint(wire).signed) {
-      this.chargeShared("unattributed");
-      return { ...checked, unverified: true };
+    if (verified || checked.ok || checked.rateRefused) return checked;
+    const { signed, kid } = gate.senderHint(wire);
+    if (signed) {
+      if (kid) this.recentSenders.delete(kid);
+      if (!this.chargeShared("unattributed")) return INBOUND_RATE_REFUSAL;
     }
-    return checked;
+    if (failure) this.record(failure);
+    return signed ? { ...checked, unverified: true } : checked;
   }
 
   private refuseSenderRate(wireDigest: string | undefined): StepResult {

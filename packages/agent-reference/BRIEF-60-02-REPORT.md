@@ -67,3 +67,13 @@ The baseline sender-rate run reproduced four failures. Another sender's recorded
 The 11 Vitest suites passed all 110 tests. The run covered `principal-stop`, `sender-rate`, `task-budget`, `durable-capabilities`, `state-rdf`, `state-file-format`, `scenario-runs`, `needed-claims-scenarios`, `seam-scenarios`, `oracle`, and `oracle-snapshot`. The oracle matched all 163 paths, including six SHA-verified aggregate recordings. The direct TypeScript compile and generated-file copy, package typecheck, Biome, RDF pipeline check, and `git diff --check` also passed.
 
 Deferred for the tracker are the per-message canonicalisation cost of the local Data Integrity proof check and the stop cutoff that can sit up to the configured skew in the future.
+
+## Review round 3
+
+- Failed signed verification evicts the hinted key from the recent-sender cache. If the shared unattributed window has no capacity, the runtime returns `bounds-exceeded` and defers the refusal to the existing aggregate checkpoint. Verification failure details are written only when there is capacity to checkpoint that failure.
+- The compact JWS and RDF document paths check the shared window before invoking the directory for a selected discovery configuration. These configurations require a current directory result, so their traffic resumes as the window frees capacity. Ordinary pinned traffic can still proceed on a valid local proof.
+- The README specifies that the refusal list retains the latest 64 entries.
+
+All three new regressions failed on the previous revision. The withdrawn discovered and pinned WebID cases exceeded the window and still performed resolver lookups and state saves. An exact replay after removal of its pinned key also wrote ledger entries and saved state after the window filled. The tests check for `bounds-exceeded` and zero writes in all three cases, plus zero lookups for both WebID cases.
+
+All 118 tests passed across `principal-stop`, `sender-rate`, `task-budget`, `durable-capabilities`, `state-rdf`, `state-file-format`, `scenario-runs`, `needed-claims-scenarios`, `seam-scenarios`, `oracle`, `oracle-snapshot`, `webid`, and `did`. The oracle matched all 163 paths. The direct TypeScript compile and generated-file copy, package typecheck, Biome, and RDF pipeline check also passed.

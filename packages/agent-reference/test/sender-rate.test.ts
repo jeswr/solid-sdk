@@ -12,9 +12,11 @@ import { peekHeader, signCompact } from "../src/mechanisms/jws.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
+import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
+import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
@@ -124,6 +126,118 @@ it("throttles forged pinned and recently verified hints without disabling their 
   } finally {
     verify.mockRestore();
   }
+});
+
+it.each([
+  "discovered",
+  "pinned",
+])("throttles a withdrawn %s WebID key without lookups or saves", async (kind) => {
+  const f = await controlsFixture();
+  const pinned = kind === "pinned";
+  const key = pinned ? f.peer.actorKey : await testKey("fictional-revoked-sender");
+  const actor = pinned ? f.peer.identity.actor : "https://fictional.example/profile#agent";
+  let withdrawn = false;
+  const resolveDeclared = vi.fn(async (configuration: unknown, kid: string | undefined) => {
+    if (configuration !== CONFIG_WEBID || kid !== key.kid) return undefined;
+    if (withdrawn) return { ok: false as const, reason: "lookup-failed" as const };
+    return {
+      ok: true as const,
+      key: {
+        kid: key.kid,
+        alg: key.alg,
+        publicJwk: key.publicJwk,
+        subject: actor,
+        role: "actor" as const,
+      },
+    };
+  });
+  const resolve = (jws: string) =>
+    resolveDeclared(decodeJws(jws).payload?.configuration, peekHeader(jws).kid);
+  const runtime = await f.make({
+    accepted: [CONFIG_ED25519, CONFIG_WEBID],
+    limits: { maxMessagesPerSenderWindow: 2, senderWindowMs: 1_000 },
+    gates: { webId: { ...compactDirectory(resolve), resolveDeclared } },
+  });
+  const save = vi.spyOn(f.store, "save");
+  const append = vi.spyOn(f.ledger, "append");
+  const message = (i: number, configuration = CONFIG_WEBID) => {
+    const base = f.message(i);
+    return {
+      ...base,
+      kind: "invoke" as const,
+      configuration,
+      from: { actor },
+      to: { actor: "urn:agent:elsewhere" },
+      body: { ...base.body, basis: { kind: "public" as const } },
+    };
+  };
+  expect((await runtime.receive(await compact(key, message(1)))).reason).toBe("wrong-audience");
+  expect(resolveDeclared).toHaveBeenCalledWith(CONFIG_WEBID, key.kid);
+
+  withdrawn = true;
+  resolveDeclared.mockClear();
+  save.mockClear();
+  for (let i = 2; i <= 3; i++)
+    expect((await runtime.receive(await compact(key, message(i)))).reason).toBe("lookup-failed");
+  expect(resolveDeclared).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(2);
+
+  resolveDeclared.mockClear();
+  save.mockClear();
+  append.mockClear();
+  for (let i = 4; i <= 6; i++) {
+    expect.soft(await runtime.receive(await compact(key, message(i)))).toMatchObject({
+      reason: "bounds-exceeded",
+      outbound: [],
+    });
+  }
+  const packet = await writeMessagePacket(MessageNode.toNode(message(7)), {
+    suite: "jws",
+    key,
+    verificationMethod: `urn:awp:key:${key.kid}`,
+    created: f.now().toISOString(),
+  });
+  expect.soft((await runtime.receive(packet)).reason).toBe("bounds-exceeded");
+  if (!pinned) {
+    // A stale cache entry would still prove this signature locally under the default
+    // configuration, even though that configuration cannot resolve the withdrawn key.
+    expect
+      .soft((await runtime.receive(await compact(key, message(8, CONFIG_ED25519)))).reason)
+      .toBe("bounds-exceeded");
+  }
+  expect.soft(resolveDeclared.mock.calls.length).toBe(0);
+  expect.soft(save.mock.calls.length).toBe(0);
+  expect.soft(append.mock.calls.length).toBe(0);
+
+  if (pinned) expect((await runtime.receive(await f.signed(9))).admitted).toBe(true);
+  f.advance(1_000);
+  expect((await runtime.receive(await compact(key, message(10)))).reason).toBe("lookup-failed");
+});
+
+it("refuses an exact replay that fails verification after the unattributed window fills", async () => {
+  const f = await controlsFixture();
+  const limits = { maxMessagesPerSenderWindow: 1 };
+  const runtime = await f.make({ limits });
+  const wire = await f.signed(1);
+  expect((await runtime.receive(wire)).admitted).toBe(true);
+  runtime.close();
+
+  const anchors = required(f.cast.trust.get(principal.name));
+  const trust = await TrustStore.load({
+    ...anchors,
+    keys: anchors.keys.filter((key) => key.kid !== f.peer.actorKey.kid),
+  });
+  const reopened = await f.make({ limits, trust });
+  const unknown = await compact(await testKey("fictional-unknown-replay-sender"), f.message(2));
+  expect((await reopened.receive(unknown)).reason).toBe("unknown-key");
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
+
+  const save = vi.spyOn(f.store, "save");
+  const append = vi.spyOn(f.ledger, "append");
+  expect.soft((await reopened.receive(wire)).reason).toBe("bounds-exceeded");
+  expect.soft(save.mock.calls.length).toBe(0);
+  expect.soft(append.mock.calls.length).toBe(0);
 });
 
 it("uses a separate quota for replays instead of charging the verified sender", async () => {
@@ -364,9 +478,7 @@ async function compact(key: Awaited<ReturnType<typeof testKey>>, message: object
 
 it("shares a thumbprint window between compact JWS and RDF Data Integrity", async () => {
   const f = await controlsFixture();
-  const { CONFIG_AUTHENTICITY_DI, CONFIG_ED25519 } = await import(
-    "../src/profile/configurations.js"
-  );
+  const { CONFIG_AUTHENTICITY_DI } = await import("../src/profile/configurations.js");
   const { sign } = await import("../src/wire/authenticity.js");
   const { writeAttachmentDocument } = await import("../src/wire/attachments.js");
   const message = { ...f.message(2), configuration: CONFIG_AUTHENTICITY_DI } as Parameters<
