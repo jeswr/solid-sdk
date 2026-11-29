@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import {
   mkdtempSync,
   readFileSync,
@@ -11,13 +12,18 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { PurposeBoundStore } from "../src/domains/purpose-store.js";
 import {
   FileLedger,
+  LEDGER_GENESIS,
   LedgerRowError,
+  legacyApprovalRedaction,
   MemoryLedger,
   readLedgerSegment,
+  verifyLedger,
   verifyLedgerAtHead,
+  verifyLedgerRange,
 } from "../src/store/ledger.js";
 
 const at = "2026-11-20T09:00:00Z";
@@ -221,3 +227,25 @@ it("opens and verifies a clean 10,000-row JSONL ledger", () =>
     if (median === undefined) throw new Error("Missing ledger read timings");
     console.info(`10,000 JSONL rows, read + verify median: ${median.toFixed(1)} ms`);
   }));
+
+it("refuses a statement on a legacy row even if its original seal still matches", () => {
+  const ledger = new MemoryLedger();
+  const row = ledger.append({ type: "event" }, at);
+  expect(verifyLedger([row]).ok).toBe(true);
+  expect(verifyLedger([{ ...row, statement: "sha-256:" + "a".repeat(64) }]).ok).toBe(false);
+});
+
+it("checks the header even on a legacy approval with a matching witness commitment", () => {
+  const ledger = new MemoryLedger();
+  const approval = ledger.append({ type: "approval", jws: "fictional-private-approval" }, at);
+  const redacted = legacyApprovalRedaction(approval);
+  if (!redacted) throw new Error("Expected a redacted approval");
+  const malformed = { ...redacted, statement: "sha-256:" + "a".repeat(64) };
+  expect(
+    verifyLedgerRange([redacted], LEDGER_GENESIS, ledger.head(), new Set([digestOf(redacted)])).ok,
+  ).toBe(true);
+  expect(
+    verifyLedgerRange([malformed], LEDGER_GENESIS, ledger.head(), new Set([digestOf(malformed)]))
+      .ok,
+  ).toBe(false);
+});

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -13,7 +14,8 @@ import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { operationKey } from "../src/runtime/operations.js";
-import { FileLedger, verifyLedger } from "../src/store/ledger.js";
+import { wireDigest } from "../src/runtime/transmission.js";
+import { FileLedger, MemoryLedger, verifyLedger, verifyLedgerAtHead } from "../src/store/ledger.js";
 import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
 
 it("signs one statement in force and updates it when a handler is installed", async () => {
@@ -179,6 +181,207 @@ it.each([
     expect(
       verifyLedger([oldEntry, { ...entry, statement: digestOf("other") }, ...entries.slice(2)]).ok,
     ).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("signs an explicit undeclared core when the host supplies no core", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ core: undefined });
+  const activation = required(f.ledger.entries()[0]);
+  const key = f.receiver.actorKey;
+  expect(
+    await verifyCompact(String(activation.record.jws), {
+      typ: TYP.implementation,
+      allowedAlgs: [key.alg],
+      limits: DEFAULT_LIMITS,
+      resolve: (kid) => (kid === key.kid ? key : undefined),
+    }),
+  ).toMatchObject({
+    outcome: "valid",
+    payload: { core: { kind: "undeclared" } },
+  });
+  expect(activation.statement).toBe(runtime.implementationStatementDigest);
+});
+
+it("refuses a core recording an implementation activation", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    handlers: [
+      {
+        ...f.handler,
+        onInvoke(ctx) {
+          expect(() => ctx.record({ type: "implementation-statement" })).toThrow("gate-owned");
+          return f.onInvoke(ctx);
+        },
+      },
+    ],
+  });
+  expect((await runtime.receive(await f.signed(1))).outbound).toHaveLength(1);
+  expect(f.onInvoke).toHaveBeenCalledOnce();
+  expect(
+    f.ledger.entries().filter(({ record }) => record.type === "implementation-statement"),
+  ).toHaveLength(1);
+});
+
+it("refuses both preflight and transmission of a queued reply after its handler is removed", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const reply = required((await runtime.receive(await f.signed(1))).outbound[0]);
+  const request = {
+    messageId: reply.id,
+    binding: "fictional-provider",
+    externalId: "fictional-id",
+    wireDigest: wireDigest(reply.wire),
+  };
+  await runtime.close();
+  const narrowed = await f.make({ handlers: [] });
+  expect(narrowed.implementationStatementDigest).not.toBe(runtime.implementationStatementDigest);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "fictional-ref" }));
+  const refusal = { status: "refused", reason: "unsupported-operation" };
+  expect.soft(await narrowed.checkTransmission(request)).toMatchObject(refusal);
+  expect.soft(await narrowed.transmit(request, { send })).toMatchObject(refusal);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("refuses a parked invocation after its handler is removed", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const pending = required((await f.start(runtime)).pendingApproval);
+  await runtime.close();
+  const narrowed = await f.make({ handlers: [] });
+  const approval = await f.cast.approval(
+    "receiver",
+    pending.actionDigest,
+    pending.intent.conversation,
+  );
+  expect(await narrowed.submitApproval(approval)).toMatchObject({
+    disposition: "rejected",
+    reason: "unsupported-operation",
+    outbound: [],
+  });
+});
+
+it("records a refusal when reconciling an effect whose adapter was removed", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:uncertain-effect";
+  const taskId = "urn:test:task";
+  const execute = vi.fn(async () => ({
+    conclusion: "uncertain" as const,
+    reason: "fixture timeout",
+  }));
+  const reconcile = vi.fn(async () => ({
+    conclusion: "not-executed" as const,
+    reason: "fixture absent",
+  }));
+  const runtime = await f.make({ effects: [{ id, execute, reconcile }] });
+  const result = await runtime.runTask({
+    taskId,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: taskId,
+        parameters: {},
+      },
+    },
+  });
+  expect(result.effect?.status).toBe("attempting");
+  await runtime.close();
+  const narrowed = await f.make({ effects: [] });
+  expect((await narrowed.reconcile()).decisions).toContainEqual(
+    expect.objectContaining({ outcome: "deny", reason: "unsupported-operation" }),
+  );
+  expect(execute).toHaveBeenCalledOnce();
+  expect(reconcile).not.toHaveBeenCalled();
+  expect(f.store.load().effects[id]?.status).toBe("attempting");
+});
+
+it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const first = required(f.ledger.entries()[0]);
+  const { seq, at, hash: prev } = first;
+  const header = { seq: seq + 1, at, prev };
+  const record = { type: "event" };
+  const legacy = { ...header, record, hash: digestOf({ ...header, record }) };
+  expect.soft(verifyLedger([first, legacy])).toMatchObject({ ok: false, firstBadSeq: legacy.seq });
+  const fork = {
+    ...header,
+    sealVersion: 2 as const,
+    statement: digestOf("unknown"),
+    record,
+  };
+  expect.soft(verifyLedger([first, { ...fork, hash: digestOf(fork) }])).toMatchObject({
+    ok: false,
+    firstBadSeq: fork.seq,
+  });
+
+  await runtime.installHandler({
+    ...f.handler,
+    description: { ...f.handler.description, version: "2" },
+  });
+  const old = f.ledger.append(record, at, first.statement);
+  expect(verifyLedger(f.ledger.entries())).toMatchObject({ ok: false, firstBadSeq: old.seq });
+});
+
+it("preserves the activation before each retained statement interval through repeated pruning", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "awp-statement-prune-"));
+  try {
+    const path = join(dir, "record");
+    const ledger = new FileLedger(path, { segmentMaxEntries: 2, maxSegments: 1 });
+    ledger.deferPruning();
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    const at = f.now().toISOString();
+    const first = required(f.ledger.entries()[0]);
+    ledger.append(first.record, at, first.statement);
+    ledger.append({ type: "old" }, at);
+    const retained = ledger.append({ type: "retained" }, at);
+    await runtime.installHandler({
+      ...f.handler,
+      description: { ...f.handler.description, version: "2" },
+    });
+    const next = required(
+      f.ledger.entries().findLast(({ record }) => record.type === "implementation-statement"),
+    );
+    const second = ledger.append(next.record, at, next.statement);
+    ledger.append({ type: "new" }, at);
+    expect(() => ledger.preparePruning(at, first.statement)).toThrow(
+      "outside its activation interval",
+    );
+    const prune = required(ledger.preparePruning(at));
+    expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
+    prune();
+    let rows = new FileLedger(path).entries();
+    expect(rows[0]).toEqual(retained);
+    expect(rows).toContainEqual(second);
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        record: expect.objectContaining({ type: "ledger-checkpoint", implementation: first }),
+      }),
+    );
+    expect(verifyLedgerAtHead(rows, ledger.head())).toMatchObject({
+      ok: true,
+      prunedThroughSeq: 2,
+    });
+
+    for (const type of ["newer", "newest"]) {
+      ledger.append({ type }, at);
+      required(ledger.preparePruning(at))();
+      rows = new FileLedger(path).entries();
+      expect(rows.at(-1)).toMatchObject({
+        record: { type: "ledger-checkpoint", implementation: second },
+      });
+      expect(verifyLedgerAtHead(rows, ledger.head()).ok).toBe(true);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { canonicalNQuads } from "@jeswr/solid-vc";
@@ -10,6 +11,7 @@ import { BoundsError, resolveLimits } from "../src/core/limits.js";
 import { MESSAGE_KINDS } from "../src/core/types.js";
 import { availableAdapters } from "../src/derive/adapters/index.js";
 import { SPARQ_AGGREGATE } from "../src/derive/adapters/sparq-aggregate.js";
+import { RECORD_LIMITS } from "../src/mechanisms/forum.js";
 import { materializeAttachments } from "../src/model/attachments.js";
 import { ActionIntentNode, AgreementNode, MessageNode } from "../src/model/message-nodes.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../src/wire/attachments.js";
@@ -66,7 +68,7 @@ async function roundTripCorpus(): Promise<void> {
   const expandedLimits = resolveLimits({
     maxEnvelopeBytes: 1_048_576,
     // A whole-record forum proof includes the statement digest in each signed entry.
-    maxStringLength: 512 * 1024,
+    maxStringLength: RECORD_LIMITS.maxStringLength,
     maxJsonNodes: 50_000,
     maxArrayLength: 8192,
   });

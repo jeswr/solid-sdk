@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
@@ -117,6 +118,49 @@ it.each([
   ["missing claimed scenario", { ...claim, scenarios: scenarios.slice(1) }, manifest],
   ["missing evidence row", claim, { paths: manifest.paths.slice(1) }],
   ["blocked scenario", claim, blocked],
+  ["level 2 with single-implementation evidence", { ...claim, level: 2 }, manifest],
+  ["level 3 with single-implementation evidence", { ...claim, level: 3 }, manifest],
+  ["duplicate scenario", { ...claim, scenarios: [...scenarios, "mortgage-core"] }, manifest],
+  ["missing extra scenario", { ...claim, scenarios: [...scenarios, "extra"] }, manifest],
+  [
+    "blocked extra scenario",
+    { ...claim, scenarios: [...scenarios, "extra"] },
+    {
+      paths: [...manifest.paths, { scenario: "extra", status: "blocked" }],
+    },
+  ],
+  [
+    "conflicting extra scenario",
+    { ...claim, scenarios: [...scenarios, "extra"] },
+    {
+      paths: [
+        ...manifest.paths,
+        { scenario: "extra", status: "runs" },
+        { scenario: "extra", status: "disagrees" },
+      ],
+    },
+  ],
+  ["malformed claim", { configuration: 42 } as unknown as typeof claim, manifest],
+  [
+    "non-baseline claim without evidence for that configuration",
+    { ...claim, configuration: "transport-email/0.1" },
+    manifest,
+  ],
+  [
+    "non-baseline claim overclaiming its evidence",
+    { ...claim, configuration: "transport-email/0.1", scenarios: ["mortgage-main"], level: 3 },
+    {
+      paths: [{ scenario: "mortgage-main", configuration: "transport-email", status: "runs" }],
+    },
+  ],
+  ...["baseline", "AWP baseline 0.1", "scheduling over signed-ed25519/0.1"].map(
+    (text) =>
+      [
+        "legacy shape with " + text,
+        { claim: text, level: "self-test-real-crypto", evidence: "scenario-runs.json" },
+        manifest,
+      ] as const,
+  ),
   [
     "old-shape baseline claim",
     {
@@ -135,4 +179,16 @@ it.each([
     f.make({ description: { conformance: [candidate] }, scenarioRuns }),
   ).rejects.toBeInstanceOf(ConformanceClaimError);
   expect(f.ledger.entries()).toEqual([]);
+});
+
+it("accepts level 1 for another configuration when that configuration's runs support it", async () => {
+  const f = await controlsFixture();
+  const email = { ...claim, configuration: "transport-email/0.1", scenarios: ["mortgage-main"] };
+  const runtime = await f.make({
+    conformance: [email],
+    scenarioRuns: {
+      paths: [{ scenario: "mortgage-main", configuration: "transport-email", status: "runs" }],
+    },
+  });
+  expect(runtime.description().conformance).toEqual([email]);
 });

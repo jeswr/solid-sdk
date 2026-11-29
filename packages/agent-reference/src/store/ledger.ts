@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * The evidence ledger: an append-only, hash-chained log of the separate records
  * (verification, representation, source authority, authorisation, agreement, grant,
@@ -612,11 +613,22 @@ export class FileLedger implements EvidenceLedger {
     const archived = this.segments();
     const excess = archived.length - this.bounds.maxSegments;
     if (excess <= 0) return undefined;
+    if (statement !== this.statement)
+      throw new Error("Cannot checkpoint a statement outside its activation interval");
     const pruned = archived.slice(0, excess);
+    const entries = this.entries();
+    const check = verifyLedger(entries);
+    if (!check.ok) throw new Error(`Cannot prune the evidence ledger: ${check.problem}`);
+    let activation = checkpointedImplementation(entries);
+    let index = 0;
     // Every possible retained prefix needs a checkpoint if deletion is interrupted.
     for (const path of pruned) {
       const lastPruned = readSegment(path).rows.at(-1)?.entry;
       if (!lastPruned) throw Error("Cannot checkpoint an empty ledger segment");
+      while (index < entries.length && entries[index]!.seq <= lastPruned.seq) {
+        const row = entries[index++]!;
+        if (isImplementationActivation(row)) activation = row;
+      }
       this.writeLine(
         this.sealNext(
           {
@@ -625,6 +637,7 @@ export class FileLedger implements EvidenceLedger {
             lastPrunedSeq: lastPruned.seq,
             lastPrunedHash: lastPruned.hash,
             note: "older evidence removed under the configured retention bound",
+            ...(activation ? { implementation: activation } : {}),
           },
           at,
           statement,
@@ -657,6 +670,53 @@ export interface LedgerCheck {
   readonly scope: string;
 }
 
+function isImplementationActivation(entry: LedgerEntry): boolean {
+  return (
+    entry.sealVersion === 2 &&
+    entry.record.type === "implementation-statement" &&
+    entry.record.producer !== "core" &&
+    entry.record.digest === entry.statement
+  );
+}
+
+function prefixCheckpoint(entries: readonly LedgerEntry[]): LedgerEntry | undefined {
+  const first = entries[0];
+  if (!first || first.seq === 1) return undefined;
+  return entries.find(
+    (entry) =>
+      entry?.record?.type === "ledger-checkpoint" &&
+      entry.record.producer !== "core" &&
+      entry.record.lastPrunedSeq === first.seq - 1 &&
+      entry.record.lastPrunedHash === first.prev,
+  );
+}
+
+function checkpointActivation(checkpoint: LedgerEntry): LedgerEntry | undefined {
+  const value = checkpoint.record.implementation;
+  if (!isRecordObject(value) || !isLedgerRecord(value.record)) return undefined;
+  const entry = value as unknown as LedgerEntry;
+  const end = checkpoint.record.lastPrunedSeq;
+  if (
+    typeof end !== "number" ||
+    !Number.isSafeInteger(entry.seq) ||
+    entry.seq < 1 ||
+    entry.seq > end ||
+    (entry.seq === end && entry.hash !== checkpoint.record.lastPrunedHash) ||
+    !isImplementationActivation(entry) ||
+    !validSeal(entry, 0)
+  )
+    return undefined;
+  return entry;
+}
+
+/** The active implementation at the pruned boundary of a verified retained ledger. */
+export function checkpointedImplementation(
+  entries: readonly LedgerEntry[],
+): LedgerEntry | undefined {
+  const checkpoint = prefixCheckpoint(entries);
+  return checkpoint && checkpointActivation(checkpoint);
+}
+
 /** Recompute the chain. Reports the first inconsistency. */
 export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
   const scope =
@@ -672,15 +732,14 @@ export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
   const first = entries[0];
   let prev = GENESIS;
   let prunedThroughSeq: number | undefined;
+  let statement: string | undefined;
   if (first && first.seq !== 1) {
-    // A pruned prefix is acceptable only if a retained checkpoint attests its end.
-    const cp = entries.find(
-      (e) =>
-        e?.record?.type === "ledger-checkpoint" &&
-        e.record.lastPrunedSeq === first.seq - 1 &&
-        e.record.lastPrunedHash === first.prev,
-    );
+    const cp = prefixCheckpoint(entries);
     if (!cp) return fail(0, "missing prefix without a checkpoint");
+    const activation = checkpointActivation(cp);
+    if (cp.record.implementation !== undefined && !activation)
+      return fail(entries.indexOf(cp), "invalid checkpointed implementation activation");
+    statement = activation?.statement;
     prev = first.prev;
     prunedThroughSeq = first.seq - 1;
   }
@@ -691,6 +750,14 @@ export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
     if (e.seq !== (first?.seq ?? 1) + i) return fail(i, "sequence gap");
     if (e.prev !== prev) return fail(i, "broken link");
     if (!validSeal(e, i)) return fail(i, "hash mismatch");
+    if (e.record.type === "implementation-statement") {
+      if (!isImplementationActivation(e)) return fail(i, "invalid implementation activation");
+      statement = e.statement;
+    } else if (e.sealVersion === 2 && (!statement || e.statement !== statement)) {
+      return fail(i, "implementation statement is not in force");
+    } else if (e.sealVersion === undefined && statement !== undefined) {
+      return fail(i, "legacy entry after implementation activation");
+    }
     prev = e.hash;
   }
   return {

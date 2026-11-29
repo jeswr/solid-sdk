@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -274,6 +275,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       lastPrunedSeq: field("integer", "lastPrunedSeq"),
       lastPrunedHash: text("lastPrunedHash"),
       note: text("checkpointNote"),
+      implementation: open("checkpointImplementation", true),
     },
   },
 };

@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b) -->
 # Brief 60-10 report
 
 ## Implementation
@@ -203,3 +204,56 @@ Two unhandled `listen EPERM` errors came from `src/pilot/provider-http.test.ts` 
 - Proposed tracker follow-up under `sst-ans.76`. This checkout's manifest has passing baseline rows for five of the required IDs. It has no rows for `mortgage-stale-evidence`, `mortgage-forged-source`, `mortgage-withdrawn-mandate` or `mortgage-replay`. A complete fictional manifest exercises the successful claim path. The checked-in manifest fails closed.
 - The orchestrator must regenerate the trace headers and linked views and re-import them. Git confirms the committed scenarios, traces, outlines and scenario run manifest match the base.
 - Proposed verification follow-up. Supply the pinned optional proof adapter in the offline lane and make the listener-dependent tests report an explicit sandbox skip on `EPERM`.
+
+## Review round 1 fixes (60-10-b)
+
+- Errand now installs a simulation-only protection-plan adapter. Before this change the tool gate refused the unlisted adapter before the mandate evaluated the proposal. Errand's intervention summary requires the mandate rule text, so it displayed only the unrelated purchase approval. The existing test now sees the mandate's `stop` / `not-authorised` decision and the purchase still completes.
+- A runtime with no core signs `{ kind: "undeclared" }` and refuses readings with `missing-context`. This preserves startup for existing callers. The scenario engine already declares its scripted core. The daemon gate declares its local program and accepts a trusted model declaration from its host. Both personal-agent hosts declare the programs they run. The scheduling fixture no longer publishes the legacy free-text claim.
+- Ledger verification rejects a legacy seal after V2 activation and a V2 entry outside the active statement's interval. Each pruning checkpoint carries the signed activation row in force at its boundary. This preserves statements across repeated pruning, including when retained entries span a change in implementation. Previously pruned V2 chains that already lost their activation evidence fail verification.
+- All startup claims use the same CF-10 schema and per-configuration evidence check. A manifest with passing scenario runs supports level 1. The manifest has no evidence of independent interoperation or deployment. Legacy claims are recognized by shape and refused on publication. The named email footer requires a matching level-1-or-higher claim that lists the required scenarios. The model corpus uses the production forum string limit of 1 MiB.
+
+### Guard mutations
+
+Each guard was changed on its own in a scratch copy. The corresponding test failed on the expected assertion.
+
+| Mutation | Assertion that failed |
+|---|---|
+| M2 accepted a `statement` on a legacy seal | Verification accepted the altered header under the original seal. |
+| M6 removed the `ctx.record` check for the gate-owned activation type | The core write was expected to throw. |
+| M10 made `verifiedImplementationRecord` return true | The forged activation reached the approval boundary. The test expected an `evidence-invalid` stop. |
+| M11 removed `validSealHeader` from the witness fallback | The fallback accepted the malformed header. |
+| M14 removed the shared unlisted-operation refusal from `transmissionRefusal` | Preflight passed and transmit called the provider stub. Both were expected to refuse the queued action. |
+
+### Verification
+
+All round-one Vitest runs used `--maxWorkers=1`.
+
+The unchanged Errand assertion failed on the starting branch. The pre-fix reference run had 17 failing cases covering undeclared-core provenance, reading refusal, ledger continuity and pruning, claim validation, and footer eligibility. Those cases passed on the fixed code.
+
+| Check | Result |
+|---|---|
+| Reference compile with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` | Passed. |
+| Focused statement, claim, footer, ledger, forum, transport, content and record suites | 241 passed in 14 files. Two overlapping runs loaded the new pruning assertion against the earlier implementation. Each had that one failure. The isolated and full focused reruns passed. |
+| `test/complete-model.test.ts` and `test/record-corpus.test.ts` | Both passed. The record corpus ran in one of the overlapping runs described above. |
+| Schema export check and RDF pipeline check | Passed. |
+| Personal-agent package compile | Passed. |
+| `test/oracle.test.ts` and `test/scenario-runs.test.ts` | 6 passed. |
+| Full agent-chat Vitest suite with `NODE_OPTIONS=--max-old-space-size=3072` | 215 passed. |
+| Personal-agent email and CLI suites | 19 passed. |
+| Daemon `test/daemon.test.ts` | 110 passed. |
+| `pnpm run typecheck` in the four changed workspaces | Passed. The daemon's first test typecheck could not resolve its own entry points. Emitting the daemon's TypeScript declarations fixed the retry. |
+| Biome `src test` in the four changed workspaces | Zero errors on retry. Personal-agent has no `test/` directory, so Biome reported a missing path. The `src` invocation passed. |
+| `node scripts/check-no-trace-change.mjs` | Expected exit 1 on five traces. The reviewer's comparison confirmed that only `generated.statement` differed after normalizing commit and linked fields. Both scenarios reported 278 runs, zero disagreements and five blocked paths. |
+
+The five differing trace files were `mortgage-core--authenticity-data-integrity.json`,
+`mortgage-core--baseline.json`, `pay-an-invoice--baseline.json`,
+`pay-an-invoice--branch-1--baseline.json`, and `pay-an-invoice--branch-2--baseline.json`.
+All regenerated comparisons ran in scratch directories. The tracked scenarios, traces, outlines
+and manifest stayed untouched. Trace regeneration and re-import remain for the orchestrator.
+
+The first daemon test and Biome invocations could not find their executables from the app
+directory. Both passed after adding the workspace's existing binaries to PATH. The initial
+mutation run failed during transform because the scratch copy could not resolve the base
+tsconfig. The retry used the absolute base config and caught all five mutations. An initial
+formatting invocation found a misplaced provenance marker above the personal CLI's shebang.
+The marker was moved below the existing one and the CLI suite passed.

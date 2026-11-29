@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -171,7 +172,7 @@ import {
   type DescriptionClaim,
   type ImplementationDescription,
   readPeerDescription,
-  requireBaselineClaim,
+  requireConformanceClaim,
   type ScenarioRunManifest,
   selectConfiguration,
 } from "../profile/description.js";
@@ -180,6 +181,7 @@ import { SettlementError } from "../settlement/adapter.js";
 import { readCarried } from "../settlement/carried.js";
 import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import {
+  checkpointedImplementation,
   type EvidenceLedger,
   LEDGER_GENESIS,
   type LedgerEntry,
@@ -413,7 +415,7 @@ interface ImplementationStatement {
   readonly id: Iri;
   readonly issuer: Iri;
   readonly key: string;
-  readonly core: NonNullable<AgentRuntimeOptions["core"]>;
+  readonly core: NonNullable<AgentRuntimeOptions["core"]> | { readonly kind: "undeclared" };
   readonly description: ImplementationDescription;
   readonly tools: ImplementationTools;
 }
@@ -1189,11 +1191,10 @@ export class AgentRuntime {
   }
 
   static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
-    const conformance = copyData([
+    const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
-    ]);
-    for (const claim of conformance) requireBaselineClaim(claim, options.scenarioRuns);
+    ].map((claim) => requireConformanceClaim(claim, options.scenarioRuns));
     const selfKeys = (options.actorKeys ?? [])
       .filter((key) => !options.trust.data.keys.some((known) => known.kid === key.kid))
       .map((key) => ({
@@ -1227,7 +1228,9 @@ export class AgentRuntime {
       rt.persist();
     if (!deferRecords) {
       const entries = rt.ledger.entries();
-      const prior = entries.findLast(({ record }) => record.type === "implementation-statement");
+      const prior =
+        entries.findLast(({ record }) => record.type === "implementation-statement") ??
+        checkpointedImplementation(entries);
       if (
         entries.at(-1)?.statement === rt.#implementation.digest &&
         prior?.record.digest === rt.#implementation.digest &&
@@ -1905,11 +1908,7 @@ export class AgentRuntime {
     const body = copyData({
       issuer: this.identity.actor,
       key: this.#implementationKey.kid,
-      core: this.options.core ?? {
-        id: "urn:agent-reference:scripted-core",
-        version: "0.1",
-        kind: "scripted" as const,
-      },
+      core: this.options.core ?? { kind: "undeclared" as const },
       description,
       tools: {
         operations: [...operations].sort(),
@@ -3951,6 +3950,9 @@ export class AgentRuntime {
     terms?: import("../gates/common.js").ItemTerms;
   }): Promise<{ statement: JsonObject; jws: string }> {
     return this.exclusive(async () => {
+      const implementation = this.#implementation;
+      if (implementation.statement.core.kind === "undeclared")
+        throw new RejectError("missing-context", "a reading needs a declared core implementation");
       const original = this.gateMemory
         .context(input.task)
         .find((item) => item.digest === input.originalDigest);
@@ -3968,7 +3970,6 @@ export class AgentRuntime {
       }
       const key = this.keysByAlg.get("EdDSA");
       if (!key) throw new RejectError("unknown-key", "no authoring agent key");
-      const implementation = this.#implementation;
       const implementationId = this.registerIdentifier(implementation.statement.id);
 
       const statement: JsonObject = {
@@ -11260,7 +11261,10 @@ export class AgentRuntime {
     }
     let prune: (() => void) | undefined;
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
-      prune = this.ledger.preparePruning?.(this.now(), this.#implementation.digest);
+      prune = this.ledger.preparePruning?.(
+        this.now(),
+        this.#implementationPending ? undefined : this.#implementation.digest,
+      );
       this.state.ledgerAuditHead = this.trustedAuditHead();
     } else if (this.ledger instanceof MemoryLedger) {
       this.state.ledgerAuditHead = this.ledger.head();

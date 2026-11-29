@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * Implementation descriptions and configuration selection (framework A3, A9, D).
  *
@@ -11,7 +12,7 @@
 import { z } from "zod";
 import type { Iri, JsonObject } from "../core/types.js";
 import { CONFIG_ED25519, configurationById, isExecutable } from "./configurations.js";
-import { PILOT_PROFILE, PILOT_PROFILE_VERSION, TERM_REGISTER } from "./vocabulary.js";
+import { AWP, PILOT_PROFILE, PILOT_PROFILE_VERSION, TERM_REGISTER } from "./vocabulary.js";
 
 export interface OperationDescription {
   readonly id: Iri;
@@ -33,15 +34,21 @@ export interface OperationDescription {
   readonly limitations?: readonly string[];
 }
 
-export const conformanceClaimSchema = z.object({
+export const conformanceClaimSchema = z.strictObject({
   configuration: z.string().regex(/^[^\s]+\/[^/\s]+$/),
-  scenarios: z.array(z.string().trim().min(1)).readonly(),
+  scenarios: z
+    .array(z.string().trim().min(1))
+    .readonly()
+    .refine(
+      (scenarios) => new Set(scenarios).size === scenarios.length,
+      "scenario ids must be unique",
+    ),
   level: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
   commit: z.string().trim().min(1),
   evidence: z.string().trim().min(1),
 });
 
-export const legacyConformanceClaimSchema = z.object({
+export const legacyConformanceClaimSchema = z.strictObject({
   claim: z.string().trim().min(1),
   level: z.enum([
     "representation-test",
@@ -63,7 +70,8 @@ export const BASELINE_CONFIGURATION = "baseline/0.1";
 
 /** The baseline uses the pilot's signed Ed25519 configuration on the wire. */
 export function claimConfiguration(id: string): string {
-  return id === CONFIG_ED25519 ? BASELINE_CONFIGURATION : id;
+  const name = id.startsWith(AWP + "config/") ? id.slice((AWP + "config/").length) : id;
+  return id === CONFIG_ED25519 || name === "signed-ed25519/0.1" ? BASELINE_CONFIGURATION : name;
 }
 export const BASELINE_REQUIRED_SCENARIOS = Object.freeze([
   "mortgage-core",
@@ -77,6 +85,27 @@ export const BASELINE_REQUIRED_SCENARIOS = Object.freeze([
   "mortgage-replay",
 ] as const);
 
+// Section 2 of 40-conformance.md names the scenarios that exercise these configurations.
+const suiteScenarios: ReadonlyMap<string, readonly string[]> = new Map([
+  ["transport-email/0.1", ["mortgage-main"]],
+  ["transport-mcp/0.1", ["mortgage-main"]],
+  ["transport-a2a/0.1", ["mortgage-main"]],
+  ["data-access-by-reference-solid/0.1", ["mortgage-main"]],
+  ["data-access-aggregate-mpc/0.1", ["mortgage-deposit", "mortgage-deposit-missing-attestation"]],
+  ["accountability-regulator-claim/0.1", ["mortgage-claim"]],
+  ["data-access-by-query/0.1", ["mortgage-income-answer"]],
+  ["data-access-zk-query-proof/0.1", ["mortgage-deposit-proved", "mortgage-deposit-omitted"]],
+]);
+
+export function includesRequiredScenarios(claim: ConformanceClaim): boolean {
+  const configuration = claimConfiguration(claim.configuration);
+  const required =
+    configuration === BASELINE_CONFIGURATION
+      ? BASELINE_REQUIRED_SCENARIOS
+      : (suiteScenarios.get(configuration) ?? []);
+  return required.every((id) => claim.scenarios.includes(id));
+}
+
 export interface ScenarioRunManifest {
   readonly paths: readonly {
     readonly scenario: string;
@@ -89,61 +118,57 @@ export class ConformanceClaimError extends Error {
   override readonly name = "ConformanceClaimError";
 
   constructor(readonly detail: string) {
-    super(`${BASELINE_CONFIGURATION} conformance claim refused: ${detail}`);
+    super(`Conformance claim refused: ${detail}`);
   }
-}
-
-function requireBaselineRuns(
-  manifest: ScenarioRunManifest | undefined,
-  scenarios: readonly string[],
-): void {
-  const runs = new Set<string>();
-  const failures = new Set<string>();
-  for (const { scenario, status, configuration } of manifest?.paths ?? []) {
-    if (
-      configuration !== undefined &&
-      configuration !== "baseline" &&
-      claimConfiguration(configuration) !== BASELINE_CONFIGURATION
-    )
-      continue;
-    (status === "runs" ? runs : failures).add(scenario);
-  }
-  const claimed = new Set(scenarios);
-  const missing = BASELINE_REQUIRED_SCENARIOS.filter(
-    (id) => !runs.has(id) || !claimed.has(id) || failures.has(id),
-  );
-  if (missing.length)
-    throw new ConformanceClaimError(`missing passing scenarios: ${missing.join(", ")}`);
 }
 
 export function baselineClaim(manifest: ScenarioRunManifest, commit: string): ConformanceClaim {
-  requireBaselineRuns(manifest, BASELINE_REQUIRED_SCENARIOS);
-  return conformanceClaimSchema.parse({
-    configuration: BASELINE_CONFIGURATION,
-    scenarios: BASELINE_REQUIRED_SCENARIOS,
-    level: 1,
-    commit,
-    evidence: "scenario-runs.json",
-  });
+  return requireConformanceClaim(
+    {
+      configuration: BASELINE_CONFIGURATION,
+      scenarios: BASELINE_REQUIRED_SCENARIOS,
+      level: 1,
+      commit,
+      evidence: "scenario-runs.json",
+    },
+    manifest,
+  );
 }
 
-/** Validate the host's own baseline claim against evidence before publishing it. */
-export function requireBaselineClaim(
-  claim: DescriptionClaim,
+/** Validate the host's claim against its configuration's evidence before publishing it. */
+export function requireConformanceClaim(
+  claim: unknown,
   manifest?: ScenarioRunManifest,
-): void {
-  if (
-    (!("configuration" in claim) ||
-      claimConfiguration(claim.configuration) !== BASELINE_CONFIGURATION) &&
-    (!("claim" in claim) ||
-      typeof claim.claim !== "string" ||
-      claimConfiguration(claim.claim.trim()) !== BASELINE_CONFIGURATION)
-  )
-    return;
-  const parsed = conformanceClaimSchema.safeParse(claim);
-  if (!parsed.success || parsed.data.level === 0)
-    throw new ConformanceClaimError("expected a CF-10 claim with evidence of a run");
-  requireBaselineRuns(manifest, parsed.data.scenarios);
+): ConformanceClaim {
+  const parsed = conformanceClaimSchema.or(legacyConformanceClaimSchema).safeParse(claim);
+  if (!parsed.success) throw new ConformanceClaimError("expected a well-formed conformance claim");
+  if ("claim" in parsed.data)
+    throw new ConformanceClaimError(
+      "a published claim needs a versioned configuration and scenario evidence",
+    );
+
+  const current = parsed.data;
+  const configuration = claimConfiguration(current.configuration);
+  if (!includesRequiredScenarios(current))
+    throw new ConformanceClaimError("missing required scenarios");
+  const runs = new Set<string>();
+  const failures = new Set<string>();
+  for (const row of manifest?.paths ?? []) {
+    const id = row.configuration ?? "baseline";
+    if (claimConfiguration(id.includes("/") ? id : `${id}/0.1`) !== configuration) continue;
+    (row.status === "runs" ? runs : failures).add(row.scenario);
+  }
+  const unsupported = current.scenarios.filter((id) => !runs.has(id) || failures.has(id));
+  if (unsupported.length)
+    throw new ConformanceClaimError(`missing passing scenarios: ${unsupported.join(", ")}`);
+  // Section 3: the manifest shows runs from one implementation (level 1).
+  // It has no independent interoperability or deployment evidence (levels 2 and 3).
+  const evidenceLevel = current.scenarios.length ? 1 : 0;
+  if (current.level > evidenceLevel)
+    throw new ConformanceClaimError(`manifest evidence only supports level ${evidenceLevel}`);
+  if (current.level === 0 && current.scenarios.length)
+    throw new ConformanceClaimError("level 0 specifies a configuration without scenario runs");
+  return current;
 }
 
 export interface ImplementationDescription {

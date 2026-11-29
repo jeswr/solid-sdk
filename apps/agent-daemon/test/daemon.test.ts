@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 
 import {
   AuditWriter,
@@ -61,6 +62,7 @@ import {
   PILOT_PROFILE,
   FileLedger as ReferenceLedger,
 } from "@jeswr/agent-reference";
+import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
 import type { JsonObject } from "@jeswr/agent-reference/core/types";
 import { evaluateRule, ruleSchema } from "@jeswr/agent-reference/derive/rules";
 import { GateMemory } from "@jeswr/agent-reference/gates/common";
@@ -70,6 +72,7 @@ import { addSourceRule, pinIssuer, saveTrust } from "@jeswr/agent-reference/setu
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
+import { verifyCompact } from "@jeswr/agent-reference/wire/jws-compact";
 import { parseEmail } from "@jeswr/agentic-legacy-bridge";
 import type { ChangeEvent, NotificationsClient, Subscription } from "@jeswr/pod-notifications";
 import {
@@ -1176,6 +1179,45 @@ it("opens the durable gate under the process lease and closes it after executor 
     expect(gate.open).toHaveBeenCalledExactlyOnceWith({ actor: AGENT_ID, party: OWNER });
     expect(closed).toBe(true);
     expect(h.state.held()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("signs the daemon gate program and a host-declared model as distinct implementations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "awp-gate-core-"));
+  const directory = join(root, "gate");
+  const now = () => new Date(AT);
+  const program = { id: "urn:jeswr:agent-daemon:gate-program", version: "0.1.0", kind: "program" };
+  const model = { id: "urn:test:proposal-model", version: "1", kind: "model" } as const;
+  try {
+    await initGate({
+      directory,
+      ownerDir: join(root, "owner"),
+      agentWebId: AGENT_ID,
+      ownerWebId: OWNER,
+      now,
+      confirm: async () => true,
+    });
+    const key = (await readGate(directory)).actorKey;
+    for (const core of [undefined, model]) {
+      const gate = await openGate({ directory, now, core });
+      await gate.close();
+      const entry = readLedgerSegment(join(directory, "ledger.jsonl")).findLast(
+        ({ record }) => record.type === "implementation-statement",
+      );
+      expect(
+        await verifyCompact(String(entry?.record.jws), {
+          typ: "awp-implementation+jws",
+          allowedAlgs: [key.alg],
+          limits: DEFAULT_LIMITS,
+          resolve: (kid) => (kid === key.kid ? key : undefined),
+        }),
+      ).toMatchObject({
+        outcome: "valid",
+        payload: { issuer: AGENT_ID, core: core ?? program },
+      });
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import {
   type AuditRecord,
   GATE_DECISION_REASONS,
@@ -98,6 +99,8 @@ type GateOptions = {
   directory: string;
   now?: () => Date;
   outbound?: OutboundMapping;
+  /** Trusted declaration for hosts with a model or a custom proposal program. */
+  core?: AgentRuntimeOptions["core"];
   /** Trusted host configuration for operations that admit evidence into a named task. */
   admission?: Pick<NonNullable<AgentRuntimeOptions["gates"]>, "reliance"> & {
     taskId: string;
@@ -941,7 +944,7 @@ async function openStoredGate(
 
 async function openRuntime(
   stored: Awaited<ReturnType<typeof readGate>>,
-  { now = () => new Date(), admission, outbound }: GateOptions,
+  { now = () => new Date(), admission, outbound, core }: GateOptions,
 ) {
   const trust = await TrustStore.load(stored.trust);
   const store = new FileStateStore(join(stored.dir, "state.json"));
@@ -957,6 +960,11 @@ async function openRuntime(
       mandateJws: stored.mandateJws,
       representationJws: stored.representationJws,
       accepted: [CONFIG_ED25519],
+      core: core ?? {
+        id: "urn:jeswr:agent-daemon:gate-program",
+        version: "0.1.0",
+        kind: "program",
+      },
       handlers: [...new Set([...(admission?.handlers ?? []), ...(outbound?.handlers ?? [])])],
       ...(admission && { gates: { taskId: admission.taskId, reliance: admission.reliance } }),
       store,
