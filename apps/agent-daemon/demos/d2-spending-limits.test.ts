@@ -59,13 +59,8 @@ function wireIntent(intent: ActionProposal["intent"]) {
 
 // Starts a real loopback CSS and replays the whole walkthrough: ~27 s locally, ~39 s on an
 // idle CI runner, and past 60 s when turbo runs it beside other suites on two vCPUs.
-it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain executor-gated", async ({
-  skip,
-}) => {
-  const css = await startD2Css().catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "EPERM") return skip("Loopback listen is denied");
-    throw error;
-  });
+it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain executor-gated", async () => {
+  const css = await startD2Css();
   try {
     const { root, owner, agent, workspace, io } = css;
     const mandate: AccountingMandate = {
