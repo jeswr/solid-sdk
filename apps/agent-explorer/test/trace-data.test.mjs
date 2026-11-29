@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import {
@@ -756,6 +757,13 @@ test("Home shows the model layer count and seeks the current walkthrough chapter
   const setup = browser(() => {
     throw new Error("unexpected fetch");
   });
+  setup.AX.data.walkthrough = {
+    recorded: "1 December 2026",
+    chapters: [
+      { at: 0, title: "Introduction" },
+      { at: 334, title: "Try it" },
+    ],
+  };
   setup.AX.views = [{ id: "layers" }];
   vm.runInContext(readFileSync(root + "js/home.js", "utf8"), setup.context);
   const video = {
@@ -780,28 +788,14 @@ test("Home shows the model layer count and seeks the current walkthrough chapter
   assert.match(page.innerHTML, /src="media\/answerable-walkthrough\.vtt"/);
   assert.match(
     page.innerHTML,
-    /A walkthrough of the design and this site, recorded against the current runs\. The voice is a synthetic stand-in\./,
+    /Recorded 1 December 2026\. The voice is a synthetic stand-in\./,
   );
   const chapters = Array.from(
     page.innerHTML.matchAll(/data-at="(\d+)"><span class="t">([^<]+)<\/span>([^<]+)<\/button>/g),
     (match) => match.slice(1),
   );
   assert.deepEqual(chapters, [
-    ["0", "0:00", "Agents that act for us"],
-    ["12", "0:12", "The goals"],
-    ["36", "0:36", "Two gates around a black box"],
-    ["61", "1:01", "The message and its layers"],
-    ["88", "1:28", "The explorer"],
-    ["117", "1:57", "Who is on the other end"],
-    ["132", "2:12", "A bank asks for more"],
-    ["158", "2:38", "Asking Sam"],
-    ["186", "3:06", "RDF at every gate"],
-    ["201", "3:21", "Payment is a contract"],
-    ["243", "4:03", "Swap a layer"],
-    ["256", "4:16", "When things go wrong"],
-    ["278", "4:38", "Seventy use cases"],
-    ["305", "5:05", "Requirements and specifications"],
-    ["322", "5:22", "Starting from email"],
+    ["0", "0:00", "Introduction"],
     ["334", "5:34", "Try it"],
   ]);
   chapter.click();

@@ -1,4 +1,7 @@
+Draft: 29 November 2026
+
 <!-- AUTHORED-BY Claude Fable 5.2 (text); public rendering by Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16 metadata) -->
 <!-- Public text of the CACM paper: the full draft of 29 November 2026 (rewritten from structure v2 with points J1 to J25), with author check marks removed, the figure placeholder replaced by the published figure, and the online supplement appended. Regenerate index.html with scripts/build-paper.mjs. -->
 ## Abstract
 
