@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import {
   AgentRuntime,
   BASELINE,
@@ -20,7 +21,14 @@ import {
   type TrustResolverOptions,
   TrustStore,
 } from "@jeswr/agent-reference/host";
-import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK } from "jose";
+import {
+  base64url,
+  CompactSign,
+  calculateJwkThumbprint,
+  exportJWK,
+  generateKeyPair,
+  type JWK,
+} from "jose";
 import { AGENT_NAME, feesFor, PRINCIPAL, PRODUCTS, STORES, storeById } from "../world.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
 
@@ -233,13 +241,17 @@ export async function createWorld(
     ],
     [
       paymentRule({
-        ...permit("use", PAYMENT, [PURPOSE], [PROVIDER], "#purchase-approval"),
+        ...permit("use", PAYMENT, [PURPOSE], undefined, "#purchase-approval"),
         action: "pay",
       }),
     ],
   )({ owner: SAM, actor: ERRAND, validFrom, validUntil });
 
-  const initialJws = await principal.sign(encodePayload(initialMandate), "awp-mandate+jws");
+  const initialBytes = encodePayload(initialMandate);
+  const expectedPayload = base64url.encode(initialBytes);
+  const initialJws = await principal.sign(initialBytes, "awp-mandate+jws");
+  if (initialJws.split(".")[1] !== expectedPayload)
+    throw new TypeError("The signature must cover the exact mandate draft");
   const settlement = new RdfOrderSuite();
   const paymentLedger = new PaymentLedger();
   paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
@@ -478,13 +490,13 @@ export async function createWorld(
     }
   }
 
+  const shopper = party(SAM).runtime;
+  if (!shopper.activeMandateDigest()) throw new Error("The initial shopping mandate was refused");
   return {
     party,
     settleOrder,
-    shopper: party(SAM).runtime,
+    shopper,
     initialMandate,
-    initialJws,
-    principalKey,
     shopperState,
     stores,
     settlement,

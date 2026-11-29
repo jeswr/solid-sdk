@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
@@ -34,11 +35,18 @@ async function limit(
   host: EngineHost,
   principal: Awaited<ReturnType<typeof signer>>,
   minor: number,
+  store = stride,
+  perPurchaseMax?: number,
 ) {
   const draft = host.mandateDraft({
-    store: stride,
+    store,
     kind: "monthly",
     limit: { minor, currency: "USD" },
+    ...(perPurchaseMax === undefined
+      ? {}
+      : {
+          perPurchaseMax: { minor: perPurchaseMax, currency: "USD" },
+        }),
   });
   return host.setMandate(
     await principal.sign(new TextEncoder().encode(JSON.stringify(draft)), "awp-mandate+jws"),
@@ -91,18 +99,18 @@ function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
 }
 
 describe("headless shopping", { timeout: 30_000 }, () => {
-  it("searches, explains the rules and holds a purchase within a signed store limit", async () => {
+  it("searches, explains the rules and pays for socks within a signed store limit", async () => {
     const { host, principal } = await session();
     expect((await host.tools.searchProducts("shoes")).map(({ id }) => id)).toContain(socks);
     expect(await host.tools.searchProducts("unknown product")).toEqual([]);
     await limit(host, principal, 5000);
     expect(await host.tools.explainRules()).toMatchObject([{ store: stride, kind: "monthly" }]);
     await host.tools.buyProduct(socks);
-    // Engine gap: the transport recipient is the provider, so a merchant rule cannot match.
-    expect(host.pending()).toMatchObject([
-      { kind: "approval", intent: { parameters: { payee: stride, amount: 12 } } },
+    expect(host.pending()).toEqual([]);
+    expect(await paymentMessages(host)).toHaveLength(1);
+    expect(await host.tools.explainRules()).toMatchObject([
+      { store: stride, used: { minor: 1200 }, remaining: { minor: 3800 } },
     ]);
-    expect(await paymentMessages(host)).toHaveLength(0);
     expect(await outline(host)).toMatchSnapshot();
   });
 
@@ -117,9 +125,13 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     const { result, ask } = await answer(host, principal, "deny");
     expect(ask).toMatchObject({ kind: "approval" });
     const trace = await host.trace();
-    expect(ask.chatText).toBe(
-      trace.events.find(({ kind }) => kind === "ask-principal")?.chat?.text,
-    );
+    const question = trace.events.find(({ kind }) => kind === "ask-principal");
+    expect(ask).toMatchObject({
+      actionDigest: question?.actionDigest,
+      chatText: question?.chat?.text,
+      ruleText: expect.stringContaining("Stride"),
+    });
+    expect(ask.ruleText).toBe(question?.rule?.text);
     expect(result.outbound).toEqual([]);
     expect(await outline(host)).toContain(
       "errand | outbound-gate | check | P6 | fail |  | approval-denied",
@@ -133,7 +145,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
   }, async () => {
     const { host, principal } = await session();
     await host.tools.searchProducts("clothing");
-    await limit(host, principal, 5000);
+    await limit(host, principal, 10_000, stride, 5000);
     await host.tools.explainRules();
     await host.tools.buyProduct(jacket);
     const { ask, jws } = await answer(host, principal, "approve");
@@ -171,10 +183,13 @@ describe("headless shopping", { timeout: 30_000 }, () => {
       outbound: [],
     });
     expect(await paymentMessages(host)).toHaveLength(1);
+    expect(await host.tools.explainRules()).toMatchObject([
+      { store: stride, used: { minor: 8500 }, remaining: { minor: 1500 } },
+    ]);
     expect(await outline(host)).toMatchSnapshot();
   });
 
-  it("updates a store limit while payments to the provider still require approval", async () => {
+  it("pays for the same jacket without another ask after a signed raise", async () => {
     const { host, principal } = await session();
     await limit(host, principal, 5000);
     await host.tools.buyProduct(jacket);
@@ -182,8 +197,8 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     await limit(host, principal, 10_000);
     expect(await host.tools.explainRules()).toMatchObject([{ limit: { minor: 10_000 } }]);
     await host.tools.buyProduct(jacket);
-    expect(host.pending()).toMatchObject([{ kind: "approval" }]);
-    expect(await paymentMessages(host)).toHaveLength(0);
+    expect(host.pending()).toEqual([]);
+    expect(await paymentMessages(host)).toHaveLength(1);
     expect(await outline(host)).toMatchSnapshot();
   });
 
@@ -194,6 +209,9 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     expect(await paymentMessages(host)).toHaveLength(0);
     const { result, ask } = await answer(host, principal, "deny");
     expect(ask.chatText).toContain(ask.actionDigest);
+    const question = (await host.trace()).events.find(({ kind }) => kind === "ask-principal");
+    expect(ask.ruleText).toBe("The sender's key is in no own list accepted for this purpose.");
+    expect(ask.ruleText).toBe(question?.rule?.text);
     expect(result).toMatchObject({ reason: "source-unknown", outbound: [] });
     expect(await paymentMessages(host)).toHaveLength(0);
     expect(await outline(host)).toMatchSnapshot();
@@ -245,6 +263,22 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     expect(await paymentMessages(host)).toHaveLength(0);
   });
 
+  it("requires the signer to return the exact initial mandate draft", async () => {
+    const principal = await signer();
+    await expect(
+      EngineHost.create({
+        ...principal,
+        now: () => new Date(month),
+        commit: "test",
+        sign(bytes, kind) {
+          const payload = new TextDecoder().decode(bytes);
+          bytes.set(new TextEncoder().encode(payload.replace('"version":1', '"version":2')));
+          return principal.sign(bytes, kind);
+        },
+      }),
+    ).rejects.toThrow("The signature must cover the exact mandate draft");
+  });
+
   it("keeps the active rule after a foreign signature and removes it with a signed version", async () => {
     const { host, principal } = await session();
     await limit(host, principal, 3000);
@@ -258,6 +292,38 @@ describe("headless shopping", { timeout: 30_000 }, () => {
       await principal.sign(new TextEncoder().encode(JSON.stringify(draft)), "awp-mandate+jws"),
     );
     expect(await host.tools.explainRules()).toEqual([]);
+  });
+
+  it("adds spend per store and starts a new budget in December", { timeout: 90_000 }, async () => {
+    const { host, principal, advance } = await session();
+    await limit(host, principal, 2400);
+    await limit(host, principal, 10_000, "store:peak");
+    await host.tools.buyProduct(socks);
+    await host.tools.buyProduct("p:dash2");
+    await host.tools.buyProduct(socks);
+    expect(host.pending()).toEqual([]);
+    const november = await host.tools.explainRules();
+    expect(november).toMatchObject([
+      { store: stride, used: { minor: 2400 }, remaining: { minor: 0 } },
+      { store: "store:peak", used: { minor: 2749 } },
+    ]);
+    await host.tools.buyProduct(socks);
+    expect(host.pending()).toMatchObject([{ kind: "approval" }]);
+    expect(await paymentMessages(host)).toHaveLength(3);
+    await answer(host, principal, "deny");
+    expect(await paymentMessages(host)).toHaveLength(3);
+    advance("2026-12-01T08:00:00.000Z");
+    expect(await host.tools.explainRules()).toMatchObject([
+      { store: stride, used: { minor: 0 }, resetsAt: "2027-01-01T00:00:00.000Z" },
+      { store: "store:peak", used: { minor: 0 } },
+    ]);
+    await host.tools.buyProduct(socks);
+    expect(host.pending()).toEqual([]);
+    expect(await paymentMessages(host)).toHaveLength(4);
+    expect(await host.tools.explainRules()).toMatchObject([
+      { store: stride, used: { minor: 1200 }, remaining: { minor: 1200 } },
+      { store: "store:peak", used: { minor: 0 } },
+    ]);
   });
 
   it("projects the current calendar month from the engine's counters", async () => {

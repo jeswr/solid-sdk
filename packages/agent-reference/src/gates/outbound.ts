@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 
 import {
   accessRequests,
@@ -57,6 +58,8 @@ import type { FixedJointSession } from "../derive/verifiers.js";
 import {
   actionDigest,
   evaluateIntent,
+  evaluateMandatePolicy,
+  isPayeeScopedRule,
   NO_MANDATE_GRANT,
   type OwnerMandate,
 } from "../mechanisms/mandate.js";
@@ -101,6 +104,7 @@ import {
   type PaymentRecord,
   paymentBinding,
   paymentDigest,
+  verifiedPaymentPayee,
 } from "./payment.js";
 import { evaluateItemTerms, fitnessOf, type TermsVerdict, termsSummary } from "./quality.js";
 
@@ -118,6 +122,10 @@ export interface ProposalOrigin {
 /** A data-terms verdict that may also hold an undecided use for the principal (brief 31). */
 type PrincipalUseVerdict = Omit<TermsVerdict, "verdict"> & {
   readonly verdict: TermsVerdict["verdict"] | "ask-principal";
+};
+
+type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffect" | "ordered"> & {
+  offeror?: string;
 };
 
 export interface OutboundDeps {
@@ -156,10 +164,7 @@ export interface OutboundDeps {
     actor?: string,
   ) => boolean;
   readonly paymentApprovalMatches?: (facts: PaymentFacts, intent: ActionIntent) => boolean;
-  readonly paymentRecord?: (
-    facts: PaymentFacts,
-    intent: ActionIntent,
-  ) => Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffect" | "ordered">;
+  readonly paymentRecord?: (facts: PaymentFacts, intent: ActionIntent) => HeldPayment;
   readonly paymentSpent?: (rule: string, currency: string, intent: ActionIntent) => number;
   readonly consumeApproval?: (intent: ActionIntent) => void;
   readonly reservePayment?: (intent: ActionIntent, releaseId: string) => void;
@@ -1046,7 +1051,7 @@ export class OutboundGate {
     return true;
   }
 
-  private budgetApprovalAllowed(intent: ActionIntent): boolean {
+  private budgetApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
     const mandate = this.deps.mandate();
     const at = this.deps.now();
     if (
@@ -1068,10 +1073,16 @@ export class OutboundGate {
           : undefined,
       at,
     };
-    const autonomous = engine.evaluate(mandate.autonomous, request).effect;
+    const autonomous = evaluateMandatePolicy(
+      engine,
+      mandate.autonomous,
+      request,
+      verifiedPayee,
+    ).effect;
     return (
       (autonomous === "permit" || autonomous === "not-applicable") &&
-      engine.evaluate(mandate.withApproval, request).effect === "permit"
+      evaluateMandatePolicy(engine, mandate.withApproval, request, verifiedPayee).effect ===
+        "permit"
     );
   }
 
@@ -1129,6 +1140,51 @@ export class OutboundGate {
     };
   }
 
+  paymentPayee(intent: ActionIntent, at: string): Iri | undefined {
+    if (intent.action !== "pay") return undefined;
+    const facts = PaymentFacts.fromIntent(
+      intent,
+      this.deps.identity.party ?? this.deps.identity.actor,
+      at,
+    );
+    return this.heldPaymentPayee(facts, intent, this.deps.paymentRecord?.(facts, intent), at);
+  }
+
+  private heldPaymentPayee(
+    facts: PaymentFacts,
+    intent: ActionIntent,
+    held: HeldPayment | undefined,
+    at = this.deps.now(),
+  ): Iri | undefined {
+    if (!held) return undefined;
+    return verifiedPaymentPayee(facts, {
+      ...held,
+      now: at,
+      payer: this.deps.identity.party ?? this.deps.identity.actor,
+      purpose: intent.purpose,
+    });
+  }
+
+  private paymentApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
+    const mandate = this.deps.mandate();
+    return (
+      !!mandate &&
+      evaluateMandatePolicy(
+        this.deps.policyEngine ?? solidOdrlEngine,
+        mandate.withApproval,
+        {
+          agent: this.deps.identity.actor,
+          action: intent.action,
+          target: intent.target,
+          purpose: intent.purpose,
+          recipient: intent.recipient,
+          at: this.deps.now(),
+        },
+        verifiedPayee,
+      ).effect === "permit"
+    );
+  }
+
   /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
   private checkAction(
     intent: ActionIntent,
@@ -1169,6 +1225,7 @@ export class OutboundGate {
         }
       : {};
 
+    let verifiedPayee: Iri | undefined;
     if (scope.action === "pay") {
       const facts = PaymentFacts.fromIntent(
         intent,
@@ -1178,6 +1235,7 @@ export class OutboundGate {
       this.activePayment = facts;
       const held = this.deps.paymentRecord?.(facts, intent);
       if (held?.agreement) facts.attachAgreement(held.agreement);
+      verifiedPayee = this.heldPaymentPayee(facts, intent, held);
       const limit = (matched?.rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
       const amount = Number(facts.amount);
       const exceeded =
@@ -1187,18 +1245,8 @@ export class OutboundGate {
           (this.deps.paymentSpent?.(matched?.rule.id ?? "", limit.currency, intent) ?? Infinity) +
             Math.round(amount * 100) >
             Math.round(limit.perPeriod * 100));
-      const mandate = this.deps.mandate();
-      const canAsk =
-        !matched?.withApproval &&
-        !!mandate &&
-        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(mandate.withApproval, {
-          agent: this.deps.identity.actor,
-          action: scope.action,
-          target: scope.target,
-          purpose: scope.purpose,
-          recipient: scope.recipient,
-          at: this.deps.now(),
-        }).effect === "permit";
+      const canAsk = !matched?.withApproval && this.paymentApprovalAllowed(intent, verifiedPayee);
+      const requiresLimitApproval = exceeded && canAsk && isPayeeScopedRule(matched?.rule);
       const approved =
         (this.deps.personApproved?.(intent) === true || decision.basis === "owner-approval") &&
         this.deps.paymentApprovalMatches?.(facts, intent) === true;
@@ -1243,15 +1291,18 @@ export class OutboundGate {
         mandate: () =>
           decision.outcome === "deny" || decision.outcome === "indeterminate"
             ? { reason: mandateReason(decision) }
-            : exceeded && !approved
-              ? { reason: "limit-exceeded", ask: canAsk }
-              : {},
+            : requiresLimitApproval
+              ? { requiresApproval: true }
+              : exceeded && !approved
+                ? { reason: "limit-exceeded", ask: canAsk }
+                : {},
         approval: () =>
           decision.reason === "approval-denied"
             ? "denied"
             : approved
               ? "approved"
-              : decision.outcome === "approval-required" ||
+              : requiresLimitApproval ||
+                  decision.outcome === "approval-required" ||
                   ctx.personDecisions?.some((p) => p.action === "pay")
                 ? "required"
                 : "unneeded",
@@ -1287,6 +1338,11 @@ export class OutboundGate {
           this.emit({
             part: "principal",
             kind: "ask-principal",
+            actionDigest: subject,
+            rule: ruleRef.rule ?? {
+              id: decision.policy.id,
+              text: "The mandate requires approval for the agreement and this exact payment order.",
+            },
             caption: "The gate asks for approval of the agreement and exact order.",
             chat: {
               who: "agent",
@@ -1863,17 +1919,7 @@ export class OutboundGate {
       ? "This payment exceeds the mandate's per-action or calendar-month limit."
       : this.exceededLimit(intent);
     if (paymentExceeded) {
-      const m = this.deps.mandate();
-      const mayAsk =
-        m &&
-        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, {
-          agent: this.deps.identity.actor,
-          action: scope.action,
-          target: scope.target,
-          purpose: scope.purpose,
-          recipient: scope.recipient,
-          at: this.deps.now(),
-        }).effect === "permit";
+      const mayAsk = this.paymentApprovalAllowed(intent, verifiedPayee);
       if (!mayAsk) {
         this.verdict(
           verdicts,
@@ -1958,7 +2004,7 @@ export class OutboundGate {
       return { outcome: "ask-principal", verdicts, decision: effective };
     }
     if (budgetExceeded) {
-      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent);
+      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
       if (mayAsk && approval?.decision === "approve") {
         decision = {
           ...effective,

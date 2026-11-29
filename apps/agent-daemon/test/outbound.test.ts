@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import { MemoryLedger } from "@jeswr/agent-audit";
 import { encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
@@ -425,7 +426,7 @@ it("refuses a previously released proposal after a deny-all mandate is installed
       validFrom: AT,
       validUntil: UNTIL,
     });
-    const gate = await f.reopen(await signMandate(f.sender.ownerKey, mandate));
+    const gate = await f.reopen(await signMandate(f.sender.ownerKey, { ...mandate, version: 2 }));
     const reason = "mandate-invalid";
     // Verify the original envelope as an already queued outbox entry would.
     await expect(gate.verifyOwn(released.renderable.compactJws, f.expected)).rejects.toThrow(
@@ -457,7 +458,9 @@ it("preserves a sealed receipt on retry under a different permitting mandate", a
       validFrom: AT,
       validUntil: UNTIL,
     });
-    const gate = await f.reopen(await signMandate(f.sender.ownerKey, replacement));
+    const gate = await f.reopen(
+      await signMandate(f.sender.ownerKey, { ...replacement, version: 2 }),
+    );
     const send = vi.spyOn(AgentRuntime.prototype, "sendMessage");
     try {
       await expect(gate.release(f.proposal)).resolves.toEqual({
@@ -744,22 +747,26 @@ it("refuses an approved entry from the old daemon projector before transmission"
 });
 
 it.each([
-  ["expired", "2026-11-20T12:00:00.000Z", AT],
-  ["future", "2026-11-21T12:00:00.001Z", UNTIL],
-  ["current", AT, UNTIL],
-])("installs only a current mandate signed by the pinned owner (%s)", async (validity, validFrom, validUntil) => {
+  ["expired", "2026-11-20T12:00:00.000Z", AT, 2],
+  ["future", "2026-11-21T12:00:00.001Z", UNTIL, 2],
+  ["stale", AT, UNTIL, 1],
+  ["current", AT, UNTIL, 2],
+])("installs only a current, newer mandate signed by the pinned owner (%s)", async (validity, validFrom, validUntil, version) => {
   const f = await fixture("deny");
   await f.close();
   const directory = join(root, agent.name);
   const installed = join(directory, "mandate.jws");
   const previous = await readFile(installed, "utf8");
   const source = join(root, "new.jws");
-  const mandate = schedulingMandate([peer.party])({
-    owner: agent.party,
-    actor: agent.actor,
-    validFrom,
-    validUntil,
-  });
+  const mandate = {
+    ...schedulingMandate([peer.party])({
+      owner: agent.party,
+      actor: agent.actor,
+      validFrom,
+      validUntil,
+    }),
+    version,
+  };
   await writeFile(source, await signMandate(f.receiver.ownerKey, mandate));
   await expect(installGateMandate({ directory, path: source, now })).rejects.toThrow(/mandate/);
   expect(await readFile(installed, "utf8")).toBe(previous);

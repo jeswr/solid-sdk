@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import {
   type AgentRuntime,
   BASELINE,
@@ -10,7 +11,7 @@ import {
   type TraceFile,
   TraceRecorder,
 } from "@jeswr/agent-reference/host";
-import { compactVerify, importJWK } from "jose";
+import { base64url } from "jose";
 import { feesFor, PRODUCTS, productById, storeById } from "../world.js";
 import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
 import type { ShoppingTools } from "./tools.js";
@@ -40,7 +41,7 @@ type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 interface Question {
   readonly actionDigest: string;
   readonly conversation: string;
-  readonly ruleText?: string;
+  readonly ruleText: string;
   readonly chatText: string;
 }
 
@@ -111,7 +112,6 @@ export class EngineHost {
     const recorder = new TraceRecorder();
     const world = await createWorld(options, recorder, now);
     const host = new EngineHost(world, recorder, now, options.commit);
-    await host.#verifyMandate(world.initialJws, world.initialMandate);
     await host.#step("Open the shopping session", async () => {
       for (const runtime of world.runtimes) await host.#deliver(runtime, await runtime.recover());
     });
@@ -121,31 +121,16 @@ export class EngineHost {
   pending(): PrincipalAsk[] {
     const { shopper } = this.#world;
     const events = this.#recorder.events();
-    const question = (digest: string) => {
-      const decision = events.findLastIndex(
-        (event) =>
-          event.agent === "errand" &&
-          event.kind === "decision" &&
-          event.outcome === "ask-principal" &&
-          event.actionDigest === digest,
-      );
-      // The payment gate emits its question immediately after the digest-bearing decision.
-      const next = decision >= 0 ? events[decision + 1] : undefined;
-      if (next?.agent === "errand" && next.kind === "ask-principal") return next;
-      return events.findLast(
+    const words = (digest: string) => {
+      const event = events.findLast(
         (event) =>
           event.agent === "errand" &&
           event.kind === "ask-principal" &&
-          (event.actionDigest === digest || event.chat?.text.includes(digest)),
+          event.actionDigest === digest,
       );
-    };
-    const words = (digest: string) => {
-      const event = question(digest);
-      if (!event?.chat) throw new Error("The engine did not record the pending question");
-      return {
-        chatText: event.chat.text,
-        ...(event.rule ? { ruleText: event.rule.text } : {}),
-      };
+      if (!event?.chat || !event.rule)
+        throw new Error("The engine did not record the pending question");
+      return { chatText: event.chat.text, ruleText: event.rule.text };
     };
     return [
       ...shopper.pendingApprovals().map(
@@ -224,9 +209,11 @@ export class EngineHost {
     return this.#step("Change the spending mandate", async () => {
       if (!draft || draft.version !== this.#mandate.version + 1)
         throw new Error("There is no current mandate draft to sign");
-      await this.#verifyMandate(jws, draft);
-      await this.#world.shopper.reloadMandate(jws);
-      this.#mandate = draft;
+      if (jws.split(".")[1] !== base64url.encode(encodePayload(draft)))
+        throw new TypeError("The signature must cover the exact mandate draft");
+      const result = await this.#world.shopper.reloadMandate(jws);
+      if (!result.ok) throw new Error(result.reason);
+      this.#mandate = result.mandate;
     });
   }
 
@@ -281,25 +268,6 @@ export class EngineHost {
       this.#recorder.step(this.#steps.push(title));
       return run();
     });
-  }
-
-  async #verifyMandate(jws: string, draft: OwnerMandate): Promise<void> {
-    // Protect the live runtime: reloadMandate clears its active mandate on verification failure.
-    const { publicJwk, kid, alg } = this.#world.principalKey;
-    const verified = await compactVerify(jws, await importJWK(publicJwk, alg), {
-      algorithms: [alg],
-    });
-    const { protectedHeader, payload } = verified;
-    const expected = encodePayload(draft);
-    if (
-      protectedHeader.kid !== kid ||
-      protectedHeader.typ !== "awp-mandate+jws" ||
-      Object.keys(protectedHeader).length !== 3 ||
-      payload.length !== expected.length ||
-      !payload.every((byte, i) => byte === expected[i])
-    ) {
-      throw new TypeError("The signature must cover the exact mandate draft");
-    }
   }
 
   async #deliver(sender: AgentRuntime, result: StepResult): Promise<readonly StepResult[]> {

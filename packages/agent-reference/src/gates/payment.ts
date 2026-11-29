@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import { z } from "zod";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
@@ -105,7 +106,7 @@ export interface PaymentRecord {
   protocolScoped: boolean;
   accountBindings?: readonly PaymentAccountNode[];
   binding: () => string | undefined;
-  mandate: () => { reason?: string; ask?: boolean };
+  mandate: () => { reason?: string; ask?: boolean; requiresApproval?: boolean };
   approval: () => "approved" | "required" | "denied" | "unneeded";
   ordered: (onceKey: string) => boolean;
   /** Expected payer, supplied by the runtime, never by protocol objects or the core. */
@@ -152,6 +153,40 @@ export function paymentDigest(facts: PaymentFacts): string {
     instalment: facts.instalment,
   });
 }
+type AgreementRecord = Pick<
+  PaymentRecord,
+  "agreement" | "proofsVerified" | "inEffect" | "payer" | "purpose" | "now"
+>;
+
+function paymentAgreementStatus(facts: PaymentFacts, record: AgreementRecord) {
+  const a = record.agreement;
+  const held =
+    !!a &&
+    facts.agreement === a.digest &&
+    !!a.offerProof &&
+    !!a.acceptanceProof &&
+    record.proofsVerified &&
+    record.inEffect &&
+    (!a.payer || a.payer === record.payer) &&
+    (!a.purpose || a.purpose === record.purpose);
+  const current =
+    !!a?.validUntil &&
+    Date.parse(a.validUntil) > Date.parse(record.now) &&
+    !!a.validFrom &&
+    Date.parse(a.validFrom) <= Date.parse(record.now);
+  return { held, current };
+}
+
+/** Resolve the proposed payee only from a current agreement signed by that party. */
+export function verifiedPaymentPayee(
+  facts: PaymentFacts,
+  record: AgreementRecord & { offeror?: string },
+): string | undefined {
+  const { held, current } = paymentAgreementStatus(facts, record);
+  const payee = record.agreement?.duty?.payee;
+  if (held && current && payee && payee === record.offeror && payee === facts.payee) return payee;
+}
+
 export function checkPayment(facts: PaymentFacts, record: PaymentRecord): PaymentResult {
   const verdicts: PaymentVerdict[] = [];
   const test = (
@@ -173,20 +208,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     };
   };
   const a = record.agreement;
-  const held =
-    !!a &&
-    facts.agreement === a.digest &&
-    !!a.offerProof &&
-    !!a.acceptanceProof &&
-    record.proofsVerified &&
-    record.inEffect &&
-    (!a.payer || a.payer === record.payer) &&
-    (!a.purpose || a.purpose === record.purpose);
-  const current =
-    !!a?.validUntil &&
-    Date.parse(a.validUntil) > Date.parse(record.now) &&
-    !!a.validFrom &&
-    Date.parse(a.validFrom) <= Date.parse(record.now);
+  const { held, current } = paymentAgreementStatus(facts, record);
   if (
     !test(
       "P1",
@@ -239,7 +261,9 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     !test(
       "P5",
       !mandate.reason,
-      "The mandate permits this purpose and amount within its payment and period limits.",
+      mandate.requiresApproval
+        ? "The mandate permits payment above its limit with approval for this exact order."
+        : "The mandate permits this purpose and amount within its payment and period limits.",
       mandate.reason ?? "not-authorised",
       mandate.ask,
     )

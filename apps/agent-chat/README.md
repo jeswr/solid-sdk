@@ -1,7 +1,8 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-05) -->
-<!-- AUTHORED-BY Codex GPT-6 (Brief 60-06d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b) -->
 # Errand: consumer agent app
 
 `@jeswr/app-agent-chat` is a chat app for a personal agent that buys things, shares
@@ -87,9 +88,8 @@ purchase and rule explanation. The host takes Sam's public key and a signing cal
 for mandates and approvals. It exports the gates' shared session trace.
 
 The shopping host is headless. The running app still uses the existing consent gate.
-The reference engine currently matches payment mandates against the payment provider's
-identity. Store limits can be signed and displayed, and each payment still asks for
-one-time approval until the engine can apply those limits to the verified payee.
+The reference engine applies signed per-purchase and monthly limits to the verified
+payee. It asks for one-time approval before releasing a payment outside those limits.
 
 ## Commands
 

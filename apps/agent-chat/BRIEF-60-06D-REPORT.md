@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b) -->
 # Brief 60-06d — Errand engine host
 
 ## Changes
@@ -63,3 +64,56 @@ The reference traces, outlines and scenario runs are unchanged.
   the startup mandate JWS to acceptance evidence after a reload.
 - **Support bounded live trace retention.** The host caps exported events and reports
   omissions. The recorder retains its in-memory events for the lifetime of this host.
+
+## Engine follow-up (60-06d-b)
+
+- `@jeswr/agent-reference` applies a `pay` rule's recipient constraints to the payee
+  established by the signed agreement. The carrier still passes the envelope and
+  established-peer checks. Reservations use the matched rule's monthly counter.
+  Payment and trust questions include the rule text and action digest alongside the
+  chat text. Scenario exports keep the original question fields for corpus compatibility.
+- `reloadMandate` checks the pinned principal signature, actor, validity, version
+  and revocation before installing a replacement. A refusal returns a reason and
+  retains the active mandate. Payment acceptance evidence carries the active mandate JWS.
+- `@jeswr/app-agent-chat` reads question wording and handles mandate replacement
+  through the engine. Its repinned outlines cover socks within the limit, a jacket
+  held for one-time approval or denial, the jacket after a raise, and Fleet's trust
+  question. The tests also exercise separate store totals, the calendar-month rollover
+  and CF-8 after denial.
+- The daemon's mandate installer checks the reload result before writing a replacement.
+  Its tests use increasing versions and cover a stale signed replacement.
+
+The first engine run failed 5 of 6 cases. Scoped authorization followed the carrier,
+the two-store budget could not settle its first order, reload returned no result, and
+the trust question lacked rule text and a digest. The first host run failed 5 of 11
+cases. Socks and the raised-limit jacket were held, both ask types lacked rule text,
+and the first held purchase blocked the monthly-budget test.
+
+### Verification
+
+- Reference compile with `pnpm exec tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`,
+  plus `pnpm run typecheck` and `pnpm run lint`. The RDF pipeline reported 0 failures and
+  the existing 216 allowances.
+- Reference `pnpm exec vitest run --maxWorkers=1` over payment mandate reload, durable
+  capabilities, principal stop, payment checks and payment journeys passed 70 tests.
+  The final reload and trace-publication run passed 17 tests across
+  `payment-mandate-reload.test.ts`, `trace-linked.test.ts` and `scenario-runs.test.ts`.
+  `pnpm exec vitest run --maxWorkers=1 test/loadable-stores.test.ts` passed 20 tests.
+  `pnpm exec vitest run --config vitest.browser-platform.config.ts` passed 11 tests.
+- `pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1` passed 201 tests across six files
+  and cleared its coverage thresholds with 96.85% lines and 88.38% branches. App typecheck
+  and lint passed, with six existing CSS warnings.
+- `pnpm --filter @jeswr/personal-agent exec vitest run src/pilot/review-fixes.test.ts`
+  passed 17 tests, including mandate revocation and reissue.
+- Daemon build and typecheck passed in an isolated copy after
+  `pnpm --filter '@jeswr/app-agent-daemon...' install --offline --frozen-lockfile --ignore-scripts`
+  and compilation of the missing workspace dependencies. The worktree lacks the daemon's
+  dependency links. In the copy, `pnpm --filter @jeswr/app-agent-daemon test test/outbound.test.ts`
+  passed all 24 tests.
+- `node scripts/check-no-trace-change.mjs` passed. The worktree diff confirms all committed
+  reference traces, outlines and `scenario-runs.json` are unchanged.
+  `pnpm run check:agent-layers`, `pnpm run check:rdf-discipline`,
+  `pnpm run check:app-duplication` and `git diff --check` passed.
+
+The headless host still has the previously reported live trace retention follow-up.
+Playwright requires loopback and the full Turbo gate would regenerate reference traces.

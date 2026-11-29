@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect } from "vitest";
 import type { GateContext } from "../../src/gates/common.js";
@@ -28,6 +29,7 @@ export async function paymentFixture(
   canApprove = true,
   extra: Partial<GateContext> = {},
   uncertain = false,
+  recipients: string[] = [],
 ) {
   let time = new Date("2026-11-13T09:00:00.000Z");
   const now = () => time;
@@ -46,7 +48,18 @@ export async function paymentFixture(
     mandateOf(
       "pay",
       [
-        r,
+        ...(recipients.length
+          ? recipients.map(
+              (recipient, index) =>
+                ({
+                  ...r,
+                  id: `urn:rule:spend:${index}`,
+                  constraints: [
+                    { leftOperand: "recipient", operator: "eq", rightOperand: recipient },
+                  ],
+                }) as OdrlRule,
+            )
+          : [r]),
         ...(action === "pay"
           ? [
               {
@@ -139,15 +152,18 @@ export async function paymentFixture(
     }),
     onReceipt: () => ({ type: "none" }),
   };
+  const payees = ["payee", ...(recipients.includes("urn:other-payee") ? ["other-payee"] : [])];
   if (action === "pay") {
-    await cast.add(
-      { name: "payee", actor: "urn:payee:agent", party: "urn:payee" },
-      mandateOf("payee", [
-        { id: "urn:rule:offer", type: "permission", action: "use", target: service },
-      ]),
-      [service],
-    );
-    cast.introduce("payer", "payee");
+    for (const name of payees) {
+      await cast.add(
+        { name, actor: `urn:${name}:agent`, party: `urn:${name}` },
+        mandateOf(name, [
+          { id: "urn:rule:offer", type: "permission", action: "use", target: service },
+        ]),
+        [service],
+      );
+      cast.introduce("payer", name);
+    }
   }
   const issuer = await testKey("durable/bank");
   cast.pinIssuer("payer", "urn:bank", issuer);
@@ -219,36 +235,49 @@ export async function paymentFixture(
     return AgentRuntime.create(rtOptions);
   };
   const rt = await make();
-  await rt.admitStatements(
-    [
-      {
-        jws: await signClaim(issuer, {
-          id: "urn:account:binding",
-          issuer: "urn:bank",
-          subject: "urn:payee",
-          claimType: "payee-account",
-          method: "recorded-by-authority",
-          asOf: now().toISOString(),
-          payee: "urn:payee",
-          account: "urn:account:payee",
-          reference: "urn:invoice",
-          validUntil: "2027-01-01T00:00:00.000Z",
-          terms: {
-            policy: {
-              id: "urn:terms:payee-binding",
-              permissions: [
-                { type: "permission", action: "use", target: "urn:account:binding" },
-                { type: "permission", action: "distribute", target: "urn:account:binding" },
-              ],
+  for (const name of payees)
+    await rt.admitStatements(
+      [
+        {
+          jws: await signClaim(issuer, {
+            id: `urn:account:binding:${name}`,
+            issuer: "urn:bank",
+            subject: `urn:${name}`,
+            claimType: "payee-account",
+            method: "recorded-by-authority",
+            asOf: now().toISOString(),
+            payee: `urn:${name}`,
+            account: `urn:account:${name}`,
+            reference: "urn:invoice",
+            validUntil: "2027-01-01T00:00:00.000Z",
+            terms: {
+              policy: {
+                id: "urn:terms:payee-binding",
+                permissions: [
+                  { type: "permission", action: "use", target: `urn:account:binding:${name}` },
+                  {
+                    type: "permission",
+                    action: "distribute",
+                    target: `urn:account:binding:${name}`,
+                  },
+                ],
+              },
             },
-          },
-        }),
-      },
-    ],
-    { task, taskId: task, purpose },
+          }),
+        },
+      ],
+      { task, taskId: task, purpose },
+    );
+  const suppliers = new Map(
+    action === "pay"
+      ? await Promise.all(
+          payees.map(
+            async (name) => [name, (await cast.runtime(name, [serviceHandler])).runtime] as const,
+          ),
+        )
+      : [],
   );
-  const supplier =
-    action === "pay" ? (await cast.runtime("payee", [serviceHandler])).runtime : undefined;
+  const acceptances: import("../../src/core/types.js").AnyMessage[] = [];
   const agreements = new Map<string, { digest: string; invoice: string }>();
   const pay = async (
     runtime: AgentRuntime,
@@ -256,9 +285,13 @@ export async function paymentFixture(
     amount = 500,
     reuse?: string,
     reference?: string,
+    name = "payee",
+    unverified = false,
   ) => {
     let held = agreements.get(reuse ?? key);
+    if (unverified) held = { digest: "unverified-terms", invoice: "urn:invoice" };
     if (action === "pay" && !held) {
+      const supplier = suppliers.get(name);
       const invoice = await required(supplier).mintIdentifier();
       const sent = await required(supplier).startNegotiation({
         peer: { actor: p.identity.actor, party: p.identity.party },
@@ -268,7 +301,7 @@ export async function paymentFixture(
         configuration: CONFIG_ED25519,
         terms: {
           service: "Test service",
-          compensation: { amount: String(amount), currency: "GBP", payee: "urn:payee" },
+          compensation: { amount: String(amount), currency: "GBP", payee: `urn:${name}` },
           invoice,
           purpose,
           validFrom: now().toISOString(),
@@ -279,6 +312,7 @@ export async function paymentFixture(
       const accepted = await runtime.receive(required(sent.outbound[0]).wire);
       expect(accepted).toMatchObject({ disposition: "accepted" });
       expect(accepted.outbound[0]?.message.kind).toBe("accept");
+      acceptances.push(required(accepted.outbound[0]).message);
       const confirmed = await required(supplier).receive(required(accepted.outbound[0]).wire);
       await runtime.receive(required(confirmed.outbound[0]).wire);
       held = { digest: required(runtime.agreements().at(-1)).termsDigest, invoice };
@@ -301,8 +335,8 @@ export async function paymentFixture(
           parameters:
             action === "pay"
               ? {
-                  payee: "urn:payee",
-                  account: "urn:account:payee",
+                  payee: `urn:${name}`,
+                  account: `urn:account:${name}`,
                   amount,
                   currency: "GBP",
                   reference: reference ?? required(held).invoice,
@@ -315,8 +349,8 @@ export async function paymentFixture(
         params:
           action === "pay"
             ? {
-                payee: "urn:payee",
-                account: "urn:account:payee",
+                payee: `urn:${name}`,
+                account: `urn:account:${name}`,
                 amount,
                 currency: "GBP",
                 reference: reference ?? required(held).invoice,
@@ -342,6 +376,8 @@ export async function paymentFixture(
       ledger = next;
     },
     recorder,
+    payer: p,
+    acceptances,
     cast,
     pay,
     control: (action: "stop" | "resume", sequence: number) =>
