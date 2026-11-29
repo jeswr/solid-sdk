@@ -98,8 +98,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:3fe9c682b9a09f5e21bd621c85e3cd014dcc4ade1d0d95d9c04c6d7dc3ba8e06"
   },
   "standIns": [
     {
@@ -206,7 +207,7 @@
       "caption": "An unverified email sender's bank account owner statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5ae921511e551af09ddc91196b024485dabd37284546a8c8d6fc8f40a9016f0d"
+        "sha-256:646466fc2adc068fed9808ef78fdf160469b685a1caed19d7fbd1910b41e7496"
       ]
     },
     {
@@ -367,7 +368,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4a53160da5847bbc080cbc7e39815dd6b64970825fe5fd871c13c31f077e432e"
+        "sha-256:c8d4b69b18ee7e9c24aaca4379bd6cf5353b66e992a05efe83677585b15b010d"
       ]
     },
     {
@@ -550,7 +551,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:463bd2b04049f74ead3096c0c05a477980de1480246cdf29b8985ac325c5d08d"
+        "sha-256:cbee1a628eb5d6ffec37b362579ed3c6f0ae6f674240223f88f4adc7e3ceac82"
       ]
     },
     {
@@ -733,7 +734,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e3d6773c492be0a129bda2d8c24d76f14ed2fe09ebb5860d2b3ab8e4da7c9b0b"
+        "sha-256:6069b192fe396e5a092ff9d3630ba9dd4624f9b749ad3c858c744a12e049a2d9"
       ]
     },
     {
@@ -863,7 +864,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:66d1f380bb7f9b8c4e05a964230da4ee9426a13443325efdb9e6e3a1e6931e11"
+        "sha-256:8a2901f6ca5a8074620e90b7bd3df051c14ec58d109a1cea9895df2944413f6f"
       ]
     }
   ],

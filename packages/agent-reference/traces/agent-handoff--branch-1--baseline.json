@@ -70,8 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:d8776a8f297979b85b17c2757b367517aff8d906e28f7d6c32cf3b798a248422"
   },
   "standIns": [
     {
@@ -241,7 +242,7 @@
       "caption": "The customer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a476b1ad9fa59f432e6410a637d9f1b112e4ac1d3d2245f1a0f759b51cf83c33"
+        "sha-256:d578c795dcc0e1bf3a10043ed59484bd216f5a69997bdfcbafd0293b2e0cecbd"
       ]
     },
     {
@@ -537,7 +538,7 @@
       "caption": "The invoke message goes to The retailer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d47ebfd3f304dd00ec2e52cd468951675622463a3da96d8541e3e8f8fea7cd2"
+        "sha-256:2ff3f69f07ee6cf6a00cb551a520f275877cbb282609061388518d8b28922911"
       ]
     },
     {
@@ -953,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8a1fa6c482b1d7e525f418001831c827d63f3d7167d89efaad8a2690348634f8"
+        "sha-256:cefe12f6f877125812fcf11e6224e583f14693a3f3bf5159c09eb49419d549b0"
       ]
     },
     {
@@ -1220,7 +1221,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:389dad0bf4cc8807524882d3123394e1b361d295f2c51df04c98bbad856260fa"
+        "sha-256:4d48970e6645267bcaa9c394264da49654213f2df0b2305833ee63e5b4fd2d27"
       ]
     }
   ],

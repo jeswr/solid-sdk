@@ -73,8 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "77b3ac0add66dbe95707236f97fc6ba0cc56db62",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:de68de34544b88c2a0b303383b3cd6ef0b462b648d1e25c9a2850eff99d5d8dc"
   },
   "standIns": [
     {
@@ -332,7 +333,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:390f01f591e2c97c71cfa5a8a7ac09109cf2f1b678ce62f3ff2541d5970cb343"
+        "sha-256:4592e3c81a43bac40a7b76d2acfc0f9ddbea50c17b8a3149bb3941eb3ba183f7"
       ]
     },
     {
@@ -657,7 +658,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:14b84d0770982f2b7338b29253f9b1bd8515b6b607e802fcc59f2a7977a01df6"
+        "sha-256:9de0a363980c064ad24bad09e243b4a30665c9a3040fcdd1bde0314ce34fe8ff"
       ]
     },
     {
@@ -869,7 +870,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:95ce3b13ca710fce39d51ec1fc36f5a1197bf028cef45df79f4f732aea7675db"
+        "sha-256:e755e9fc8e33b6049377dd3fc5e9f8f9b6bf32b8f14015c63e7018fe8b2e7f07"
       ]
     },
     {
@@ -2014,7 +2015,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ca680f0e3ccf5928887ccb62017108ee0322571483dffc30e9bb975923970fd2"
+        "sha-256:d8033eab1ce3cd30b3ccdb176080f2caa4e2731cf664798d3bbd791482011350"
       ]
     },
     {
@@ -2305,7 +2306,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:365df1f3a56efbbd665496197f56f0030ae1bd94bda2c02593967eab7b3651ff"
+        "sha-256:9d1d513cc611cc5cb8e0481987590b44b9bf1ea281d6441faa34545f727c05f8"
       ]
     },
     {
@@ -2751,7 +2752,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:516398863b8906cea8f52fb560437d488ee7928f5f860eb35fcbf7856cfd5cf6"
+        "sha-256:e3c72be4e760a2fb985557a0dbe59fa496057be0915204a8b3d7ebc5de0113a6"
       ]
     },
     {
@@ -3034,7 +3035,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:85ccdb47e137a91fc7737bd4f3f6fa3d15de4e779b1296ce1dc1a99dab72cfdf"
+        "sha-256:af965815c6cea4c7e1d993a113ba693a001b368c79bafc3046f00951533bc17b"
       ]
     },
     {
@@ -3632,7 +3633,7 @@
       "caption": "The message is refused (replay-conflict: message id reused with different content); the core never sees it.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a0e9d56140ff6e140f252189766a19f7636f28906eb67d7d6b63657d8111ddbf"
+        "sha-256:170500508f0a6518edf294d0508bf2da3c8c7c54ae46c3755fbbd6127a8638e1"
       ]
     }
   ],

@@ -73,8 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:fab21ebecde5cf53bee559a86ebd4850960ad2ecf29b68fb173e25ef8ab13e60"
   },
   "standIns": [
     {
@@ -350,7 +351,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35c08d23ce48028fd94c7f59d310e852dcb49a6cd9687003d920227b09bc731e"
+        "sha-256:1e95ff5cb29fcca88f103b5c498d5c4e6140ddaae97a0b3fc137aec5ab6651c0"
       ]
     },
     {
@@ -816,7 +817,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f11504f0ee5587c79e380afc5d41822f419f7826b5f231a39fa0778bcdc137bd"
+        "sha-256:1f8e3a642f9459a0b08da6b2fdba4008e751ca1ceff667b0194cc86009b782df"
       ]
     }
   ],

@@ -84,8 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:35896b78340953e397ecd636ef60791be8c5eac26b3f22554992973c954ccefe"
   },
   "standIns": [
     {
@@ -267,7 +268,7 @@
       "caption": "The fictional shared calendar service's calendar first free statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:552e7720dfa307b1ef52b47a2656cf22d0d2e67ab755adfac91b49b5046bce3e"
+        "sha-256:a069a27631e4dfc7edfbc1522ee7d825e798ee4f55b989dd63992bd4710c3178"
       ]
     },
     {
@@ -457,7 +458,7 @@
       "caption": "The fictional shared calendar service's calendar second free statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9ca73e329cb5bce1ff2c4b21d471e23b1b7d1fc77d913ea5a0bcca526e236e1c"
+        "sha-256:4ad79d4e1a15558bf55d429ab77e5df99c219effe33961c11fcf3ff84356272b"
       ]
     },
     {
@@ -723,7 +724,7 @@
       "caption": "The fictional shared calendar service's calendar slot free statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:164c0fd43cd071a75a0578238ac58facca9e819eb618bea2116e0e17e5944286"
+        "sha-256:d312188ac79fcf9785740e9e54eec8e64b99971fe025c704e91ec4eaf3bb0ecd"
       ]
     },
     {
@@ -1113,7 +1114,7 @@
       "caption": "The invoke message goes to The first person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b85e93d93da897ad8cf0379e35d4ee261e1d7ef029e87309ed2ec5ae5dcbab0d"
+        "sha-256:2ce477c6cf4432595aff6f49e199fa9ff36caa9871b704879774a21ab1554f7a"
       ]
     },
     {
@@ -1934,7 +1935,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dfa216c0261e50080a750276edfc4ca34853ab5d05d54fe07b1a00ddda0cfbd2"
+        "sha-256:900257e181714f73790705091510cf20fc967b0354429643b861a2b33142571a"
       ]
     },
     {
@@ -2324,7 +2325,7 @@
       "caption": "The invoke message goes to The second person’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c1d58c7c313ab380432a317158cef99c7b82708b0105595150e706560210cde8"
+        "sha-256:39076c61d4a0e33822810796bb63ab28b8b9a01aed7282fa67d8ad0af7852a78"
       ]
     },
     {
@@ -3145,7 +3146,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c1270b0087314bee0dc3d5c7ead4df2137f3a7e1994a015c90f688e1067b699d"
+        "sha-256:2ae78c0fc90dea5940edb284a413e1b4778eb6ad606a637defb3e654446126db"
       ]
     },
     {

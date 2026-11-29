@@ -84,8 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:71d3f541fce51090f76263dd43b4808e2b4fc3111284566af04d495a11732326"
   },
   "standIns": [
     {
@@ -259,7 +260,7 @@
       "caption": "The employer's benefit income statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f1125d59a2de903219904023ce42ebd1aa861c319424f3b255f0bba571c0fb91"
+        "sha-256:fa44c346209d8d3053e67cee3a81f000b03ab6e7292874830465ebcafb5fe40d"
       ]
     },
     {
@@ -449,7 +450,7 @@
       "caption": "The landlord's benefit rent statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ceac6b15fb2ba3b9cd31189912725a44b6d9578af4fcc36f7d4da6e48f735247"
+        "sha-256:da1ac039b19a31fd68190850adb74d52e090b9d53681302fa3589ae639f9d476"
       ]
     },
     {
@@ -639,7 +640,7 @@
       "caption": "The household register's benefit household statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:c5f7ebbb9df72ab618fa1be7013629f3ec3a42c65fc1f89758b9213cb7e5747c"
+        "sha-256:3108317a64719be5a20f3bb7f6dc513bc293c6bcee86d4efe5d657c63348ab8a"
       ]
     },
     {
@@ -935,7 +936,7 @@
       "caption": "The invoke message goes to The claimant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:837907a8192b1c4ce693c43a6a169c3851abc1fde5c5ab12d0f1accfb004a633"
+        "sha-256:c4d5f381dd8efe554e9bb6af1ebe9f9a949ab95ebbdc90180e0a4e5d69cb3817"
       ]
     },
     {
@@ -1351,7 +1352,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:427ead96862768a58785b752f5ee0aa1d407a3e55b75ccfcff0740250364a095"
+        "sha-256:f8ad5163d5108361bc018199d65675ef2c57d9e1694d915578b8edc3a0af24ea"
       ]
     },
     {
@@ -1751,7 +1752,7 @@
       "caption": "The invoke message goes to The benefits office’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:11040aaabb8cd1fef3d99cf37f505083a4e035bb1b51616c0e08b50357abbc97"
+        "sha-256:1b557feece98c26ae2f51a1aa9e169338e0b775b2e4e2f68e6ea12dcfd2c5e9d"
       ]
     },
     {
@@ -2623,7 +2624,7 @@
         }
       ],
       "linked": [
-        "sha-256:a67cc54fce8e097f0e8ad0c85998fbf335b5de8590a93f497c8e28985da77808"
+        "sha-256:e5c7497f8893a2f8e54650c515985f18c869088cc6e4fd57aa4f43331d7cd9be"
       ]
     },
     {
@@ -2924,7 +2925,7 @@
       "caption": "The challenge message goes to The claimant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7f7f9b917e076c3c8a5609ca336da0adbb44fe3554d3544ad40e48badc50c186"
+        "sha-256:61b71af730e2f96df8d7f4c92650e2572906bdb800749ebd68149a25fcf3543a"
       ]
     },
     {
@@ -3304,7 +3305,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:dd3787c65259fe33057694eff35fc09981bc4d64f542dc7d08241d9f2894439b"
+        "sha-256:7aa610cf9df7082b89494233da9d7f766041b6b3811dcf49bd8d9956844a8e97"
       ]
     },
     {
@@ -3769,7 +3770,7 @@
       "caption": "The invoke message goes to The benefits office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:18863a8a98b5b0a2cc56d6e40a1e34c6dd16fb18556f35837989faee02e63291"
+        "sha-256:1096820be6735c4b028ae9cbb9c2f8a73abff55f7a966338fa8381f73cbcc860"
       ]
     },
     {
@@ -4783,7 +4784,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6b829d4e860216f5840f259f4bfed0f73090fa78baf7c36a4a9b75a78abb28f2"
+        "sha-256:e0e7bc8110b42e2da66cafca7ed2d814242f633b39d437c72609ac12d164f367"
       ]
     },
     {
@@ -5094,7 +5095,7 @@
       "caption": "The deliver message goes to The claimant’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:649f22eb8c85d1da7da80b9fac2d397d050501e669e3cb91458d400c2be4102f"
+        "sha-256:83a4f12e88486980093f47cb9976c518dabf7f7d5ba5c481e9f2527ac5120566"
       ]
     },
     {
@@ -5470,7 +5471,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:05da83e5135d53fdd99da1c277330c843adffe10683da0494ad7a0ef62cb0d6e"
+        "sha-256:4952dbdeecb6061cad8b173da3c6c38fa6aa81c0858000cccfe1cc152fc82685"
       ]
     },
     {
@@ -5481,7 +5482,7 @@
       "kind": "record",
       "caption": "69 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:649f22eb8c85d1da7da80b9fac2d397d050501e669e3cb91458d400c2be4102f"
+        "sha-256:83a4f12e88486980093f47cb9976c518dabf7f7d5ba5c481e9f2527ac5120566"
       ]
     }
   ],
