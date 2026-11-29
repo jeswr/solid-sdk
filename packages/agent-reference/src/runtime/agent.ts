@@ -136,6 +136,7 @@ import { mandateDataset, policySubject } from "../model/store/policy.js";
 import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
 import {
   alternativeWireId,
+  CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
   CONFIGURATIONS,
   configurationById,
   POLICY_PROFILE,
@@ -336,6 +337,8 @@ export interface OutboundMessage {
 
 interface ReceiveMetadata {
   readonly binding?: string;
+  /** Local HTTP correlation context. A reply body must answer the request sent on that exchange. */
+  readonly directHttp?: { readonly replyTo?: Iri };
   /** Locally assigned receipt for correlation with the host's durable final verdict. */
   readonly admissionReceipt?: string;
   /** Trusted email adapter hook, run only after integrity succeeds and before dispatch. */
@@ -345,6 +348,7 @@ interface ReceiveMetadata {
 export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-approval" | "local";
 
 export interface StepResult {
+  readonly malformedCarriage?: true;
   readonly disposition: Disposition;
   /** Positive admission for this inbound message. Protocol dispositions also describe replies. */
   readonly admitted?: true;
@@ -1654,6 +1658,11 @@ export class AgentRuntime {
   description(extensions?: JsonObject): ImplementationDescription {
     const implemented = Object.values(CONFIGURATIONS)
       .filter((c) => alternativeInstalled(this.options.gates ?? {}, c.id))
+      .filter(
+        (c) =>
+          c.id !== CONFIG_TRANSPORT_DIRECT_HTTP_LIVE ||
+          this.options.bindings?.some((binding) => c.bindings.includes(binding.id)),
+      )
       .filter(
         (c) =>
           !c.id.includes("#config/settlement-") ||
@@ -5379,6 +5388,27 @@ export class AgentRuntime {
       this.reject(checked.reason, checked.detail, checked.extra ?? {});
     }
     const msg = checked.message;
+    if (meta.directHttp) {
+      if (!checked.signedBy) {
+        const detail = "Direct HTTP requires a signed message.";
+        admission.failIntegrity("unsigned-not-allowed", detail);
+        this.reject("unsigned-not-allowed", detail);
+      }
+      const expected = meta.directHttp.replyTo;
+      const parent = msg.inReplyTo ? this.state.outbox[msg.inReplyTo] : undefined;
+      if (
+        (expected !== undefined && msg.inReplyTo !== expected) ||
+        (msg.inReplyTo !== undefined &&
+          (!parent ||
+            parent.conversation !== msg.conversation ||
+            parent.toActor !== msg.from.actor))
+      ) {
+        const detail =
+          "The signed reply does not answer a request to this peer in this conversation.";
+        admission.failIntegrity("wrong-audience", detail);
+        this.reject("wrong-audience", detail);
+      }
+    }
     if (meta.checkEmailParity) {
       if (!checked.signedBy) {
         const detail = "Signed structured content is required for agent mail.";

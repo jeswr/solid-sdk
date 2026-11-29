@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 
-import { alternativeWireId, CONFIG_PUBLIC } from "../profile/configurations.js";
+import {
+  alternativeWireId,
+  CONFIG_PUBLIC,
+  TRANSPORT_DIRECT_HTTP_LIVE,
+} from "../profile/configurations.js";
 import { BASELINE } from "../suites/baseline.js";
 import type { Configuration, LayerId, SuiteRegistry } from "../suites/registry.js";
 import type { TraceSink } from "../trace/recorder.js";
+import type { TraceEvent } from "../trace/types.js";
 import { patch } from "./run.js";
 import type { Scenario } from "./schema.js";
 
@@ -15,7 +21,7 @@ export function matrixConfiguration(
   prerequisite?: ScenarioConfiguration,
 ): Configuration {
   const [layer, suite] = Object.entries(entry.change)[0] as [LayerId, string];
-  if (suite === BASELINE.layers[layer])
+  if (suite === BASELINE.layers[layer] && entry.id !== TRANSPORT_DIRECT_HTTP_LIVE)
     throw new Error("a configuration must change one baseline suite");
   const configuration = {
     id: entry.id,
@@ -23,6 +29,19 @@ export function matrixConfiguration(
     pilotConfiguration: alternativeWireId(entry.id),
   };
   return registry.configure(configuration);
+}
+
+/** Add observed HTTP metadata after delivery, including to the earlier message-out event. */
+export function directHttpTrace(
+  events: readonly TraceEvent[],
+  summaries: ReadonlyMap<string, string>,
+): readonly TraceEvent[] {
+  return events.map((event) => {
+    if (!event.packet) return event;
+    const summary = summaries.get(event.packet.id);
+    if (!summary) return event;
+    return { ...event, packet: { ...event.packet, carriage: { suite: "direct-http", summary } } };
+  });
 }
 
 /**
