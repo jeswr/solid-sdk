@@ -208,3 +208,57 @@ from a new app test.
   and `scenario-runs.json` have no diff.
 - App typecheck, Biome, RDF discipline, app duplication, and `git diff --check`
   passed. Playwright and loopback socket tests were outside the sandbox verification.
+
+## Playwright fixes (60-06g-c)
+
+- **Read-only tab takeover.** Start over published the new principal key to the waiting
+  tab before the owner created the next chat. The chat projection only reloaded when that
+  key changed, so acquiring the writer lock under the same key left the waiting tab on its
+  empty view. It now reloads the latest saved chat before enabling writes. The Vitest
+  regression covers handover after Start over and checks that opening a chat during the
+  reload cannot overwrite the owner's chat.
+- **Accounts preview.** The preview opened on Chat, where the first-run setup sheet
+  intercepted the Accounts click. The preview now opens on Accounts. Switching to Chat
+  still requires setup before the user can send a message.
+- **Mortgage with both statements.** The exact visible amount is now asserted as
+  `up to $272,000` in the Decision in principle card, both before and after reload.
+  `src/engine/host/world.ts` supplies a $320,000 price and $48,000 deposit. The lender
+  assesses the $272,000 application against Paywell's $90,000 annualised income and
+  the 4.5 loan-to-income cap in `packages/agent-reference/profiles/mortgage.json`.
+  The supplied deposit meets the equity check. The card renders the amount and the
+  decision label in separate elements.
+  The face-check helper also asserts the exact question from Harbour Bank, whose
+  balance-statement handler requires a face check. North Bank issues the decision.
+- **Mortgage with income only after editing during a hold.** The same exact amount
+  is asserted after the fresh hold. The lender accepts the narrower proposal and
+  applies the same income test without a disclosed balance. The Income assertion remains.
+- **Platform WebAuthn and the second receipt.** Pointer exit could cancel the keyboard
+  hold on Just this once before the app requested another passkey assertion. The timer now
+  follows the input that started it. Vitest reproduced the cancelled keyboard hold and
+  verified that an independently authorised $85 jacket purchase after the $12 socks
+  purchase produces a second receipt through the host with the $43 standing limit in place.
+
+The tab takeover, Accounts preview and keyboard approval regressions failed before
+the fixes. The final run of
+`NODE_OPTIONS=--max-old-space-size=3072 pnpm --filter @jeswr/app-agent-chat test --maxWorkers=1`
+passed all 220 tests in 11 files. Coverage cleared every threshold with 91.71% statements,
+85.76% branches, 96.32% functions and 95.47% lines. App typecheck, Biome on the changed
+files and `git diff --check` passed. Chromium is unavailable in the sandbox. The phone
+and desktop Playwright rerun remains for the lead.
+
+## Chat durability (60-06g-d)
+
+- The engine serializes chat writes and publishes replies, approvals, receipts and
+  Activity after the corresponding save completes. It saves linked chat and Activity
+  entries together. The principal's own message still appears immediately.
+- A failed chat write shows the existing storage notice and keeps the in-memory chat.
+  The next successful write can save the full chat, including the retained content.
+- The new controllable-storage tests reproduced the early reply and approval updates
+  and the missing failure notice before the fix. They cover a second engine reading
+  the reply as soon as the writer publishes it, a later save waiting its turn, and
+  the approval and receipt staying hidden with their Activity until saved.
+- The requested single-worker Vitest run passed all 223 tests in 11 files. Coverage
+  cleared every threshold with 91.73% statements, 85.8% branches, 96.56% functions
+  and 95.5% lines. App typecheck, Biome and `git diff --check` passed.
+- The unchanged phone and desktop Playwright takeover test could not start in this
+  sandbox because loopback access to the Vite server was denied (`EPERM`).

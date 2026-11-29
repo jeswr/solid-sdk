@@ -109,6 +109,37 @@ it("runs the four shopping flows through Session", async () => {
   ).toEqual([1, 2, 3, 4]);
 });
 
+it("settles a separately verified purchase above a standing limit", async () => {
+  const { session: app, engine, sheet, messages } = await session({ demoMode: false });
+  await app.send("buy socks");
+  await engine.respond(
+    sheet().id,
+    {
+      kind: "limit",
+      limit: { kind: "monthly", store: "store:stride", limit: { currency: "USD", minor: 4300 } },
+    },
+    verified,
+  );
+  await app.send("buy jacket");
+  const ask = sheet();
+  expect(ask.limit).toEqual({ store: "store:stride", amount: 9700, raising: true });
+  const authorize = vi.fn(verified);
+  await engine.respond(ask.id, { kind: "approve" }, authorize);
+  expect(authorize).toHaveBeenCalledOnce();
+  expect(engine.getState().pending).toBeUndefined();
+  expect(
+    messages()
+      .filter((message) => message.type === "receipt")
+      .map(({ total }) => total),
+  ).toEqual([
+    { currency: "USD", minor: 1200 },
+    { currency: "USD", minor: 8500 },
+  ]);
+  expect(engine.getState().rules).toMatchObject([
+    { limit: { minor: 4300 }, used: { minor: 9700 } },
+  ]);
+});
+
 it("runs the mortgage flow through Session and signs the narrower proposal separately", async () => {
   const { session: app, engine, sheet, messages } = await session();
   await app.send("Get a mortgage decision in principle");
@@ -119,7 +150,11 @@ it("runs the mortgage flow through Session and signs the narrower proposal separ
     }),
   );
   await app.send("Go with North Bank");
-  expect(sheet().kind).toBe("face-check");
+  expect(sheet()).toMatchObject({
+    kind: "face-check",
+    title:
+      "Before Harbour Bank will go ahead with a balance statement, it asks you to approve with a certified face check. May I ask you to do that now?",
+  });
   await engine.respond(sheet().id, { kind: "approve" }, verified);
   const original = sheet();
   expect(original.disclosure?.offered).toMatchObject([
@@ -144,6 +179,8 @@ it("runs the mortgage flow through Session and signs the narrower proposal separ
   expect(messages()).toContainEqual(
     expect.objectContaining({
       type: "offer",
+      party: "North Bank",
+      headline: "Decision in principle: up to $272,000",
       binding: false,
       rows: expect.arrayContaining([{ label: "Based on", value: "Income" }]),
     }),

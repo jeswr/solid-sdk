@@ -22,13 +22,13 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
     (fn) => engine.subscribe(fn),
     () => engine.getState(),
   );
-  const [view, setView] = useState<View>("chat");
+  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
+  const [view, setView] = useState<View>(accountsPreview ? "accounts" : "chat");
   const [record, setRecord] = useState<string>();
   const [hiddenRequest, setHiddenRequest] = useState<string>();
   const resume = useSigning(engine.demoMode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
-  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
   const pending = state.pending;

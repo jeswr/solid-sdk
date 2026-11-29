@@ -13,13 +13,21 @@ import type {
   SpendingMeter,
 } from "./host/tools.js";
 import { type EngineStorage, indexedDbEngineStorage, type SavedChat } from "./storage.js";
-import type { ActivityEntry, Chat, EngineState, NewMessage, ProductView } from "./types.js";
+import type {
+  ActivityEntry,
+  Chat,
+  ChatMessage,
+  EngineState,
+  NewMessage,
+  ProductView,
+} from "./types.js";
 
 export { AGENT_NAME, PERSONAS, PRINCIPAL, SIGN_INS } from "./presentation.js";
 export type { Authorize, SpendingLimit };
 export type MandateRuleView = ReturnType<EngineHost["mandateRules"]>[number];
 export type LimitView = SpendingMeter & { label: string; summary: string };
 type LimitOption = NonNullable<ReturnType<EngineHost["limitOption"]>>;
+type ChatChange = (chat: SavedChat) => Partial<SavedChat> | undefined;
 
 export interface ApprovalView {
   readonly id: string;
@@ -79,8 +87,11 @@ export class Engine {
   #writes: Promise<void> = Promise.resolve();
   #run = new AbortController();
   #sessionKid?: string;
+  #chatReadOnly = true;
+  #chatLoad?: Promise<void>;
   #closed = false;
   #actionError?: string;
+  #chatSaveFailed = false;
   #expiry?: ReturnType<typeof setTimeout>;
 
   constructor(options: EngineOptions = {}) {
@@ -111,8 +122,9 @@ export class Engine {
       }
       this.#host = host;
       this.#unsubscribe = host.subscribe(() => this.#sync());
-      await this.#loadChat(host.deviceKid);
+      await this.#refreshChat();
       this.#sync();
+      await this.#writes;
     } catch (error) {
       this.#update({ startupError: error instanceof Error ? error.message : String(error) });
     }
@@ -127,6 +139,7 @@ export class Engine {
 
   #update(patch: Partial<EngineState>) {
     this.#state = { ...this.#state, ...patch };
+    if (this.#closed) return;
     for (const listener of this.#listeners) listener();
   }
 
@@ -135,11 +148,22 @@ export class Engine {
     return this.#host;
   }
 
-  async #loadChat(kid?: string) {
-    this.#sessionKid = kid;
+  #refreshChat(): Promise<void> {
+    if (this.#chatLoad) return this.#chatLoad;
+    const { deviceKid, readOnly } = this.#getHost();
+    this.#sessionKid = deviceKid;
+    this.#chatReadOnly = readOnly;
+    this.#chatLoad = this.#loadChat(deviceKid, readOnly).finally(() => {
+      this.#chatLoad = undefined;
+    });
+    return this.#chatLoad;
+  }
+
+  async #loadChat(kid: string | undefined, readOnly: boolean) {
+    const host = this.#getHost();
     const saved = kid ? await this.#storage.loadChat?.(kid).catch(() => undefined) : undefined;
     if (
-      kid !== this.#sessionKid ||
+      kid !== host.deviceKid ||
       this.#closed ||
       !Array.isArray(saved?.chats) ||
       !Array.isArray(saved.activity) ||
@@ -151,22 +175,59 @@ export class Engine {
         ? { ...entry, authority: "Simulated face check" }
         : entry,
     );
-    this.#update({ ...saved, activity });
+    const chat = { ...saved, activity };
     if (
       activity.some((entry, index) => entry !== saved.activity[index]) &&
       kid &&
-      !this.#getHost().readOnly
+      !readOnly &&
+      !host.readOnly
     )
-      this.#saveChat(kid);
+      await this.#saveChat(() => chat, undefined, kid);
+    else this.#update(chat);
   }
 
-  #saveChat(kid = this.#state.deviceKid): void {
-    const { chats, activeChat, activity } = this.#state;
-    if (!kid || this.#host?.readOnly !== false || !this.#storage.saveChat) return;
-    const chat: SavedChat = { chats, activeChat, activity };
-    this.#writes = this.#writes
-      .then(() => this.#storage.saveChat?.(kid, chat))
-      .catch(() => undefined);
+  #saveChat(
+    change?: ChatChange,
+    afterSave?: () => Partial<EngineState> | undefined,
+    kid = this.#state.readOnly ? undefined : this.#state.deviceKid,
+  ): Promise<void> {
+    if (this.#closed || (!change && !kid)) return this.#writes;
+    const sessionKid = this.#sessionKid;
+    this.#writes = this.#writes.then(async () => {
+      if (sessionKid !== this.#sessionKid) return;
+      const state = this.#state;
+      const patch = change?.(state);
+      if (change && !patch) return;
+      const { chats, activeChat, activity } = { ...state, ...patch };
+      let saveFailed = this.#chatSaveFailed;
+      if (kid && this.#host?.readOnly === false && this.#storage.saveChat) {
+        try {
+          await this.#storage.saveChat(kid, { chats, activeChat, activity });
+          saveFailed = false;
+        } catch {
+          saveFailed = true;
+        }
+      }
+      if (sessionKid !== this.#sessionKid) return;
+      const noticeChanged = saveFailed !== this.#chatSaveFailed;
+      this.#chatSaveFailed = saveFailed;
+      if (!change && !noticeChanged) return;
+      // Local edits can publish during a save. Apply only this change to the current view.
+      this.#update({
+        ...(state === this.#state ? patch : change?.(this.#state)),
+        ...afterSave?.(),
+        ...(noticeChanged ? { storageNotice: this.#storageNotice() } : {}),
+      });
+    });
+    return this.#writes;
+  }
+
+  #storageNotice() {
+    const notices = this.#actionError ? [this.#actionError] : (this.#host?.notices ?? []);
+    const unsaved = "This session will not be kept.";
+    return (
+      this.#chatSaveFailed && !notices.includes(unsaved) ? [...notices, unsaved] : notices
+    ).join(" ");
   }
 
   flushPersistence() {
@@ -174,22 +235,25 @@ export class Engine {
   }
 
   #sync() {
-    if (this.#closed) return;
+    if (this.#closed || this.#chatLoad) return;
     const host = this.#getHost();
-    const { deviceKid, halted, notices, readOnly, stopped } = host;
-    if (deviceKid !== this.#sessionKid) {
+    const { deviceKid, halted, readOnly, stopped } = host;
+    const sessionChanged = deviceKid !== this.#sessionKid;
+    if (sessionChanged) {
       clearTimeout(this.#expiry);
       this.#cancelRun();
       this.#current = undefined;
       this.#questionChat = undefined;
+      this.#chatSaveFailed = false;
       this.#update({
         ...initialState(),
         pending: undefined,
         liveAvailable: this.#state.liveAvailable,
       });
-      void this.#loadChat(deviceKid).then(() => {
-        if (this.#host === host) this.#sync();
-      });
+    }
+    // The writer can have saved newer chat even if the principal stayed the same.
+    if (sessionChanged || (this.#chatReadOnly && !readOnly)) {
+      void this.#refreshChat().then(() => this.#sync());
       return;
     }
     const stoppedNow = stopped && !this.#state.stopped;
@@ -211,6 +275,7 @@ export class Engine {
     const chatId =
       previous?.chatId ?? this.#questionChat ?? savedChat?.id ?? this.#state.activeChat;
     this.#current = ask ? { ask, chatId } : undefined;
+    const pending = ask ? { chatId, request: this.#approval(ask) } : undefined;
     this.#update({
       ...(stopped ? { working: false } : {}),
       stopped,
@@ -220,26 +285,27 @@ export class Engine {
       needsSetup: !host.hasMandate && !readOnly && !stopped,
       rules: host.meters().map((meter) => this.#limit(meter)),
       mandateRules: host.mandateRules(),
-      pending: ask ? { chatId, request: this.#approval(ask) } : undefined,
-      storageNotice: this.#actionError ?? notices.join(" "),
+      pending:
+        savedChat || this.#state.pending?.request.id === ask?.actionDigest ? pending : undefined,
+      storageNotice: this.#storageNotice(),
     });
     for (const receipt of host.receipts()) this.#projectReceipt(receipt);
     if (previous && (stopped || host.remainingTime(previous.ask) <= 0))
       this.#resolve(previous.chatId, previous.ask.actionDigest, stopped ? "cancelled" : "expired");
     if (ask && ask.actionDigest !== previous?.ask.actionDigest && !savedChat) {
-      this.#activity({
+      const entry = this.#newActivity({
         outcome: "ask",
         filter: "asked",
         summary: ask.chatText,
         detail: ask.ruleText,
         digest: ask.actionDigest,
       });
-      this.push(chatId, {
-        type: "approval",
-        requestId: ask.actionDigest,
-        summary: ask.chatText,
-        state: "pending",
-      });
+      this.#appendMessage(
+        chatId,
+        { type: "approval", requestId: ask.actionDigest, summary: ask.chatText, state: "pending" },
+        entry,
+        () => (this.#current?.ask.actionDigest === ask.actionDigest ? { pending } : undefined),
+      );
     }
   }
 
@@ -425,11 +491,13 @@ export class Engine {
       this.reportError(error);
       this.#sync();
     }
+    await this.#writes;
   }
 
   async resume(authorize: Authorize) {
     await this.#getHost().resume(authorize);
     this.#sync();
+    await this.#writes;
   }
 
   async startOver() {
@@ -450,7 +518,7 @@ export class Engine {
       this.#questionChat = undefined;
       this.#actionError = undefined;
       await this.#host.startOver(true);
-      await this.#loadChat(this.#host.deviceKid);
+      await this.#refreshChat();
       this.#sync();
       this.#update({ resetting: false });
     } catch (error) {
@@ -487,10 +555,10 @@ export class Engine {
 
   waitForQuestion(signal: AbortSignal): Promise<void> {
     if (this.#expiry && this.#host) this.#sync();
-    if (!this.#state.pending || signal.aborted) return Promise.resolve();
+    if (!this.#current || signal.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       const unsubscribe = this.subscribe(() => {
-        if (!this.#state.pending) done();
+        if (!this.#current) done();
       });
       const done = () => {
         unsubscribe();
@@ -507,23 +575,25 @@ export class Engine {
   }
 
   openChat(activeChat: string) {
-    this.#update({ activeChat });
-    this.#saveChat();
+    this.#editChat({ activeChat });
   }
 
   newChat() {
     const chat = newChat();
-    this.#update({ activeChat: chat.id, chats: [...this.#state.chats, chat] });
-    this.#saveChat();
+    this.#editChat({ activeChat: chat.id, chats: [...this.#state.chats, chat] });
   }
 
   rename(chatId: string, title: string) {
-    this.#update({
+    this.#editChat({
       chats: this.#state.chats.map((chat) =>
         chat.id === chatId && chat.title === "New chat" ? { ...chat, title } : chat,
       ),
     });
+  }
+
+  #editChat(patch: Partial<SavedChat>) {
     this.#saveChat();
+    this.#update(patch);
   }
 
   #now() {
@@ -531,19 +601,44 @@ export class Engine {
   }
 
   #messages(chatId: string, map: (chat: Chat) => Chat["messages"]) {
-    this.#update({
-      chats: this.#state.chats.map((chat) =>
-        chat.id === chatId ? { ...chat, messages: map(chat) } : chat,
-      ),
-    });
-    this.#saveChat();
+    return this.#saveChat(({ chats }) => ({
+      chats: chats.map((chat) => (chat.id === chatId ? { ...chat, messages: map(chat) } : chat)),
+    }));
   }
 
   push(chatId: string, message: NewMessage) {
-    this.#messages(chatId, (chat) => [
-      ...chat.messages,
-      { ...message, id: message.id ?? crypto.randomUUID(), at: this.#now() },
-    ]);
+    if (message.type === "text" && message.role === "user") {
+      const line = this.#stamp(message);
+      this.#editChat({
+        chats: this.#state.chats.map((chat) =>
+          chat.id === chatId ? { ...chat, messages: [...chat.messages, line] } : chat,
+        ),
+      });
+      return;
+    }
+    this.#appendMessage(chatId, message);
+  }
+
+  #stamp(message: NewMessage): ChatMessage {
+    return { ...message, id: message.id ?? crypto.randomUUID(), at: this.#now() };
+  }
+
+  #appendMessage(
+    chatId: string,
+    message: NewMessage,
+    entry?: ActivityEntry,
+    afterSave?: () => Partial<EngineState> | undefined,
+  ) {
+    const line = this.#stamp(message);
+    this.#saveChat(
+      ({ chats, activity }) => ({
+        chats: chats.map((chat) =>
+          chat.id === chatId ? { ...chat, messages: [...chat.messages, line] } : chat,
+        ),
+        ...(entry ? { activity: [entry, ...activity] } : {}),
+      }),
+      afterSave,
+    );
   }
 
   say(chatId: string, text: string) {
@@ -553,26 +648,26 @@ export class Engine {
   reportError(error: unknown) {
     this.#actionError = error instanceof Error ? error.message : String(error);
     if (this.#host?.halted) this.#sync();
-    this.#update({ storageNotice: this.#actionError });
+    this.#update({ storageNotice: this.#storageNotice() });
   }
 
-  #activity(entry: Omit<ActivityEntry, "id" | "at" | "checks">): string {
-    const id = crypto.randomUUID();
-    this.#update({
-      activity: [{ ...entry, checks: [], id, at: this.#now() }, ...this.#state.activity],
-    });
-    return id;
+  #newActivity(entry: Omit<ActivityEntry, "id" | "at" | "checks">): ActivityEntry {
+    return { ...entry, checks: [], id: crypto.randomUUID(), at: this.#now() };
   }
 
   #blocked(chatId: string, stop: GateStop) {
     const title = "The gate stopped this action";
-    const recordId = this.#activity({
+    const entry = this.#newActivity({
       outcome: "stop",
       filter: "blocked",
       summary: stop.ruleText,
       detail: stop.reason,
     });
-    this.push(chatId, { type: "blocked", title, ...stop, source: stop.source ?? "", recordId });
+    this.#appendMessage(
+      chatId,
+      { type: "blocked", title, ...stop, source: stop.source ?? "", recordId: entry.id },
+      entry,
+    );
   }
 
   #purchase(chatId: string, progress: PurchaseProgress) {
@@ -581,10 +676,6 @@ export class Engine {
 
   #projectReceipt({ receipt, receiptJws, chatId, at }: SettledPurchase) {
     if (this.#state.activity.some(({ orderRef }) => orderRef === receipt.orderRef)) return;
-    const target =
-      this.#state.chats.find(({ id }) => id === chatId) ??
-      this.#state.chats.find(({ id }) => id === this.#state.activeChat);
-    if (!target) return;
     const recordId = receipt.orderRef;
     const entry: ActivityEntry = {
       id: recordId,
@@ -597,33 +688,38 @@ export class Engine {
       orderRef: receipt.orderRef,
       receiptJws,
     };
-    const line = {
-      type: "receipt" as const,
-      ...receipt,
-      authority: "",
-      recordId,
-      id: recordId,
-      at,
-    };
-    this.#update({
-      activity: [entry, ...this.#state.activity],
-      chats: this.#state.chats.map((chat) =>
-        chat === target ? { ...chat, messages: [...chat.messages, line] } : chat,
-      ),
-    });
-    this.#saveChat();
+    const lines: ChatMessage[] = [
+      { type: "receipt", ...receipt, authority: "", recordId, id: recordId, at },
+    ];
     const limit = this.#state.rules.find(
       ({ store, kind }) => receipt.storeId === store && kind === "monthly",
     );
     if (limit)
-      this.push(target.id, {
-        type: "limit-chip",
-        ruleId: limit.store,
-        label: limit.label,
-        used: limit.used,
-        limit: limit.limit,
-        tone: "go",
-      });
+      lines.push(
+        this.#stamp({
+          type: "limit-chip",
+          ruleId: limit.store,
+          label: limit.label,
+          used: limit.used,
+          limit: limit.limit,
+          tone: "go",
+        }),
+      );
+    // Select the same chat if the principal navigates while the receipt is being saved.
+    const target = this.#state.chats.find(({ id }) => id === chatId)?.id ?? this.#state.activeChat;
+    this.#saveChat(({ chats, activity }) => {
+      if (
+        !chats.some(({ id }) => id === target) ||
+        activity.some(({ orderRef }) => orderRef === recordId)
+      )
+        return;
+      return {
+        chats: chats.map((chat) =>
+          chat.id === target ? { ...chat, messages: [...chat.messages, ...lines] } : chat,
+        ),
+        activity: [entry, ...activity],
+      };
+    });
   }
 
   #mortgage(chatId: string, result: MortgageProgress) {
@@ -631,25 +727,32 @@ export class Engine {
     const { decision, sent } = result;
     const party = this.#getHost().partyName(decision.lender);
     const headline = `Decision in principle: up to ${formatMoney({ minor: decision.amount * 100, currency: decision.currency })}`;
-    const recordId = this.#activity({
+    const entry = this.#newActivity({
       outcome: "go",
       filter: "shared",
       summary: headline,
       detail: party,
       authority: "Simulated face check",
     });
-    this.push(chatId, {
-      type: "offer",
-      party,
-      headline,
-      rows: [
-        { label: "Based on", value: sent.map(({ claimType }) => fieldLabel(claimType)).join(", ") },
-        { label: "Valid until", value: decision.validUntil.slice(0, 10) },
-      ],
-      binding: decision.binding,
-      sourceLine: "",
-      recordId,
-    });
+    this.#appendMessage(
+      chatId,
+      {
+        type: "offer",
+        party,
+        headline,
+        rows: [
+          {
+            label: "Based on",
+            value: sent.map(({ claimType }) => fieldLabel(claimType)).join(", "),
+          },
+          { label: "Valid until", value: decision.validUntil.slice(0, 10) },
+        ],
+        binding: decision.binding,
+        sourceLine: "",
+        recordId: entry.id,
+      },
+      entry,
+    );
   }
 
   async #progress<T>(chatId: string, title: string, work: () => Promise<T>, signal: AbortSignal) {
@@ -671,13 +774,14 @@ export class Engine {
     try {
       const result = await work();
       if (signal.aborted || this.#state.stopped) throw new StoppedError();
-      finish(this.#state.pending ? "asked" : "done");
+      finish(this.#current ? "asked" : "done");
       return result;
     } catch (error) {
       finish("stopped");
       throw error;
     } finally {
       this.#questionChat = undefined;
+      await this.#writes;
     }
   }
 

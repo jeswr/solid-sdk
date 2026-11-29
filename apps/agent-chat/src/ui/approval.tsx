@@ -27,39 +27,44 @@ export function HoldToConfirm({
   primary?: boolean;
 }) {
   const [holding, setHolding] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const start = () => {
-    if (timer.current !== undefined) return;
+  type Input = "pointer" | "keyboard";
+  const hold = useRef<{ input: Input; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const start = (input: Input) => {
+    if (hold.current) return;
     setHolding(true);
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
+    const timer = setTimeout(() => {
+      hold.current = undefined;
       setHolding(false);
       onConfirm();
     }, 1200);
+    hold.current = { input, timer };
   };
-  const cancel = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
+  const cancel = (input: Input) => {
+    if (hold.current?.input !== input) return;
+    clearTimeout(hold.current.timer);
+    hold.current = undefined;
     setHolding(false);
   };
   // A terms change remounts the button. Clear the old timer during that commit.
-  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  useLayoutEffect(() => () => clearTimeout(hold.current?.timer), []);
   return (
     <button
       type="button"
       className={`btn block hold ${primary ? "primary" : ""} ${holding ? "holding" : ""}`}
-      onPointerDown={start}
-      onPointerUp={cancel}
-      onPointerLeave={cancel}
+      onPointerDown={() => start("pointer")}
+      onPointerUp={() => cancel("pointer")}
+      onPointerLeave={() => cancel("pointer")}
+      onPointerCancel={() => cancel("pointer")}
       onKeyDown={(e) => {
-        if ((e.key === " " || e.key === "Enter") && !holding && !e.repeat) {
+        if (e.key === " " || e.key === "Enter") {
           e.preventDefault();
-          start();
+          if (!e.repeat) start("keyboard");
         }
       }}
       onKeyUp={(e) => {
-        if (e.key === " " || e.key === "Enter") cancel();
+        if (e.key === " " || e.key === "Enter") cancel("keyboard");
       }}
+      onBlur={() => cancel("keyboard")}
       aria-label={`${label} (press and hold)`}
     >
       <span className="ring" />

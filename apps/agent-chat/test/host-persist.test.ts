@@ -35,7 +35,7 @@ import {
   sourceClaim,
 } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
-import { indexedDbEngineStorage, type PeerEvent } from "../src/engine/storage.js";
+import { indexedDbEngineStorage, type PeerEvent, type SavedChat } from "../src/engine/storage.js";
 import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
 import { approval, faceCheck } from "./helpers/host.js";
 
@@ -549,14 +549,205 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     await follower.engine.close();
   });
 
+  it("publishes a reply only after saving it, so a second engine can read it immediately", async () => {
+    const f = fixture();
+    const saving = deferred();
+    const release = deferred();
+    const savingNext = deferred();
+    const releaseNext = deferred();
+    const nextText = "Another reply";
+    const reply = expect.objectContaining({ type: "text", role: "agent" });
+    const hasReply = ({ chats }: SavedChat) =>
+      chats.some(({ messages }) =>
+        messages.some((line) => line.type === "text" && line.role === "agent"),
+      );
+    const saveChat = vi.fn(async (kid: string, chat: SavedChat) => {
+      if (
+        chat.chats.some(({ messages }) =>
+          messages.some((line) => line.type === "text" && line.text === nextText),
+        )
+      ) {
+        savingNext.resolve();
+        await releaseNext.promise;
+      } else if (hasReply(chat)) {
+        saving.resolve();
+        await release.promise;
+      }
+      await f.storage.saveChat?.(kid, chat);
+    });
+    const writer = new Session({
+      ...f.options,
+      storage: { ...f.options.storage, saveChat },
+      peers: f.peers(),
+    });
+    const { engine } = writer;
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const sawReply = deferred();
+    const published: SavedChat[] = [];
+    const unsubscribe = engine.subscribe(() => {
+      const state = engine.getState();
+      published.push(state);
+      if (hasReply(state)) sawReply.resolve();
+    });
+    const sending = writer.send("help before closing");
+    try {
+      await saving.promise;
+      expect(engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ role: "user", text: "help before closing" }),
+      );
+      expect(published.some(hasReply)).toBe(false);
+      const { activeChat, deviceKid } = engine.getState();
+      const pendingWrites = saveChat.mock.calls.length;
+      engine.say(activeChat, nextText);
+      await f.storage.loadChat?.(required(deviceKid));
+      expect(saveChat).toHaveBeenCalledTimes(pendingWrites);
+      release.resolve();
+      await sawReply.promise;
+      await savingNext.promise;
+
+      const reader = new Session({ ...f.options, peers: f.peers() }).engine;
+      try {
+        await reader.ready;
+        expect(reader.getState()).toMatchObject({ readOnly: true });
+        expect(reader.getState().chats).toEqual(engine.getState().chats);
+        expect(reader.getState().chats[0]?.messages).toContainEqual(reply);
+        expect(reader.getState().chats[0]?.messages).not.toContainEqual(
+          expect.objectContaining({ text: nextText }),
+        );
+      } finally {
+        await reader.close();
+      }
+    } finally {
+      release.resolve();
+      releaseNext.resolve();
+      await sending;
+      unsubscribe();
+      await engine.close();
+    }
+  });
+
+  it("saves the approval and receipt with their Activity before publishing them", async () => {
+    const f = fixture();
+    const approvalSave = { reached: deferred(), release: deferred() };
+    const receiptSave = { reached: deferred(), release: deferred() };
+    const saveChat = async (kid: string, chat: SavedChat) => {
+      const lines = chat.chats.flatMap(({ messages }) => messages);
+      const gate = lines.some(({ type }) => type === "receipt")
+        ? receiptSave
+        : lines.some(({ type }) => type === "approval")
+          ? approvalSave
+          : undefined;
+      gate?.reached.resolve();
+      await gate?.release.promise;
+      await f.storage.saveChat?.(kid, chat);
+    };
+    const app = new Session({
+      ...f.options,
+      storage: { ...f.options.storage, saveChat },
+      peers: f.peers(),
+    });
+    const { engine } = app;
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const published: ReturnType<typeof engine.getState>[] = [];
+    const unsubscribe = engine.subscribe(() => published.push(engine.getState()));
+    const sending = app.send("Buy socks");
+    let responding: Promise<void> | undefined;
+    try {
+      await approvalSave.reached.promise;
+      expect(published.some(({ pending, activity }) => pending || activity.length)).toBe(false);
+      expect(engine.getState().chats[0]?.messages.some(({ type }) => type === "approval")).toBe(
+        false,
+      );
+      approvalSave.release.resolve();
+      await sending;
+      const state = engine.getState();
+      const requestId = required(state.pending).request.id;
+      expect(state.activity).toContainEqual(
+        expect.objectContaining({ filter: "asked", digest: requestId }),
+      );
+
+      responding = engine.respond(requestId, { kind: "approve" }, f.options.authorize);
+      await receiptSave.reached.promise;
+      expect(published.some(({ activity }) => activity.some(({ orderRef }) => orderRef))).toBe(
+        false,
+      );
+      expect(engine.getState().chats[0]?.messages.some(({ type }) => type === "receipt")).toBe(
+        false,
+      );
+      receiptSave.release.resolve();
+      await responding;
+      const saved = required(await f.storage.loadChat?.(required(state.deviceKid)));
+      const receipt = required(saved.chats[0]?.messages.find((line) => line.type === "receipt"));
+      expect(saved.activity).toContainEqual(expect.objectContaining({ id: receipt.recordId }));
+      expect(engine.getState()).toMatchObject({ activity: saved.activity, chats: saved.chats });
+    } finally {
+      approvalSave.release.resolve();
+      receiptSave.release.resolve();
+      await Promise.all([sending, responding]);
+      unsubscribe();
+      await engine.close();
+    }
+  });
+
+  it("keeps the reply and shows the storage notice when its chat save fails", async () => {
+    const f = fixture();
+    const saveChat = vi.fn(f.storage.saveChat);
+    const { engine } = new Session({
+      ...f.options,
+      storage: { ...f.options.storage, saveChat },
+      peers: f.peers(),
+    });
+    await engine.ready;
+    await engine.setup(engine.draftSetup(), f.options.authorize);
+    const chatId = engine.getState().activeChat;
+    saveChat.mockRejectedValueOnce(new Error("Disk write failed"));
+    try {
+      engine.say(chatId, "Keep this reply");
+      await engine.flushPersistence();
+      expect(engine.getState()).toMatchObject({
+        storageNotice: "This session will not be kept.",
+        chats: [{ messages: [expect.objectContaining({ text: "Keep this reply" })] }],
+      });
+      engine.say(chatId, "Save this reply too");
+      engine.say(chatId, "And this one");
+    } finally {
+      await engine.close();
+    }
+    expect(await f.storage.loadChat?.(required(engine.getState().deviceKid))).toMatchObject({
+      chats: [
+        {
+          messages: [
+            expect.objectContaining({ text: "Keep this reply" }),
+            expect.objectContaining({ text: "Save this reply too" }),
+            expect.objectContaining({ text: "And this one" }),
+          ],
+        },
+      ],
+    });
+  });
+
   it("retains the writer across Start over and clears the read-only Session", async () => {
     const f = fixture();
-    const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
+    const open = (storage = f.options.storage) =>
+      new Session({ ...f.options, storage, peers: f.peers(), demoMode: true });
     const writer = open();
     await writer.engine.ready;
     await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
     await writer.send("Old fictional chat");
-    const follower = open();
+    const handoverRead = deferred();
+    let pauseLoad = false;
+    const saveChat = vi.fn(f.storage.saveChat);
+    const loadChat = vi.fn(async (kid: string) => {
+      if (pauseLoad) await handoverRead.promise;
+      return f.storage.loadChat?.(kid);
+    });
+    const follower = open({
+      ...f.options.storage,
+      saveChat,
+      loadChat,
+    });
     await follower.engine.ready;
     expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
       expect.objectContaining({ text: "Old fictional chat" }),
@@ -570,6 +761,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
           readOnly: true,
           stopped: false,
           chats: [{ messages: [] }],
+          deviceKid: writer.engine.getState().deviceKid,
         }),
       { timeout: 30000 },
     );
@@ -578,7 +770,28 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       needsSetup: true,
       stopped: false,
     });
+    writer.engine.newChat();
+    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.send("help before closing");
+    loadChat.mockClear();
+    pauseLoad = true;
     await writer.engine.close();
+    try {
+      await vi.waitFor(() => expect(loadChat).toHaveBeenCalledOnce(), { timeout: 30_000 });
+      expect(follower.engine.getState().readOnly).toBe(true);
+      follower.engine.openChat(follower.engine.getState().activeChat);
+      await follower.engine.flushPersistence();
+      expect(saveChat).not.toHaveBeenCalled();
+    } finally {
+      handoverRead.resolve();
+    }
+    await vi.waitFor(() => expect(follower.engine.getState().readOnly).toBe(false), {
+      timeout: 30_000,
+    });
+    const { chats, activeChat } = follower.engine.getState();
+    expect(chats.find(({ id }) => id === activeChat)?.messages).toContainEqual(
+      expect.objectContaining({ type: "text", role: "user", text: "help before closing" }),
+    );
     await follower.engine.close();
   });
 

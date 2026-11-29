@@ -30,9 +30,22 @@ async function openDemo(page: Page) {
 }
 
 async function faceCheck(page: Page) {
+  await expect(
+    page.getByRole("dialog", {
+      name: "Before Harbour Bank will go ahead with a balance statement, it asks you to approve with a certified face check. May I ask you to do that now?",
+      exact: true,
+    }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Start face check" }).click();
   await confirmDemo(page);
   await expect(page.getByRole("button", { name: "Share 2 (press and hold)" })).toBeVisible();
+}
+
+function mortgageDecision(page: Page) {
+  return page
+    .locator(".card")
+    .filter({ has: page.getByText("Decision in principle", { exact: true }) })
+    .getByText("up to $272,000", { exact: true });
 }
 
 async function send(page: Page, text: string) {
@@ -166,9 +179,9 @@ test("mortgage: share only what is needed, face check, signed decision", async (
   await expect(page.getByRole("button", { name: /^Share 2/ })).toBeVisible();
   await holdUntil(page, /^Share 2/, page.getByText(/This demo signs fictional approvals/));
   await confirmDemo(page);
-  await expect(page.getByText("Decision in principle: up to $285,000")).toBeVisible();
+  await expect(mortgageDecision(page)).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Decision in principle: up to $285,000")).toBeVisible();
+  await expect(mortgageDecision(page)).toBeVisible();
 });
 
 test("editing a disclosure during a keyboard hold requires a fresh hold", async ({ page }) => {
@@ -204,7 +217,7 @@ test("editing a disclosure during a keyboard hold requires a fresh hold", async 
   await expect(page.getByRole("button", { name: /^Share 1/ })).toBeVisible();
   await holdUntil(page, /^Share 1/, verification);
   await confirmDemo(page);
-  await expect(page.getByText("Decision in principle: up to $285,000")).toBeVisible();
+  await expect(mortgageDecision(page)).toBeVisible();
   await expect(page.getByText("Income", { exact: true })).toBeVisible();
 });
 

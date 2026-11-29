@@ -343,8 +343,9 @@ export function indexedDbEngineStorage(
     },
     saveChat: (kid, chat) =>
       write(undefined, (saved, _control, store) => {
-        if (!saved.invalid && !saved.halted && saved.principalKid === kid)
-          store.put({ kid, chat }, CHAT_KEY);
+        if (saved.invalid || saved.halted || saved.principalKid !== kid)
+          throw new GenerationConflict();
+        store.put({ kid, chat }, CHAT_KEY);
       }),
     load: () => transaction("readonly", (saved) => saved, true),
     loadControl: () => transaction("readonly", (saved) => saved),
