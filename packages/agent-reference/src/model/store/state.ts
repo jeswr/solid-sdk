@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import type { Quad, Term } from "@jeswr/fetch-rdf";
 import { DataFactory, type Store } from "n3";
 import { digestBytes } from "../../core/canonical.js";
@@ -88,6 +89,7 @@ const typedSections = {
   trustRefusals: "TrustRefusal",
   agreements: "Agreement",
   revokedMandates: "MandateRevocation",
+  mandateVersions: "MandateVersionFloor",
   approvals: "ApprovalGrant",
   usedApprovals: "UsedApproval",
   organisationApprovals: "OrganisationApprovals",
@@ -111,6 +113,7 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "principalControl",
   "senderWindows",
   "taskBudgets",
+  "mandateVersions",
 ]);
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
@@ -199,6 +202,10 @@ const head = {
   hash: text("entryHash"),
 };
 storeModel("RecordHead", head);
+storeModel("MandateVersionFloor", {
+  version: field("integer", `${SCHEMA}version`),
+  digest: text("digest"),
+});
 storeModel("AuthoredProof", {
   ...head,
   task: iri("memoryTask"),
@@ -407,12 +414,14 @@ function ordered(parent: StoreNode, predicate: string) {
   return children;
 }
 
-function header(): IndexedStore {
+function header(hasMandateVersions: boolean): IndexedStore {
   const local = new IndexedStore();
   const root = new StoreNode(ROOT, local, "RuntimeSnapshot");
   root.types.add(AWP + "RuntimeSnapshot");
   root.put(VERSION, literal("2", namedNode(XSD + "integer")));
-  for (const section of sections) root.add(SECTION, sectionIri(section));
+  for (const section of sections) {
+    if (section !== "mandateVersions" || hasMandateVersions) root.add(SECTION, sectionIri(section));
+  }
   return local;
 }
 type LayoutBlock = { readonly bytes: string; verify(): void };
@@ -574,9 +583,14 @@ function sectionValue(section: Section, pairs: ReadonlyArray<readonly [string, J
 /** Cache per entry, with positions separate from the payload. Cache only the most recent save. */
 export class SnapshotMemo {
   private entries = new Map<Section, Map<string, EntryMemo>>();
-  private output?: { readonly bytes: string; readonly contents: LayoutBlock };
+  private output?: {
+    readonly bytes: string;
+    readonly root: LayoutBlock;
+    readonly contents: LayoutBlock;
+  };
   private readonly verified = new WeakMap<EntryPayload, VerifiedEntry>();
-  private readonly root = layoutBlock(header());
+  private legacyRoot?: LayoutBlock;
+  private versionedRoot?: LayoutBlock;
   private readonly present = new Map(
     sections.map((section) => [section, sectionHeader(section, true)]),
   );
@@ -588,7 +602,16 @@ export class SnapshotMemo {
   constructor(private readonly retainQuads = true) {}
 
   get outputHeader(): string {
-    return this.output ? this.root.bytes + this.output.contents.bytes : "";
+    return this.output ? this.output.root.bytes + this.output.contents.bytes : "";
+  }
+
+  private snapshotRoot(hasMandateVersions: boolean): LayoutBlock {
+    if (hasMandateVersions) {
+      this.versionedRoot ??= layoutBlock(header(true));
+      return this.versionedRoot;
+    }
+    this.legacyRoot ??= layoutBlock(header(false));
+    return this.legacyRoot;
   }
 
   write(state: RuntimeState): string {
@@ -662,10 +685,11 @@ export class SnapshotMemo {
     for (const id of [...policies.keys()].sort()) chunks.push(policies.get(id)!);
     const body = chunks.join("");
     const contents = contentsHeader(body);
-    const bytes = this.root.bytes + contents.bytes + body;
+    const root = this.snapshotRoot(state.mandateVersions !== undefined);
+    const bytes = root.bytes + contents.bytes + body;
     assertLocalSnapshotSize(bytes);
     this.entries = next;
-    this.output = { bytes, contents };
+    this.output = { bytes, root, contents };
     this.encodedEntries = encoded;
     return bytes;
   }
@@ -673,7 +697,7 @@ export class SnapshotMemo {
   /** Decode the assembled output, reusing validation only for identical entry bytes. */
   decode(bytes: string): RuntimeState {
     if (bytes !== this.output?.bytes) return readStateSnapshot(bytes);
-    this.root.verify();
+    this.output.root.verify();
     this.output.contents.verify();
     const result: Partial<Record<keyof RuntimeState, unknown>> = { version: 1 };
     for (const section of sections) {
@@ -780,9 +804,10 @@ function readSnapshotHeader(dataset: Store): ReturnType<typeof literal> {
   if (version.value !== "2")
     throw new UnsupportedSnapshotVersion(`unsupported state version ${version.value}`);
   const declared = new Set(root.terms(SECTION).map(named));
+  const hasMandateVersions = declared.has(sectionIri("mandateVersions"));
   if (
-    declared.size !== sections.length ||
-    sections.some((section) => !declared.has(sectionIri(section)))
+    declared.size !== sections.length - (hasMandateVersions ? 0 : 1) ||
+    sections.some((section) => section !== "mandateVersions" && !declared.has(sectionIri(section)))
   )
     throw new TypeError("Missing or unknown snapshot section header");
   const digest = root.term(CONTENTS_DIGEST);

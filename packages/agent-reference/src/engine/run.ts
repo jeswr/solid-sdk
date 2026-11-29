@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -4618,9 +4619,17 @@ async function runPath(
           },
         }
       : {}),
-    events: directHttp
-      ? directHttpTrace(recorder.events(), directHttp.summaries)
-      : recorder.events(),
+    events: ((events) => (directHttp ? directHttpTrace(events, directHttp.summaries) : events))(
+      recorder.events().map((event) => {
+        // Keep the scenario trace's question metadata stable. Embedded hosts use the
+        // recorder directly to correlate ruleless questions with their pending actions.
+        if (event.part === "principal" && event.kind === "ask-principal" && !event.rule) {
+          const { actionDigest: _digest, ...published } = event;
+          return published;
+        }
+        return event;
+      }),
+    ),
     ...(linked ? { linked } : {}),
   };
   return {

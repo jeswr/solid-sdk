@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 import {
   type AuditRecord,
   GATE_DECISION_REASONS,
@@ -1001,8 +1002,8 @@ export async function installGateMandate(options: {
     throw new Error("Gate identity does not match daemon configuration");
   const { runtime } = await openRuntime(stored, options);
   try {
-    await runtime.reloadMandate(jws);
-    if (!runtime.activeMandateDigest()) throw new Error("Gate mandate was refused");
+    const result = await runtime.reloadMandate(jws);
+    if (!result.ok) throw new Error(`Gate mandate was refused: ${result.reason}`);
     await writePrivate(stored.dir, "mandate.jws", jws);
   } finally {
     runtime.close();
