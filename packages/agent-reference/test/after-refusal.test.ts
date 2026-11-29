@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync, writeSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -121,6 +122,40 @@ it("checks only the withheld statement when the envelope is admitted", () => {
   ).toBeUndefined();
 });
 
+it("accepts only a joint suppression outcome for the stopped session and its requester", () => {
+  const trace = JSON.parse(
+    readFileSync(
+      new URL("../traces/cohort-count--branch-1--baseline.json", import.meta.url),
+      "utf8",
+    ),
+  ) as TraceFile;
+  const stop = trace.events.find(({ seq }) => seq === 923);
+  const reply = trace.events.find(({ seq }) => seq === 933);
+  if (!stop || !reply?.packet) throw new Error("Missing archived stop or reply");
+  const before = trace.events.filter(({ seq }) => seq <= stop.seq);
+  expect(hasRefusalCorrelation(before, stop)).toBe(false);
+  expect(afterRefusalProblem([...before, reply], stop)).toBeUndefined();
+
+  const [claim] = reply.packet.layers.evidence.raw as object[];
+  const corruptions = [
+    { layers: { evidence: { raw: [patch(claim, { value: { sessionId: "another-session" } })] } } },
+    { layers: { evidence: { raw: [patch(claim, { value: { outcome: { count: 1 } } })] } } },
+    {
+      layers: {
+        evidence: { raw: [patch(claim, { value: { outcome: { type: "release", count: 1 } } })] },
+      },
+    },
+    { layers: { header: { raw: { to: { actor: "urn:actor:other" } } } } },
+    { layers: { header: { raw: { from: { actor: "urn:actor:other" } } } } },
+    { layers: { content: { raw: { input: { count: 1 } } } } },
+  ];
+  for (const corruption of corruptions) {
+    expect(
+      afterRefusalProblem([...before, { ...reply, packet: patch(reply.packet, corruption) }], stop),
+    ).toMatch(/message-out.*933/);
+  }
+});
+
 function recordedStandaloneRefusals(
   root: string,
   row: { scenario: string; path: string; configuration?: string },
@@ -221,9 +256,5 @@ it("checks the committed trace corpus for effects after a refusal or stop", () =
   expect(checked - keyless).toBeGreaterThan(100);
   expect(keyless).toBeGreaterThan(0);
   expect(problems).toEqual([]);
-  // This archived trace sends a joint refusal as an invoke after a keyless stop.
-  // Pin the finding until the protocol or recording can provide correlation.
-  expect(broadProblems).toEqual([
-    "cohort-count--branch-1--baseline.json: CF-8: message-out at event 933 carries material refused at event 923",
-  ]);
+  expect(broadProblems).toEqual([]);
 });

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -103,7 +103,7 @@
         "mortgage-stopped--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner and corpus use a fail-closed rule for keyless decisions. The corpus flags a joint refusal carried in an invoke after a keyless stop. The runner also checks withheld statements for later stores. Whole-digest correlation cannot catch a stored field or a re-wrapped forward."
+      "note": "The runner and corpus use a fail-closed rule for keyless decisions. A minimum-group stop permits the joint protocol's suppression outcome in an invoke bound to the same session and requester. The runner also checks withheld statements for later stores. Whole-digest correlation cannot catch a stored field or a re-wrapped forward."
     },
     {
       "id": "CF-9",

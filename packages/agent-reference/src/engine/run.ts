@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -44,7 +45,7 @@ import {
   RECORD_PROOF_GRANT_TYP,
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
-import { JOINT_OPERATIONS, JointParty } from "../mechanisms/joint.js";
+import { JOINT_OPERATIONS, JointParty, jointPayloadSchema } from "../mechanisms/joint.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import {
   actionDigest,
@@ -454,7 +455,7 @@ export function afterRefusalProblem(
     if (
       event.kind === "message-out" &&
       sameAgent &&
-      ((keyless && !refusalReply(event, decision)) ||
+      ((keyless && !refusalReply(event, decision, events)) ||
         sameAction ||
         (message && (event.messageDigest ?? event.packet?.layers.header.digest) === message) ||
         (content && event.packet?.layers.content.digest === content) ||
@@ -479,8 +480,13 @@ function evidenceIds(packet: TraceEvent["packet"]): string[] {
     : [];
 }
 
-function refusalReply(event: TraceEvent, decision: TraceEvent): boolean {
+function refusalReply(
+  event: TraceEvent,
+  decision: TraceEvent,
+  events: readonly TraceEvent[],
+): boolean {
   const packet = event.packet;
+  if (packet?.kind === "invoke") return jointRefusalReply(packet, decision, events);
   if (!packet || !["refuse", "challenge", "unsupported", "indeterminate"].includes(packet.kind))
     return false;
   const body = packet.layers.content.raw as JsonObject | undefined;
@@ -488,6 +494,99 @@ function refusalReply(event: TraceEvent, decision: TraceEvent): boolean {
   return (
     decision.messageId !== undefined &&
     (body?.ref === decision.messageId || provenance?.inReplyTo === decision.messageId)
+  );
+}
+
+function jointInvocation(packet: TraceEvent["packet"], operation: "open" | "outcome") {
+  if (packet?.kind !== "invoke") return;
+  const body = packet.layers.content.raw as JsonObject | undefined;
+  const evidence = packet.layers.evidence.raw;
+  if (
+    (body?.operation as JsonObject | undefined)?.id !== `urn:op:joint:${operation}` ||
+    !Array.isArray(evidence) ||
+    evidence.length !== 1 ||
+    evidence[0]?.claimType !== "joint.message"
+  )
+    return;
+  const parsed = jointPayloadSchema.safeParse(evidence[0].value);
+  if (parsed.success) return { body, claim: evidence[0], payload: parsed.data };
+}
+
+function jointRefusalReply(
+  packet: NonNullable<TraceEvent["packet"]>,
+  stop: TraceEvent,
+  events: readonly TraceEvent[],
+): boolean {
+  if (stop.part !== "outbound-gate" || stop.outcome !== "stop" || stop.reason !== "prohibited")
+    return false;
+  const check = events.findLast(
+    (event) =>
+      event.seq < stop.seq &&
+      event.step === stop.step &&
+      event.agent === stop.agent &&
+      event.part === stop.part &&
+      event.kind === "check",
+  );
+  // Archived stops identify the minimum-group check by its rule and carry no action digest.
+  if (
+    check?.verdict !== "fail" ||
+    check.check !== "data-terms" ||
+    check.rule?.id !== "DER-22" ||
+    check.rule.text !== "Minimum group size is a term of the data."
+  )
+    return false;
+  const reply = jointInvocation(packet, "outcome");
+  if (
+    !reply ||
+    !("outcome" in reply.payload) ||
+    !["below-minimum-group", "too-few-contributors"].includes(reply.payload.outcome.type)
+  )
+    return false;
+
+  const opens = events.filter(
+    (event) =>
+      event.seq < stop.seq &&
+      event.agent === stop.agent &&
+      event.kind === "message-in" &&
+      jointInvocation(event.packet, "open") !== undefined,
+  );
+  // A keyless stop cannot disambiguate multiple sessions. Require one observed opening.
+  const openingPacket = opens.length === 1 ? opens[0]?.packet : undefined;
+  const opening = jointInvocation(openingPacket, "open");
+  if (
+    !opening ||
+    !("session" in opening.payload) ||
+    opening.payload.sessionId !== reply.payload.sessionId
+  )
+    return false;
+  const original = openingPacket?.layers.header.raw as JsonObject | undefined;
+  const header = packet.layers.header.raw as JsonObject | undefined;
+  const requester = original?.from as JsonObject | undefined;
+  const recipient = header?.to as JsonObject | undefined;
+  const computer = original?.to as JsonObject | undefined;
+  const sender = header?.from as JsonObject | undefined;
+  if (
+    typeof requester?.actor !== "string" ||
+    recipient?.actor !== requester.actor ||
+    typeof requester.onBehalfOf !== "string" ||
+    recipient.party !== requester.onBehalfOf ||
+    typeof computer?.actor !== "string" ||
+    sender?.actor !== computer.actor ||
+    typeof computer.party !== "string" ||
+    sender.onBehalfOf !== computer.party
+  )
+    return false;
+
+  return (
+    typeof opening.body?.purpose === "string" &&
+    typeof reply.claim.id === "string" &&
+    digestOf(reply.body) ===
+      digestOf({
+        operation: { id: "urn:op:joint:outcome", version: "0.1" },
+        input: { items: [reply.claim.id] },
+        basis: { kind: "represented" },
+        purpose: opening.body.purpose,
+      })
   );
 }
 

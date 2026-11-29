@@ -38,8 +38,8 @@
       "4": "The agents describe themselves and Sam's agent applies.",
       "5": "North Bank says what evidence it needs.",
       "10": "Sam's agent checks the statements it holds.",
-      "11": "Sam is asked, and the agent shares the evidence.",
-      "12": "North Bank asks Sam for a replacement balance. Sam obtains a fresh Harbour Bank statement and approves sending the replacement.",
+      "11": "Sam approves, and Sam's agent sends the original evidence.",
+      "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
       "13": "North Bank returns a signed decision in principle.",
       "14": "Each side checks its own record."
     }
@@ -76,7 +76,7 @@
     }
   ],
   "generated": {
-    "commit": "0aa66dbcb65219b26db57b0aff85e4b916d6c905",
+    "commit": "77b3ac0add66dbe95707236f97fc6ba0cc56db62",
     "core": "scripted"
   },
   "standIns": [

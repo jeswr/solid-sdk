@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -8951,7 +8952,7 @@ export class AgentRuntime {
         actionDigest: a.actionDigest,
         caption: "The signed approval is refused because of the principal's stop.",
       });
-      return this.result("rejected", { reason: "approval-denied", outbound: [] });
+      return this.result("rejected", { reason, outbound: [] });
     }
     if (this.state.usedApprovals[a.id])
       return this.result("rejected", {

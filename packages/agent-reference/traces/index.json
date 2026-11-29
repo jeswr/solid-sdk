@@ -9475,8 +9475,8 @@
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank checks the key used to sign the purported Harbour Bank statement."
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
       }
     },
     "configuration": "baseline",
@@ -9493,8 +9493,8 @@
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank checks the key used to sign the purported Harbour Bank statement."
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
       }
     },
     "configuration": "authenticity-data-integrity",
@@ -9579,8 +9579,8 @@
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank asks Sam for a replacement balance. Sam obtains a fresh Harbour Bank statement and approves sending the replacement.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
         "13": "North Bank returns a signed decision in principle.",
         "14": "Each side checks its own record."
       }
@@ -9599,8 +9599,8 @@
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank asks Sam for a replacement balance. Sam obtains a fresh Harbour Bank statement and approves sending the replacement.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
         "13": "North Bank returns a signed decision in principle.",
         "14": "Each side checks its own record."
       }

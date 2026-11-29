@@ -1802,8 +1802,8 @@
     "4": "The agents describe themselves and Sam's agent applies.",
     "5": "North Bank says what evidence it needs.",
     "10": "Sam's agent checks the statements it holds.",
-    "11": "Sam is asked, and the agent shares the evidence.",
-    "12": "North Bank checks the key used to sign the purported Harbour Bank statement."
+    "11": "Sam approves, and Sam's agent sends the original evidence.",
+    "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
   },
   "useCase": "mortgage-in-principle",
   "configurations": [

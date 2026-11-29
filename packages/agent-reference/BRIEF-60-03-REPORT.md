@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 
 # Brief 60-03 report
 
@@ -118,3 +119,54 @@ three flags and left the joint refusal finding above.
 
 The remaining CF-8 work is to give the joint refusal a bound negative reply or usable
 trace correlation. The warm-cache byte-order issue remains tracked as sst-ans.74.
+
+## CI and review round 2 (60-03-c)
+
+- Updated the label test for 293 manifest rows. The five mortgage scenarios add five
+  baseline runs and five authenticity-data-integrity runs. The test checks the exact
+  counts for the checked-in proof recordings and for an adapter-free CI manifest.
+  Regenerated the browser's embedded package files. The scenario JSON-LD context retains
+  its pinned `SCENARIO_CONTEXT_SHA256`, and the conformance matrix names Codex GPT-6.2 Sol.
+- Added typed RDF payloads for `duplicate`, `rejection`, `principal-instruction`,
+  `action-stopped`, `mandate-revoked`, and `approval-refused`. The HEAD corpus surfaced
+  `approval-refused` alongside the five kinds in the brief. The first typed corpus run
+  caught an integer mandate version, which the mapping now preserves. The untyped ratchet
+  baseline stayed unchanged. Canonical untyped graphs already on disk still decode and
+  verify against their original ledger seals.
+- The withdrawn-mandate comparison passed at HEAD and after the fixes. The focused
+  regression exercises the existing confinement checks for the baseline and
+  authenticity-data-integrity runs.
+- CF-8 recognizes the joint protocol's suppression outcome after a minimum-group stop
+  when it carries only the joint outcome and binds to the observed session and requester.
+  Removed the `cohort-count/branch-1` carve-out. The corpus found zero violations across
+  145 correlated and 13 keyless decisions. Tests also reject changes to the session,
+  endpoints or payload that would add a count or other input.
+- In forged-source and stale-evidence, Sam's agent sends the original evidence. The
+  fixture substitutes the statement in transit and re-signs the delivery with the key
+  pinned for Sam's agent. The lender's message integrity check passes, then the source or
+  fitness check finds the substituted statement. The scenario and explorer step labels
+  describe this sequence.
+- Documented the mortgage claim rule's outbound DER-21 narrower-answer check and
+  structured-claim requirement. The caller now receives `stopped-by-principal` when a
+  signed approval is refused after a stop, matching the ledger record.
+
+### Verification
+
+- The direct TypeScript compile, typecheck, Biome, embedded-asset and exported-schema
+  checks passed. All 150 fixture digests and JSON-LD fixtures validated. The RDF
+  pipeline reported zero failures and 216 previously listed violations.
+- The focused reference suites passed with the existing expected warm-cache failure
+  for sst-ans.74. The label suite passed against the checked-in recordings without the
+  adapter and against a scratch manifest with the exact five adapter-blocked paths.
+  The default ledger corpus passed its round-trip, seal and untyped ratchet checks.
+  A separate live check observed and verified all six typed kinds across the ten runs.
+  The ledger format and durable store suites passed 72 tests, E0 passed 17, and the
+  browser platform passed 11. A read-only `cohort-count` run with the offline aggregate
+  adapter passed all three paths, including the minimum-group stop.
+- Regenerated the five selected scenarios in linked mode for every shipped
+  configuration and imported all 288 runnable traces into the explorer. All 72 explorer
+  tests passed. `check-no-trace-change` passed with 288 runs, zero disagreements and five
+  blocked paths. A separate audit confirmed all 293 manifest rows, existing trace and
+  outline bytes, the historical index rows, and the handwritten explorer summaries.
+  The regenerated runs retain their event streams.
+- Verification used the direct compile and scoped tests under the brief's no-build constraint.

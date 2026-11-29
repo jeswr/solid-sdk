@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -139,6 +140,70 @@ const approval: PayloadSpec = {
   },
 };
 
+// These kinds were previously written as UntypedRecord in sealed ledger segments.
+const formerlyUntypedPayloads = {
+  duplicate: {
+    className: "DuplicateRecord",
+    fields: {
+      message: iri("recordIdentifier"),
+      interrupted: field("boolean", "recordInterrupted"),
+      at,
+    },
+  },
+  rejection: {
+    className: "RejectionRecord",
+    fields: {
+      reason: { ...reason, optional: false },
+      detail: text("recordDetail", true),
+      binding: text("recordBinding", true),
+      digest: text("digest", true),
+      conversation: iri("conversation", true),
+      count: field("integer", "rejectionCount", true),
+      dropped: field("integer", "rejectionDropped", true),
+      refusals: field("value", "rejectionRefusals", true),
+      at,
+    },
+  },
+  "principal-instruction": {
+    className: "PrincipalInstructionRecord",
+    fields: {
+      action: enumeration("instructionAction", "instruction-action", ["stop", "resume"]),
+      sequence: field("integer", "instructionSequence", true),
+      issuer: iri(VC + "issuer", true),
+      digest: text("digest", true),
+      outcome: enumeration("outcome", "instruction-outcome", ["applied", "refused"]),
+      reason,
+      at,
+    },
+  },
+  "action-stopped": {
+    className: "ActionStoppedRecord",
+    fields: {
+      subject: text("recordStoppedSubject"),
+      conversation: iri("conversation", true),
+      reason: { ...reason, optional: false },
+      at,
+    },
+  },
+  "approval-refused": {
+    className: "ApprovalRefusedRecord",
+    fields: {
+      id: iri("recordIdentifier"),
+      reason: { ...reason, optional: false },
+      at,
+    },
+  },
+  "mandate-revoked": {
+    className: "MandateRevokedRecord",
+    fields: {
+      mandate: iri("recordIdentifier"),
+      version: field("integer", "recordVersion", true),
+      digest: text("digest", true),
+      at: field("time", "at", true),
+    },
+  },
+} satisfies Readonly<Record<string, PayloadSpec>>;
+
 const payloads: Readonly<Record<string, PayloadSpec>> = {
   "gate-check": {
     className: "GateCheckRecord",
@@ -264,6 +329,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   "item-released": transfer,
   "approval-requested": approval,
   approval,
+  ...formerlyUntypedPayloads,
   "ledger-checkpoint": {
     className: "RecordCheckpoint",
     fields: {
@@ -493,10 +559,14 @@ function header(entry: LedgerRangeEntry, dataset: Store): RecordHeaderNode {
   return node;
 }
 
-function recordPayload(record: LedgerEntry["record"], id: string): RecordPayloadNode {
+function recordPayload(
+  record: LedgerEntry["record"],
+  id: string,
+  legacyUntyped: boolean,
+): RecordPayloadNode {
   assertJsonBounds(record, STORE_LIMITS);
   if (typeof record.type !== "string") throw new TypeError("Expected a record type");
-  if (REQUIRED_TYPED_RECORDS.has(record.type)) {
+  if (!legacyUntyped && REQUIRED_TYPED_RECORDS.has(record.type)) {
     const node = new RecordPayloadNode(id, new IndexedStore(), "store/" + record.type);
     try {
       node.types.add(REQUIRED_TYPED_RECORDS.get(record.type)!);
@@ -525,15 +595,19 @@ function namedEntry(dataset: Store, name: string): IndexedStore {
   );
 }
 
-export function recordEntryDataset(entry: LedgerEntry): IndexedStore {
+function encodeRecordEntry(entry: LedgerEntry, legacyUntyped: boolean): IndexedStore {
   const dataset = new IndexedStore();
   const root = header(entry, dataset);
   const wrapper = new entities.RecordEntry.Wrapper(root.id, dataset, DataFactory);
-  const payload = recordPayload(entry.record, scopedId(root.id, "record"));
+  const payload = recordPayload(entry.record, scopedId(root.id, "record"), legacyUntyped);
   root.recordType = entry.record.type;
   for (const quad of payload.dataset) dataset.addQuad(quad);
   wrapper.record = payload.id;
   return namedEntry(dataset, root.id);
+}
+
+export function recordEntryDataset(entry: LedgerEntry): IndexedStore {
+  return encodeRecordEntry(entry, false);
 }
 
 export function rangeEntryDataset(entry: LedgerRangeEntry): IndexedStore {
@@ -568,11 +642,13 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
   )
     throw new TypeError("Malformed record entry header");
   let record: LedgerRangeEntry["record"] = null;
+  let legacyUntyped = false;
   if (!withheld) {
     const { recordType, payload: id } = root;
     if (recordType === undefined || id === undefined || id !== scopedId(graph, "record"))
       throw new TypeError("Missing record payload");
     const type = new RdfNode(id, local).types.has(UNTYPED) ? "untyped" : recordType;
+    legacyUntyped = type === "untyped" && Object.hasOwn(formerlyUntypedPayloads, recordType);
     const payload = new RecordPayloadNode(id, local, "store/" + type);
     record =
       type === "untyped"
@@ -588,7 +664,9 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     record,
     ...(recordDigest === undefined ? {} : { recordDigest }),
   } as LedgerRangeEntry;
-  const canonical = rangeEntryDataset(entry);
+  const canonical = legacyUntyped
+    ? encodeRecordEntry(entry as LedgerEntry, true)
+    : rangeEntryDataset(entry);
   if (selected.size !== canonical.size || [...canonical].some((quad) => !selected.has(quad)))
     throw new TypeError("Malformed record entry graph");
   return entry;
