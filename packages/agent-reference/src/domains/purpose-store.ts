@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Durable mode (single host, single writer — the owning runtime's lock):
  *  - COMMIT ORDER: the item file is replaced atomically (write temp, rename) and THEN the
@@ -7,7 +8,7 @@
  *    evidence (marked `recovered`) before the item can be used. A failed item write rolls the
  *    in-memory state back, so an uncommitted item is never usable. Atomic rename is not a
  *    durability claim across power loss (no fsync of file and directory).
- *  - Persisted items are validated on open (shape, ISO instants); anything else fails closed.
+ *  - Persisted items and the retained evidence chain are validated on open before evidence repair.
  */
 import type { Iri } from "../core/types.js";
 import type { PolicyEngine } from "../mechanisms/policy-engine.js";
