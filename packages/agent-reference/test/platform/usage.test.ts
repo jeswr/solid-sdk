@@ -87,7 +87,9 @@ const calls: Record<string, Check> = {
   "AsyncLocalStorage#exit": arity(1),
   "AsyncLocalStorage#run": arity(2),
   "AsyncLocalStorage#getStore": arity(0),
-  "KeyObject#export": (args, types) => arity(1)(args, types) && formats(args[0], { format: "jwk" }),
+  "KeyObject#export": (args, types) =>
+    arity(1)(args, types) &&
+    (formats(args[0], { format: "jwk" }) || formats(args[0], { format: "der", type: "spki" })),
   createHash: (args, types) => arity(1)(args, types) && encoding(types, args[0], ["sha256"]),
   createHmac: (args, types) =>
     arity(2)(args, types) &&
@@ -96,6 +98,19 @@ const calls: Record<string, Check> = {
     stringOrBytes(types.getTypeAtLocation(args[1])),
   createPrivateKey: (args, types) =>
     arity(1)(args, types) && formats(args[0], { format: "der", type: "pkcs8" }),
+  createPublicKey: (args, types) =>
+    arity(1)(args, types) &&
+    args[0] !== undefined &&
+    receiverType(types.getTypeAtLocation(args[0])) === "KeyObject",
+  sign: (args, types) =>
+    arity(3)(args, types) &&
+    args[0]?.kind === ts.SyntaxKind.NullKeyword &&
+    args[1] !== undefined &&
+    ["Buffer", "Uint8Array"].includes(
+      types.getTypeAtLocation(args[1]).getSymbol()?.getName() ?? "",
+    ) &&
+    args[2] !== undefined &&
+    receiverType(types.getTypeAtLocation(args[2])) === "KeyObject",
   randomBytes: arity(1),
   randomUUID: arity(0),
   timingSafeEqual: arity(2),
@@ -121,7 +136,6 @@ const nodeOnly = new Set([
   "appendFileSync",
   "chmodSync",
   "closeSync",
-  "createPublicKey",
   "existsSync",
   "fileURLToPath",
   "fstatSync",
@@ -140,7 +154,6 @@ const nodeOnly = new Set([
   "renameSync",
   "resolve",
   "rmSync",
-  "sign",
   "spawnSync",
   "unlinkSync",
   "writeFileSync",

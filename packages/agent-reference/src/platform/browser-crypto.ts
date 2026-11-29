@@ -72,6 +72,17 @@ export function randomUUID(): ReturnType<typeof crypto.randomUUID> {
 }
 
 const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
+const spkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
+const privateSeeds = new WeakMap<object, Buffer>();
+
+function privateSeed(key: unknown): Buffer {
+  const seed = key && typeof key === "object" ? privateSeeds.get(key) : undefined;
+  return seed ?? unsupported();
+}
+
+function publicJwk(publicBytes: Uint8Array) {
+  return { crv: "Ed25519", kty: "OKP", x: Buffer.from(publicBytes).toString("base64url") };
+}
 
 export function createPrivateKey(input: { key: Uint8Array; format: "der"; type: "pkcs8" }) {
   if (
@@ -83,18 +94,31 @@ export function createPrivateKey(input: { key: Uint8Array; format: "der"; type: 
   )
     return unsupported();
   const seed = Buffer.from(input.key.subarray(pkcs8Prefix.length));
-  return {
+  const key = {
     export(options: { format: "jwk" }) {
       if (options?.format !== "jwk") return unsupported();
-      return {
-        crv: "Ed25519",
-        d: seed.toString("base64url"),
-        kty: "OKP",
-        x: Buffer.from(ed25519.getPublicKey(seed)).toString("base64url"),
-      };
+      const { crv, kty, x } = publicJwk(ed25519.getPublicKey(seed));
+      return { crv, d: seed.toString("base64url"), kty, x };
     },
   };
+  privateSeeds.set(key, seed);
+  return key;
 }
 
-export const createPublicKey = unsupported;
-export const sign = unsupported;
+export function createPublicKey(key: unknown) {
+  const publicBytes = ed25519.getPublicKey(privateSeed(key));
+  function exportKey(options: { format: "jwk" }): ReturnType<typeof publicJwk>;
+  function exportKey(options: { format: "der"; type: "spki" }): Buffer;
+  function exportKey(options: { format: "jwk" } | { format: "der"; type: "spki" }) {
+    if (options?.format === "jwk") return publicJwk(publicBytes);
+    if (options?.format === "der" && options.type === "spki")
+      return Buffer.concat([spkiPrefix, publicBytes]);
+    return unsupported();
+  }
+  return { export: exportKey };
+}
+
+export function sign(algorithm: null, data: Uint8Array, key: unknown, ...extra: never[]): Buffer {
+  if (algorithm !== null || !(data instanceof Uint8Array) || extra.length) return unsupported();
+  return Buffer.from(ed25519.sign(data, privateSeed(key)));
+}

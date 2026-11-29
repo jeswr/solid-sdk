@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { outlineOf } from "../../src/trace/types.js";
 import { controlsFixture, principal, required } from "../helpers/runtime-controls.js";
 
@@ -24,6 +24,7 @@ it.each([
   ["mortgage-injected-fee", "baseline"],
   ["mortgage-out-of-limit", "baseline"],
   ["mortgage-over-ask", "baseline"],
+  ["pay-an-invoice", "baseline"],
   ["shopping-agent", "baseline"],
 ])("matches every committed outline for %s (%s)", async (id, configuration) => {
   const scenario = readFixture("scenario", id);
@@ -47,6 +48,26 @@ it.each([
     (name) => name.startsWith(`${id}--`) && name.endsWith(`--${configuration}.json`),
   );
   expect(names.sort()).toEqual(committed.sort());
+});
+
+it("propagates a platform signing failure from the comparator", async () => {
+  const scenario = readFixture("scenario", "pay-an-invoice");
+  const profile = readFixture("profile", scenario.profile);
+  const { runScenario } = await import("../../src/engine/run.js");
+  const crypto = await import("../../src/platform/browser-crypto.js");
+  const error = new TypeError("injected platform signing failure");
+  const sign = vi.spyOn(crypto, "sign").mockImplementation(() => {
+    throw error;
+  });
+  try {
+    const failure = await runScenario(profile, scenario).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBe(error);
+  } finally {
+    sign.mockRestore();
+  }
 });
 
 it("honours a signed stop across restart and resumes only on a newer principal instruction", async () => {

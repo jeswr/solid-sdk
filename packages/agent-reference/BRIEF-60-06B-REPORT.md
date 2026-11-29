@@ -71,3 +71,39 @@ The eager mortgage profile now loads through `packageText("profiles/mortgage.jso
 `loadProfileText` that runs the same schema and rule checks as `loadProfile`. The browser-aliased
 scenario suite passes (9 of 9), and `scripts/check-no-trace-change.mjs` still reports both scenario
 runs preserve the traces, outlines and manifest rows.
+
+## Review round 1 fixes
+
+- The browser platform now derives Ed25519 public JWK and DER SPKI from its PKCS#8
+  private keys and supports `sign(null, bytes, key)`. The comparator skips malformed
+  mandate evidence during slot matching and propagates unexpected failures.
+- The embed test checks literal `packageFile` and `packageText` arguments against the
+  generated list, which the drift test verifies against the generator. Pinned context
+  reads now use literal paths and retain their hash checks. The seam test flags
+  `process.getBuiltinModule`.
+- The static graph test walks the package source from the browser platform and all
+  three Errand entry points. The optional SPARQ aggregate, ZK query and ZK result
+  archive loaders load lazily. The browser map substitutes a throwing stub for them,
+  so the browser bundle also resolves without the optional archives on disk.
+
+Before the fixes, the differential and unsupported-key tests hit the browser crypto
+stub, the invoice baseline failed with “an effect followed a stop,” and the comparator
+hid the injected signing error. The graph test found the aggregate adapter's `module`
+import, and the embed test found two computed names. A negative fixture confirmed
+that the guards reject `process.getBuiltinModule`, a missing asset and a computed name.
+
+| Verification | Result |
+| --- | --- |
+| Browser scenario config | 11 passed, including every `pay-an-invoice` baseline outline and the comparator error regression |
+| Platform and seam tests | 21 passed, including 2,001 Ed25519 differential vectors |
+| Node branch comparison, recorded joint, SPARQ, scenario-runs and wire tests | 184 passed, 23 existing skips |
+| Node oracle with the hash-verified live SPARQ aggregate adapter | 2 passed. All 163 recorded paths matched |
+| `eval/e0` | 17 passed |
+| No-trace compile and `node scripts/check-no-trace-change.mjs` | Passed. Both scenario reruns preserved the traces, outlines and manifest |
+| Package lint, typecheck and workspace agent layer guard | Passed |
+| Compiled Node SPARQ loader smoke tests | Loaded the hash-verified ZK query and ZK result archives |
+| In-memory Vite client bundle of all three Errand entry points | Passed with no Node built-in imports. The bundle used `solid-vc`'s existing browser mapping for the lazy `@jeswr/guarded-fetch/node` import |
+
+The documented JSON-like scope of `isDeepStrictEqual` and the two-pass gunzip design
+remain in place. The full package suite and Turbo gate were outside this verification
+run. No dependency or committed trace artifact changed, and no commit was made.

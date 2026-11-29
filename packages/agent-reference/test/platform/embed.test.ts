@@ -2,8 +2,12 @@
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { execFileSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readdirSync, readFileSync } from "fs";
+import { globSync, readdirSync, readFileSync } from "fs";
+import ts from "typescript";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
+import { packageFiles } from "../../src/platform/package-files.js";
 
 const root = new URL("../../", import.meta.url);
 
@@ -16,9 +20,61 @@ it("checks the embedded asset module for drift", () => {
   ).not.toThrow();
 });
 
+it("requires literal package file names from the generator's embed list", () => {
+  const src = new URL("src/", root);
+  const violations: string[] = [];
+  const readers = new Set(["packageFile", "packageText"]);
+  for (const file of globSync("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", {
+    cwd: fileURLToPath(src),
+  }).sort()) {
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(new URL(file, src), "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    const names = new Set(readers);
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const binding of bindings.elements) {
+          if (readers.has((binding.propertyName ?? binding.name).text))
+            names.add(binding.name.text);
+        }
+      }
+    }
+    function visit(node: ts.Node) {
+      if (ts.isCallExpression(node)) {
+        let callee: ts.Expression = node.expression;
+        while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+        const name = ts.isIdentifier(callee)
+          ? callee.text
+          : ts.isPropertyAccessExpression(callee)
+            ? callee.name.text
+            : ts.isElementAccessExpression(callee) &&
+                ts.isStringLiteralLike(callee.argumentExpression)
+              ? callee.argumentExpression.text
+              : undefined;
+        if (name && names.has(name)) {
+          const arg = node.arguments[0];
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          if (!arg || !ts.isStringLiteralLike(arg)) {
+            violations.push(`${file}:${line + 1}: ${name} requires a string literal`);
+          } else if (!Object.hasOwn(packageFiles, arg.text)) {
+            // The drift test verifies these generated keys against the script's list.
+            violations.push(`${file}:${line + 1}: ${arg.text} is missing from the embed list`);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  expect(violations).toEqual([]);
+});
+
 it("serves exactly the bundled contexts, ontology, shapes and mortgage profile", async () => {
   const { packageFile, packageText } = await import("../../src/platform/browser.js");
-  const { packageFiles } = await import("../../src/platform/package-files.js");
   const expected = [
     "profiles/mortgage.json",
     "vocab/answerable.ttl",

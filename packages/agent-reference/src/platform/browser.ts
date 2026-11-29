@@ -97,12 +97,14 @@ export {
   unavailable as writeSync,
 };
 
-export function packageFile(name: string): Buffer {
+function embeddedFile(name: string): Buffer {
   const encoded = Object.hasOwn(packageFiles, name) ? packageFiles[name] : undefined;
   if (encoded === undefined) throw new Error(`Unknown embedded package file: ${name}`);
   return Buffer.from(encoded, "base64");
 }
 
+export { embeddedFile as packageFile };
+
 export function packageText(name: string): string {
-  return packageFile(name).toString("utf8");
+  return embeddedFile(name).toString("utf8");
 }

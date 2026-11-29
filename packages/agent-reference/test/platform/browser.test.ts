@@ -287,21 +287,64 @@ it("has Node's random byte and UUID result shapes and delegates to browser crypt
   }
 });
 
-it("derives exactly Node's JWK for the supported Ed25519 PKCS#8 input", () => {
+it("matches Node's Ed25519 JWK, SPKI and signatures on seeded keys and messages", () => {
   const prefix = node.Buffer.from("302e020100300506032b657004220420", "hex");
-  for (const [index, { bytes }] of cases.entries()) {
-    const seed =
-      index === 0 ? node.Buffer.alloc(32) : node.createHash("sha256").update(bytes).digest();
-    const key = { key: node.Buffer.concat([prefix, seed]), format: "der", type: "pkcs8" } as const;
-    expect(browser.createPrivateKey(key).export({ format: "jwk" })).toStrictEqual(
-      node.createPrivateKey(key).export({ format: "jwk" }),
+  const keyBytes = seeded(0x1f2e3d4c);
+  for (const { bytes } of [{ bytes: new Uint8Array() }, ...cases]) {
+    const seed = Uint8Array.from({ length: 32 }, () => keyBytes(256));
+    const input = {
+      key: node.Buffer.concat([prefix, seed]),
+      format: "der",
+      type: "pkcs8",
+    } as const;
+    const privateNode = node.createPrivateKey(input);
+    const privateBrowser = browser.createPrivateKey(input);
+    expect(privateBrowser.export({ format: "jwk" })).toStrictEqual(
+      privateNode.export({ format: "jwk" }),
+    );
+    const publicNode = node.createPublicKey(privateNode);
+    const publicBrowser = browser.createPublicKey(privateBrowser);
+    const spki = { format: "der", type: "spki" } as const;
+    expect(publicBrowser.export({ format: "jwk" })).toStrictEqual(
+      publicNode.export({ format: "jwk" }),
+    );
+    expect(bytesOf(publicBrowser.export(spki))).toBe(bytesOf(publicNode.export(spki)));
+    expect(bytesOf(browser.sign(null, browser.Buffer.from(bytes), privateBrowser))).toBe(
+      bytesOf(node.sign(null, bytes, privateNode)),
     );
   }
+});
+
+it("rejects unsupported Ed25519 key inputs, signing algorithms and export forms", () => {
+  const pkcs8 = { format: "der", type: "pkcs8" } as const;
+  const input = {
+    ...pkcs8,
+    key: node.Buffer.from(`302e020100300506032b657004220420${"00".repeat(32)}`, "hex"),
+  };
+  const privateKey = browser.createPrivateKey(input);
+  const publicKey = browser.createPublicKey(privateKey);
+  const error = new TypeError(unsupported);
+  const x25519 = node.Buffer.from(input.key);
+  x25519[11] = 0x6e;
+  expect(() => browser.createPrivateKey({ ...pkcs8, key: input.key.subarray(0, -1) })).toThrowError(
+    error,
+  );
+  expect(() => browser.createPrivateKey({ ...pkcs8, key: x25519 })).toThrowError(error);
+  expect(() => browser.createPublicKey(node.createPrivateKey(input))).toThrowError(error);
+  expect(() => browser.createPublicKey(publicKey)).toThrowError(error);
+  expect(() => browser.sign(null, new Uint8Array(), publicKey)).toThrowError(error);
   expect(() =>
-    browser.createPrivateKey({ key: prefix, format: "der", type: "pkcs8" }),
-  ).toThrowError(new TypeError(unsupported));
-  expect(() => browser.createPublicKey()).toThrowError(new TypeError(unsupported));
-  expect(() => browser.sign()).toThrowError(new TypeError(unsupported));
+    Reflect.apply(browser.sign, undefined, ["sha256", new Uint8Array(), privateKey]),
+  ).toThrowError(error);
+  expect(() => Reflect.apply(browser.sign, undefined, [null, "message", privateKey])).toThrowError(
+    error,
+  );
+  for (const options of [
+    { format: "pem", type: "spki" },
+    { format: "der", type: "pkcs8" },
+  ]) {
+    expect(() => Reflect.apply(publicKey.export, publicKey, [options])).toThrowError(error);
+  }
 });
 
 it("round-trips Node and browser gzip, rejecting corrupt or oversized data", () => {

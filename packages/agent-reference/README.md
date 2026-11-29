@@ -44,10 +44,14 @@ test checks import boundaries, Node object identity and bundled file bytes.
 
 The package's `browser` map points bundlers at the compiled browser platform.
 It provides the engine's byte operations and synchronous SHA-256, HMAC and gzip.
+It accepts Ed25519 PKCS#8 DER private keys, derives public JWKs and DER SPKI, and
+signs byte arrays with `sign(null, data, key)`.
 The browser requires a secure context for `crypto.randomUUID()`. Browser byte allocations
 are zero-initialized. Gzip verifies member framing, CRC and size, and checks the decompressed
-size against `maxOutputLength` before allocating the output. Compressed bytes and the ledger hashes
-that include them can differ between Node and the browser.
+size against `maxOutputLength` before allocating the output. A DEFLATE measuring pass
+sets the output size, then fflate inflates into that buffer and the browser platform
+checks the resulting CRC. Compressed bytes and the ledger hashes that include them
+can differ between Node and the browser.
 
 Browser deep equality covers acyclic JSON-like data, `undefined`, arrays, plain
 objects and `Uint8Array`. The browser async store is visible during the synchronous
@@ -58,9 +62,11 @@ Run `pnpm run embed` after changing the bundled assets. The generator embeds the
 bytes, and `node scripts/embed-package-files.mjs --check` checks for drift.
 
 Run `pnpm exec vitest run --config vitest.browser-platform.config.ts` to exercise the
-browser platform in Node. The direct `AgentRuntime` stop and task-budget tests pass.
-The scenario outline tests currently fail at the eager mortgage profile import, which
-calls `fileURLToPath` before the runner receives the scenario and profile objects.
+browser platform in Node. The suite checks committed scenario outlines, including the
+`pay-an-invoice` baseline, and exercises `AgentRuntime` stop and task-budget behaviour.
+The static import graph check covers the package's browser platform and Errand entry
+points. Optional SPARQ archive loaders use lazy imports.
+The browser map substitutes loaders that report the archives are unavailable.
 
 ## Gates, suites and traces
 

@@ -3,6 +3,7 @@
 import { bitstringStatusListEntry } from "@jeswr/solid-vc";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
+import { BoundsError } from "../core/limits.js";
 import { mandateSchema } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
@@ -12,8 +13,9 @@ import { AWP } from "../profile/vocabulary.js";
 import { mandateOf } from "../scenarios/common.js";
 import type { TraceObservation, VerifiedStatement } from "../trace/recorder.js";
 import type { TraceEvent, TraceFile } from "../trace/types.js";
+import { DocumentError } from "../wire/contexts.js";
 import { assertUniqueKeys } from "../wire/document.js";
-import { inspectEvidenceJws } from "../wire/evidence-jws.js";
+import { InvalidEvidenceJws, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeAdapterJson } from "../wire/inspect.js";
 import {
   cachedMessageProjection,
@@ -584,15 +586,25 @@ function provisionedMandateSlots(
     const entry = object(item);
     const value = string(entry?.value);
     if (entry?.role !== "authorisation" || entry.format !== "jws-compact" || !value) continue;
+    let inspected: ReturnType<typeof inspectEvidenceJws>;
     try {
-      const { header, payload } = inspectEvidenceJws(value);
-      if (header.typ !== TYP.mandate || payload.type !== "OwnerMandate" || payload.issuer !== owner)
+      inspected = inspectEvidenceJws(value);
+    } catch (error) {
+      // Malformed evidence remains visible to the ordinary refusal scan.
+      if (
+        error instanceof InvalidEvidenceJws ||
+        error instanceof BoundsError ||
+        error instanceof SyntaxError ||
+        (error instanceof DocumentError && error.detail === "duplicate-key")
+      )
         continue;
-      expected ??= provisionedMandateDigest(scenario, agent, owner, run.trace?.configuration.id);
-      if (digestBytes(value) === expected) slots.add(index);
-    } catch {
-      // An unproved credential remains visible to the ordinary refusal scan.
+      throw error;
     }
+    const { header, payload } = inspected;
+    if (header.typ !== TYP.mandate || payload.type !== "OwnerMandate" || payload.issuer !== owner)
+      continue;
+    expected ??= provisionedMandateDigest(scenario, agent, owner, run.trace?.configuration.id);
+    if (digestBytes(value) === expected) slots.add(index);
   }
   return slots;
 }

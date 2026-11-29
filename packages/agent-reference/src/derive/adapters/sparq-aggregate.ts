@@ -13,14 +13,10 @@ import type { JsonObject } from "../../core/types.js";
 import { existsSync, fileURLToPath, process, resolve } from "../../platform/index.js";
 import { decodeAdapterJson } from "../../wire/inspect.js";
 import type { JointOutcome, JointProtocol, SessionParams } from "../verifiers.js";
+import { SPARQ_AGGREGATE } from "./aggregate-metadata.js";
 
-export const SPARQ_AGGREGATE = {
-  method: "sparq-aggregate/1",
-  package: "sparq-verifiable-aggregate",
-  commit: "61989f5",
-  sha256: "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-  notice: "Research-grade and unaudited.",
-} as const;
+export { SPARQ_AGGREGATE };
+
 const bytes = z.string().regex(/^[A-Za-z0-9_-]+$/);
 const uint = z.number().int().nonnegative();
 const decimal = z.string().regex(/^(0|[1-9][0-9]*)$/);
