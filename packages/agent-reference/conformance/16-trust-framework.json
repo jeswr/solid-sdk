@@ -1,0 +1,93 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "16-trust-framework.md",
+  "requirements": [
+    {
+      "id": "TF-1",
+      "status": "document-only",
+      "code": ["src/gates/common.ts", "src/suites/trust-federation.ts", "src/derive/rules.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/derive.test.ts"],
+      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
+      "reasons": [],
+      "note": "The suite enumerates trust questions and distinguishes the input issuer from the entity doing a derivation."
+    },
+    {
+      "id": "TF-2",
+      "status": "document-only",
+      "code": ["src/mechanisms/trust.ts", "src/gates/common.ts"],
+      "tests": ["test/capabilities.test.ts", "test/trust-pinned-mortgage.test.ts"],
+      "traces": ["mortgage-main--stranger--trust-pinned-list.json"],
+      "reasons": [],
+      "note": "The own-list suite specifies an expiring scoped party and key entry or a block."
+    },
+    {
+      "id": "TF-3",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "The reference suite starts from configured roots, but the daemon uses a pinned list without trusted-root lookup.",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-4",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
+      "reasons": [],
+      "note": "The reference suite verifies scoped register delegation, but the daemon does not follow register delegations.",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-5",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/register-freshness.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "The reference suite verifies signed scoped and expiring answers, but the daemon does not read signed register answers.",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-6",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
+      "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "The reference engine retains lookup paths in decisions, but the daemon has no register lookup path to record.",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-7",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-mortgage.test.ts", "test/trust-pinned-mortgage.test.ts"],
+      "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
+      "reasons": ["lookup-failed"],
+      "note": "The reference engine reports unreachable registers as indeterminate, but the daemon only consults pins and has no register ordering or failure behavior.",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-8",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The trust framework documents listing, delisting and complaint governance and separates it from the principal's own choices."
+    },
+    {
+      "id": "TF-9",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The trust framework documents the data disclosed to each queried register."
+    }
+  ]
+}

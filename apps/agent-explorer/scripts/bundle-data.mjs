@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // Bundles data/model.json, data/scenarios.json, data/roadmap.json (if present), traces/*.json,
-// tours/*.json and the spec documents in ../../docs/specs/agent/*.md (if present) into
+// tours/*.json and the optional spec and conformance documents into
 // data/bundle.js (metadata and summaries), plus fetchable traces and their shared tables.
 // Usage: node scripts/bundle-data.mjs
 import {
@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import linked from "../js/linked.js";
 import traceData from "../js/trace-data.js";
-import { printSizeReport } from "./site-files.mjs";
+import { printSizeReport, readConformance } from "./site-files.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
@@ -309,6 +309,10 @@ function readSpecs() {
 const specs = readSpecs();
 
 const payload = { model, scenarios, traces, tours, specs };
+const conformanceSource = join(root, "../../packages/agent-reference/conformance");
+const sourceDocuments = readConformance(conformanceSource);
+const conformance = sourceDocuments.length ? sourceDocuments : readConformance(join(root, "data/conformance"));
+if (conformance.length) payload.conformance = conformance;
 if (roadmap) payload.roadmap = roadmap;
 const useCasesPath = join(root, "data/use-cases.json");
 if (existsSync(useCasesPath)) payload.useCases = readJson(useCasesPath);

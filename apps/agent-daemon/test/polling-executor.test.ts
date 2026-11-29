@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { MemoryLedger } from "@jeswr/agent-audit";
 import {
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   proposalTermsDigest,
@@ -21,6 +23,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const until = "2026-12-31T12:00:00.000Z";
   vi.useFakeTimers({ now: Date.parse(at) });
   const root = "https://pod.example/";
+  const summarize = () => "Fixture decision";
   const owner = `${root}profile#me`;
   const agent = `${root}agent#me`;
   const stores = createMemoryStores(at);
@@ -60,7 +63,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
     proposal: {
       type: "action-proposal",
       id: `${root}agent/proposals/fixture.ttl`,
-      renderedPreview: bytes,
+      renderedPreview: composeApprovalPreview(summarize(), bytes),
       wasGeneratedBy: "urn:activity:fixture",
       createdAt: at,
       validUntil: until,
@@ -95,7 +98,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   };
   const binding: SendBinding = {
     id: "direct",
-    carriage: { id: "fixture", structured: "native", footer: "none", maxBytes: 65536 },
+    carriage: { id: "fixture", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
     send: {
       render: async () => entry.wire,
       preview: async (wire) => wire.bytes,
@@ -110,6 +113,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const executor = createExecutor({
     ownerWebId: owner,
     agentWebId: agent,
+    summarize,
     proposals: stores.proposals,
     approvals: stores.approvalStore,
     controls: stores.controls,

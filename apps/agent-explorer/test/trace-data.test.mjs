@@ -274,6 +274,39 @@ function writeTraceIndex(dir, files) {
   writeFileSync(join(dir, "data/scenario-runs.json"), JSON.stringify({ paths }));
 }
 
+test("the public bundle includes optional matrix documents and leaves out the roadmap", (t) => {
+  const dir = bundleFixture(t);
+  writeFileSync(join(dir, "data/roadmap.json"), '{"note":"Internal fixture roadmap"}');
+  const source = join(dir, "../../packages/agent-reference/conformance");
+  const readBundle = () => {
+    const bundle = { window: {} };
+    vm.runInNewContext(buildPublicBundle(dir).output, bundle);
+    return bundle.window.AGENT_EXPLORER_DATA;
+  };
+  const withoutMatrix = readBundle();
+  assert.equal(withoutMatrix.conformance, undefined);
+  assert.equal(withoutMatrix.roadmap, undefined);
+
+  mkdirSync(source);
+  const matrix = {
+    schema: "agent-conformance/0.1",
+    document: "40-conformance.md",
+    requirements: [{ id: "CF-8", status: "partly", note: "Fictional sample." }],
+  };
+  writeFileSync(join(source, "40-conformance.json"), JSON.stringify(matrix));
+  writeFileSync(join(source, "README.md"), "Format notes.");
+  const withMatrix = readBundle();
+  assert.equal(JSON.stringify(withMatrix.conformance), JSON.stringify([matrix]));
+  assert.equal(withMatrix.roadmap, undefined);
+
+  const local = join(dir, "data/conformance");
+  mkdirSync(local);
+  writeFileSync(join(local, "40-conformance.json"), JSON.stringify(matrix));
+  rmSync(source, { recursive: true });
+  const withLocalMatrix = readBundle();
+  assert.equal(JSON.stringify(withLocalMatrix.conformance), JSON.stringify([matrix]));
+});
+
 function buildPublicBundle(dir) {
   const log = join(dir, "warnings.log");
   const stderr = openSync(log, "w");

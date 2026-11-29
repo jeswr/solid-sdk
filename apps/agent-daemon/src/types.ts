@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
 import type { createExecutor, OutboxEntry, ProposalRelease } from "@jeswr/agent-executor";
@@ -54,7 +55,7 @@ export interface DaemonOptions {
   /**
    * Render and idempotently project the audited release before pod publication.
    * Use the supplied signer or the configured inbound gate factory's release.
-   * Use createDaemonOutboxProjector to bind the channel's wire preview to the terms digest.
+   * Use createDaemonOutboxProjector to bind the gate summary and wire preview to the terms digest.
    * Persist and return the exact executor entry.
    * The daemon durably caches that finalized proposal before publishing it or its audit evidence.
    */

@@ -1,0 +1,109 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "10-transport.md",
+  "requirements": [
+    {
+      "id": "TR-1",
+      "status": "partly",
+      "code": [
+        "src/engine/carriage.ts",
+        "src/bindings/direct.ts",
+        "src/bindings/email-mime.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts", "test/solid-inbox.test.ts"],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-main--transport-email.json",
+        "mortgage-main--transport-a2a.json",
+        "mortgage-main--transport-mcp.json"
+      ],
+      "reasons": [],
+      "note": "Multipart and protocol carriage round-trip signed bytes, but direct HTTP uses a local bus and the daemon lacks real A2A and MCP send carriage.",
+      "bead": "sst-ans.30"
+    },
+    {
+      "id": "TR-2",
+      "status": "document-only",
+      "code": [
+        "src/bindings/bytes.ts",
+        "src/bindings/email-mime.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The suite designates the authoritative structured copy and requires refusal when structured copies differ."
+    },
+    {
+      "id": "TR-3",
+      "status": "document-only",
+      "code": ["src/runtime/carriage-gate.ts", "src/bindings/email-footer.ts"],
+      "tests": ["test/transport-bindings.test.ts", "test/email-footer.test.ts"],
+      "traces": ["mortgage-main--email-readable-copy-differs--transport-email.json"],
+      "reasons": [],
+      "note": "The suite defines the readable copy and its binding to the signed message, with parity failure shown in the email branch."
+    },
+    {
+      "id": "TR-4",
+      "status": "document-only",
+      "code": ["src/core/conversation.ts", "src/bindings/a2a.ts", "src/bindings/mcp.ts"],
+      "tests": ["test/transport-bindings.test.ts", "test/runtime-packets.test.ts"],
+      "traces": ["mortgage-main--a2a-task-state-lies--transport-a2a.json"],
+      "reasons": [],
+      "note": "The binding describes correlation by signed references independently of the channel identifiers."
+    },
+    {
+      "id": "TR-5",
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/engine/carriage.ts",
+        "src/bindings/direct.ts"
+      ],
+      "tests": ["test/runtime-graph-ingress.test.ts", "test/durable-capabilities.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The local route handles replays, but direct HTTP still has no binding or HTTP retry evidence."
+    },
+    {
+      "id": "TR-6",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The suite lists the metadata its operators and intermediaries can observe."
+    },
+    {
+      "id": "TR-7",
+      "status": "document-only",
+      "code": [
+        "src/bindings/mcp.ts",
+        "src/bindings/email.ts",
+        "src/mechanisms/authorization-server.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--mcp-token-passed-on--transport-mcp.json"],
+      "reasons": [],
+      "note": "The carriage suite states its token or mailbox requirements and limits the token to the target service."
+    },
+    {
+      "id": "TR-8",
+      "status": "partly",
+      "code": ["src/engine/carriage.ts", "src/bindings/a2a.ts", "src/bindings/mcp.ts"],
+      "tests": ["test/transport-bindings.test.ts", "test/engine.test.ts"],
+      "traces": [
+        "mortgage-main--a2a-task-state-lies--transport-a2a.json",
+        "mortgage-main--baseline.json"
+      ],
+      "reasons": [],
+      "note": "A2A task states are kept separate from gate verdicts, but direct HTTP has no implemented outcome mapping and the daemon lacks A2A and MCP sends.",
+      "bead": "sst-ans.30"
+    }
+  ]
+}

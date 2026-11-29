@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 import {
   type ApprovalRequest,
   type DeviceKey,
@@ -12,9 +13,15 @@ import {
 import { CompactSign, compactVerify, importJWK } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import type { SampleTool } from "../src/engine/core.js";
-import { Engine, StoppedError } from "../src/engine/engine.js";
+import { Engine, type EngineOptions, StoppedError } from "../src/engine/engine.js";
 import { Parties, type PartyKey } from "../src/engine/parties.js";
 import { Session } from "../src/engine/session.js";
+import {
+  browserPeers,
+  GenerationConflict,
+  type Snapshot,
+  type StoredSession,
+} from "../src/engine/storage.js";
 import type { ChatMessage } from "../src/engine/types.js";
 import { PRODUCTS } from "../src/engine/world.js";
 
@@ -180,8 +187,12 @@ describe("counterparty message admission", () => {
 });
 
 /** Answers each approval with the next scripted answer, recording what was asked. */
-function harness(answers: ((r: ApprovalRequest) => PrincipalResponse)[], now = () => NOW) {
-  const session = new Session({ pace: 0, now, demoMode: true });
+function harness(
+  answers: ((r: ApprovalRequest) => PrincipalResponse)[],
+  now = () => NOW,
+  storage?: EngineOptions["storage"],
+) {
+  const session = new Session({ pace: 0, now, demoMode: true, storage });
   const asked: ApprovalRequest[] = [];
   session.engine.subscribe((s) => {
     const req = s.pending?.request;
@@ -358,6 +369,640 @@ const raise =
       draft: { ...offered.draft, limit: { minor, currency: "USD" } },
     };
   };
+
+describe("session persistence", () => {
+  function memoryStorage() {
+    let value: StoredSession = { generation: 0 };
+    function next(expected: number): number {
+      if (value.generation !== expected) throw new GenerationConflict();
+      return expected + 1;
+    }
+    return {
+      load: async () => structuredClone(value),
+      snapshot: async () => structuredClone(value.snapshot),
+      save: async (snapshot: unknown, expected = value.generation) => {
+        value = { generation: next(expected), snapshot: structuredClone(snapshot) };
+        return value.generation;
+      },
+      clear: async (expected = value.generation, stopped = false) => {
+        value = { generation: next(expected), stopped };
+        return value.generation;
+      },
+    };
+  }
+
+  function stubPeerChannels() {
+    const channels = new Set<Channel>();
+    class Channel extends EventTarget {
+      constructor() {
+        super();
+        channels.add(this);
+      }
+
+      postMessage(data: unknown): void {
+        for (const channel of channels) {
+          if (channel !== this)
+            queueMicrotask(() => channel.dispatchEvent(new MessageEvent("message", { data })));
+        }
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", Channel);
+  }
+
+  it.each([
+    "budget",
+    "allowance",
+  ] as const)("restores %s usage before gating another purchase", async (kind) => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500, kind)], undefined, storage);
+    await first.session.send("buy socks");
+    await first.session.send("buy socks");
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    expect(second.session.engine.getState().rules[0]?.used.minor).toBe(2400);
+    expect(second.messages().filter((m) => m.type === "receipt")).toHaveLength(2);
+    expect(second.session.engine.getState().deviceKid).toBe(
+      first.session.engine.getState().deviceKid,
+    );
+    await second.session.send("buy socks");
+    expect(second.asked.map((r) => r.kind)).toEqual(["limit-exceeded"]);
+  });
+
+  it("refuses a stale tab's purchase and reloads the winning spend", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    await first.session.send("buy socks");
+    const orders = vi.spyOn(Parties.prototype, "sign");
+    try {
+      await second.session.send("buy socks");
+      expect(orders.mock.calls.filter(([, payload]) => "order" in payload)).toHaveLength(0);
+      expect(second.session.engine.getState().rules[0]?.used.minor).toBe(2400);
+      await second.session.send("buy socks");
+      expect(second.asked.map((r) => r.kind)).toEqual(["limit-exceeded"]);
+    } finally {
+      orders.mockRestore();
+    }
+  });
+
+  it("preserves Stop and a reset when tabs have no Web Locks", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    const second = harness([], undefined, storage);
+    await second.session.engine.ready;
+    const oldKid = second.session.engine.getState().deviceKid;
+    first.session.engine.stop();
+    await first.session.engine.flushPersistence();
+    await second.session.send("buy socks");
+    expect(second.session.engine.getState().stopped).toBe(true);
+
+    await first.session.engine.startOver();
+    second.session.engine.resume();
+    await second.session.engine.flushPersistence();
+    expect(second.session.engine.getState()).toMatchObject({
+      stopped: false,
+      rules: [],
+      activity: [],
+    });
+    expect(second.session.engine.getState().deviceKid).not.toBe(oldKid);
+    expect(await storage.snapshot()).toBeUndefined();
+  });
+
+  it("retries a stale tab's Stop and cancels a run without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    stubPeerChannels();
+    const storage = memoryStorage();
+    const owner = new Session({ pace: 0, storage, peers: browserPeers(false) });
+    await owner.send("help before Stop");
+    const other = new Session({ pace: 0, storage, peers: browserPeers(false) });
+    await other.engine.ready;
+    expect(other.engine.getState().readOnly).toBe(false);
+    const task = owner.send("buy socks");
+    try {
+      await vi.waitFor(() => expect(owner.engine.getState().pending).toBeDefined());
+      await owner.engine.flushPersistence();
+      other.engine.stop();
+      await other.engine.flushPersistence();
+      expect(other.engine.getState().stopped).toBe(true);
+      expect(await storage.snapshot()).toMatchObject({ stopped: true });
+      await vi.waitFor(() => {
+        expect(owner.engine.getState()).toMatchObject({ stopped: true, resetting: false });
+        expect(owner.engine.getState().pending).toBeUndefined();
+      });
+      expect(owner.engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ type: "text", role: "user", text: "buy socks" }),
+      );
+    } finally {
+      if (!owner.engine.getState().stopped) owner.engine.stop();
+      await task;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets a read-only page stop the owner and reflects reset in both modes", async () => {
+    const held = new Set<string>();
+    const request = vi.fn(
+      (name: string, options: LockOptions, callback: (lock: Lock | null) => unknown) => {
+        if (held.has(name)) {
+          return options.ifAvailable ? Promise.resolve(callback(null)) : new Promise(() => {});
+        }
+        held.add(name);
+        return Promise.resolve(callback({ name, mode: options.mode ?? "exclusive" }));
+      },
+    );
+    vi.stubGlobal("navigator", { locks: { request } });
+    stubPeerChannels();
+    try {
+      const demo = memoryStorage();
+      const standard = memoryStorage();
+      const owner = new Session({
+        pace: 0,
+        demoMode: true,
+        peers: browserPeers(true),
+        storage: {
+          ...demo,
+          clearOtherMode: async () => {
+            await standard.clear();
+          },
+        },
+      });
+      await owner.send("help with my errand");
+      const otherMode = new Session({ pace: 0, peers: browserPeers(false), storage: standard });
+      const follower = new Session({
+        pace: 0,
+        demoMode: true,
+        peers: browserPeers(true),
+        storage: demo,
+      });
+      await Promise.all([otherMode.send("help in standard mode"), follower.engine.ready]);
+      expect(
+        request.mock.calls.filter(([, options]) => options.ifAvailable).map(([name]) => name),
+      ).toEqual(["errand-simulated", "errand", "errand-simulated"]);
+      expect(follower.engine.getState()).toMatchObject({ readOnly: true, stopped: false });
+      expect(otherMode.engine.getState().readOnly).toBe(false);
+      expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ type: "text", role: "user", text: "help with my errand" }),
+      );
+      const before = await demo.load();
+      await follower.send("buy socks");
+      await follower.engine.startOver();
+      expect(await demo.load()).toEqual(before);
+
+      const task = owner.send("buy socks");
+      try {
+        await vi.waitFor(() => expect(owner.engine.getState().pending).toBeDefined());
+        follower.engine.stop();
+        await follower.engine.flushPersistence();
+        expect(follower.engine.getState().stopped).toBe(true);
+        await vi.waitFor(() => {
+          expect(owner.engine.getState()).toMatchObject({ stopped: true, resetting: false });
+          expect(owner.engine.getState().pending).toBeUndefined();
+        });
+      } finally {
+        if (!owner.engine.getState().stopped) owner.engine.stop();
+        await task;
+      }
+      expect(otherMode.engine.getState().stopped).toBe(false);
+      follower.engine.resume();
+      expect(follower.engine.getState().stopped).toBe(true);
+
+      owner.engine.resume();
+      await owner.engine.flushPersistence();
+      expect(owner.engine.getState().stopped).toBe(false);
+      expect(follower.engine.getState().stopped).toBe(true);
+      follower.engine.stop();
+      await follower.engine.flushPersistence();
+      await vi.waitFor(() =>
+        expect(owner.engine.getState()).toMatchObject({ stopped: true, resetting: false }),
+      );
+
+      await owner.engine.startOver();
+      await vi.waitFor(() => {
+        expect(follower.engine.getState()).toMatchObject({
+          readOnly: true,
+          stopped: false,
+          resetting: false,
+        });
+        expect(follower.engine.getState().chats[0]?.messages).toEqual([]);
+        expect(otherMode.engine.getState().chats[0]?.messages).toEqual([]);
+      });
+      expect(await demo.snapshot()).toBeUndefined();
+      expect(await standard.snapshot()).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reloads the latest snapshot before enabling a queued tab after the owner closes", async () => {
+    let grant: (() => void) | undefined;
+    const request = vi.fn(
+      (name: string, options: LockOptions, callback: (lock: Lock | null) => unknown) => {
+        const lock: Lock = { name, mode: "exclusive" };
+        if (request.mock.calls.length === 1) return Promise.resolve(callback(lock));
+        if (options.ifAvailable) return Promise.resolve(callback(null));
+        return new Promise((resolve) => {
+          grant = () => resolve(callback(lock));
+        });
+      },
+    );
+    vi.stubGlobal("navigator", { locks: { request } });
+    stubPeerChannels();
+    try {
+      const storage = memoryStorage();
+      const owner = new Session({ pace: 0, storage, peers: browserPeers(false) });
+      await owner.send("help before handover");
+      const follower = new Session({ pace: 0, storage, peers: browserPeers(false) });
+      await follower.engine.ready;
+      expect(follower.engine.getState().readOnly).toBe(true);
+      await owner.send("help from owner");
+      expect(grant).toBeTypeOf("function");
+      grant?.();
+      await vi.waitFor(() =>
+        expect(follower.engine.getState()).toMatchObject({ readOnly: false, resetting: false }),
+      );
+      await follower.send("help from new owner");
+      const saved = (await storage.snapshot()) as Snapshot;
+      expect(
+        saved.chats[0]?.messages.filter((m) => m.type === "text" && m.role === "user"),
+      ).toEqual([
+        expect.objectContaining({ text: "help before handover" }),
+        expect.objectContaining({ text: "help from owner" }),
+        expect.objectContaining({ text: "help from new owner" }),
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps Stop and removes spending rules on disk after a failed save", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    vi.spyOn(storage, "save").mockRejectedValueOnce(new Error("quota"));
+    await first.session.send("buy socks");
+    expect(first.session.engine.getState()).toMatchObject({ stopped: true, rules: [] });
+    expect(first.session.engine.getState().storageNotice).toContain("spending rules were removed");
+    const reloaded = harness([deny], undefined, storage);
+    await reloaded.session.engine.ready;
+    expect(reloaded.session.engine.getState()).toMatchObject({ stopped: true, rules: [] });
+    reloaded.session.engine.resume();
+    await reloaded.session.send("buy socks");
+    expect(reloaded.asked.map((r) => r.kind)).toEqual(["purchase"]);
+    expect(reloaded.messages().filter((m) => m.type === "receipt")).toHaveLength(0);
+  });
+
+  it("saves a spend reservation before asking the store to place the order", async () => {
+    const storage = memoryStorage();
+    const { session, messages } = harness([limit(2500)], undefined, storage);
+    await session.engine.ready;
+    const pause = pauseSigning((payload) => "order" in payload);
+    const purchase = session.send("buy socks");
+    try {
+      await pause.entered;
+      expect(await storage.snapshot()).toMatchObject({ ledger: [{ amount: { minor: 1200 } }] });
+      expect(messages().filter((m) => m.type === "receipt")).toHaveLength(0);
+    } finally {
+      pause.release();
+      await purchase;
+      pause.restore();
+    }
+    expect(messages().filter((m) => m.type === "receipt")).toHaveLength(1);
+  });
+
+  it("rolls back the durable reservation when Stop cancels an unconfirmed order", async () => {
+    const storage = memoryStorage();
+    const { session, messages } = harness([limit(2500)], undefined, storage);
+    await session.send("buy socks");
+    const pause = pauseSigning((payload) => "order" in payload);
+    const purchase = session.send("buy socks");
+    try {
+      await pause.entered;
+      expect(((await storage.snapshot()) as Snapshot).ledger).toHaveLength(2);
+      session.engine.stop();
+      await purchase;
+      expect(((await storage.snapshot()) as Snapshot).ledger).toHaveLength(1);
+      expect(messages().filter((m) => m.type === "receipt")).toHaveLength(1);
+      const reloaded = harness([], undefined, storage);
+      await reloaded.session.engine.ready;
+      expect(reloaded.session.engine.getState()).toMatchObject({ stopped: true });
+      expect(reloaded.session.engine.getState().rules[0]?.used.minor).toBe(1200);
+    } finally {
+      pause.release();
+      pause.restore();
+    }
+  });
+
+  it("rolls back an unconfirmed order after another tab saves its reservation", async () => {
+    const storage = memoryStorage();
+    const { session, messages } = harness([limit(2500)], undefined, storage);
+    await session.send("buy socks");
+    const entered = deferred();
+    const release = deferred();
+    const sign = Parties.prototype.sign;
+    const spy = vi.spyOn(Parties.prototype, "sign").mockImplementation(async function (
+      this: Parties,
+      from,
+      payload,
+    ) {
+      if (!("order" in payload)) return sign.call(this, from, payload);
+      entered.resolve();
+      await release.promise;
+      return sign.call(this, from, { ...payload, actionDigest: "wrong order digest" });
+    });
+    const purchase = session.send("buy socks");
+    try {
+      await entered.promise;
+      const other = harness([], undefined, storage);
+      await other.session.engine.ready;
+      await other.session.send("help from another tab");
+      expect(((await storage.snapshot()) as Snapshot).ledger).toHaveLength(2);
+      release.resolve();
+      await purchase;
+      const saved = (await storage.snapshot()) as Snapshot;
+      expect(saved.ledger).toHaveLength(1);
+      expect(saved.chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ type: "text", role: "user", text: "help from another tab" }),
+      );
+      expect(session.engine.getState().rules[0]?.used.minor).toBe(1200);
+      expect(messages().filter((m) => m.type === "receipt")).toHaveLength(1);
+    } finally {
+      release.resolve();
+      await purchase;
+      spy.mockRestore();
+    }
+  });
+
+  it("does not send an order if the reservation write fails", async () => {
+    const storage = memoryStorage();
+    const { session, messages } = harness([limit(2500)], undefined, storage);
+    await session.send("buy socks");
+    const save = storage.save;
+    vi.spyOn(storage, "save").mockImplementation(async (snapshot, expected) => {
+      if ((snapshot as { ledger: SpendRecord[] }).ledger.length === 2) throw new Error("quota");
+      return save(snapshot, expected);
+    });
+    const orders = vi.spyOn(Parties.prototype, "sign");
+    try {
+      await session.send("buy socks");
+      expect(orders.mock.calls.filter(([, payload]) => "order" in payload)).toHaveLength(0);
+      expect(messages().filter((m) => m.type === "receipt")).toHaveLength(1);
+      expect(session.engine.getState()).toMatchObject({ stopped: true, rules: [] });
+      expect(await storage.load()).toMatchObject({ stopped: true });
+    } finally {
+      orders.mockRestore();
+    }
+  });
+
+  it("records a completed simulated face check as simulated in the saved activity", async () => {
+    const storage = memoryStorage();
+    const { session } = harness([once, face], undefined, storage);
+    await session.send("Go with North Bank");
+    const saved = await storage.snapshot();
+    expect(saved).toMatchObject({
+      activity: expect.arrayContaining([
+        expect.objectContaining({
+          summary: "Decision in principle from North Bank",
+          authority: "Simulated face check",
+        }),
+      ]),
+    });
+    expect(JSON.stringify(saved)).not.toContain("You completed a face check");
+
+    const snapshot = saved as Snapshot;
+    await storage.save({
+      ...snapshot,
+      activity: snapshot.activity.map((entry) =>
+        entry.authority === "Simulated face check"
+          ? { ...entry, authority: "You completed a face check" }
+          : entry,
+      ),
+    });
+    const reloaded = harness([], undefined, storage);
+    await reloaded.session.engine.ready;
+    expect(JSON.stringify(await storage.snapshot())).not.toContain("You completed a face check");
+  });
+
+  it("exports verifiable consumed approvals and signed rule history without chats", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500), once], undefined, storage);
+    await first.session.send("buy socks");
+    await first.session.send("buy jacket");
+    const ruleId = first.session.engine.getState().rules[0]?.rule.id;
+    if (!ruleId) throw new Error("no rule");
+    await first.session.engine.revokeRule(ruleId);
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    const result = JSON.parse(await second.session.engine.exportRecords());
+    expect(Object.keys(result).sort()).toEqual(["instructions", "mode", "publicKey", "records"]);
+    expect(result.mode).toBe("simulated");
+    expect(result.publicKey).not.toHaveProperty("d");
+    expect(result.instructions).toContain("verifyRecord");
+    expect(JSON.stringify(result)).not.toContain("buy socks");
+    expect(
+      await Promise.all(
+        result.records.map(
+          async (jws: string) => (await verifyRecord(jws, result.publicKey))?.type,
+        ),
+      ),
+    ).toEqual(expect.arrayContaining(["spending-rule", "approval", "revocation"]));
+    expect(result.records).toHaveLength(3);
+    expect(second.session.engine.getState().rules).toHaveLength(0);
+    await second.session.send("buy jacket");
+    expect(second.asked).toHaveLength(1);
+  });
+
+  it("drops a pending request and records the interruption in its chat", async () => {
+    const storage = memoryStorage();
+    const { session } = harness([], undefined, storage);
+    await session.engine.ready;
+    const chat = session.engine.newChat();
+    const asked = deferred();
+    session.engine.subscribe((s) => {
+      if (s.pending) asked.resolve();
+    });
+    const task = session.send("buy socks");
+    await asked.promise;
+    await session.engine.flushPersistence();
+    const second = harness([], undefined, storage);
+    await second.session.engine.ready;
+    const state = second.session.engine.getState();
+    session.engine.stop();
+    await task;
+    expect(state.activeChat).toBe(chat);
+    expect(state.working).toBe(false);
+    expect(state.pending).toBeUndefined();
+    const restored = state.chats.find((c) => c.id === chat)?.messages;
+    expect(restored?.some((m) => m.type === "approval")).toBe(false);
+    expect(restored?.some((m) => m.type === "text" && /task was interrupted/i.test(m.text))).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    {
+      prompt: "buy socks",
+      kind: "purchase",
+      field: "approvalRecords",
+      answers: [once],
+      askedAgain: ["purchase"],
+    },
+    {
+      prompt: "Go with North Bank",
+      kind: "step-up",
+      field: "attestations",
+      answers: [once, face],
+      askedAgain: ["disclosure"],
+    },
+  ])("drops an unused $field entry before reloading", async ({
+    prompt,
+    kind,
+    field,
+    answers,
+    askedAgain,
+  }) => {
+    const storage = memoryStorage();
+    const first = harness([...answers], undefined, storage);
+    const captured = deferred();
+    const release = deferred();
+    let unused: string | undefined;
+    let paused = false;
+    const verify = crypto.subtle.verify.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+      if (unused && !paused) {
+        paused = true;
+        await release.promise;
+      }
+      return verify(...args);
+    });
+    const unsubscribe = first.session.engine.subscribe((s) => {
+      const request = first.asked.find((r) => r.kind === kind);
+      const approved = s.chats[0]?.messages.some(
+        (m) => m.type === "approval" && m.requestId === request?.id && m.state === "approved-once",
+      );
+      if (!approved || unused) return;
+      const map = (first.session.engine as unknown as Record<string, Map<string, string>>)[field];
+      unused = map?.values().next().value;
+      captured.resolve();
+    });
+    const run = first.session.send(prompt);
+    await captured.promise;
+    unsubscribe();
+    let second: ReturnType<typeof harness>;
+    try {
+      await first.session.engine.flushPersistence();
+      expect(unused).toBeTruthy();
+      expect(JSON.stringify(await storage.snapshot())).not.toContain(unused);
+      second = harness([deny], undefined, storage);
+      await second.session.engine.ready;
+      expect(second.session.engine.getState().pending).toBeUndefined();
+      expect(
+        second.messages().some((m) => m.type === "approval" && m.state === "approved-once"),
+      ).toBe(false);
+    } finally {
+      first.session.engine.stop();
+      release.resolve();
+      spy.mockRestore();
+      await run;
+    }
+    const resumed = harness([deny], undefined, storage);
+    await resumed.session.engine.ready;
+    expect(resumed.session.engine.getState().stopped).toBe(true);
+    resumed.session.engine.resume();
+    await resumed.session.send(prompt);
+    expect(resumed.asked.map((r) => r.kind)).toEqual(askedAgain);
+  });
+
+  it("warns about bad records and clears an unsupported snapshot", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    const saved = (await storage.snapshot()) as object;
+    await storage.save({ ...saved, ruleRecords: ["unverifiable"] });
+    const second = harness([deny], undefined, storage);
+    await second.session.engine.ready;
+    expect(second.session.engine.getState().restoreNotice).toContain("could not be verified");
+    expect(second.session.engine.getState().rules).toEqual([]);
+    await second.session.send("buy socks");
+    expect(second.asked).toHaveLength(1);
+    await storage.save({ ...saved, version: 2 });
+    const third = harness([], undefined, storage);
+    await third.session.engine.ready;
+    expect(third.session.engine.getState().restoreNotice).toContain("session could not be read");
+    expect(third.messages()).toEqual([]);
+    expect(await storage.snapshot()).toBeUndefined();
+  });
+
+  it("stops after the first save fails and can reset during a later approval", async () => {
+    const storage = memoryStorage();
+    vi.spyOn(storage, "save").mockRejectedValueOnce(new Error("storage denied"));
+    const { session } = harness([], undefined, storage);
+    await session.send("buy socks");
+    expect(session.engine.getState()).toMatchObject({ stopped: true, rules: [] });
+    await session.engine.startOver();
+
+    const asked = deferred();
+    session.engine.subscribe((s) => {
+      if (s.pending) asked.resolve();
+    });
+    const task = session.send("buy socks");
+    await asked.promise;
+    await session.engine.startOver();
+    await task;
+    expect(session.engine.getState()).toMatchObject({ stopped: false, working: false, rules: [] });
+    expect(session.engine.getState().pending).toBeUndefined();
+  });
+
+  it("warns and prevents resume when it cannot clear a failed save", async () => {
+    const storage = memoryStorage();
+    const { session } = harness([limit(2500)], undefined, storage);
+    await session.send("buy socks");
+    vi.spyOn(storage, "save").mockRejectedValueOnce(new Error("quota"));
+    vi.spyOn(storage, "clear").mockRejectedValueOnce(new Error("storage denied"));
+    await session.send("buy socks");
+    expect(session.engine.getState().storageNotice).toContain("may return after reload");
+    session.engine.resume();
+    expect(session.engine.getState()).toMatchObject({ stopped: true, rules: [] });
+    await session.engine.startOver();
+    expect(await storage.snapshot()).toBeUndefined();
+  });
+
+  it("reports a failed disk reset while clearing the in-memory session", async () => {
+    const storage = memoryStorage();
+    const { session } = harness([], undefined, storage);
+    await session.send("help");
+    vi.spyOn(storage, "clear").mockRejectedValueOnce(new Error("storage denied"));
+    await session.engine.startOver();
+    expect(session.engine.getState().restoreNotice).toBe("The saved session could not be cleared.");
+    expect(session.engine.getState().chats[0]?.messages).toEqual([]);
+    expect(await storage.snapshot()).toBeDefined();
+    await session.engine.startOver();
+    expect(await storage.snapshot()).toBeUndefined();
+  });
+
+  it("keeps Stop across reload and clears state and key on Start over", async () => {
+    const storage = memoryStorage();
+    const first = harness([limit(2500)], undefined, storage);
+    await first.session.send("buy socks");
+    first.session.engine.stop();
+    await first.session.engine.flushPersistence();
+    const second = harness([], undefined, storage);
+    await second.session.engine.ready;
+    expect(second.session.engine.getState().stopped).toBe(true);
+    const previousKid = second.session.engine.getState().deviceKid;
+    await second.session.engine.startOver();
+    expect(await storage.snapshot()).toBeUndefined();
+    expect(second.session.engine.getState()).toMatchObject({
+      stopped: false,
+      rules: [],
+      activity: [],
+    });
+    expect(second.messages()).toEqual([]);
+    expect(second.session.engine.getState().deviceKid).not.toBe(previousKid);
+  });
+});
 
 function deferred() {
   let resolve!: () => void;
