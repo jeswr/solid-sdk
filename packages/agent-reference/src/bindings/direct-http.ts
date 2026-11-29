@@ -1,8 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
+// AUTHORED-BY Claude Opus 5.5
 
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import type { Socket } from "node:net";
 import { createGuardedFetch, ResponseBodyTooLargeError } from "@jeswr/guarded-fetch";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import type { IncomingMessage, Server, ServerResponse } from "http";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import type { Socket } from "net";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
 import { carriageBytes, DOCUMENT_MEDIA_TYPE, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
@@ -271,7 +274,7 @@ export class DirectHttpBinding {
     request: DirectHttpRequest,
   ): Promise<DirectHttpResponse> {
     let attempted = false;
-    const fetch = createGuardedFetch({
+    const guardedFetch = createGuardedFetch({
       allowLoopback: this.allowLoopback,
       maxBytes: this.maxEnvelopeBytes,
       timeoutMs: this.deadlineMs,
@@ -282,7 +285,7 @@ export class DirectHttpBinding {
     });
     let response: Response;
     try {
-      response = await fetch(endpoint, {
+      response = await guardedFetch(endpoint, {
         method: request.method,
         headers: request.headers,
         body: request.body,
@@ -348,7 +351,7 @@ async function listen(
   if (!LOOPBACK.includes(host) && httpsTermination !== true)
     throw new Error("Non-loopback direct HTTP requires declared HTTPS termination");
   // Load the Node adapter only when listening; the handler also runs in the browser engine.
-  const { createServer } = process.getBuiltinModule("node:http") as typeof import("node:http");
+  const { createServer } = process.getBuiltinModule("http") as typeof import("http");
   const pendingHeaders = new WeakMap<
     Socket,
     { timer: ReturnType<typeof setTimeout>; expires: number }

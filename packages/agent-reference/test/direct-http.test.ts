@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// AUTHORED-BY Claude Opus 5.5
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
 import { expect, it } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
