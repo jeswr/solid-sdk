@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Regression tests for the Phase 1 supervisor review findings 2–6 and the retention policy.
  * Crashes are simulated the way a killed process looks from outside: a snapshot write that
@@ -32,7 +33,7 @@ import {
   provisionPair,
   startAgent,
 } from "./scenarios/personal.js";
-import { FileLedger, verifyLedger } from "./store/ledger.js";
+import { FileLedger, MemoryLedger, verifyLedger } from "./store/ledger.js";
 import {
   domainOwner,
   FileStateStore,
@@ -105,11 +106,14 @@ async function toProposal(
   const { alice, bob } = await provisionPair({ now: clock.now });
   const a = await startAgent(alice, londonCalendar(), { now: clock.now, accepted: ED });
   const bobCalendar = new SyntheticCalendar(newYorkCalendar());
+  // The evidence ledger is durable like the state store, so a restart reopens the same one.
+  const bobLedger = new MemoryLedger();
   const openBob = (store: StateStore, w?: (x: EffectAdapter) => EffectAdapter) =>
     startAgent(bob, newYorkCalendar(), {
       now: clock.now,
       accepted: ED,
       store,
+      ledger: bobLedger,
       calendar: bobCalendar,
       ...(w ? { wrapAdapter: w } : {}),
       runtime: { trackHandOff: true, effectTimeoutMs: 60_000 },

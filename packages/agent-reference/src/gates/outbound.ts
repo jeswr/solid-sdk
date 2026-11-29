@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 
 import {
   accessRequests,
@@ -129,7 +130,10 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
   offeror?: string;
 };
 
+type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
+
 export interface OutboundDeps {
+  readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
   readonly recordStopped?: (subject: string, conversation?: Iri) => void;
   readonly settlement?: SettlementSuite;
@@ -388,6 +392,23 @@ export class OutboundGate {
       },
       observation,
     );
+  }
+
+  checkTool(kind: ToolKind, tool: string, subject: string, intent?: ActionIntent): boolean {
+    if (this.deps.listedTool?.(kind, tool) !== false) return true;
+    if (intent) this.setAction(intent);
+    else this.activeAction = {};
+    const reason = "unsupported-operation";
+    this.verdict(
+      [],
+      subject,
+      "mandate",
+      "fail",
+      "The tool is absent from the signed implementation statement.",
+      { reason },
+    );
+    this.decide("stop", "The implementation statement does not list the proposed tool.", reason);
+    return false;
   }
 
   rejectEffect(intent: ActionIntent, reason: string): readonly CheckVerdict[] {

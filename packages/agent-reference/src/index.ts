@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * `@jeswr/agent-reference` — the reference agent runtime, lifted out of
  * `@jeswr/personal-agent/pilot` (which re-exports it). Every module is also reachable by its
@@ -111,10 +112,15 @@ export {
 } from "./profile/configurations.js";
 export { type ContentType, type ContentVocabulary, freeStrings } from "./profile/content.js";
 export {
+  BASELINE_REQUIRED_SCENARIOS,
+  baselineClaim,
   buildDescription,
+  type ConformanceClaim,
+  ConformanceClaimError,
   type DescribedPolicyModule,
   type ImplementationDescription,
   type OperationDescription,
+  type ScenarioRunManifest,
   selectConfiguration,
 } from "./profile/description.js";
 export {

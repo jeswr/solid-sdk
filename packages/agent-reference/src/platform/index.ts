@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 
@@ -41,6 +43,8 @@ export {
 } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 export { open } from "fs/promises";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+export { createServer, type IncomingMessage, type ServerResponse } from "http";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 export { registerHooks } from "module";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers

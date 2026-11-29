@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
 import ts from "typescript";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
@@ -136,6 +137,7 @@ const nodeOnly = new Set([
   "appendFileSync",
   "chmodSync",
   "closeSync",
+  "createServer",
   "existsSync",
   "fileURLToPath",
   "fstatSync",

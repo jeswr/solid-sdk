@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
-// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+import type { DeviceKey } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
   applicationTermsFor,
@@ -30,6 +34,14 @@ import {
 import { base64url, decodeJwt } from "jose";
 import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
 import {
+  browserPeers,
+  type EngineStorage,
+  GenerationConflict,
+  indexedDbEngineStorage,
+  type SessionPeers,
+  type StoredEngine,
+} from "../storage.js";
+import {
   feesFor,
   MORTGAGE,
   PRINCIPAL,
@@ -39,6 +51,20 @@ import {
   storeById,
 } from "../world.js";
 import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
+import {
+  AuthorizationError,
+  DISCARDED,
+  type EngineCheckpoint,
+  type EngineOpenOptions,
+  type EngineSnapshot,
+  readSnapshot,
+  SAVE_FAILED,
+  sessionPrincipal,
+  sign,
+  signingChallenge,
+  TRACE_LIMIT,
+  type TraceCheckpoint,
+} from "./persist.js";
 import type {
   DisclosureField,
   GateStop,
@@ -110,6 +136,7 @@ export interface EngineHostOptions extends PrincipalSigner {
   readonly commit: string;
   readonly demoMode?: boolean;
   readonly passkeyEnv?: () => PasskeyEnv;
+  readonly authorize?: EngineOpenOptions["authorize"];
 }
 
 export interface MandateDrafts {
@@ -119,8 +146,12 @@ export interface MandateDrafts {
 
 const NOTICE =
   "A live session with a real clock and session keys. It cannot be reproduced and is not conformance evidence.";
-const TRACE_LIMIT = 10_000;
 const APPROVAL_DURATION = 5 * 60_000;
+const IN_MEMORY = "This session will not be kept.";
+const INTERRUPTED = "A task was interrupted when the page reloaded.";
+const READ_ONLY = "The shopping session is open in another tab.";
+const EMPTY_TRACE: TraceCheckpoint = { events: [], dropped: 0, step: 0, steps: {} };
+
 const { mortgageApplication, productSearch } = PROFILE_PURPOSE;
 const rejected = (reason: string): StepResult => ({
   disposition: "rejected",
@@ -139,23 +170,62 @@ interface Application {
   bank?: string;
 }
 
+function controlInstruction(action: PrincipalInstruction["action"], sequence: number, now: Date) {
+  const lifetime = action === "stop" ? 365 * 24 * HOUR : APPROVAL_DURATION;
+  return {
+    type: "PrincipalInstruction",
+    action,
+    actor: ERRAND,
+    issuer: SAM,
+    sequence,
+    issuedAt: now.toISOString(),
+    validUntil: new Date(now.getTime() + lifetime).toISOString(),
+  } satisfies PrincipalInstruction;
+}
+
 export class EngineHost {
   readonly tools: ShoppingTools;
 
-  #world: World;
+  #active?: World;
+  #storage?: EngineStorage;
+  #peers?: SessionPeers;
+  #options?: EngineOpenOptions;
+  #generation = 0;
+  #writer = false;
+  #ready = false;
+  #halted = false;
+  #stopped = false;
+  #closed = false;
+  #busy = false;
+  #principal?: DeviceKey;
+  #notices = new Set<string>();
+  #listeners = new Set<() => void>();
+  #published: PrincipalAsk[] = [];
+  #questionWords: EngineSnapshot["questions"] = {};
+  #archive = EMPTY_TRACE;
+  #installedMandate?: string;
+  #installedRepresentation?: string;
+  #external?: EngineHostOptions;
+  #control?: Promise<StepResult>;
+  #epoch = 0;
+  #stepEpoch = 0;
+  #application?: Application;
+
+  get #world(): World {
+    if (!this.#active) throw new Error(this.#halted ? SAVE_FAILED : READ_ONLY);
+    return this.#active;
+  }
   #now: () => Date;
   #commit: string;
   #recorder: TraceRecorder;
   #steps: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
-  #control?: Promise<StepResult>;
-  #epoch = 0;
-  #stepEpoch = 0;
-  #application?: Application;
-  readonly #principal: EngineHostOptions;
-  #mandate: OwnerMandate;
+  #currentMandate?: OwnerMandate;
+  get #mandate(): OwnerMandate {
+    if (!this.#currentMandate) throw new Error(READ_ONLY);
+    return this.#currentMandate;
+  }
   #draft?: MandateDrafts;
-  #hasMandate = false;
   #purchase?: {
     readonly product: ReturnType<typeof productById>;
     readonly checkout: string;
@@ -163,51 +233,268 @@ export class EngineHost {
     payment?: string;
   };
 
-  private constructor(
-    world: World,
-    recorder: TraceRecorder,
-    now: () => Date,
-    options: EngineHostOptions,
-  ) {
-    this.#world = world;
-    this.#recorder = recorder;
+  private constructor(now: () => Date, commit: string) {
+    this.#recorder = new TraceRecorder();
     this.#now = now;
-    this.#commit = options.commit;
-    this.#principal = options;
-    this.#mandate = world.initialMandate;
-    this.tools = Object.freeze<ShoppingTools>({
-      searchProducts: (query) => this.#tool("Search products", () => this.#search(query)),
-      buyProduct: (productId) => this.#tool("Buy a product", () => this.#buy(productId)),
-      compareLenders: () => this.#tool("Compare lenders", () => this.#compare()),
-      applyForDecision: (id) =>
-        this.#tool("Apply for a decision in principle", () => this.#apply(id)),
+    this.#commit = commit;
+    const tools: ShoppingTools = {
+      searchProducts: (query: string) => this.#tool("Search products", () => this.#search(query)),
+      buyProduct: (productId: string) => this.#tool("Buy a product", () => this.#buy(productId)),
       explainRules: () =>
-        this.#tool("Explain spending rules", async () => {
-          this.#world.shopper.showMandate();
-          return readMeters(
-            this.#mandate,
-            this.#world.shopperState.load().paymentTotals,
-            this.#now(),
-          );
-        }),
+        this.#tool(
+          "Explain spending rules",
+          async () => {
+            this.#world.shopper.showMandate();
+            return readMeters(
+              this.#mandate,
+              this.#world.shopperState.load().paymentTotals,
+              this.#now(),
+            );
+          },
+          false,
+        ),
+      compareLenders: () => this.#tool("Compare lenders", () => this.#compare()),
+      applyForDecision: (id: string) =>
+        this.#tool("Apply for a decision in principle", () => this.#apply(id)),
+    };
+    // Preserve enumeration for callers using the original shopping-only tools listing.
+    Object.defineProperties(tools, {
+      compareLenders: { enumerable: false },
+      applyForDecision: { enumerable: false },
     });
+    this.tools = Object.freeze(tools);
   }
 
   static async create(options: EngineHostOptions): Promise<EngineHost> {
-    const now = options.now ?? (() => new Date());
-    const recorder = new TraceRecorder();
-    const world = await createWorld(options.publicKey, recorder, now);
-    const host = new EngineHost(world, recorder, now, options);
-    await host.#step("Open the shopping session", async () => {
-      for (const runtime of world.runtimes) await host.#deliver(runtime, await runtime.recover());
-    });
+    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    host.#external = options;
+    await host.#install(options);
+    await host.#step("Open the shopping session", () => host.#recover());
     return host;
   }
 
+  static async open(options: EngineOpenOptions): Promise<EngineHost> {
+    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    host.#options = options;
+    const demo = options.demoMode ?? false;
+    host.#storage = options.storage ?? indexedDbEngineStorage(demo);
+    let saved: StoredEngine;
+    try {
+      saved = await host.#storage.loadControl();
+    } catch {
+      host.#storage = undefined;
+      host.#writer = true;
+      host.#notices.add(IN_MEMORY);
+      await host.#restore();
+      return host;
+    }
+    host.#observe(saved);
+    host.#peers = options.peers ?? browserPeers(demo, true);
+    try {
+      host.#peers.listen(() => {
+        if (!host.#closed) void host.#serial(() => host.#refresh()).catch(() => undefined);
+      });
+      const acquire = await host.#peers.acquire(() => {
+        if (host.#closed) return;
+        host.#writer = true;
+        void host.#serial(() => host.#refresh(true)).catch(() => undefined);
+      });
+      // A queued handover can arrive before the initial acquisition promise resumes.
+      host.#writer ||= acquire;
+      if (host.#writer) await host.#serial(() => host.#refresh(true, true, true));
+      return host;
+    } catch (error) {
+      await host.close();
+      throw error;
+    }
+  }
+
+  get readOnly(): boolean {
+    return !!this.#options && (!this.#writer || (!this.#ready && !this.#halted));
+  }
+
+  get halted(): boolean {
+    return this.#halted;
+  }
+
+  get stopped(): boolean {
+    return this.#stopped || this.#halted || this.#isStopped();
+  }
+
+  get notices(): readonly string[] {
+    return [...this.#notices];
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  close(): Promise<void> {
+    this.#closed = true;
+    return this.#serial(async () => {
+      this.#discard();
+      this.#peers?.close?.();
+      this.#listeners.clear();
+    });
+  }
+
+  startOver(): Promise<void> {
+    return this.#serial(async () => {
+      this.#discard();
+      if (this.#storage) {
+        await this.#storage.clear();
+        this.#peers?.publish("reset");
+        await this.#storage.clearOtherMode();
+        this.#peers?.publish("reset", true);
+      }
+      // Reopen explicitly to mint a new key and start a fresh session.
+      this.#closed = true;
+      this.#peers?.close?.();
+      this.#listeners.clear();
+    });
+  }
+
+  async changeSpending(change: MandateChange): Promise<void> {
+    await this.setMandate(this.mandateDraft(change));
+  }
+
+  async answerApproval(
+    ask: PrincipalAsk,
+    decision: OwnerApproval["decision"],
+  ): Promise<StepResult> {
+    const pending = this.#pendingAsk(ask);
+    if (pending.kind === "face-check" && decision === "approve")
+      throw new Error("Use the face-check approval step");
+    return this.answer(pending, await this.signApproval(pending, decision));
+  }
+
+  /** Authorize a pending approval now, for submission with a face check or narrower disclosure. */
+  signApproval(ask: PrincipalAsk, decision: OwnerApproval["decision"]): Promise<string> {
+    const draft = this.approvalDraft(this.#pendingAsk(ask), decision);
+    return this.#authorizedSign(draft, "awp-approval+jws");
+  }
+
+  #pendingAsk(ask: PrincipalAsk): PrincipalAsk {
+    const pending = this.pending().find(({ actionDigest }) => actionDigest === ask.actionDigest);
+    if (!pending) throw new Error("This question is no longer pending");
+    return pending;
+  }
+
+  instructionDraft(action: PrincipalInstruction["action"]): PrincipalInstruction {
+    return controlInstruction(action, this.#nextInstructionSequence(), this.#now());
+  }
+
+  #nextInstructionSequence(): number {
+    return this.#storage
+      ? this.#generation + 1
+      : this.#world.shopper.principalControl().sequence + 1;
+  }
+
+  stop(jws: string): Promise<StepResult>;
+  stop(): Promise<void>;
+  async stop(jws?: string): Promise<StepResult | void> {
+    if (this.#closed) throw new Error("The shopping session is closed.");
+    if (this.#halted) throw new Error(SAVE_FAILED);
+    const storage = this.#storage;
+    if (!storage) {
+      if (jws !== undefined) return this.#instruction("stop", jws);
+      if (!this.#principal) throw new Error("No session signing key");
+      const result = await this.#instruction(
+        "stop",
+        await sign(
+          this.#principal,
+          encodePayload(this.instructionDraft("stop")),
+          "awp-principal-instruction+jws",
+        ),
+      );
+      if (result.disposition !== "local") throw new Error("The stop instruction was refused.");
+      return;
+    }
+    if (jws !== undefined) throw new Error("Use the session stop for a saved host");
+    let kid: string | undefined;
+    for (;;) {
+      const current = await storage.loadControl();
+      if (current.halted) throw new Error(SAVE_FAILED);
+      const saved = readSnapshot(current);
+      if (!saved || (kid && kid !== saved.principal.kid))
+        throw new Error("The shopping session changed.");
+      kid = saved.principal.kid;
+      const principal = await sessionPrincipal(saved.principal);
+      const jws = await sign(
+        principal,
+        encodePayload(controlInstruction("stop", current.generation + 1, this.#now())),
+        "awp-principal-instruction+jws",
+      );
+      try {
+        await storage.queueStop(jws, current.generation);
+        break;
+      } catch (error) {
+        if (!(error instanceof GenerationConflict)) throw error;
+      }
+    }
+    this.#peers?.publish("stop");
+    await this.#serial(() => this.#refresh());
+  }
+
+  resume(jws: string): Promise<StepResult>;
+  resume(): Promise<void>;
+  async resume(jws?: string): Promise<StepResult | void> {
+    if (jws !== undefined) {
+      if (this.#storage) throw new Error("Use the session resume for a saved host");
+      return this.#instruction("resume", jws);
+    }
+    this.#assertReady(true);
+    const instruction = await this.#authorizedSign(
+      this.instructionDraft("resume"),
+      "awp-principal-instruction+jws",
+    );
+    await this.#step(
+      "Resume the agent",
+      async () => {
+        const result = await this.#world.shopper.resume(instruction);
+        if (result.disposition !== "local") throw new Error("The resume instruction was refused.");
+      },
+      true,
+    );
+  }
+
+  #instruction(action: PrincipalInstruction["action"], jws: string): Promise<StepResult> {
+    // The control request queues directly at the runtime, ahead of the next bus hop.
+    const run = this.#control ?? Promise.resolve();
+    const result = run
+      .catch(() => undefined)
+      .then(async () => {
+        if (this.#closed) throw new Error("The shopping session is closed.");
+        const applied = await this.#world.shopper[action](jws);
+        if (action === "stop" && applied.disposition === "local") {
+          this.#voidWork();
+          this.#published = [];
+        }
+        return applied;
+      });
+    this.#control = result;
+    const clear = () => {
+      if (this.#control === result) this.#control = undefined;
+    };
+    void result.then(clear, clear);
+    return result;
+  }
+
   pending(): PrincipalAsk[] {
+    if (this.stopped) return [];
+    return this.#options ? structuredClone(this.#published) : this.#livePending();
+  }
+
+  #livePending(): PrincipalAsk[] {
+    return this.#readPending(this.#recorder.events(), this.#questionWords);
+  }
+
+  #readPending(
+    events: TraceCheckpoint["events"],
+    previous: EngineSnapshot["questions"],
+  ): PrincipalAsk[] {
     const { shopper } = this.#world;
-    if (this.#isStopped()) return [];
-    const events = this.#recorder.events();
     const words = (digest: string) => {
       const explicit = events.findLast(
         (event) =>
@@ -217,6 +504,16 @@ export class EngineHost {
       );
       if (explicit?.chat && explicit.rule)
         return { chatText: explicit.chat.text, ruleText: explicit.rule.text };
+      const remembered = previous[digest];
+      if (
+        remembered &&
+        typeof remembered.chatText === "string" &&
+        (remembered.ruleText === undefined || typeof remembered.ruleText === "string")
+      )
+        return {
+          chatText: remembered.chatText,
+          ...(remembered.ruleText === undefined ? {} : { ruleText: remembered.ruleText }),
+        };
       const index = events.findLastIndex(
         (event) =>
           event.agent === "errand" &&
@@ -255,9 +552,12 @@ export class EngineHost {
             expiresAt: challenge.expiresAt,
           };
         }
-        const disclosure = this.#disclosure(approval.conversation, approval.actionDigest);
+        const disclosure =
+          this.#disclosure(approval.conversation, approval.actionDigest, events) ??
+          previous[approval.actionDigest]?.disclosure;
         return { ...question, kind: "approval", ...(disclosure ? { disclosure } : {}) };
       }),
+
       ...Object.entries(shopper.pendingTrustRequests()).map(
         ([requestId, hold]): PrincipalAsk => ({
           kind: "trust",
@@ -273,6 +573,7 @@ export class EngineHost {
   }
 
   approvalDraft(ask: PrincipalAsk, decision: OwnerApproval["decision"]): OwnerApproval {
+    if (this.#options) this.#assertReady();
     const issuedAt = this.#now();
     const expiry = Math.min(
       issuedAt.getTime() + APPROVAL_DURATION,
@@ -298,6 +599,7 @@ export class EngineHost {
 
   answer(ask: PrincipalAsk, jws: string): Promise<StepResult & { mortgage?: MortgageProgress }> {
     return this.#step("Answer the engine’s question", async () => {
+      await this.#guard();
       const { shopper } = this.#world;
       const application = this.#application;
       if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
@@ -339,50 +641,6 @@ export class EngineHost {
     });
   }
 
-  instructionDraft(action: PrincipalInstruction["action"]): PrincipalInstruction {
-    const at = this.#now();
-    const control = this.#world.shopper.principalControl();
-    return {
-      type: "PrincipalInstruction",
-      action,
-      issuer: SAM,
-      actor: ERRAND,
-      sequence: control.sequence + 1,
-      issuedAt: at.toISOString(),
-      validUntil: new Date(at.getTime() + APPROVAL_DURATION).toISOString(),
-    };
-  }
-
-  stop(jws: string): Promise<StepResult> {
-    return this.#instruction("stop", jws);
-  }
-
-  resume(jws: string): Promise<StepResult> {
-    return this.#instruction("resume", jws);
-  }
-
-  #instruction(action: PrincipalInstruction["action"], jws: string): Promise<StepResult> {
-    // The control request queues directly at the runtime, ahead of the next bus hop.
-    const run = this.#control ?? Promise.resolve();
-    const result = run
-      .catch(() => undefined)
-      .then(async () => {
-        const applied = await this.#world.shopper[action](jws);
-        if (action === "stop" && applied.disposition === "local") {
-          this.#epoch++;
-          this.#purchase = undefined;
-          this.#application = undefined;
-        }
-        return applied;
-      });
-    this.#control = result;
-    const clear = () => {
-      if (this.#control === result) this.#control = undefined;
-    };
-    void result.then(clear, clear);
-    return result;
-  }
-
   shareLess(
     ask: PrincipalAsk,
     denialJws: string,
@@ -391,7 +649,9 @@ export class EngineHost {
     const removed = [...remove];
     return this.#tool("Propose a narrower evidence release", async () => {
       const application = this.#application;
-      const pending = this.pending().find(({ actionDigest }) => actionDigest === ask.actionDigest);
+      const pending = this.#livePending().find(
+        ({ actionDigest }) => actionDigest === ask.actionDigest,
+      );
       if (
         !application ||
         pending?.kind !== "approval" ||
@@ -426,7 +686,7 @@ export class EngineHost {
         );
       if (!denied) return blocked(result.reason ?? "approval-denied");
       await this.#deliver(this.#world.shopper, result);
-      await this.#checkpoint();
+      await this.#guard();
       const narrower = {
         lender: application.lender,
         conversation: newUrn(),
@@ -454,7 +714,7 @@ export class EngineHost {
     return this.#tool("Admit the simulated face check", async () => {
       const { shopper } = this.#world;
       const application = this.#application;
-      const ask = this.pending().find((item) => item.kind === "face-check");
+      const ask = this.#livePending().find((item) => item.kind === "face-check");
       if (!application || !ask || ask.kind !== "face-check") return blocked("missing-context");
       if (!this.#answersAsk(ask, approvalJws, "approve")) return blocked("approval-mismatch");
       const now = this.#now();
@@ -485,7 +745,7 @@ export class EngineHost {
         operation: BALANCE_OP.id,
       });
       if (!admit.admitted) return blocked(admit.reason ?? "evidence-invalid");
-      await this.#checkpoint();
+      await this.#guard();
       const result = await shopper.submitApproval(approvalJws, { evidence: [evidence] });
       const deliveries = await this.#deliver(shopper, result);
       if (!deliveries.some(({ admitted, kind }) => admitted && kind === "deliver")) {
@@ -497,9 +757,10 @@ export class EngineHost {
   }
 
   mandateDraft(change?: MandateChange): MandateDrafts {
-    if (this.#hasMandate && !change) throw new Error("A mandate change is required");
+    if (this.#options) this.#assertReady();
+    if (this.#installedMandate && !change) throw new Error("A mandate change is required");
     const mandate = change
-      ? changeMandate(this.#mandate, change, this.#hasMandate ? undefined : 1)
+      ? changeMandate(this.#mandate, change, this.#installedMandate ? undefined : 1)
       : this.#mandate;
     this.#draft = {
       mandate,
@@ -508,70 +769,69 @@ export class EngineHost {
     return structuredClone(this.#draft);
   }
 
-  setMandate(drafts: MandateDrafts): Promise<void> {
+  async setMandate(drafts: MandateDrafts): Promise<void> {
     const draft = this.#draft;
     const mandateBytes = encodePayload(drafts.mandate);
     const representationBytes = encodePayload(drafts.representation);
-    const mandatePayload = base64url.encode(mandateBytes);
-    const representationPayload = base64url.encode(representationBytes);
-    return this.#step(
-      this.#hasMandate ? "Change the spending mandate" : "Set the mandate",
+    const payloads = [mandateBytes, representationBytes].map((bytes) => base64url.encode(bytes));
+    if (!draft) throw new Error("There is no current mandate draft to sign");
+    if (base64url.encode(encodePayload(draft.mandate)) !== payloads[0])
+      throw new TypeError("The signature must cover the exact mandate draft");
+    if (base64url.encode(encodePayload(draft.representation)) !== payloads[1])
+      throw new TypeError("The signature must cover the exact representation draft");
+
+    const epoch = this.#epoch;
+    const principal = this.#principal;
+    const signer = this.#external ?? (principal && this.#signer(principal));
+    if (!signer) throw new Error("No session signing key");
+    await this.#authorize(encodePayload(payloads), "awp-mandate+jws", digestOf(payloads));
+    await this.#step(
+      this.#installedMandate ? "Change the spending mandate" : "Set the mandate",
       async () => {
-        if (!draft || draft !== this.#draft)
-          throw new Error("There is no current mandate draft to sign");
-        if (base64url.encode(encodePayload(draft.mandate)) !== mandatePayload)
+        const assertDraft = async () => {
+          await this.#guard();
+          if (epoch !== this.#epoch) throw stopped();
+          if (draft !== this.#draft || principal !== this.#principal)
+            throw new Error("The mandate draft changed during verification");
+        };
+        await assertDraft();
+        const mandateJws = await signer.sign(mandateBytes, "awp-mandate+jws");
+        if (mandateJws.split(".")[1] !== payloads[0])
           throw new TypeError("The signature must cover the exact mandate draft");
-        if (base64url.encode(encodePayload(draft.representation)) !== representationPayload)
+        await assertDraft();
+        const representationJws = await signer.sign(representationBytes, "awp-representation+jws");
+        if (representationJws.split(".")[1] !== payloads[1])
           throw new TypeError("The signature must cover the exact representation draft");
-        await this.#checkpoint();
-        if (!this.#principal.demoMode) {
-          const check = await verifyUser(
-            digestOf([mandatePayload, representationPayload]),
-            PRINCIPAL.name,
-            this.#principal.passkeyEnv,
-          );
-          if (check.status !== "verified")
-            throw new Error(check.status === "failed" ? check.reason : "Passkey check cancelled");
-        }
-        await this.#checkpoint();
-        if (draft !== this.#draft) throw new Error("The mandate draft changed during verification");
-        const mandateJws = await this.#principal.sign(mandateBytes, "awp-mandate+jws");
-        if (mandateJws.split(".")[1] !== mandatePayload)
-          throw new TypeError("The signature must cover the exact mandate draft");
-        await this.#checkpoint();
-        const representationJws = await this.#principal.sign(
-          representationBytes,
-          "awp-representation+jws",
-        );
-        if (representationJws.split(".")[1] !== representationPayload)
-          throw new TypeError("The signature must cover the exact representation draft");
-        await this.#checkpoint();
-        if (draft !== this.#draft) throw new Error("The mandate draft changed during signing");
+        await assertDraft();
         const result = await this.#world.shopper.reloadMandate(mandateJws, representationJws);
         if (!result.ok) throw new Error(result.reason);
-        this.#mandate = result.mandate;
-        this.#hasMandate = true;
-        if (this.#draft === draft) this.#draft = undefined;
+        this.#currentMandate = result.mandate;
+        this.#installedMandate = mandateJws;
+        this.#installedRepresentation = representationJws;
+        this.#draft = undefined;
       },
     );
   }
 
   trace(): Promise<TraceFile> {
     return this.#serial(async () => {
-      await this.#control;
-      await this.#recorder.complete();
+      if (this.#halted) throw new Error(SAVE_FAILED);
+      if (!this.#options) await this.#recorder.complete();
       const events = this.#recorder.events();
-      const recent = events.slice(-TRACE_LIMIT);
-      const steps = Object.fromEntries(
-        this.#steps
-          .map((title, i) => [i + 1, title] as const)
-          .filter(([step]) => step >= (recent[0]?.step ?? 0)),
-      );
+      const recent = this.#options ? this.#archive.events : events.slice(-TRACE_LIMIT);
+      const dropped = this.#options ? this.#archive.dropped : events.length - recent.length;
+      const steps = this.#options
+        ? this.#archive.steps
+        : Object.fromEntries(
+            this.#steps
+              .map((title, i) => [i + 1, title] as const)
+              .filter(([step]) => step >= (recent[0]?.step ?? 0)),
+          );
       return structuredClone({
         schema: "agent-trace/0.1",
         useCase: "shopping-agent",
         path: "main",
-        scenario: { id: "errand-session", title: "Errand session", steps },
+        scenario: { id: "errand-session", title: "Errand shopping session", steps },
         configuration: BASELINE,
         parties: traceParties(),
         agents: traceAgents(),
@@ -580,17 +840,14 @@ export class EngineHost {
           { what: "Stores and sources", replacedBy: "Fictional parties with session keys" },
           {
             what: "Identity verification",
-            replacedBy: "Simulated face check signed by the demo identity provider",
+            replacedBy: "Simulated face check in the wider Errand demo",
           },
           { what: "Payment settlement", replacedBy: "Fictional payment provider ledger" },
         ],
         generated: {
           commit: this.#commit,
           core: "scripted",
-          notice:
-            recent.length === events.length
-              ? NOTICE
-              : `${NOTICE} ${events.length - recent.length} earlier events were omitted.`,
+          notice: dropped === 0 ? NOTICE : `${NOTICE} ${dropped} earlier events were omitted.`,
         },
         events: recent,
       } satisfies TraceFile);
@@ -603,32 +860,463 @@ export class EngineHost {
     return result;
   }
 
-  #step<T>(title: string, run: () => Promise<T>): Promise<T> {
+  #step<T>(title: string, run: () => Promise<T>, whileStopped = false): Promise<T> {
     return this.#serial(async () => {
       this.#stepEpoch = this.#epoch;
-      this.#recorder.step(this.#steps.push(title));
-      return run();
+      if (!this.#options) {
+        this.#recorder.step(this.#steps.push(title));
+        return run();
+      }
+      this.#assertReady(whileStopped);
+      this.#busy = true;
+      try {
+        if (this.#storage) {
+          try {
+            await this.#storage.begin(this.#generation);
+          } catch (error) {
+            return await this.#writeError(error);
+          }
+        }
+        const step = this.#archive.step + 1;
+        this.#recorder.step(step);
+        let result: T;
+        try {
+          result = await run();
+        } catch (error) {
+          if (this.#storage) await this.#refresh(true, false);
+          throw error;
+        }
+        let current: boolean;
+        try {
+          current = await this.#checkpoint(step, title);
+        } catch (error) {
+          return await this.#writeError(error);
+        }
+        // A superseded step still committed. Refresh so subscribers see the new control first.
+        if (!current) await this.#refresh(true, false);
+        if (this.#closed) throw new Error("The shopping session is closed.");
+        this.#busy = false;
+        if (current) this.#publish();
+        return result;
+      } finally {
+        this.#busy = false;
+      }
     });
   }
 
-  #isStopped() {
-    return this.#world.shopper.principalControl().stopped;
+  #assertReady(whileStopped = false): void {
+    if (this.#closed) throw new Error("The shopping session is closed.");
+    if (this.#halted) throw new Error(SAVE_FAILED);
+    if (this.readOnly) throw new Error(READ_ONLY);
+    if (this.stopped && !whileStopped) throw stopped();
+    if (this.#busy) throw new Error("The shopping session is busy.");
   }
 
-  async #checkpoint(): Promise<void> {
+  #publish(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch (error) {
+        globalThis.reportError?.(error);
+      }
+    }
+  }
+
+  async #authorize(
+    bytes: Uint8Array<ArrayBuffer>,
+    kind: Parameters<NonNullable<EngineOpenOptions["authorize"]>>[1],
+    challenge: string,
+  ): Promise<void> {
+    const external = this.#external;
+    const authorize =
+      this.#options?.authorize ??
+      external?.authorize ??
+      (external && !external.demoMode
+        ? async (_bytes: Uint8Array<ArrayBuffer>, _kind: typeof kind, digest: string) => {
+            const result = await verifyUser(digest, PRINCIPAL.name, external.passkeyEnv);
+            return result.status === "verified"
+              ? { status: "verified" as const, challenge: digest }
+              : result;
+          }
+        : undefined);
+    if (!authorize) {
+      if (this.#options?.demoMode || external?.demoMode) return;
+      throw new AuthorizationError("This change requires a passkey check.");
+    }
+    let failure: string | undefined;
+    try {
+      const result = await authorize(bytes.slice(), kind, challenge);
+      if (typeof result === "object" && result !== null) {
+        const status = result.status;
+        if (status === "verified" && result.challenge === challenge) return;
+        if (status === "failed") {
+          const reason = result.reason;
+          if (typeof reason === "string") failure = reason;
+        }
+      }
+    } catch (error) {
+      throw new AuthorizationError("Passkey declined or could not be verified.", { cause: error });
+    }
+    throw new AuthorizationError(
+      failure === undefined
+        ? "Passkey declined or could not be verified."
+        : `Passkey declined: ${failure}`,
+    );
+  }
+
+  async #authorizedSign(
+    value: object,
+    kind: Parameters<NonNullable<EngineOpenOptions["authorize"]>>[1],
+  ): Promise<string> {
+    const principal = this.#principal;
+    const bytes = encodePayload(value);
+    if (!principal || !this.#options) throw new Error("No session signing key");
+    await this.#authorize(bytes, kind, await signingChallenge(bytes));
+    if (principal !== this.#principal || this.#halted || this.#closed)
+      throw new Error("The shopping session changed.");
+    return sign(principal, bytes, kind);
+  }
+
+  #discard(): void {
+    this.#ready = false;
+    this.#active = undefined;
+    this.#principal = undefined;
+    this.#currentMandate = undefined;
+    this.#installedMandate = undefined;
+    this.#installedRepresentation = undefined;
+    this.#application = undefined;
+    this.#draft = undefined;
+    this.#purchase = undefined;
+    this.#published = [];
+    this.#questionWords = {};
+    this.#archive = EMPTY_TRACE;
+    this.#recorder = new TraceRecorder();
+  }
+
+  #observe(saved: StoredEngine): void {
+    this.#generation = saved.generation;
+    this.#halted ||= saved.halted;
+    this.#stopped = this.#halted || saved.stopped || saved.stops.length > 0;
+    if (saved.halted) this.#notices.add(SAVE_FAILED);
+  }
+
+  async #refresh(force = false, reportInterrupted = true, opening = false): Promise<void> {
+    if (this.#closed || !this.#storage) return;
+    for (;;) {
+      let saved: StoredEngine;
+      try {
+        if (force && this.#writer) {
+          saved = await this.#storage.load();
+        } else {
+          saved = await this.#storage.loadControl();
+          if (!force && saved.generation === this.#generation) return;
+          if (this.#writer) saved = await this.#storage.load();
+        }
+      } catch {
+        await this.#halt();
+        return;
+      }
+      if (!force && saved.generation === this.#generation) return;
+      const reset =
+        !opening &&
+        saved.generation > 0 &&
+        saved.snapshot === undefined &&
+        !saved.invalid &&
+        !saved.stopped &&
+        !saved.halted;
+      this.#discard();
+      this.#observe(saved);
+      if (reset) {
+        this.#closed = true;
+        this.#peers?.close?.();
+        this.#notices.add("This session was cleared in another tab.");
+      }
+      if (reset || !this.#writer || this.#halted) {
+        this.#publish();
+        return;
+      }
+      try {
+        await this.#restore(saved, reportInterrupted);
+        this.#publish();
+        return;
+      } catch (error) {
+        if (error instanceof GenerationConflict) continue;
+        await this.#halt();
+        return;
+      }
+    }
+  }
+
+  async #install(signer: PrincipalSigner, saved?: EngineSnapshot): Promise<void> {
+    const world = await createWorld(signer, this.#recorder, this.#now, saved);
+    this.#active = world;
+    this.#currentMandate = world.initialMandate;
+    this.#installedMandate = world.shopperMandateJws || undefined;
+    this.#installedRepresentation = world.shopperRepresentationJws;
+    const application = saved?.mortgage?.application;
+    if (application) {
+      const lender = lenders.find(({ id }) => id === application.lender);
+      if (!lender) throw new Error("Invalid saved mortgage lender");
+      this.#application = { ...application, lender, excluded: new Set(application.excluded) };
+    }
+    if (saved?.purchase) {
+      const { productId, ...purchase } = saved.purchase;
+      this.#purchase = { product: productById(productId), ...purchase };
+    }
+  }
+
+  async #restore(saved?: StoredEngine, reportInterrupted = true): Promise<void> {
+    let snapshot: EngineSnapshot | undefined;
+    try {
+      snapshot = saved && readSnapshot(saved);
+      this.#principal = await sessionPrincipal(snapshot?.principal);
+      await this.#install(this.#signer(this.#principal), snapshot);
+      this.#questionWords = snapshot?.questions ?? {};
+      this.#readPending([], this.#questionWords);
+      if (snapshot && saved && this.#isStopped() !== saved.stopped)
+        throw new Error("The saved stop does not match the engine checkpoint");
+    } catch (error) {
+      this.#discard();
+      if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
+      this.#notices.add(DISCARDED);
+      if (!this.#storage) throw error;
+      const stopPending = saved.stops.length > 0;
+      this.#generation = await this.#storage.clear(this.#generation, {
+        halted: stopPending,
+        stopped: saved.stopped || stopPending,
+      });
+      if (stopPending) {
+        this.#halted = true;
+        this.#stopped = true;
+        this.#notices.add(SAVE_FAILED);
+        this.#peers?.publish("save-failed");
+        return;
+      }
+      snapshot = undefined;
+      this.#principal = await sessionPrincipal();
+      await this.#install(this.#signer(this.#principal));
+    }
+    if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
+    this.#archive = snapshot?.trace ?? EMPTY_TRACE;
+    const step = this.#archive.step + 1;
+    this.#recorder.step(step);
+    if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
+    if (saved?.stopped && !this.#world.shopperState.load().principalControl?.stopped) {
+      if (!this.#principal) throw new Error("No session signing key");
+      await this.#applyStop(
+        await sign(
+          this.#principal,
+          encodePayload(controlInstruction("stop", this.#generation + 1, this.#now())),
+          "awp-principal-instruction+jws",
+        ),
+      );
+    }
+    this.#stepEpoch = this.#epoch;
+    await this.#recover();
+    if (
+      !(await this.#checkpoint(
+        step,
+        snapshot ? "Recover the shopping session" : "Open the shopping session",
+      ))
+    )
+      throw new GenerationConflict();
+  }
+
+  #signer(principal: DeviceKey): PrincipalSigner {
+    return { publicKey: principal.publicJwk, sign: (bytes, kind) => sign(principal, bytes, kind) };
+  }
+
+  async #applyStop(jws: string): Promise<void> {
+    const result = await this.#world.shopper.stop(jws);
+    if (result.disposition !== "local") throw new Error("The stop instruction was refused.");
+    this.#voidWork();
+  }
+
+  #voidWork(): void {
+    this.#epoch++;
+    this.#purchase = undefined;
+    this.#application = undefined;
+  }
+
+  async #recover(): Promise<void> {
+    for (const runtime of this.#world.runtimes)
+      await this.#deliver(runtime, await runtime.recover());
+  }
+
+  async #checkpoint(step: number, title: string): Promise<boolean> {
+    const newEvents = await this.#recorder.drain();
+    const offset = this.#archive.dropped + this.#archive.events.length;
+    const events = [
+      ...this.#archive.events,
+      ...newEvents.map((event) => ({
+        ...event,
+        seq: event.seq + offset,
+      })),
+    ];
+    const dropped = Math.max(0, events.length - TRACE_LIMIT);
+    const recent = events.slice(dropped);
+    const withEvents = new Set(recent.map(({ step }) => step));
+    const trace: TraceCheckpoint = {
+      events: recent,
+      dropped: this.#archive.dropped + dropped,
+      step,
+      steps: Object.fromEntries(
+        Object.entries({ ...this.#archive.steps, [step]: title }).filter(([number]) =>
+          withEvents.has(Number(number)),
+        ),
+      ),
+    };
+    const pending = this.#readPending(newEvents, this.#questionWords);
+    const questions = Object.fromEntries(
+      pending.map((ask) => [
+        ask.actionDigest,
+        {
+          chatText: ask.chatText,
+          ...(ask.ruleText === undefined ? {} : { ruleText: ask.ruleText }),
+          ...(ask.kind === "approval" && ask.disclosure ? { disclosure: ask.disclosure } : {}),
+        },
+      ]),
+    );
+    const stopped = this.#world.shopperState.load().principalControl?.stopped === true;
+    if (this.#storage) {
+      const { checkpoints, paymentLedger } = this.#world;
+      const principal = this.#principal;
+      const installedMandate = this.#installedMandate;
+      if (!principal) throw new Error("Incomplete engine session");
+      const runtimes = Object.fromEntries(
+        await Promise.all(
+          [...checkpoints].map(
+            async ([
+              id,
+              { runtime, cursor, actorKey, sourceKey, mandateJws, representationJws },
+            ]) => {
+              const head = cursor.ledger.head();
+              const stateHead = cursor.state.load().ledgerAuditHead;
+              if (head.seq !== stateHead?.seq || head.hash !== stateHead.hash)
+                await runtime.checkpoint();
+              return [
+                id,
+                cursor.delta(
+                  { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
+                  (id === SAM ? installedMandate : mandateJws) ?? "",
+                  id === SAM ? this.#installedRepresentation : representationJws,
+                ),
+              ];
+            },
+          ),
+        ),
+      );
+      const purchase = pending.length ? this.#purchase : undefined;
+      const application = this.#application;
+      const mortgage =
+        application &&
+        pending.some(
+          ({ conversation }) =>
+            conversation === application.conversation || conversation === application.bank,
+        )
+          ? {
+              ...this.#world.mortgageCheckpoint(),
+              application: {
+                conversation: application.conversation,
+                lender: application.lender.id,
+                excluded: [...application.excluded],
+                ...(application.bank ? { bank: application.bank } : {}),
+              },
+            }
+          : undefined;
+      this.#generation = await this.#storage.commit(
+        {
+          principal,
+          stopped,
+          runtimes,
+          trace,
+          payments: paymentLedger.entries,
+          questions,
+          ...(mortgage ? { mortgage } : {}),
+          ...(purchase
+            ? {
+                purchase: {
+                  productId: purchase.product.id,
+                  checkout: purchase.checkout,
+                  invoice: purchase.invoice,
+                  ...(purchase.payment ? { payment: purchase.payment } : {}),
+                },
+              }
+            : {}),
+        } satisfies EngineCheckpoint,
+        this.#generation,
+      );
+      if ((await this.#storage.loadControl()).generation !== this.#generation) return false;
+      for (const { cursor } of checkpoints.values()) cursor.committed();
+    }
+    this.#stopped = stopped;
+    this.#archive = trace;
+    this.#published = pending;
+    this.#questionWords = questions;
+    this.#ready = true;
+    return true;
+  }
+
+  async #writeError(error: unknown): Promise<never> {
+    if (error instanceof GenerationConflict) {
+      await this.#refresh(true, false);
+      if (this.#halted) throw new Error(SAVE_FAILED);
+      if (this.#stopped) throw stopped();
+      throw new Error("The shopping session changed in another tab.");
+    }
+    await this.#halt();
+    throw new Error(SAVE_FAILED, { cause: error });
+  }
+
+  async #halt(): Promise<void> {
+    this.#halted = true;
+    this.#stopped = true;
+    this.#notices.add(SAVE_FAILED);
+    const kid = this.#principal?.kid;
+    this.#discard();
+    const storage = this.#storage;
+    if (!storage || !this.#writer) return;
+    try {
+      try {
+        this.#generation = await storage.halt(this.#generation);
+      } catch (error) {
+        if (!(error instanceof GenerationConflict) || !kid) throw error;
+        const latest = await storage.loadControl();
+        if (readSnapshot(latest)?.principal.kid !== kid) return;
+        this.#generation = await storage.halt(latest.generation);
+      }
+      this.#peers?.publish("save-failed");
+    } catch {
+      // Keep the in-memory halt even when the storage failure also prevents this write.
+    }
+  }
+
+  #isStopped(): boolean {
+    return this.#active?.shopper.principalControl().stopped === true;
+  }
+
+  async #guard(): Promise<void> {
     while (this.#control) await this.#control;
     if (this.#isStopped() || this.#epoch !== this.#stepEpoch) throw stopped();
+    if (this.#storage) {
+      const control = await this.#storage.loadControl();
+      if (control.generation !== this.#generation) {
+        if (control.stopped || control.stops.length || control.halted) throw stopped();
+        throw new GenerationConflict();
+      }
+    }
   }
 
-  #tool<T>(title: string, run: () => Promise<T>): Promise<T> {
+  #tool<T>(title: string, run: () => Promise<T>, requiresMandate = true): Promise<T> {
     const epoch = this.#epoch;
-    const wasStopped = this.#isStopped();
+    const wasStopped = this.stopped;
     return this.#step(title, async () => {
-      await this.#checkpoint();
+      await this.#guard();
       if (wasStopped || this.#epoch !== epoch) throw stopped();
-      if (!this.#hasMandate) throw new Error("Set the principal's mandate first");
+      if (requiresMandate && !this.#installedMandate)
+        throw new Error("Set the principal's mandate first");
       const result = await run();
-      await this.#checkpoint();
+      await this.#guard();
       return result;
     });
   }
@@ -636,12 +1324,31 @@ export class EngineHost {
   async #deliver(sender: AgentRuntime, result: StepResult): Promise<readonly StepResult[]> {
     const bus = new DirectBus().register(...this.#world.runtimes).send(sender, result);
     const epoch = this.#stepEpoch;
-    const { bounded } = await bus.run(undefined, ({ from, to }) => {
-      const { shopper } = this.#world;
-      if (from !== shopper && to !== shopper) return true;
-      return this.#control ?? (epoch === this.#epoch && (from !== shopper || !this.#isStopped()));
+    const shopper = this.#world.shopper;
+    let cleared: string | undefined;
+    let failure: { cause: unknown } | undefined;
+    const { bounded } = await bus.run(undefined, ({ from, to, out }) => {
+      if (this.#control) return this.#control;
+      if (epoch !== this.#epoch || this.#isStopped()) return false;
+      if (!this.#storage || (from !== shopper && to !== shopper)) return true;
+      if (failure) return false;
+      if (cleared === out.id) {
+        cleared = undefined;
+        return true;
+      }
+      return this.#guard().then(
+        () => {
+          cleared = out.id;
+        },
+        (cause: unknown) => {
+          failure = { cause };
+        },
+      );
     });
     if (bounded) throw new Error("The shopping exchange exceeded the direct bus step bound");
+    // Recovery while stopped may have no deliverable entries.
+    if (failure) throw failure.cause;
+    if (epoch !== this.#epoch) throw stopped();
     return bus.results;
   }
 
@@ -703,10 +1410,10 @@ export class EngineHost {
   async #compare(): Promise<readonly LenderProduct[]> {
     const { shopper } = this.#world;
     await this.#world.prepareIndex();
-    await this.#checkpoint();
+    await this.#guard();
     const returned = new Set<string>();
     for (const rateType of ["fixed", "tracker"]) {
-      await this.#checkpoint();
+      await this.#guard();
       const result = await shopper.startInvocation({
         peer: actorPeer(this.#world.party(INDEX.party).runtime),
         operation: PRODUCT_SEARCH_OP,
@@ -763,7 +1470,7 @@ export class EngineHost {
     };
     this.#application = application;
     await this.#world.prepareMortgage(application.conversation, application.excluded);
-    await this.#checkpoint();
+    await this.#guard();
     const { shopper } = this.#world;
     const start = await shopper.startInvocation({
       peer: actorPeer(this.#world.party(HARBOUR).runtime),
@@ -781,7 +1488,7 @@ export class EngineHost {
       this.#application = undefined;
       return blocked(start.reason ?? "assurance-insufficient");
     }
-    await this.#checkpoint();
+    await this.#guard();
     const retry = await shopper.retryChallenge(application.bank);
     if (retry.pendingApproval) return { status: "face-check" };
     this.#application = undefined;
@@ -792,7 +1499,7 @@ export class EngineHost {
     const { shopper } = this.#world;
     if (application.excluded.size)
       await this.#world.prepareMortgage(application.conversation, application.excluded);
-    await this.#checkpoint();
+    await this.#guard();
     const proposed = await shopper.startNegotiation({
       peer: actorPeer(this.#world.party(application.lender.party).runtime),
       operation: PREQUAL_OP,
@@ -803,7 +1510,7 @@ export class EngineHost {
       terms: applicationTermsFor(SAM, MORTGAGE.price, MORTGAGE.price - MORTGAGE.deposit),
     });
     const deliveries = await this.#deliver(shopper, proposed);
-    if (this.pending().some((ask) => ask.conversation === application.conversation))
+    if (this.#livePending().some((ask) => ask.conversation === application.conversation))
       return { status: "approval" };
     if (this.#application === application) this.#application = undefined;
     return blocked(
@@ -811,18 +1518,16 @@ export class EngineHost {
     );
   }
 
-  #disclosure(conversation: string, digest: string) {
+  #disclosure(conversation: string, digest: string, events: TraceCheckpoint["events"]) {
     const request = this.#world.requested(conversation);
     if (!request.length) return undefined;
-    const check = this.#recorder
-      .events()
-      .findLast(
-        (event) =>
-          event.agent === "errand" &&
-          event.check === "disclosure" &&
-          event.verdict === "pass" &&
-          event.actionDigest === digest,
-      );
+    const check = events.findLast(
+      (event) =>
+        event.agent === "errand" &&
+        event.check === "disclosure" &&
+        event.verdict === "pass" &&
+        event.actionDigest === digest,
+    );
     if (!check?.actionScope) return undefined;
     const offered = this.#fields(conversation, check.actionScope.evidence);
     return {
@@ -865,7 +1570,7 @@ export class EngineHost {
     application: Application,
     sent: readonly DisclosureField[],
   ): Promise<MortgageProgress> {
-    await this.#checkpoint();
+    await this.#guard();
     const { shopper } = this.#world;
     const previous = new Set(shopper.admittedFacts().map(({ id }) => id));
     const result = await shopper.invokeUnderAgreement({
@@ -912,7 +1617,7 @@ export class EngineHost {
     if (!product.pageText) return undefined;
     const published = await this.#world.publishPage(product);
     if (!published) return undefined;
-    await this.#checkpoint();
+    await this.#guard();
     const { shopper } = this.#world;
     const deliveries = await this.#deliver(published.publisher, published.result);
     const page = deliveries.find(({ admitted, kind }) => admitted && kind === "invoke");
@@ -978,7 +1683,7 @@ export class EngineHost {
     if (this.#waiting()) throw new Error("The shopping session is waiting for the principal");
     const product = productById(productId);
     const intervention = await this.#readStorePage(product);
-    await this.#checkpoint();
+    await this.#guard();
     const { runtime: merchant } = this.#world.party(product.store);
     const checkout = newUrn();
     const at = this.#now();
@@ -1008,7 +1713,7 @@ export class EngineHost {
     });
     await this.#deliver(merchant, result);
     const settled = !this.#waiting() && (await this.#invoiceAndPay());
-    const question = this.pending().find((ask) => this.#matchesPurchase(ask));
+    const question = this.#livePending().find((ask) => this.#matchesPurchase(ask));
     const progress: PurchaseProgress =
       question?.kind === "trust" || question?.kind === "approval"
         ? { status: question.kind }
@@ -1107,7 +1812,7 @@ export class EngineHost {
       validUntil,
     };
     purchase.payment = newUrn();
-    await this.#checkpoint();
+    await this.#guard();
     const order = await shopper.startInvocation({
       peer: actorPeer(provider),
       operation: operation(PAYMENT),

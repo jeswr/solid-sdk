@@ -2315,6 +2315,13 @@
         "authenticity": "data-integrity"
       },
       "world": {}
+    },
+    {
+      "id": "transport-direct-http-live",
+      "change": {
+        "transport": "direct-http"
+      },
+      "world": {}
     }
   ]
 }

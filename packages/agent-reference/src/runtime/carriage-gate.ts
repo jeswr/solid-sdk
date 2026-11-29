@@ -124,7 +124,7 @@ function emailReadable(message: AnyMessage, name: (id: string | undefined) => st
 /** Only the receive hand-off calls this; existing gates still decide all message semantics. */
 export async function receiveCarriage(
   input: unknown,
-  meta: { binding?: string },
+  meta: { binding?: string; directHttp?: object },
   gate: InboundGate,
   name: (id: string | undefined) => string,
   accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
@@ -146,7 +146,8 @@ export async function receiveCarriage(
   try {
     const notices: CarriageNotice[] = [];
     let hasDescriptionHint = false;
-    if (!isDelivery(input)) wire = carriageWire(input as ByteMessage);
+    if (!isDelivery(input))
+      wire = carriageWire(input as ByteMessage, meta.directHttp !== undefined);
     else {
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
@@ -235,6 +236,7 @@ export async function receiveCarriage(
     rate.carriageRefused();
     return {
       disposition: "rejected",
+      ...(meta.directHttp ? { malformedCarriage: true as const } : {}),
       reason,
       detail: error instanceof Error ? error.message : "Invalid carriage",
       outbound: [],

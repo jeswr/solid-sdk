@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Domain adapters plug into the runtime as OPERATION HANDLERS.
  *
@@ -305,6 +306,13 @@ export interface EffectAdapter {
   reconcile(key: string, params?: JsonObject): Promise<EffectResult>;
 }
 
+/** The gate's signed inventory uses exact operation versions and effect adapter IDs. */
+export interface ImplementationTools {
+  readonly operations: readonly string[];
+  readonly effects: readonly string[];
+}
+
 export function operationKey(ref: OperationRef): string {
-  return `${ref.id}@${ref.version}`;
+  // Only the final unescaped @ separates the operation ID and version.
+  return `${ref.id}@${ref.version.replaceAll("%", "%25").replaceAll("@", "%40")}`;
 }

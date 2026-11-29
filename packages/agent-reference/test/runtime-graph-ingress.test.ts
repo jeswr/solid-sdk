@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f)
 import { DataFactory } from "n3";
 import { expect, it, vi } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
@@ -415,12 +416,14 @@ it("leaves credential references unresolved after a refused message and restores
   if (!refusedRecord) throw new Error("Missing refused message record");
   delete refusedRecord.credentialsAdmitted;
   store.save(refusedState);
+  const refusedHead = ledger.head();
+  const refusedLedger = MemoryLedger.from(ledger.entries(), { expectedHead: refusedHead });
   const resumed = await open(store);
   expect(await resumed.receive(citingWire)).toEqual(baseline);
 
   // Changing a recorded refusal without resealing it cannot restore the credential.
   let readingRefusedMessage = false;
-  const tampered = ledger.entries().map((entry) => {
+  const tampered = refusedLedger.entries().map((entry) => {
     const { record } = entry;
     if (record.type === "message-in") readingRefusedMessage = record.id === unaccepted.id;
     if (
@@ -434,12 +437,12 @@ it("leaves credential references unresolved after a refused message and restores
     }
     return entry;
   });
-  expect(tampered).not.toEqual(ledger.entries());
-  const readTampered = vi.spyOn(ledger, "entries").mockReturnValue(tampered);
+  expect(tampered).not.toEqual(refusedLedger.entries());
+  const readTampered = vi.spyOn(refusedLedger, "entries").mockReturnValue(tampered);
   try {
     const tamperedStore = new MemoryStateStore();
     tamperedStore.save(refusedState);
-    const tamperedRestart = await open(tamperedStore, ledger);
+    const tamperedRestart = await open(tamperedStore, refusedLedger);
     expect(await tamperedRestart.receive(citingWire)).toMatchObject({
       disposition: "rejected",
       reason: "record-unavailable",
@@ -452,7 +455,11 @@ it("leaves credential references unresolved after a refused message and restores
   const admitted = await resumed.receive(carryingWire);
   expect(admitted.disposition, `${admitted.reason}: ${admitted.detail}`).toBe("accepted");
   const oldState = store.load();
-  const restarted = await open(store);
+  const oldHead = ledger.head();
+  const oldEntries = ledger.entries().slice();
+  const restart = () =>
+    open(MemoryStateStore.from(oldState), MemoryLedger.from(oldEntries, { expectedHead: oldHead }));
+  const restarted = await restart();
   for (const rt of [resumed, restarted])
     expect(await rt.receive(citingWire)).toMatchObject({ disposition: "accepted" });
 
@@ -460,10 +467,9 @@ it("leaves credential references unresolved after a refused message and restores
   const oldRecord = oldState.recordMessages[carrying.id];
   if (!oldRecord) throw new Error("Missing admitted message record");
   delete oldRecord.credentialsAdmitted;
-  store.save(oldState);
-  expect(await (await open(store)).receive(citingWire)).toMatchObject({ disposition: "accepted" });
+  expect(await (await restart()).receive(citingWire)).toMatchObject({ disposition: "accepted" });
 
-  const entries = ledger.entries();
+  const entries = oldEntries;
   const messageIndex = entries.findIndex(
     ({ record }) => record.type === "message-in" && record.id === carrying.id,
   );
@@ -478,8 +484,8 @@ it("leaves credential references unresolved after a refused message and restores
     for (const [index, entry] of entries.entries()) {
       if (index !== missing) retained.append(entry.record, entry.at);
     }
-    store.save(oldState);
-    expect(await (await open(store, retained)).receive(citingWire)).toMatchObject({
+    const state = MemoryStateStore.from({ ...oldState, ledgerAuditHead: retained.head() });
+    expect(await (await open(state, retained)).receive(citingWire)).toMatchObject({
       disposition: "rejected",
       reason: "record-unavailable",
       detail: "A retained legacy credential has no matching recorded admission.",
