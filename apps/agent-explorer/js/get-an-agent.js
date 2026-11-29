@@ -20,16 +20,16 @@
       <div class="cards two routes">
         <section class="card">
           <h2>Route 1. Connect the assistant you already use.</h2>
-          <p class="route-status"><span class="status next">Being built</span></p>
+          <p class="route-status"><span class="status next">Preview, source only</span></p>
           <p>Keep the assistant you have. An adapter sits between it and the outside world. The assistant still does the thinking. The adapter runs the two gates: it checks what comes in, decides what may go out, holds the keys and keeps the record.</p>
-          <p>The adapter is not finished. These parts exist today:</p>
+          <p>These parts are available as source:</p>
           <ul class="plain">
             <li><strong>A pod connector.</strong> A Model Context Protocol server that lets an assistant read, and if you allow it write, a personal data store. It is source code, not a hosted service, and it does not yet run the two gates.</li>
             <li><strong>Message carriage over MCP and A2A.</strong> The reference agent can already carry signed messages as tool calls and as agent-to-agent tasks. You can step through recorded runs of both.</li>
-            <li><strong>What is missing.</strong> One package that joins these and puts both gates around an assistant.</li>
+            <li><strong>A gate adapter preview.</strong> One package runs both gates around an existing assistant. MCP assistants only. There is no hosted service and no outside security review.</li>
           </ul>
           ${mcp || a2a ? '<div class="start-links">' + mcp + a2a + '</div>' : ''}
-          <p class="small muted">You will need: an assistant that can use outside tools.</p>
+          <p class="small muted">You will need: an assistant that can connect to an MCP server over stdio.</p>
         </section>
         <section class="card">
           <h2>Route 2. Use a hosted agent.</h2>

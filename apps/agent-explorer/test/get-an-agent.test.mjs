@@ -19,6 +19,17 @@ test('the setup page explains both routes and the fictional research preview', (
   assert.doesNotMatch(page.html({ a2a: true }), /Step through a run over MCP/);
 });
 
+test('Route 1 describes the source preview and its limits', () => {
+  const html = page.html();
+  const route = html.split('Route 1.')[1].split('Route 2.')[0];
+  assert.match(route, /Preview, source only/);
+  assert.match(route, /both gates/);
+  assert.match(route, /MCP assistants only/);
+  assert.match(route, /no hosted service and no outside security review/);
+  assert.doesNotMatch(route, /What is missing|Being built/);
+  assert.match(html, /Neither is ready for everyday use yet/);
+});
+
 test('the setup page links locally or to the source repository and has no signup controls', () => {
   const html = page.html({ mcp: true, a2a: true, errand: true });
   assert.doesNotMatch(html, /<form|<input|<textarea|mailto:|\b(?:sign up now|join|waitlist|available now)\b/i);
