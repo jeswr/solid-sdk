@@ -12,6 +12,11 @@ import {
 } from "@jeswr/agent-consent";
 import type { ActivityEntry, Chat, ChatMessage } from "./types.js";
 
+export interface LedgerEntry extends SpendRecord {
+  /** Identifies a reservation across reloads, even if a concurrent tab used the same order ref. */
+  readonly reservationId?: string;
+}
+
 export interface Snapshot {
   readonly version: 1;
   readonly key: DeviceKey;
@@ -22,7 +27,7 @@ export interface Snapshot {
   readonly consumedApprovals: readonly string[];
   readonly revokedRules: readonly string[];
   readonly retiredRules: readonly string[];
-  readonly ledger: readonly SpendRecord[];
+  readonly ledger: readonly LedgerEntry[];
   readonly declined: readonly (readonly [string, number])[];
   readonly stopped: boolean;
   readonly interruptedChat?: string;
@@ -142,7 +147,7 @@ export function indexedDbStorage(
 export type PeerEvent = "stop" | "reset" | "save-failed";
 
 export interface SessionPeers {
-  acquire(): Promise<boolean>;
+  acquire(onHandover?: () => void): Promise<boolean>;
   listen(receive: (event: PeerEvent) => void): void;
   publish(event: PeerEvent, otherMode?: boolean): void;
 }
@@ -155,7 +160,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
     // Generation checks still protect writes when the browser cannot broadcast.
   }
   return {
-    acquire: () =>
+    acquire: (onHandover) =>
       new Promise<boolean>((resolve) => {
         const locks = navigator.locks;
         if (!locks) {
@@ -167,6 +172,14 @@ export function browserPeers(demoMode: boolean): SessionPeers {
             resolve(lock !== null);
             // The browser releases the lock when this document is destroyed.
             if (lock) return new Promise<void>(() => {});
+            if (onHandover) {
+              void locks
+                .request(databaseName(demoMode), { mode: "exclusive" }, () => {
+                  onHandover();
+                  return new Promise<void>(() => {});
+                })
+                .catch(() => undefined);
+            }
           })
           .catch(() => resolve(true));
       }),
@@ -378,6 +391,7 @@ const snapshotShape = shape({
       amount: isMoney,
       at: isUtcTimestamp,
       refunded: optional(bool),
+      reservationId: optional(string),
     }),
   ),
   declined: list(
@@ -389,7 +403,7 @@ const snapshotShape = shape({
   ordinal: count,
 } satisfies Record<keyof Snapshot, Check>);
 
-function isSnapshot(value: unknown): value is Snapshot {
+export function isSnapshot(value: unknown): value is Snapshot {
   if (!snapshotShape(value)) return false;
   const snapshot = value as Snapshot;
   const ids = new Set(snapshot.chats.map((chat) => chat.id));

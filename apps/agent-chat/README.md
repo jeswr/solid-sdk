@@ -56,10 +56,12 @@ again, including any approvals or face check it needs. If IndexedDB is unavailab
 works in memory and shows “This session will not be kept.” Simulated Face ID uses a separate
 snapshot and key, and its exports and recorded face checks are marked simulated.
 
-With Web Locks, the first tab owns its mode and others are read-only. Reload a read-only
-tab after closing the active tab to take over. Stop and Start over update open tabs.
-IndexedDB checks the snapshot generation before each write, including in browsers without
-Web Locks. If another tab wrote first, Errand reloads the saved state and asks you to retry.
+With Web Locks, each mode has one writable tab. Read-only tabs queue for ownership and
+reload the saved session automatically when their turn comes. Stop works from any tab.
+Errand saves Stop and notifies open tabs to cancel their work. Start over also updates open
+tabs. IndexedDB checks the snapshot generation before each write, including in browsers
+without Web Locks. If another tab wrote first, Errand reloads the saved state. It reapplies
+Stop and cancelled-order rollbacks automatically and asks you to retry ordinary actions.
 Errand saves a spend reservation before placing an order. If a save fails, Errand stops,
 removes spending authority and tries to replace the saved session with a stopped state.
 

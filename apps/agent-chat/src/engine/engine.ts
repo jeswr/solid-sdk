@@ -35,7 +35,6 @@ import {
   type ShareAction,
   type SpendingRule,
   type SpendingRuleRecord,
-  type SpendRecord,
   type StepUpAction,
   signRecord,
   summarizeDraft,
@@ -45,6 +44,8 @@ import { type PasskeyEnv, type UserCheck, verifyUser } from "../ui/passkey.js";
 import { Parties } from "./parties.js";
 import {
   GenerationConflict,
+  isSnapshot,
+  type LedgerEntry,
   type PeerEvent,
   restoreSnapshot,
   type SessionPeers,
@@ -113,6 +114,18 @@ type ApprovalAttempt = {
   verified?: { result: SuccessfulCheck; responseDigest: string; prepared: PreparedApproval };
 };
 type Done = "done" | "denied" | "stopped" | "blocked" | "expired";
+type SafetyEdit = "stop" | { reservationId: string };
+
+function applySafetyEdits(snapshot: Snapshot, edits: readonly SafetyEdit[]): Snapshot {
+  if (!edits.length) return snapshot;
+  const stopped = snapshot.stopped || edits.includes("stop");
+  const ledger = snapshot.ledger.filter(
+    (entry) => !edits.some((edit) => edit !== "stop" && edit.reservationId === entry.reservationId),
+  );
+  return stopped === snapshot.stopped && ledger.length === snapshot.ledger.length
+    ? snapshot
+    : { ...snapshot, stopped, ledger };
+}
 
 export class StoppedError extends Error {
   constructor() {
@@ -140,7 +153,7 @@ export class Engine {
   private readonly approvalRecords = new Map<string, string>();
   private readonly consumedApprovals: string[] = [];
   private readonly attestations = new Map<string, string>();
-  private readonly ledger: SpendRecord[] = [];
+  private readonly ledger: LedgerEntry[] = [];
   private readonly history = new Map<string, { purchases: number; shares: number }>();
   private readonly declined = new Map<string, number>();
   private resolver: Resolver | undefined;
@@ -160,6 +173,8 @@ export class Engine {
   private transition?: Promise<void>;
   private write?: Promise<void>;
   private dirty = false;
+  private readonly safetyEdits: SafetyEdit[] = [];
+  private stopping = false;
   private workingChat?: string;
   private ordinal = INITIAL_ORDINAL;
   readonly ready: Promise<void>;
@@ -191,7 +206,7 @@ export class Engine {
 
   private async init(): Promise<void> {
     this.peers?.listen((event) => void this.onPeer(event));
-    const writable = (await this.peers?.acquire()) ?? true;
+    const writable = (await this.peers?.acquire(() => void this.onPeer("handover"))) ?? true;
     this.set({ readOnly: !writable });
     const repair = await this.restore(writable);
     this.key ??= await createDeviceKey();
@@ -246,6 +261,7 @@ export class Engine {
       this.ordinal = snapshot.ordinal;
       this.ledger.push(...snapshot.ledger);
       for (const spend of this.ledger) {
+        if (spend.reservationId) continue;
         const purchases = this.history.get(spend.merchant)?.purchases ?? 0;
         this.history.set(spend.merchant, { purchases: purchases + 1, shares: 0 });
       }
@@ -272,7 +288,7 @@ export class Engine {
         chats: snapshot.chats,
         activeChat: snapshot.activeChat,
         activity,
-        stopped: snapshot.stopped,
+        stopped: snapshot.stopped || this.stopping,
         rules,
         ...(discardedRecords
           ? {
@@ -319,25 +335,76 @@ export class Engine {
     };
   }
 
-  private persist(): void {
-    if (!this.storageEnabled || !this.storage || this.state.resetting) return;
-    this.dirty = true;
-    if (this.write) return;
+  private persist(edit?: SafetyEdit): void {
     const storage = this.storage;
+    if (!storage) return;
+    if (edit) this.safetyEdits.push(edit);
+    else {
+      if (!this.storageEnabled || this.state.resetting) return;
+      this.dirty = true;
+    }
+    if (this.write) return;
     this.write = (async () => {
       // Collapse synchronous updates and serialize transactions so an older write cannot win.
       await Promise.resolve();
       try {
-        while (this.dirty && this.storageEnabled) {
+        while ((this.dirty && this.storageEnabled) || this.safetyEdits.length > 0) {
+          const edits = this.safetyEdits.splice(0);
+          const stop = edits.includes("stop");
           this.dirty = false;
-          this.generation = await storage.save(this.snapshot(), this.generation);
+          try {
+            const replayed = await this.saveChanges(storage, edits);
+            if (stop) this.peers?.publish("stop");
+            if (replayed && !this.transition) {
+              this.beginTransition(stop);
+              await this.reload();
+            }
+          } catch (error) {
+            if (edits.length || !this.state.resetting) await this.handleWriteError(error);
+          } finally {
+            if (stop) this.stopping = false;
+          }
         }
-      } catch (error) {
-        if (!this.state.resetting) await this.handleWriteError(error);
       } finally {
         this.write = undefined;
       }
     })();
+  }
+
+  /** Replay only safety edits when the local snapshot can't be saved. Return true to reload. */
+  private async saveChanges(
+    storage: SessionStorage,
+    edits: readonly SafetyEdit[],
+  ): Promise<boolean> {
+    if (this.storageEnabled) {
+      try {
+        this.generation = await storage.save(
+          applySafetyEdits(this.snapshot(), edits),
+          this.generation,
+        );
+        return false;
+      } catch (error) {
+        if (!(error instanceof GenerationConflict) || !edits.length) throw error;
+      }
+    }
+    while (true) {
+      const { generation, snapshot, stopped } = await storage.load();
+      try {
+        if (isSnapshot(snapshot)) {
+          const updated = applySafetyEdits(snapshot, edits);
+          if (updated !== snapshot) {
+            await storage.save(updated, generation);
+            return true;
+          }
+        } else if (!stopped && edits.includes("stop")) {
+          await storage.clear(generation, true);
+          return true;
+        }
+        return generation !== this.generation;
+      } catch (error) {
+        if (!(error instanceof GenerationConflict)) throw error;
+      }
+    }
   }
 
   async flushPersistence(): Promise<void> {
@@ -392,7 +459,7 @@ export class Engine {
     this.declined.clear();
     this.seq = 1;
     this.ordinal = INITIAL_ORDINAL;
-    this.state = { ...this.emptyState(), resetting: true };
+    this.state = { ...this.emptyState(), resetting: true, stopped: this.stopping };
   }
 
   private beginTransition(stop = false): void {
@@ -402,11 +469,12 @@ export class Engine {
     this.set({ resetting: true, ...(stop ? { stopped: true } : {}) });
   }
 
-  private async reload(): Promise<void> {
+  private async reload(handover = false): Promise<void> {
     this.discardState();
     const restored = await this.restore(false);
     if (this.state.storageNotice) this.set({ stopped: true });
     if (restored !== "loaded" && restored !== "changed") this.key = await createDeviceKey();
+    if (handover) this.set({ readOnly: false });
     this.finishTransition();
   }
 
@@ -416,13 +484,15 @@ export class Engine {
     this.set({ deviceKid: this.key.kid, resetting: false });
   }
 
-  private async onPeer(event: PeerEvent): Promise<void> {
+  private async onPeer(event: PeerEvent | "handover"): Promise<void> {
     await this.ready;
     while (this.transition) await this.transition;
     const task = (async () => {
       // A conflicting write may already be reloading a snapshot.
       if (this.state.resetting) await this.flushPersistence();
-      this.beginTransition(event !== "reset");
+      this.beginTransition(event === "stop" || event === "save-failed");
+      // A cancelled order may need to release its reservation before we load the snapshot.
+      await this.actionQueue;
       await this.flushPersistence();
       if (event === "save-failed") {
         this.dropRules();
@@ -434,7 +504,7 @@ export class Engine {
             "Errand stopped in another tab. The saved session could not be cleared and may return after reload.",
         });
       } else {
-        await this.reload();
+        await this.reload(event === "handover");
       }
     })();
     this.transition = task;
@@ -748,9 +818,20 @@ export class Engine {
 
   /** One tap stops everything at once; pending approvals are cancelled. */
   stop(): void {
-    if (this.state.stopped || this.state.readOnly || this.state.resetting) return;
+    if (this.stopping || this.state.resetting) return;
+    if (this.storage && !this.state.deviceKid) {
+      void this.ready.then(() => this.stop());
+      return;
+    }
+    const record = !this.state.stopped && !this.state.readOnly;
+    if (!record && !this.storage) return;
+    if (this.storage) {
+      this.stopping = true;
+      this.persist("stop");
+    }
     this.cancelRun();
     this.set({ stopped: true });
+    if (!record) return;
     this.push(this.state.activeChat, { type: "stopped" });
     this.log({
       outcome: "stop",
@@ -759,13 +840,11 @@ export class Engine {
       checks: [],
       authority: "You pressed Stop. Nothing runs until you resume.",
     });
-    void this.flushPersistence().then(() => {
-      if (this.state.stopped && !this.state.storageNotice) this.peers?.publish("stop");
-    });
   }
 
   resume(): void {
-    if (this.state.resetting || this.state.readOnly || this.state.resumeBlocked) return;
+    if (this.stopping || this.state.resetting || this.state.readOnly || this.state.resumeBlocked)
+      return;
     if (this.runController.signal.aborted) this.runController = new AbortController();
     this.set({ stopped: false });
     this.log({ outcome: "go", filter: "asked", summary: "You resumed Errand", checks: [] });
@@ -1505,8 +1584,10 @@ export class Engine {
     const orderRef = `SC-${this.ordinal}`;
     const digest = this.digestOf(a);
     const ruleId = rule?.id;
-    const reservation: SpendRecord = {
+    const reservationId = crypto.randomUUID();
+    const reservation: LedgerEntry = {
       id: orderRef,
+      reservationId,
       ...(ruleId ? { ruleId } : {}),
       merchant: a.recipient.id,
       category: a.category,
@@ -1526,12 +1607,13 @@ export class Engine {
       if (retry) receipt = undefined;
     } finally {
       if (!receipt) {
-        const index = this.ledger.indexOf(reservation);
+        const index = this.ledger.findIndex((entry) => entry.reservationId === reservationId);
         if (index !== -1) {
           this.ledger.splice(index, 1);
-          this.persist();
-          await this.flushPersistence();
+          this.set({ rules: this.ruleViews(this.state.rules.map(({ rule }) => rule)) });
         }
+        this.persist({ reservationId });
+        await this.flushPersistence();
       }
     }
     if (retry) {
@@ -1546,6 +1628,9 @@ export class Engine {
       );
       return "blocked";
     }
+    const index = this.ledger.indexOf(reservation);
+    const { reservationId: _reservationId, ...spend } = reservation;
+    this.ledger[index] = spend;
     const h = this.history.get(a.recipient.id) ?? { purchases: 0, shares: 0 };
     this.history.set(a.recipient.id, { ...h, purchases: h.purchases + 1 });
     const authority = outcome.authority ?? "You approved this purchase";

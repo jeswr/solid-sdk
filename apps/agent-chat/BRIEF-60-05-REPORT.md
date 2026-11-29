@@ -84,3 +84,30 @@ The worktree is uncommitted. The full workspace gate was omitted because it woul
   revocations from verified signed records.
 - Review finding 5. Label or omit restored display-only inbound evidence whose party
   signatures cannot be re-verified.
+
+## Review round 2
+
+- Stop works in read-only and writable tabs, including browsers without Web Locks.
+  A generation conflict retries against the latest saved session with Stop on. After
+  saving, the tab broadcasts Stop to cancel active work in the other tabs in that mode.
+  The controls can send Stop again from a tab that still shows an earlier stopped state.
+- Read-only tabs queue for their mode’s Web Lock. When the owner closes, the next tab
+  reloads the latest snapshot before enabling edits. The notice explains the handover.
+- Cancelled and unconfirmed orders release their saved spend reservation even if another
+  tab wrote first. A unique reservation ID lets the retry preserve other ledger entries.
+- Four unit cases reproduced the review findings before the fix and pass afterward.
+  The two-page Playwright case now presses Stop in the read-only page during the owner’s
+  approval prompt and checks that the follower takes over after the owner closes.
+
+| Command | Result |
+| --- | --- |
+| `pnpm run test` in `apps/agent-chat` | 187 passed. Line coverage is 97.06%. All configured thresholds passed. |
+| `pnpm run typecheck` in `apps/agent-chat` | Passed. |
+| `pnpm run lint` in `apps/agent-chat` | Passed with six existing CSS warnings. |
+| `pnpm run lint:root` | Passed with existing warnings. |
+| `pnpm exec playwright test --list` | Listed 18 tests across phone and desktop. |
+| `CI=1 pnpm run test:e2e` | The Vite server could not start. A direct run returned `listen EPERM` on `127.0.0.1:5191`. Browser results remain unverified. |
+| `git diff --check` | Passed. |
+
+Changes are uncommitted. The full workspace gate would build `agent-reference` and
+regenerate its traces, so it was omitted.

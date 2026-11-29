@@ -131,17 +131,22 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
           onClick={() => engine.stop()}
-          disabled={state.stopped || state.resetting || state.readOnly}
+          disabled={state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
         >
-          <span className="dot" /> {state.stopped ? "Stopped" : "Stop"}
+          <span className="dot" /> Stop
         </button>
       </header>
 
       <main className="main">
         {(state.readOnly || state.storageNotice || state.restoreNotice) && (
           <div className="column muted" role="status">
-            {state.readOnly && <div>Errand is open in another tab. This tab is read-only.</div>}
+            {state.readOnly && (
+              <div>
+                Errand is open in another tab. You can press Stop here. When the active tab closes,
+                the next tab in line takes over automatically.
+              </div>
+            )}
             {state.storageNotice && <div>{state.storageNotice}</div>}
             {state.restoreNotice && <div>{state.restoreNotice}</div>}
           </div>

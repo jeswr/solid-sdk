@@ -391,6 +391,24 @@ describe("session persistence", () => {
     };
   }
 
+  function stubPeerChannels() {
+    const channels = new Set<Channel>();
+    class Channel extends EventTarget {
+      constructor() {
+        super();
+        channels.add(this);
+      }
+
+      postMessage(data: unknown): void {
+        for (const channel of channels) {
+          if (channel !== this)
+            queueMicrotask(() => channel.dispatchEvent(new MessageEvent("message", { data })));
+        }
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", Channel);
+  }
+
   it.each([
     "budget",
     "allowance",
@@ -453,32 +471,50 @@ describe("session persistence", () => {
     expect(await storage.snapshot()).toBeUndefined();
   });
 
-  it("locks each mode and broadcasts Stop and a reset to open pages", async () => {
+  it("retries a stale tab's Stop and cancels a run without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    stubPeerChannels();
+    const storage = memoryStorage();
+    const owner = new Session({ pace: 0, storage, peers: browserPeers(false) });
+    await owner.send("help before Stop");
+    const other = new Session({ pace: 0, storage, peers: browserPeers(false) });
+    await other.engine.ready;
+    expect(other.engine.getState().readOnly).toBe(false);
+    const task = owner.send("buy socks");
+    try {
+      await vi.waitFor(() => expect(owner.engine.getState().pending).toBeDefined());
+      await owner.engine.flushPersistence();
+      other.engine.stop();
+      await other.engine.flushPersistence();
+      expect(other.engine.getState().stopped).toBe(true);
+      expect(await storage.snapshot()).toMatchObject({ stopped: true });
+      await vi.waitFor(() => {
+        expect(owner.engine.getState()).toMatchObject({ stopped: true, resetting: false });
+        expect(owner.engine.getState().pending).toBeUndefined();
+      });
+      expect(owner.engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ type: "text", role: "user", text: "buy socks" }),
+      );
+    } finally {
+      if (!owner.engine.getState().stopped) owner.engine.stop();
+      await task;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets a read-only page stop the owner and reflects reset in both modes", async () => {
     const held = new Set<string>();
     const request = vi.fn(
       (name: string, options: LockOptions, callback: (lock: Lock | null) => unknown) => {
-        if (held.has(name)) return Promise.resolve(callback(null));
+        if (held.has(name)) {
+          return options.ifAvailable ? Promise.resolve(callback(null)) : new Promise(() => {});
+        }
         held.add(name);
         return Promise.resolve(callback({ name, mode: options.mode ?? "exclusive" }));
       },
     );
-    class Channel extends EventTarget {
-      static readonly channels = new Set<Channel>();
-
-      constructor() {
-        super();
-        Channel.channels.add(this);
-      }
-
-      postMessage(data: unknown): void {
-        for (const channel of Channel.channels) {
-          if (channel !== this)
-            queueMicrotask(() => channel.dispatchEvent(new MessageEvent("message", { data })));
-        }
-      }
-    }
     vi.stubGlobal("navigator", { locks: { request } });
-    vi.stubGlobal("BroadcastChannel", Channel);
+    stubPeerChannels();
     try {
       const demo = memoryStorage();
       const standard = memoryStorage();
@@ -502,11 +538,9 @@ describe("session persistence", () => {
         storage: demo,
       });
       await Promise.all([otherMode.send("help in standard mode"), follower.engine.ready]);
-      expect(request.mock.calls.map(([name, options]) => [name, options])).toEqual([
-        ["errand-simulated", { mode: "exclusive", ifAvailable: true }],
-        ["errand", { mode: "exclusive", ifAvailable: true }],
-        ["errand-simulated", { mode: "exclusive", ifAvailable: true }],
-      ]);
+      expect(
+        request.mock.calls.filter(([, options]) => options.ifAvailable).map(([name]) => name),
+      ).toEqual(["errand-simulated", "errand", "errand-simulated"]);
       expect(follower.engine.getState()).toMatchObject({ readOnly: true, stopped: false });
       expect(otherMode.engine.getState().readOnly).toBe(false);
       expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
@@ -517,17 +551,33 @@ describe("session persistence", () => {
       await follower.engine.startOver();
       expect(await demo.load()).toEqual(before);
 
-      owner.engine.stop();
-      await owner.engine.flushPersistence();
-      await vi.waitFor(() =>
-        expect(follower.engine.getState()).toMatchObject({
-          stopped: true,
-          resetting: false,
-        }),
-      );
+      const task = owner.send("buy socks");
+      try {
+        await vi.waitFor(() => expect(owner.engine.getState().pending).toBeDefined());
+        follower.engine.stop();
+        await follower.engine.flushPersistence();
+        expect(follower.engine.getState().stopped).toBe(true);
+        await vi.waitFor(() => {
+          expect(owner.engine.getState()).toMatchObject({ stopped: true, resetting: false });
+          expect(owner.engine.getState().pending).toBeUndefined();
+        });
+      } finally {
+        if (!owner.engine.getState().stopped) owner.engine.stop();
+        await task;
+      }
       expect(otherMode.engine.getState().stopped).toBe(false);
       follower.engine.resume();
       expect(follower.engine.getState().stopped).toBe(true);
+
+      owner.engine.resume();
+      await owner.engine.flushPersistence();
+      expect(owner.engine.getState().stopped).toBe(false);
+      expect(follower.engine.getState().stopped).toBe(true);
+      follower.engine.stop();
+      await follower.engine.flushPersistence();
+      await vi.waitFor(() =>
+        expect(owner.engine.getState()).toMatchObject({ stopped: true, resetting: false }),
+      );
 
       await owner.engine.startOver();
       await vi.waitFor(() => {
@@ -541,6 +591,47 @@ describe("session persistence", () => {
       });
       expect(await demo.snapshot()).toBeUndefined();
       expect(await standard.snapshot()).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reloads the latest snapshot before enabling a queued tab after the owner closes", async () => {
+    let grant: (() => void) | undefined;
+    const request = vi.fn(
+      (name: string, options: LockOptions, callback: (lock: Lock | null) => unknown) => {
+        const lock: Lock = { name, mode: "exclusive" };
+        if (request.mock.calls.length === 1) return Promise.resolve(callback(lock));
+        if (options.ifAvailable) return Promise.resolve(callback(null));
+        return new Promise((resolve) => {
+          grant = () => resolve(callback(lock));
+        });
+      },
+    );
+    vi.stubGlobal("navigator", { locks: { request } });
+    stubPeerChannels();
+    try {
+      const storage = memoryStorage();
+      const owner = new Session({ pace: 0, storage, peers: browserPeers(false) });
+      await owner.send("help before handover");
+      const follower = new Session({ pace: 0, storage, peers: browserPeers(false) });
+      await follower.engine.ready;
+      expect(follower.engine.getState().readOnly).toBe(true);
+      await owner.send("help from owner");
+      expect(grant).toBeTypeOf("function");
+      grant?.();
+      await vi.waitFor(() =>
+        expect(follower.engine.getState()).toMatchObject({ readOnly: false, resetting: false }),
+      );
+      await follower.send("help from new owner");
+      const saved = (await storage.snapshot()) as Snapshot;
+      expect(
+        saved.chats[0]?.messages.filter((m) => m.type === "text" && m.role === "user"),
+      ).toEqual([
+        expect.objectContaining({ text: "help before handover" }),
+        expect.objectContaining({ text: "help from owner" }),
+        expect.objectContaining({ text: "help from new owner" }),
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -601,6 +692,46 @@ describe("session persistence", () => {
     } finally {
       pause.release();
       pause.restore();
+    }
+  });
+
+  it("rolls back an unconfirmed order after another tab saves its reservation", async () => {
+    const storage = memoryStorage();
+    const { session, messages } = harness([limit(2500)], undefined, storage);
+    await session.send("buy socks");
+    const entered = deferred();
+    const release = deferred();
+    const sign = Parties.prototype.sign;
+    const spy = vi.spyOn(Parties.prototype, "sign").mockImplementation(async function (
+      this: Parties,
+      from,
+      payload,
+    ) {
+      if (!("order" in payload)) return sign.call(this, from, payload);
+      entered.resolve();
+      await release.promise;
+      return sign.call(this, from, { ...payload, actionDigest: "wrong order digest" });
+    });
+    const purchase = session.send("buy socks");
+    try {
+      await entered.promise;
+      const other = harness([], undefined, storage);
+      await other.session.engine.ready;
+      await other.session.send("help from another tab");
+      expect(((await storage.snapshot()) as Snapshot).ledger).toHaveLength(2);
+      release.resolve();
+      await purchase;
+      const saved = (await storage.snapshot()) as Snapshot;
+      expect(saved.ledger).toHaveLength(1);
+      expect(saved.chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ type: "text", role: "user", text: "help from another tab" }),
+      );
+      expect(session.engine.getState().rules[0]?.used.minor).toBe(1200);
+      expect(messages().filter((m) => m.type === "receipt")).toHaveLength(1);
+    } finally {
+      release.resolve();
+      await purchase;
+      spy.mockRestore();
     }
   });
 
@@ -776,8 +907,12 @@ describe("session persistence", () => {
       spy.mockRestore();
       await run;
     }
-    await second.session.send(prompt);
-    expect(second.asked.map((r) => r.kind)).toEqual(askedAgain);
+    const resumed = harness([deny], undefined, storage);
+    await resumed.session.engine.ready;
+    expect(resumed.session.engine.getState().stopped).toBe(true);
+    resumed.session.engine.resume();
+    await resumed.session.send(prompt);
+    expect(resumed.asked.map((r) => r.kind)).toEqual(askedAgain);
   });
 
   it("warns about bad records and clears an unsupported snapshot", async () => {

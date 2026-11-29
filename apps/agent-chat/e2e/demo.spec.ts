@@ -91,7 +91,7 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   expect(errors).toEqual([]);
 });
 
-test("a second same-mode page is read-only and reflects Stop and Start over", async ({
+test("a read-only page can stop the owner, then takes over when the owner closes", async ({
   page,
   context,
 }) => {
@@ -105,8 +105,13 @@ test("a second same-mode page is read-only and reflects Stop and Start over", as
   await expect(second.getByRole("textbox")).toBeDisabled();
   await expect(second.locator(".bubble").filter({ hasText: "help with my errand" })).toBeVisible();
 
-  await page.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
+  await send(page, "buy socks");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await second.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
   await expect(second.locator(".stopped-banner")).toBeVisible();
+  await expect(page.locator(".stopped-banner")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".receipt-head")).toHaveCount(0);
   await expect(second.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: /^(What it can do|Can do)$/ }).click();
@@ -118,6 +123,13 @@ test("a second same-mode page is read-only and reflects Stop and Start over", as
   );
   await expect(second.locator(".stopped-banner")).toHaveCount(0);
   await expect(second.getByRole("textbox")).toBeDisabled();
+  await page.getByRole("button", { name: "New chat" }).first().click();
+  await send(page, "help before closing");
+  await expect(page.getByText(/In this demo I can shop/)).toBeVisible();
+  await page.close();
+  await expect(second.getByText("Errand is open in another tab", { exact: false })).toHaveCount(0);
+  await expect(second.getByRole("textbox")).toBeEnabled();
+  await expect(second.locator(".bubble").filter({ hasText: "help before closing" })).toBeVisible();
 });
 
 test("Accounts is visible only in preview", async ({ page }) => {

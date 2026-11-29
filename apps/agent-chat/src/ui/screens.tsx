@@ -151,9 +151,9 @@ export function CanDo({
             className="btn"
             style={{ color: "var(--stop)", borderColor: "var(--stop)" }}
             onClick={onStop}
-            disabled={state.stopped || state.readOnly || state.resetting}
+            disabled={state.resetting}
           >
-            {state.stopped ? "Stopped" : `Stop ${AGENT_NAME}`}
+            Stop {AGENT_NAME}
           </button>
         </div>
         <h2>Start over</h2>
