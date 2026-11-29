@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import {
   type AgentRuntime,
   BASELINE,
@@ -41,7 +42,7 @@ type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 interface Question {
   readonly actionDigest: string;
   readonly conversation: string;
-  readonly ruleText: string;
+  readonly ruleText?: string;
   readonly chatText: string;
 }
 
@@ -128,9 +129,8 @@ export class EngineHost {
           event.kind === "ask-principal" &&
           event.actionDigest === digest,
       );
-      if (!event?.chat || !event.rule)
-        throw new Error("The engine did not record the pending question");
-      return { chatText: event.chat.text, ruleText: event.rule.text };
+      if (!event?.chat) throw new Error("The engine did not record the pending question");
+      return { chatText: event.chat.text, ...(event.rule ? { ruleText: event.rule.text } : {}) };
     };
     return [
       ...shopper.pendingApprovals().map(

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { z } from "zod";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
@@ -105,6 +106,7 @@ export interface PaymentRecord {
   /** The selected executable adapter guarantees a closed payment instruction. */
   protocolScoped: boolean;
   accountBindings?: readonly PaymentAccountNode[];
+  payeeScope?: { verifiedPayee?: string };
   binding: () => string | undefined;
   mandate: () => { reason?: string; ask?: boolean; requiresApproval?: boolean };
   approval: () => "approved" | "required" | "denied" | "unneeded";
@@ -195,8 +197,14 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     fact: string,
     reason: string,
     ask = false,
+    passReason?: string,
   ): boolean => {
-    verdicts.push({ check, ok, fact, ...(!ok ? { reason, ...(ask ? { ask } : {}) } : {}) });
+    verdicts.push({
+      check,
+      ok,
+      fact,
+      ...(ok ? (passReason ? { reason: passReason } : {}) : { reason, ...(ask ? { ask } : {}) }),
+    });
     return ok;
   };
   const finish = (): PaymentResult => {
@@ -238,10 +246,13 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
       "P3",
       !!facts.payee &&
         facts.payee === a?.duty?.payee &&
+        (!record.payeeScope || record.payeeScope.verifiedPayee === facts.payee) &&
         (record.accountBindings ?? []).every(
           (binding) => binding.account !== facts.account || binding.payee === a?.duty?.payee,
         ),
-      "The payment recipient must be the party named by the agreement's compensation duty.",
+      record.payeeScope
+        ? "The store rule requires the payment payee to match the verified offeror and compensation duty."
+        : "The payment recipient must be the party named by the agreement's compensation duty.",
       "payee-differs",
     )
   )
@@ -266,6 +277,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         : "The mandate permits this purpose and amount within its payment and period limits.",
       mandate.reason ?? "not-authorised",
       mandate.ask,
+      mandate.requiresApproval ? "limit-exceeded" : undefined,
     )
   )
     return finish();
@@ -277,6 +289,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
       "Approval covers the terms digest and this exact payment order where required.",
       approval === "denied" ? "approval-denied" : "approval-required",
       approval === "required",
+      mandate.requiresApproval && approval === "approved" ? "approval-given" : undefined,
     )
   )
     return finish();

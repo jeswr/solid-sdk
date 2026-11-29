@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 /**
  * Trust as a lookup, not one stored list (trust suite `register-chain`). A question goes
  * first to the principal's own list (scoped by task or claim type; it can also block), then
@@ -314,16 +315,19 @@ export class TrustResolver {
     );
   }
 
-  /** May `party` receive this for `task` (an operation id)? Own list, then root, then register. */
+  /** May `party` take part in `task` (an operation id)? Own list, root, then register. */
   resolveRecipient(input: {
     party: Iri;
     task: Iri;
     taskLabel: string;
     at: string;
     registeredRole?: boolean;
+    incoming?: boolean;
   }): Resolution {
     const { name } = this.opts;
-    const question = `Is ${name(input.party)} a party I can send ${input.taskLabel} to?`;
+    const question = input.incoming
+      ? `Is ${name(input.party)} allowed to send me a message for ${input.taskLabel}?`
+      : `Is ${name(input.party)} a party I can send ${input.taskLabel} to?`;
     const path: PathStep[] = [];
     const own = (this.opts.ownList ?? []).find((e) => e.party === input.party);
     if (own?.block) {
