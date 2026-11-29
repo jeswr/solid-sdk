@@ -23,6 +23,8 @@ export interface PilotLimits {
   readonly maxEvidenceItems: number;
   /** Accepted clock skew between peers. */
   readonly maxClockSkewMs: number;
+  /** Accepted future skew on signed principal instructions. */
+  readonly principalInstructionClockSkewMs: number;
   /** Max lifetime (expiresAt - createdAt) of one message. */
   readonly maxMessageLifetimeMs: number;
   /** Max messages (in + out) recorded in one conversation. */
@@ -39,6 +41,14 @@ export interface PilotLimits {
   readonly maxOutboundPerStep: number;
   /** Max delivery steps a workflow driver may run before it stops. */
   readonly maxWorkflowSteps: number;
+  /** Inbound attempts per verified key in a sliding window. */
+  readonly maxMessagesPerSenderWindow: number;
+  readonly senderWindowMs: number;
+  /** Outbound actions per task in a sliding window. */
+  readonly maxActionsPerTaskWindow: number;
+  readonly actionWindowMs: number;
+  /** Total core proposals per task, including proposals the gate refuses. */
+  readonly maxStepsPerTask: number;
 }
 
 export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
@@ -49,6 +59,7 @@ export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
   maxArrayLength: 512,
   maxEvidenceItems: 16,
   maxClockSkewMs: 5 * 60_000,
+  principalInstructionClockSkewMs: 60_000,
   maxMessageLifetimeMs: 24 * 3_600_000,
   maxMessagesPerConversation: 32,
   maxProposalRounds: 3,
@@ -57,7 +68,22 @@ export const DEFAULT_LIMITS: PilotLimits = Object.freeze({
   maxSeenMessages: 10_000,
   maxOutboundPerStep: 6,
   maxWorkflowSteps: 200,
+  maxMessagesPerSenderWindow: 64,
+  senderWindowMs: 60_000,
+  maxActionsPerTaskWindow: 64,
+  actionWindowMs: 60_000,
+  maxStepsPerTask: 128,
 });
+
+/** Maximum concurrent buckets for verified keys outside the pinned trust store. */
+export const MAX_SENDER_BUCKETS = 256;
+export const MAX_UNATTRIBUTED_MESSAGES = 8;
+export const MAX_DUPLICATE_MESSAGES = 4;
+
+/** Drop entries at or before the sliding window boundary. */
+export function withinWindow(times: readonly number[], now: number, windowMs: number): number[] {
+  return times.filter((time) => time > now - windowMs);
+}
 
 // AUTHORED-BY Codex GPT-6
 /** Public range proofs and encrypted per-party packets have linear roster overhead. */
@@ -92,6 +118,17 @@ export function resolveLimits(overrides: Partial<PilotLimits> = {}): PilotLimits
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
       throw new RangeError(`limit ${name} must be a positive finite number`);
     }
+  }
+  for (const name of [
+    "principalInstructionClockSkewMs",
+    "maxMessagesPerSenderWindow",
+    "senderWindowMs",
+    "maxActionsPerTaskWindow",
+    "actionWindowMs",
+    "maxStepsPerTask",
+  ] as const) {
+    if (!Number.isSafeInteger(merged[name]))
+      throw new RangeError(`limit ${name} must be a positive safe integer`);
   }
   return Object.freeze(merged);
 }

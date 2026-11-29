@@ -24,6 +24,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
 import { readJson } from "@jeswr/agent-reference/wire/document";
 import { afterEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
@@ -671,8 +672,12 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       ["garbage", () => "not json"],
       ["an empty result", (j) => ({ ...j, result: {} })],
     ];
+    // Each case redelivers the same message. Space the retries past the receiver's sender
+    // window (CORE-IN-18 limits exact redeliveries per window), as a real dispatcher's backoff would.
+    const retryGap = DEFAULT_LIMITS.senderWindowMs + 1_000;
     for (const [what, fn] of cases) {
       rewrite = fn;
+      env.clock.t += retryGap;
       const r = await alice.dispatcher?.dispatch();
       expect(r?.failed, what).toEqual([
         expect.objectContaining({ id: describe.id, status: "uncertain" }),
@@ -684,6 +689,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       expect(record(alice, describe.id)?.status, what).toBe("uncertain");
     }
     rewrite = undefined;
+    env.clock.t += retryGap;
     const ok = await alice.dispatcher?.dispatch();
     expect(ok?.delivered).toEqual([
       expect.objectContaining({

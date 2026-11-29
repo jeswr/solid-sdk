@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Protected statements other than interaction messages: owner mandates, representation
  * statements, owner approvals, and domain statements (evidence credentials, grants,
@@ -21,6 +22,7 @@ export const TYP = {
   mandate: "awp-mandate+jws",
   representation: "awp-representation+jws",
   approval: "awp-approval+jws",
+  principalInstruction: "awp-principal-instruction+jws",
   statement: "awp-statement+jws",
   implementation: "awp-implementation+jws",
 } as const;
@@ -48,6 +50,22 @@ export const representationSchema = z
   })
   .strict();
 export type RepresentationStatement = z.infer<typeof representationSchema>;
+
+export const principalInstructionSchema = z.strictObject({
+  type: z.literal("PrincipalInstruction"),
+  action: z.enum(["stop", "resume"]),
+  sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  issuer: iri,
+  actor: iri,
+  issuedAt: instant,
+  validUntil: instant,
+});
+export type PrincipalInstruction = z.infer<typeof principalInstructionSchema>;
+
+/** The principal increments sequence for each instruction addressed to this agent. */
+export function signPrincipalInstruction(key: SigningKey, instruction: PrincipalInstruction) {
+  return signStatement(key, TYP.principalInstruction, instruction);
+}
 
 export const approvalSchema = z
   .object({

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -58,6 +59,10 @@ import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js"
 
 export interface SeenEntry {
   readonly digest: string;
+  /** Digest of the received wire bytes for replay budgeting. */
+  readonly wireDigest?: string;
+  /** Verified signing key for budgeting exact redeliveries after a restart. */
+  readonly senderKid?: string;
   /** Selected suite digest of the complete admitted native document. */
   readonly documentDigest?: string;
   readonly expiresAt: string;
@@ -158,7 +163,22 @@ export interface MandateRevocation {
   readonly at: string;
 }
 
+export interface PrincipalControl {
+  readonly stopped: boolean;
+  readonly sequence: number;
+  /** Approvals issued up to and including this instant cannot release another action. */
+  readonly stoppedAt?: string;
+}
+
+export interface TaskBudget {
+  steps: number;
+  actions: number[];
+}
+
 export interface RuntimeState {
+  principalControl?: PrincipalControl;
+  senderWindows?: Record<string, number[]>;
+  taskBudgets?: Record<Iri, TaskBudget>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;
   authoredProofs: Record<
     string,
@@ -191,6 +211,7 @@ export interface RuntimeState {
     {
       id: Iri;
       decision: "approve" | "deny";
+      issuedAt?: string;
       validUntil: string;
       jws: string;
       payment?: import("../settlement/types.js").PaymentApprovalBinding;

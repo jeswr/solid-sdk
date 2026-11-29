@@ -214,6 +214,44 @@ export function declaredJwsKid(packet: MessagePacket): string | undefined {
   }
 }
 
+/** Unverified outer proof routing hint for the inbound limiter. */
+export function declaredSender(
+  packet: MessagePacket,
+  limits: PilotLimits,
+): { signed: boolean; kid?: string } {
+  try {
+    const { proof, proofGraph } = readJson(packet.jsonld, limits);
+    const keyFrom = (item: unknown): string | undefined => {
+      if (!item || typeof item !== "object") return undefined;
+      const { jws, verificationMethod } = item as Record<string, unknown>;
+      if (typeof jws === "string") return peekHeader(jws).kid;
+      if (typeof verificationMethod === "string")
+        return verificationMethod.replace(/^urn:awp:key:/, "");
+      if (
+        verificationMethod &&
+        typeof verificationMethod === "object" &&
+        "id" in verificationMethod &&
+        typeof verificationMethod.id === "string"
+      )
+        return verificationMethod.id.replace(/^urn:awp:key:/, "");
+      return undefined;
+    };
+    const hint = keyFrom(proof);
+    if (hint) return { signed: true, kid: hint };
+    if (
+      proofGraph &&
+      typeof proofGraph === "object" &&
+      "@graph" in proofGraph &&
+      Array.isArray(proofGraph["@graph"])
+    )
+      return { signed: true, kid: proofGraph["@graph"].map(keyFrom).find(Boolean) };
+    return { signed: proof !== undefined || proofGraph !== undefined };
+  } catch {
+    // The integrity check owns malformed input. Budget it with unattributed signed traffic.
+    return { signed: true };
+  }
+}
+
 /** Inspector metadata only; the gate independently verifies the indicated proof. */
 export function packetProofInfo(
   packet: MessagePacket,

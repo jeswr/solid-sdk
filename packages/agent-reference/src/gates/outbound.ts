@@ -121,6 +121,8 @@ type PrincipalUseVerdict = Omit<TermsVerdict, "verdict"> & {
 };
 
 export interface OutboundDeps {
+  readonly stopped?: () => boolean;
+  readonly recordStopped?: (subject: string, conversation?: Iri) => void;
   readonly settlement?: SettlementSuite;
   readonly referencePeer?: (conversation: string) => { actor: string; party: string } | undefined;
   readonly referenceAgreementId?: (intent: ActionIntent) => string | undefined;
@@ -307,6 +309,13 @@ export class OutboundGate {
   }
 
   private emit(event: TraceEventInput, observation?: TraceObservation): void {
+    if (
+      this.deps.stopped?.() &&
+      (event.kind === "ask-principal" ||
+        (event.part === "outbound-gate" && event.kind === "decision")) &&
+      event.reason !== "stopped-by-principal"
+    )
+      return;
     this.deps.gate.sink?.emit(
       {
         ...(event.part === "outbound-gate" || event.kind === "message-out"
@@ -598,6 +607,10 @@ export class OutboundGate {
         "Only the verifiable refusal outcome may go to the requester.",
         "prohibited",
       );
+      return false;
+    }
+    if (this.deps.stopped?.()) {
+      this.stopForPrincipal(input.subject, undefined, verdicts);
       return false;
     }
     const ok = input.evidenceOk !== false;
@@ -998,11 +1011,132 @@ export class OutboundGate {
     });
   }
 
-  /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
+  principalInstruction(action: "stop" | "resume"): void {
+    const text =
+      action === "stop"
+        ? "This agent was stopped by the principal. Pending and unused approvals were cancelled."
+        : "The principal resumed this agent.";
+    this.emit({
+      part: "principal",
+      kind: "principal-instruction",
+      chat: { who: "agent", text },
+      caption: text,
+      ...(action === "stop" ? { reason: "stopped-by-principal" } : {}),
+    });
+  }
+
+  /** Check 5 of a stopped release. The earlier checks retain their own verdicts. */
+  stopForPrincipal(subject: string, conversation?: Iri, verdicts: CheckVerdict[] = []): void {
+    const reason = "stopped-by-principal";
+    const text = "This action stopped because the principal stopped the agent.";
+    this.verdict(verdicts, subject, "limits-approval", "fail", text, {
+      reason,
+      rule: { id: "CORE-OUT-10", text: "A stopped agent cannot release any action." },
+    });
+    this.decide("stop", text, reason);
+    this.deps.recordStopped?.(subject, conversation);
+  }
+
+  stopBoundary(subject: string, conversation?: Iri): boolean {
+    if (!this.deps.stopped?.()) return false;
+    this.activeAction = {};
+    this.activePayment = undefined;
+    this.activePaymentDocument = undefined;
+    this.stopForPrincipal(subject, conversation);
+    return true;
+  }
+
+  private budgetApprovalAllowed(intent: ActionIntent): boolean {
+    const mandate = this.deps.mandate();
+    const at = this.deps.now();
+    if (
+      !mandate ||
+      Date.parse(mandate.validFrom) > Date.parse(at) ||
+      Date.parse(mandate.validUntil) <= Date.parse(at)
+    )
+      return false;
+    const engine = this.deps.policyEngine ?? solidOdrlEngine;
+    const request = {
+      agent: this.deps.identity.actor,
+      action: intent.action,
+      target: intent.target,
+      purpose: intent.purpose,
+      recipient: intent.recipient,
+      retentionDays:
+        typeof intent.parameters.retentionDays === "number"
+          ? intent.parameters.retentionDays
+          : undefined,
+      at,
+    };
+    const autonomous = engine.evaluate(mandate.autonomous, request).effect;
+    return (
+      (autonomous === "permit" || autonomous === "not-applicable") &&
+      engine.evaluate(mandate.withApproval, request).effect === "permit"
+    );
+  }
+
+  private holdBudget(
+    intent: ActionIntent,
+    subject: string,
+    verdicts: CheckVerdict[],
+    mayAsk: boolean,
+    evidence: readonly EvidenceItem[] = [],
+  ): "ask-principal" | "stop" {
+    const reason = "budget-exceeded";
+    const text = "The task exceeds its action rate or step budget.";
+    this.verdict(verdicts, subject, "limits-approval", mayAsk ? "ask-principal" : "fail", text, {
+      reason,
+      rule: { id: "CORE-OUT-6", text: "The gate enforces the task's action rate and step budget." },
+    });
+    const outcome = mayAsk ? "ask-principal" : "stop";
+    this.decide(outcome, text, reason);
+    if (mayAsk)
+      this.emit({
+        part: "principal",
+        kind: "ask-principal",
+        reason,
+        chat: { who: "agent", text: this.approvalRequest(intent, text, evidence) },
+        caption: "The gate asks the principal to approve this exact action over the task budget.",
+      });
+    return outcome;
+  }
+
   release(
     intent: ActionIntent,
     decision: AuthorisationDecision,
     evidence: readonly EvidenceItem[] = [],
+    budgetExceeded = false,
+    approval?: { id: Iri; decision: "approve" | "deny" },
+    mayAskBudget = true,
+  ): Release {
+    const checked = this.checkAction(
+      intent,
+      decision,
+      evidence,
+      budgetExceeded,
+      approval,
+      mayAskBudget,
+    );
+    if (!this.deps.stopped?.()) return checked;
+    const subject = actionDigest(intent);
+    this.pendingGo.delete(subject);
+    const verdicts = [...checked.verdicts];
+    this.stopForPrincipal(subject, intent.conversation, verdicts);
+    return {
+      outcome: "stop",
+      verdicts,
+      decision: { ...checked.decision, outcome: "deny", reason: "stopped-by-principal" },
+    };
+  }
+
+  /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
+  private checkAction(
+    intent: ActionIntent,
+    decision: AuthorisationDecision,
+    evidence: readonly EvidenceItem[],
+    budgetExceeded: boolean,
+    approval: { id: Iri; decision: "approve" | "deny" } | undefined,
+    mayAskBudget: boolean,
   ): Release {
     this.setAction(intent);
     const selected =
@@ -1514,7 +1648,7 @@ export class OutboundGate {
         };
     }
     const blocked =
-      ctx.configuration || this.deps.recordRelease?.(intent)
+      ctx.configuration || this.deps.recordRelease?.(intent) || this.deps.stopped?.()
         ? (this.disclosure(verdicts, subject, intent) ??
           this.dataTerms(verdicts, subject, intent, undefined, matched?.rule))
         : undefined;
@@ -1548,6 +1682,8 @@ export class OutboundGate {
         decision: { ...decision, outcome: "deny", reason: "evidence-invalid" },
       };
     }
+
+    if (this.deps.stopped?.()) return { outcome: "stop", verdicts, decision };
 
     if (reliance.length) {
       const unsafe =
@@ -1788,7 +1924,7 @@ export class OutboundGate {
         reason: `stronger approval asked for: ${demanded?.approval}`,
       };
     }
-    if (effective.outcome === "approval-required") {
+    if (effective.outcome === "approval-required" && (!budgetExceeded || limitText || demandText)) {
       const reason = limitText ? "limit-exceeded" : "approval-required";
       const request =
         demandText && demanded
@@ -1820,6 +1956,29 @@ export class OutboundGate {
         caption: `${this.owner} is asked to approve this exact action; the approval will be bound to its digest.`,
       });
       return { outcome: "ask-principal", verdicts, decision: effective };
+    }
+    if (budgetExceeded) {
+      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent);
+      if (mayAsk && approval?.decision === "approve") {
+        decision = {
+          ...effective,
+          outcome: "permit",
+          basis: "owner-approval",
+          approval: approval.id,
+        };
+        effective = decision;
+      } else {
+        const outcome = this.holdBudget(intent, subject, verdicts, mayAsk, evidence);
+        return {
+          outcome,
+          verdicts,
+          decision: {
+            ...effective,
+            outcome: outcome === "ask-principal" ? "approval-required" : "deny",
+            reason: "budget-exceeded",
+          },
+        };
+      }
     }
     if (demanded?.approvedBy) {
       this.verdict(
@@ -2485,7 +2644,14 @@ export class OutboundGate {
   }
 
   /** UNS-9 / CORE-OUT-12: a real release boundary, independent of trace collection. */
-  checkMessage(
+  checkMessage(message: AnyMessage, opts: Parameters<OutboundGate["checkMessageRelease"]>[1] = {}) {
+    const checked = this.checkMessageRelease(message, opts);
+    if (!this.deps.stopped?.()) return checked;
+    this.stopForPrincipal(checked.digest, message.conversation);
+    return { ...checked, outcome: "stop" as const, reason: "stopped-by-principal" };
+  }
+
+  private checkMessageRelease(
     message: AnyMessage,
     opts: {
       intent?: ActionIntent;
@@ -2494,7 +2660,8 @@ export class OutboundGate {
       content?: ContentProfile;
       knownTerms?: ReadonlySet<string>;
       documentDigest?: string;
-    } = {},
+      budgetExceeded?: boolean;
+    },
   ): {
     outcome: OutboundOutcome;
     reason?: string;
@@ -3294,6 +3461,12 @@ export class OutboundGate {
         },
       );
     }
+    if (this.deps.stopped?.()) return finish("stop", "stopped-by-principal");
+    if (opts.budgetExceeded && !opts.approved)
+      return finish(
+        this.holdBudget(intent, digest, verdicts, this.budgetApprovalAllowed(intent)),
+        "budget-exceeded",
+      );
     if (!opts.intent)
       this.verdict(
         verdicts,

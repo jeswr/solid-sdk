@@ -16,6 +16,9 @@ it("round-trips a populated real state across every section, including native or
     readFileSync(new URL("fixtures/state-complete.json", import.meta.url), "utf8"),
   );
   const state = normaliseState(fixture.state);
+  state.principalControl = { stopped: true, sequence: 1, stoppedAt: "2026-11-13T09:00:00.000Z" };
+  state.senderWindows = { unattributed: [1794560400000] };
+  state.taskBudgets = { "task:urn:task:fictional": { steps: 3, actions: [1794560400000] } };
   for (const [section, value] of Object.entries(state))
     if (section !== "version") expect(Object.keys(value), section).not.toHaveLength(0);
   expect(Object.keys(state.ledgerAuditHead!)).not.toHaveLength(0);

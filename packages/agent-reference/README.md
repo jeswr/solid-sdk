@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 
 # @jeswr/agent-reference
 
@@ -324,6 +325,10 @@ The two recorded branch disagreements and the supported protocol subsets are exp
 [ENGINE-REPORT.md](ENGINE-REPORT.md#brief-26d).
 
 ## Durable evidence ledger
+
+The runtime batches inbound rate-limit refusals for the next checkpoint or normal close.
+The refusal list keeps the latest 64 entries, each with a timestamp and a wire digest
+when available. The batch also records the total and how many entries were dropped.
 
 `FileLedger` writes new segments as N-Quads. Each entry occupies a named graph
 identified by its existing chain hash. The hash still seals canonical JSON.
