@@ -80,15 +80,16 @@ it("keeps generated captions and rule explanations free of identifiers in every 
       ...missingPaths,
     ].sort(),
   );
-  expect(manifest.paths).toHaveLength(283);
-  expect(traces).toBe(278 - missingPaths.length);
+  // 284 rows and 279 traces: brief 60-09 added the mortgage-core transport-direct-http-live run.
+  expect(manifest.paths).toHaveLength(284);
+  expect(traces).toBe(279 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "runs")).toHaveLength(168 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
   );
-  expect(alternatives).toHaveLength(110);
-  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(110);
+  expect(alternatives).toHaveLength(111);
+  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(111);
   expect(alternatives.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(
     alternatives.find(
@@ -102,7 +103,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(
-    10,
+    11,
   );
   expect(
     alternatives.filter((path) => path.configuration === "authenticity-data-integrity"),

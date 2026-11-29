@@ -5,12 +5,13 @@
   "description": "The reference agent runtime of the accountable agent architecture: the pilot's transport-neutral core, mechanisms, stores and the synthetic mortgage scenario, lifted out of @jeswr/personal-agent/pilot. Experimental; synthetic test use only.",
   "type": "module",
   "license": "MIT",
-  "x-authored-by": "Claude Opus 5.5; Codex GPT-6",
+  "x-authored-by": "Claude Opus 5.5; Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-09-c)",
   "securityCritical": true,
   "engines": {
     "node": ">=24"
   },
   "browser": {
+    "./dist/bindings/direct-http-guarded-fetch.js": "./dist/bindings/direct-http-guarded-fetch.browser.js",
     "./dist/derive/adapters/load-sparq-zk-query.js": "./dist/derive/adapters/browser-loaders.js",
     "./dist/derive/adapters/load-sparq-zk-result.js": "./dist/derive/adapters/browser-loaders.js",
     "./dist/derive/adapters/sparq-aggregate.js": "./dist/derive/adapters/browser-loaders.js",
