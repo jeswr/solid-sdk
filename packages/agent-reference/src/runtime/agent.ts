@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -1371,6 +1372,10 @@ export class AgentRuntime {
     return this.state.principalControl?.stopped === true;
   }
 
+  principalControl(): Readonly<NonNullable<RuntimeState["principalControl"]>> {
+    return { stopped: false, sequence: 0, ...this.state.principalControl };
+  }
+
   /** Apply a signed, actor-bound instruction from the pinned principal. */
   stop(instruction: string): Promise<StepResult> {
     return this.applyPrincipalInstruction("stop", instruction);
@@ -1447,6 +1452,7 @@ export class AgentRuntime {
   }
 
   private cancelApprovals(at: string): void {
+    this.state.trustHolds = {};
     for (const [digest, pending] of Object.entries(this.state.pending)) {
       delete this.state.pending[digest];
       const cont = pending.continuation as unknown as Continuation;
@@ -2832,6 +2838,7 @@ export class AgentRuntime {
       if (
         !hold ||
         !approval.ok ||
+        this.approvalBeforeStop(approval.approval.issuedAt) ||
         approval.approval.actionDigest !== hold.digest ||
         approval.approval.conversation !== hold.message.conversation ||
         this.state.usedApprovals[approval.approval.id] ||
@@ -5220,8 +5227,12 @@ export class AgentRuntime {
       const conv = this.mustConversation(conversation);
       if (conv.phase !== "challenged" || !conv.challenge)
         return this.result("rejected", { reason: "protocol-violation", outbound: [] });
-      if (Date.parse(conv.challenge.expiresAt) <= Date.parse(this.now()))
+      if (Date.parse(conv.challenge.expiresAt) <= Date.parse(this.now())) {
+        for (const [digest, pending] of Object.entries(this.state.pending))
+          if (pending.conversation === conversation) delete this.state.pending[digest];
+        this.persist();
         return this.result("rejected", { reason: "expired", outbound: [] });
+      }
       const result = await this.continueStart(conversation);
       this.persist();
       return this.result(result.pending ? "pending-approval" : "local", {
@@ -8954,6 +8965,35 @@ export class AgentRuntime {
     });
   }
 
+  private matchesApprovalAttestation(
+    evidence: EvidenceItem,
+    intent: ActionIntent,
+    digest: string,
+    level: string,
+    challenge: NonNullable<ConversationState["challenge"]>,
+  ): boolean {
+    try {
+      const statement = unverifiedEvidenceClaim(evidence);
+      const approves = statement.approves as JsonObject | undefined;
+      const cited = approves?.challenge as JsonObject | undefined;
+      return (
+        statement.claimType === "identity.approval" &&
+        statement.level === level &&
+        this.gateMemory.facts.get(String(statement.id))?.digest === digestOf(statement) &&
+        statement.subject === this.identity.party &&
+        approves?.actor === this.identity.actor &&
+        approves.operation === intent.operation &&
+        approves.actionDigest === digest &&
+        cited?.id === challenge.id &&
+        cited.nonce === challenge.nonce &&
+        typeof statement.validUntil === "string" &&
+        Date.parse(statement.validUntil) > Date.parse(this.now())
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private async submitApprovalInner(
     jws: string,
     extra: { evidence?: readonly EvidenceItem[] } = {},
@@ -8999,6 +9039,34 @@ export class AgentRuntime {
         detail: "approval names another conversation",
         outbound: [],
       });
+    const challenge = this.state.conversations[waiting.conversation]?.challenge;
+    const demand = this.getDomain(`_challenge:${waiting.conversation}`);
+    if (
+      a.decision === "approve" &&
+      challenge &&
+      demand &&
+      typeof demand === "object" &&
+      !Array.isArray(demand) &&
+      typeof demand.approval === "string" &&
+      !extra.evidence?.some((item) =>
+        this.matchesApprovalAttestation(
+          item,
+          waiting.intent,
+          a.actionDigest,
+          demand.approval as string,
+          challenge,
+        ),
+      )
+    ) {
+      this.record({
+        type: "approval-refused",
+        reason: "approval-mismatch",
+        id: a.id,
+        at: this.now(),
+      });
+      this.persist();
+      return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+    }
     if (waiting.intent.action === "pay") {
       const expected = this.paymentApprovalBinding(a.actionDigest);
       if (

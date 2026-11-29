@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
@@ -111,6 +112,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     expect(await host.tools.explainRules()).toMatchObject([
       { store: stride, used: { minor: 1200 }, remaining: { minor: 3800 } },
     ]);
+    validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();
   });
 
@@ -199,6 +201,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     await host.tools.buyProduct(jacket);
     expect(host.pending()).toEqual([]);
     expect(await paymentMessages(host)).toHaveLength(1);
+    validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();
   });
 
@@ -214,6 +217,7 @@ describe("headless shopping", { timeout: 30_000 }, () => {
     expect(ask.ruleText).toBe(question?.rule?.text);
     expect(result).toMatchObject({ reason: "source-unknown", outbound: [] });
     expect(await paymentMessages(host)).toHaveLength(0);
+    validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();
   });
 

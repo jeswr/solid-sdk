@@ -1,17 +1,48 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 import {
   AgentRuntime,
+  BALANCE_OP,
   BASELINE,
+  BalanceRequestHandler,
+  BalanceStatementHandler,
+  CLAIM,
+  ConsumerMortgageHandler,
+  DECISION_CLAIM,
+  DISCLOSURE_TARGET,
+  decisionInPrinciple,
+  digestContent,
+  digestOf,
   type EffectAdapter,
+  FACE_CHECK,
+  faceCheckAttestation,
   type GateContext,
+  HARBOUR,
+  IDP,
+  INDEX,
+  issuerTerms,
+  LenderPrequalHandler,
   MemoryLedger,
   MemoryStateStore,
+  MODEL_MONTHLY,
+  MORTGAGE_CONTENT,
+  MORTGAGE_PROFILE,
   mandateOf,
+  NORTH,
   type OperationHandler,
+  PAYWELL,
   PaymentLedger,
   type PinnedKey,
+  PREQUAL_OP,
+  PRODUCT_SEARCH_OP,
+  PROFILE_PURPOSE,
+  ProductIndexHandler,
+  ProductSearchHandler,
+  PUBLIC_READ,
+  PurposeBoundStore,
   permit,
+  productRecord,
   RdfOrderSuite,
   type SigningKey,
   type StepResult,
@@ -20,6 +51,7 @@ import {
   TrustResolver,
   type TrustResolverOptions,
   TrustStore,
+  type WalletItem,
 } from "@jeswr/agent-reference/host";
 import {
   base64url,
@@ -29,7 +61,7 @@ import {
   generateKeyPair,
   type JWK,
 } from "jose";
-import { AGENT_NAME, feesFor, PRINCIPAL, PRODUCTS, STORES, storeById } from "../world.js";
+import { AGENT_NAME, feesFor, MORTGAGE, PRINCIPAL, PRODUCTS, STORES, storeById } from "../world.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
 
 export const SAM = "urn:errand:sam";
@@ -42,7 +74,11 @@ const SETTLE = "urn:op:payment-provider";
 const PAYER_ACCOUNT = "urn:errand:account:sam";
 export const HOUR = 3_600_000;
 
-export type PrincipalSignKind = "awp-mandate+jws" | "awp-approval+jws";
+export type PrincipalSignKind =
+  | "awp-mandate+jws"
+  | "awp-approval+jws"
+  | "awp-representation+jws"
+  | "awp-principal-instruction+jws";
 export interface PrincipalSigner {
   readonly publicKey: JWK;
   readonly sign: (payload: Uint8Array, kind: PrincipalSignKind) => Promise<string>;
@@ -55,10 +91,48 @@ const stores = STORES.map(({ id, name, established }) => ({
   actor: `${id}:agent`,
   account: `${id}:account`,
 }));
+export const PAGE = "urn:errand:store-page";
+export const PAGE_PUBLISHER = "urn:errand:stride-website";
+export const PROTECTION = "urn:errand:protection-plan";
+export const lenders = MORTGAGE.lenders.map((lender) => ({
+  ...lender,
+  party: lender.id === "org:north" ? NORTH.party : `urn:errand:lender:${lender.id.slice(4)}`,
+}));
+const UNDERWRITER = "urn:errand:underwriter";
+const INSURANCE = "income.national-insurance";
+const ATTEST = "urn:errand:simulated-face-check";
+const PRODUCT_CLAIM = "mortgage.product";
+const PAGE_CLAIM = "unstructured-content";
+const FACE_CLAIM = "identity.approval";
+const LENDING = "urn:role:mortgage-lending";
+const assessment = MORTGAGE_PROFILE.storeAssessments.find(
+  ({ id }) => id === "urn:assessment:mortgage-indicative",
+);
+const { creditAssessment, mortgageApplication, productSearch, marketing } = PROFILE_PURPOSE;
+const mortgageOperations = [PREQUAL_OP.id, BALANCE_OP.id, PRODUCT_SEARCH_OP.id];
+const mortgageCast = [
+  ...lenders.map(({ party, name }) => ({ id: party, name })),
+  { id: HARBOUR, name: MORTGAGE.bank.name },
+  { id: PAYWELL, name: MORTGAGE.payroll.name },
+  { id: IDP, name: MORTGAGE.idp },
+  { id: INDEX.party, name: MORTGAGE.index.name },
+].map(({ id, name }) => ({
+  id,
+  name,
+  actor: `urn:errand:actor:${name.toLowerCase().replaceAll(" ", "-")}`,
+  agentName: `${name} agent`,
+}));
 const cast = [
   { id: SAM, actor: ERRAND, name: PRINCIPAL.name, agentName: AGENT_NAME },
   ...stores.map((store) => ({ ...store, agentName: `${store.name} agent` })),
   { id: PROVIDER, actor: `${PROVIDER}:agent`, name: "Errand Pay", agentName: "Errand Pay agent" },
+  ...mortgageCast,
+  {
+    id: PAGE_PUBLISHER,
+    actor: `${PAGE_PUBLISHER}:agent`,
+    name: "Stride & Co website",
+    agentName: "Stride & Co website publisher",
+  },
 ];
 const accounts = stores.map(({ account }) => account);
 
@@ -141,6 +215,15 @@ const payment = handler(PAYMENT, "Pay for an order", {
   onDeliver: () => ({ type: "none" }),
 });
 
+const pageBase = handler(PAGE, "Publish the store page", {
+  intentForInvoke: (ctx, input) => intent(ctx, PAGE, input, "distribute"),
+  onInvoke: () => ({ type: "none" }),
+});
+const page: OperationHandler = {
+  ...pageBase,
+  description: { ...pageBase.description, access: "public" },
+  requiresRepresentation: false,
+};
 const claims = ["payee-account", "invoice", "payment-receipt"];
 const providerOperations = [PAYMENT, SETTLE];
 const shopOperations = [CHECKOUT, INVOICE];
@@ -230,7 +313,129 @@ export async function createWorld(
 
   const validFrom = now().toISOString();
   const validUntil = new Date(Date.parse(validFrom) + 365 * 24 * HOUR).toISOString();
-  const peerOperations = [CHECKOUT, INVOICE, PAYMENT, SETTLE];
+  const peerOperations = [CHECKOUT, INVOICE, PAYMENT, SETTLE, PAGE, ATTEST, ...mortgageOperations];
+  const source = (id: string): SigningKey => {
+    const key = people.find((person) => person.id === id)?.ownerKey;
+    if (!key) throw new Error(`No demo issuer for ${id}`);
+    return key;
+  };
+  const productRecords = await Promise.all(
+    lenders.map(async (lender, index) => {
+      const fixedYears = [5, 2, 0][index] ?? 0;
+      const published = productRecord({
+        lender: lender.party,
+        slug: lender.id.slice(4),
+        name: lender.product,
+        ratePercent: Number.parseFloat(lender.rate),
+        fixedYears,
+        maxLoanToValuePercent: [90, 90, 85][index] ?? 85,
+      });
+      const record = {
+        ...published,
+        issuedAt: validFrom,
+        product: {
+          ...(published.product as Input),
+          rateType: fixedYears > 0 ? "fixed" : "tracker",
+        },
+      };
+      return { record, jws: (await sourceClaim(source(lender.party), record)).value };
+    }),
+  );
+  const productSearchHandler = new ProductSearchHandler();
+  const faceChecks = new Map<string, Awaited<ReturnType<typeof sourceClaim>>>();
+  const identityProvider: EffectAdapter = {
+    id: ATTEST,
+    bindsParameters: true,
+    async execute(key, params) {
+      const statement = faceCheckAttestation({
+        at: String(params.at),
+        actionDigest: String(params.actionDigest),
+        operation: String(params.operation),
+        challenge: params.challenge as Input,
+      });
+      faceChecks.set(
+        key,
+        await sourceClaim(source(IDP), {
+          ...statement,
+          subject: SAM,
+          approves: { ...(statement.approves as Input), actor: ERRAND },
+          validUntil: params.expiresAt,
+          simulated: true,
+        }),
+      );
+      return { conclusion: "completed", observed: { simulated: true } };
+    },
+    async reconcile(key) {
+      return faceChecks.has(key)
+        ? { conclusion: "completed", observed: { simulated: true } }
+        : { conclusion: "not-executed", reason: "No simulated face check was recorded." };
+    },
+  };
+  const requested = new Map<string, readonly EvidenceField[]>();
+  const exclusions = new Map<string, ReadonlySet<string>>();
+  let wallet: WalletItem[] = [];
+  const consumer = (conversation: string) =>
+    new ConsumerMortgageHandler(
+      wallet.filter(({ statement }) => !exclusions.get(conversation)?.has(statement.claimType)),
+      { requireProhibited: [marketing], maxRetentionDays: 90, allowedOnward: [UNDERWRITER] },
+    );
+  const mortgageConsumer = consumer("");
+  const shopperMortgage: OperationHandler = {
+    description: mortgageConsumer.description,
+    contentProfile: mortgageConsumer.contentProfile,
+    termsSchema: mortgageConsumer.termsSchema,
+    requiresRepresentation: true,
+    agreementDelivery: mortgageConsumer.agreementDelivery,
+    intentForProposal: (ctx, terms) => mortgageConsumer.intentForProposal(ctx, terms),
+    intentForInvoke: (ctx, input) => mortgageConsumer.intentForInvoke(ctx, input),
+    onProposal(ctx, body) {
+      const reply = consumer(ctx.conversation.id).onProposal(ctx, body);
+      if (reply.type === "accept" && Array.isArray(body.terms.evidenceRequest)) {
+        requested.set(
+          ctx.conversation.id,
+          body.terms.evidenceRequest.map((entry) => {
+            const field = entry as Input;
+            return { claimType: String(field.claimType), optional: field.optional === true };
+          }),
+        );
+      }
+      return reply;
+    },
+    onAgreement: (ctx, agreement) => consumer(ctx.conversation.id).onAgreement(ctx, agreement),
+  };
+  const mortgageRoot = {
+    ...retailRoot,
+    delegates: [
+      ...retailRoot.delegates,
+      {
+        id: "urn:errand:lender-register",
+        name: "Registered lenders",
+        answersFor: "lenders",
+        answerTtlMs: HOUR,
+        entries: lenders.map(({ party }) => ({
+          id: `${party}:registration`,
+          party,
+          authorizedFor: [LENDING, PREQUAL_OP.id],
+          claimTypes: [PRODUCT_CLAIM, DECISION_CLAIM],
+          status: "authorized" as const,
+        })),
+      },
+    ],
+  };
+  const authority = (id: string, types: string[], subjects: string[] | "any" = [SAM]) => ({
+    id: `${id}:authority`,
+    version: "1",
+    source: id,
+    claimTypes: types,
+    subjects,
+  });
+  const forMortgages = [
+    permit("use", PRODUCT_SEARCH_OP.id, [productSearch], [INDEX.party], "#compare-lenders"),
+    permit("use", BALANCE_OP.id, [mortgageApplication], [HARBOUR], "#read-own-balance"),
+    ...lenders.map(({ id, party }) =>
+      permit("use", PREQUAL_OP.id, [mortgageApplication], [party], `#apply-${id.split(":")[1]}`),
+    ),
+  ];
   const allow = (id: string, target: string) =>
     permit("use", id, [PURPOSE], [target], `urn:errand:permission:${id}:${target}`);
   const initialMandate = mandateOf(
@@ -238,8 +443,16 @@ export async function createWorld(
     [
       allow(CATALOGUE, SAM),
       ...stores.flatMap(({ id }) => [allow(CHECKOUT, id), allow(INVOICE, id)]),
+      ...forMortgages,
     ],
     [
+      permit(
+        "distribute",
+        DISCLOSURE_TARGET,
+        [creditAssessment],
+        lenders.map(({ party }) => party),
+        "#approve-mortgage-evidence",
+      ),
       paymentRule({
         ...permit("use", PAYMENT, [PURPOSE], undefined, "#purchase-approval"),
         action: "pay",
@@ -252,6 +465,26 @@ export async function createWorld(
   const initialJws = await principal.sign(initialBytes, "awp-mandate+jws");
   if (initialJws.split(".")[1] !== expectedPayload)
     throw new TypeError("The signature must cover the exact mandate draft");
+  const borrower = people.find(({ id }) => id === SAM);
+  if (!borrower) throw new Error("Missing the principal's actor");
+  const representationBytes = encodePayload({
+    type: "RepresentationStatement",
+    id: newUrn(),
+    party: SAM,
+    actor: ERRAND,
+    actorKid: borrower.actorKey.kid,
+    operations: mortgageOperations,
+    validFrom,
+    validUntil,
+    issuedAt: validFrom,
+  });
+  const expectedRepresentation = base64url.encode(representationBytes);
+  const borrowerRepresentation = await principal.sign(
+    representationBytes,
+    "awp-representation+jws",
+  );
+  if (borrowerRepresentation.split(".")[1] !== expectedRepresentation)
+    throw new TypeError("The signature must cover the exact representation draft");
   const settlement = new RdfOrderSuite();
   const paymentLedger = new PaymentLedger();
   paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
@@ -283,6 +516,47 @@ export async function createWorld(
     },
   };
 
+  const counterpartyRules = new Map<string, readonly ReturnType<typeof permit>[]>([
+    [PROVIDER, [allow(SETTLE, PROVIDER)]],
+    [PAGE_PUBLISHER, [permit("distribute", PAGE, [PURPOSE], [SAM], "#show-page")]],
+    [
+      INDEX.party,
+      [permit("distribute", PRODUCT_SEARCH_OP.id, [productSearch], undefined, "#show-products")],
+    ],
+    [
+      HARBOUR,
+      [permit("distribute", BALANCE_OP.id, [mortgageApplication], [SAM], "#release-balance")],
+    ],
+    [IDP, [permit("use", ATTEST, [mortgageApplication], [IDP], "#simulated-face-check")]],
+    ...stores.map(({ id }) => [id, shopOperations.map((op) => allow(op, SAM))] as const),
+    ...lenders.map(
+      ({ party }) =>
+        [
+          party,
+          [permit("use", PREQUAL_OP.id, [creditAssessment], [SAM], "#process-application")],
+        ] as const,
+    ),
+  ]);
+  const domainHandlers = new Map<string, readonly OperationHandler[]>([
+    [SAM, [page, shopperMortgage, new BalanceRequestHandler(), productSearchHandler]],
+    [PAGE_PUBLISHER, [page]],
+    [
+      HARBOUR,
+      [
+        balanceHandler(() =>
+          wallet.find(({ statement }) => statement.claimType === CLAIM.depositBalance),
+        ),
+      ],
+    ],
+    [INDEX.party, [new ProductIndexHandler(productRecords)]],
+    ...lenders.map(({ party }) => [party, [lenderHandler(party, source(party), now)]] as const),
+  ]);
+  const effects = new Map([
+    [SAM, [catalogueEffect]],
+    [PROVIDER, [settlementEffect]],
+    [IDP, [identityProvider]],
+  ]);
+
   const runtimes = new Map(
     await Promise.all(
       people.map(async ({ id, actor, ownerKey, actorKey }) => {
@@ -296,10 +570,26 @@ export async function createWorld(
                   .map((store) => ({ party: store.id, tasks: shopOperations })),
               ]
             : people.map((p) => ({ party: p.id, tasks: peerOperations }));
+        if (id === SAM) {
+          ownList.push(
+            { party: INDEX.party, tasks: [PRODUCT_SEARCH_OP.id] },
+            { party: HARBOUR, tasks: [BALANCE_OP.id] },
+            { party: IDP, tasks: [BALANCE_OP.id] },
+            { party: PAGE_PUBLISHER, tasks: [PAGE] },
+            ...lenders.map(({ party }) => ({ party, tasks: [PREQUAL_OP.id] })),
+          );
+        }
+        const isLender = lenders.some(({ party }) => party === id);
         const trust = await TrustStore.load({
           version: 1,
           owner: id,
-          keys,
+          keys: isLender
+            ? keys.map((key) =>
+                key.role === "party" && [HARBOUR, PAYWELL].includes(key.subject)
+                  ? { ...key, role: "issuer" as const }
+                  : key,
+              )
+            : keys,
           sourceAuthority: [
             {
               id: "urn:errand:source:payment-provider",
@@ -308,6 +598,14 @@ export async function createWorld(
               claimTypes: ["payee-account", "payment-receipt"],
               subjects: "any",
             },
+            authority(PAYWELL, ["income.*"]),
+            authority(HARBOUR, ["deposit.*"]),
+            authority(IDP, [FACE_CLAIM]),
+            ...lenders.flatMap(({ party }) => [
+              authority(party, [PRODUCT_CLAIM], "any"),
+              { ...authority(party, [DECISION_CLAIM]), id: `${party}:decision-authority` },
+            ]),
+            authority(PAGE_PUBLISHER, [PAGE_CLAIM], "any"),
             ...stores.map((store) => ({
               id: `${store.id}:invoice-source`,
               version: "1",
@@ -317,16 +615,17 @@ export async function createWorld(
             })),
           ],
         });
-        const otherMandate = ownerKey
-          ? mandateOf(
-              "errand-counterparty",
-              id === PROVIDER
-                ? [allow(SETTLE, PROVIDER)]
-                : shopOperations.map((op) => allow(op, SAM)),
-            )({ owner: id, actor, validFrom, validUntil })
-          : undefined;
-        const mandateJws =
-          ownerKey && otherMandate ? await signMandate(ownerKey, otherMandate) : initialJws;
+        const mandateJws = ownerKey
+          ? await signMandate(
+              ownerKey,
+              mandateOf("errand-counterparty", [...(counterpartyRules.get(id) ?? [])])({
+                owner: id,
+                actor,
+                validFrom,
+                validUntil,
+              }),
+            )
+          : initialJws;
         const representation = {
           type: "RepresentationStatement",
           id: newUrn(),
@@ -340,26 +639,60 @@ export async function createWorld(
         };
         const representationJws = ownerKey
           ? await localSign(ownerKey, "awp-representation+jws", representation)
-          : undefined;
+          : borrowerRepresentation;
         const gates: GateContext = {
           name,
           sink: recorder.sink(id === SAM ? "errand" : id),
           configuration: BASELINE,
-          taskLabel: () => "shopping",
+          taskLabel: (op) => {
+            if (op === BALANCE_OP.id) return "a balance statement";
+            if (op === PREQUAL_OP.id) return "a decision in principle";
+            if (op === PRODUCT_SEARCH_OP.id) return "a mortgage comparison";
+            if (op === ATTEST) return "a simulated face check";
+            return "shopping";
+          },
           taskId: PURPOSE,
-          purposes: { [PURPOSE]: claims },
+          purposes: { ...MORTGAGE_CONTENT.purposes, [PURPOSE]: [...claims, PAGE_CLAIM] },
           reliance: {
             id: "urn:errand:shopping-profile",
-            rules: claims.map((claimType) => ({
-              id: `urn:errand:profile:${claimType}`,
-              claimType,
-              methods: ["recorded-by-authority"],
-              maxAgeDays: 1,
-              text: "Use current records signed by the source.",
-            })),
+            rules: [
+              ...MORTGAGE_CONTENT.reliance.rules,
+              ...[...claims, PAGE_CLAIM].map((claimType) => ({
+                id: `urn:errand:profile:${claimType}`,
+                claimType,
+                methods: ["recorded-by-authority"],
+                maxAgeDays: 1,
+                text: "Use current records signed by the source.",
+              })),
+            ],
           },
-          identifiers: [...accounts, PURPOSE, SAM, PROVIDER, ...stores.map(({ id }) => id)],
+          identifiers: [
+            ...MORTGAGE_CONTENT.identifiers,
+            ...accounts,
+            PURPOSE,
+            SAM,
+            PROVIDER,
+            UNDERWRITER,
+            ...cast.map(({ id }) => id),
+            ...PRODUCTS.map(({ id }) => id),
+          ],
           vocabulary: {
+            ...MORTGAGE_CONTENT.vocabulary,
+            "terms.evidenceRequest.*.claimType": {
+              type: "code",
+              values: [CLAIM.incomeMonthly, CLAIM.depositBalance, INSURANCE],
+            },
+            "terms.evidenceRequest.*.optional": { type: "code", values: [true, false] },
+            "input.product": { type: "identifier" },
+            "input.rateType": { type: "code", values: ["fixed", "tracker"] },
+            "output.query.rateType": { type: "code", values: ["fixed", "tracker"] },
+            ...(id === HARBOUR
+              ? ({
+                  "needs.label": { type: "code", values: ["a certified face check"] },
+                  detail: { type: "code", values: ["needs a certified face check"] },
+                } as const)
+              : {}),
+
             "terms.service": { type: "term", values: PRODUCTS.map(({ name }) => name) },
             "terms.purpose": { type: "identifier" },
             "terms.invoice": { type: "identifier" },
@@ -388,7 +721,7 @@ export async function createWorld(
             principal: name(id),
             trust,
             ownList,
-            ...(id === SAM ? { root: retailRoot } : {}),
+            ...(id === SAM ? { root: mortgageRoot } : {}),
             name,
           }),
           ...(id === SAM
@@ -401,7 +734,19 @@ export async function createWorld(
                     kid: p.actorKey.kid,
                     purpose: PURPOSE,
                     expiresAt: validUntil,
-                  })),
+                  }))
+                  .concat(
+                    people
+                      .filter((p) => mortgageCast.some(({ id }) => id === p.id))
+                      .flatMap((p) =>
+                        [mortgageApplication, creditAssessment, productSearch].map((purpose) => ({
+                          party: p.id,
+                          kid: p.actorKey.kid,
+                          purpose,
+                          expiresAt: validUntil,
+                        })),
+                      ),
+                  ),
               }
             : {}),
         };
@@ -411,11 +756,12 @@ export async function createWorld(
           trust,
           mandateJws,
           ...(representationJws ? { representationJws } : {}),
-          accepted: [BASELINE.pilotConfiguration],
+          accepted: [BASELINE.pilotConfiguration, PUBLIC_READ.pilotConfiguration],
           handlers: [
             id === SAM ? checkout : { ...checkout, requiresRepresentation: false },
             invoice,
             id === PROVIDER ? { ...payment, requiresRepresentation: false } : payment,
+            ...(domainHandlers.get(id) ?? []),
           ],
           store: id === SAM ? shopperState : new MemoryStateStore(),
           ledger: new MemoryLedger(),
@@ -423,7 +769,7 @@ export async function createWorld(
           gates,
           now,
           newId: newUrn,
-          effects: id === SAM ? [catalogueEffect] : id === PROVIDER ? [settlementEffect] : [],
+          effects: effects.get(id) ?? [],
         });
         return [id, { runtime, sourceKey: ownerKey }] as const;
       }),
@@ -432,7 +778,7 @@ export async function createWorld(
 
   function party(id: string) {
     const member = runtimes.get(id);
-    if (!member) throw new Error(`Unknown shopping party ${id}`);
+    if (!member) throw new Error(`Unknown demo party ${id}`);
     return member;
   }
   async function settleOrder(
@@ -491,10 +837,97 @@ export async function createWorld(
   }
 
   const shopper = party(SAM).runtime;
+  async function prepareIndex() {
+    await party(INDEX.party).runtime.admitStatements(productRecords, {
+      task: PURPOSE,
+      taskId: PURPOSE,
+      purpose: productSearch,
+    });
+  }
+  async function publishPage(product: (typeof PRODUCTS)[number]) {
+    if (!product.pageText || product.store !== "store:stride") return undefined;
+    const { runtime: publisher } = party(PAGE_PUBLISHER);
+    const { part, claim } = await pageContent(source(PAGE_PUBLISHER), product.pageText, now());
+    const admission = await publisher.admitStatements([{ jws: claim.value }], {
+      task: PURPOSE,
+      taskId: PURPOSE,
+      purpose: PURPOSE,
+    });
+    if (!admission.admitted) throw new Error("The publisher's own page signature was refused");
+    const result = await publisher.startInvocation({
+      peer: actorPeer(shopper),
+      operation: operation(PAGE),
+      input: { product: product.id },
+      evidence: [claim],
+      content: [part],
+      basis: { kind: "public" },
+      purpose: PURPOSE,
+      models: [],
+      configuration: BASELINE.pilotConfiguration,
+      discover: false,
+    });
+    return { publisher, result, partId: part.id };
+  }
+  async function prepareMortgage(conversation: string, excluded: ReadonlySet<string>) {
+    requested.clear();
+    exclusions.clear();
+    exclusions.set(conversation, excluded);
+    if (excluded.size === 0)
+      wallet = await issueWallet(
+        source(PAYWELL),
+        source(HARBOUR),
+        await party(HARBOUR).runtime.mintIdentifier(),
+        now(),
+      );
+    const payroll = wallet.filter(({ statement }) => statement.claimType === CLAIM.incomeMonthly);
+    await shopper.admitStatements(payroll, {
+      subject: SAM,
+      task: PURPOSE,
+      taskId: PURPOSE,
+      purpose: mortgageApplication,
+    });
+  }
+  async function attestFaceCheck(
+    input: Parameters<typeof faceCheckAttestation>[0],
+    expiresAt: string,
+  ) {
+    const taskId = newUrn();
+    const params = { ...input, expiresAt };
+    try {
+      const result = await party(IDP).runtime.runTask({
+        taskId,
+        kind: "simulated-face-check",
+        plan: {
+          adapter: ATTEST,
+          key: taskId,
+          activityType: ATTEST,
+          params,
+          intent: {
+            action: "use",
+            operation: ATTEST,
+            target: ATTEST,
+            conversation: taskId,
+            recipient: IDP,
+            purpose: mortgageApplication,
+            parameters: params,
+          },
+        },
+      });
+      return result.effect?.conclusion === "completed" ? faceChecks.get(taskId) : undefined;
+    } finally {
+      faceChecks.delete(taskId);
+    }
+  }
   if (!shopper.activeMandateDigest()) throw new Error("The initial shopping mandate was refused");
   return {
     party,
     settleOrder,
+    prepareIndex,
+    publishPage,
+    prepareMortgage,
+    attestFaceCheck,
+    requested: (conversation: string) => requested.get(conversation) ?? [],
+    returnedProducts: () => productSearchHandler.returned.splice(0),
     shopper,
     initialMandate,
     shopperState,
@@ -538,4 +971,258 @@ export async function sourceClaim(key: SigningKey, value: object) {
     format: "jws-compact" as const,
     value: await localSign(key, "awp-statement+jws", value),
   };
+}
+
+interface EvidenceField {
+  readonly claimType: string;
+  readonly optional: boolean;
+}
+
+async function issueWallet(
+  payroll: SigningKey,
+  bank: SigningKey,
+  balanceId: string,
+  now: Date,
+): Promise<WalletItem[]> {
+  const monthAt = (offset: number) =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1))
+      .toISOString()
+      .slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => monthAt(i - 12));
+  const last = monthAt(-1);
+  const first = monthAt(-12);
+  const at = now.toISOString();
+  const common = {
+    type: "EvidenceStatement",
+    version: 1,
+    subject: SAM,
+    currency: "USD",
+    method: "recorded-by-authority",
+    synthetic: true,
+    issuedAt: at,
+  } as const;
+  const create = async (
+    key: SigningKey,
+    issuer: string,
+    id: string,
+    claim: Partial<WalletItem["statement"]>,
+  ) => {
+    const statement = {
+      ...common,
+      id,
+      issuer,
+      ...claim,
+      terms: issuerTerms(issuer, id, id) as unknown as WalletItem["statement"]["terms"],
+    } as WalletItem["statement"];
+    return { statement, jws: (await sourceClaim(key, statement)).value };
+  };
+  return Promise.all([
+    create(payroll, PAYWELL, newUrn(), {
+      claimType: CLAIM.incomeMonthly,
+      period: { start: first, end: last },
+      monthly: months.map((month) => ({ month, gross: 7500 })),
+    }),
+    create(bank, HARBOUR, balanceId, {
+      claimType: CLAIM.depositBalance,
+      period: { start: last, end: last },
+      balance: MORTGAGE.deposit,
+      asOf: at,
+    }),
+  ]);
+}
+
+function balanceHandler(balance: () => WalletItem | undefined): OperationHandler {
+  const handlerFor = (item: WalletItem) =>
+    new BalanceStatementHandler(
+      { id: item.statement.id, jws: item.jws, label: "Harbour Bank balance" },
+      { id: `${item.statement.id}#terms`, text: "For this mortgage application only." },
+      SAM,
+    );
+  const request = new BalanceRequestHandler();
+  return {
+    description: { ...request.description, roles: ["responder"] },
+    requiresRepresentation: true,
+    requiredApproval: {
+      level: FACE_CHECK,
+      label: "a certified face check",
+      claimType: FACE_CLAIM,
+    },
+    onInvoke(ctx) {
+      const item = balance();
+      return item
+        ? handlerFor(item).onInvoke(ctx)
+        : {
+            type: "refuse",
+            reason: "missing-context",
+            detail: "No statement for the application",
+          };
+    },
+  };
+}
+
+function lenderHandler(lender: string, key: SigningKey, now: () => Date): OperationHandler {
+  if (!assessment || assessment.purpose !== creditAssessment)
+    throw new Error("The reference mortgage assessment is unavailable");
+  const plan = assessment;
+  const store = new PurposeBoundStore(
+    lender,
+    [
+      {
+        agent: `${lender}:assessor`,
+        label: "Assessment agent",
+        purposes: [creditAssessment],
+        actions: ["read"],
+      },
+    ],
+    now,
+  );
+  const intake = new LenderPrequalHandler({
+    lender,
+    underwriter: UNDERWRITER,
+    acceptedModels: [MODEL_MONTHLY],
+    retentionDays: 90,
+    nationalInsuranceRequested: true,
+    store,
+  });
+  return {
+    description: intake.description,
+    contentProfile: intake.contentProfile,
+    termsSchema: intake.termsSchema,
+    requiresRepresentation: intake.requiresRepresentation,
+    agreementDelivery: intake.agreementDelivery,
+    onProposal(ctx, body) {
+      const reply = intake.onProposal(ctx, body);
+      if (reply.type !== "counter" || !Array.isArray(reply.terms.evidenceRequest)) return reply;
+      // The demo lender can give an income-only indicative decision.
+      const terms = {
+        ...reply.terms,
+        evidenceRequest: (reply.terms.evidenceRequest as Input[]).map((field) =>
+          field.claimType === CLAIM.depositBalance ? { ...field, optional: true } : field,
+        ),
+      };
+      return {
+        ...reply,
+        terms,
+        intent: {
+          ...reply.intent,
+          parameters: { ...reply.intent.parameters, termsDigest: digestOf(terms) },
+        },
+      };
+    },
+    onAgreement: (ctx, agreement) => intake.onAgreement(ctx, agreement),
+    onDeliver: (ctx, body, evidence) => intake.onDeliver(ctx, body, evidence),
+    async onInvoke(ctx, body) {
+      const request = intake.onInvoke(ctx, body);
+      if (request.type !== "none") return request;
+      const conversation = ctx.conversation.id;
+      const agreement = ctx.getState<string>(`agreement:${conversation}`);
+      const application = ctx.getState<Input>(`application:${conversation}`);
+      const ids = ctx.getState<string[]>(`stored:${conversation}`) ?? [];
+      if (
+        !agreement ||
+        !application ||
+        body.basis.kind !== "agreement" ||
+        body.basis.agreement !== agreement ||
+        typeof application.loanAmount !== "number" ||
+        typeof application.propertyPrice !== "number"
+      )
+        return { type: "refuse", reason: "no-agreement" };
+      const result = store.request({
+        agent: `${lender}:assessor`,
+        action: "read",
+        items: ids.filter(
+          (id) =>
+            id.endsWith("#annualised") ||
+            store
+              .inventory()
+              .some((item) => item.id === id && item.claimType === CLAIM.depositBalance),
+        ),
+        purpose: creditAssessment,
+      });
+      if (
+        result.decision !== "permit" ||
+        !result.items?.length ||
+        result.items.some(
+          (item) =>
+            item.grant.id !== `${agreement}#grant` || item.subject !== application.applicant,
+        )
+      )
+        return { type: "refuse", reason: "not-authorised" };
+      const income = result.items.find(
+        ({ claimType }) => claimType === "income.gross.annual.derived",
+      )?.data as Input | undefined;
+      const balance = result.items.find(({ claimType }) => claimType === CLAIM.depositBalance)
+        ?.data as Input | undefined;
+      if (
+        typeof income?.value !== "number" ||
+        income.value <= 0 ||
+        (balance && typeof balance.balance !== "number")
+      )
+        return { type: "refuse", reason: "missing-context" };
+      const amount =
+        application.loanAmount / income.value <= plan.maxLoanIncomeRatio &&
+        (!balance || Number(balance.balance) >= application.propertyPrice - application.loanAmount)
+          ? application.loanAmount
+          : 0;
+      const id = ctx.mintIdentifier();
+      const statement = {
+        ...decisionInPrinciple({ amount, at: ctx.now, conversation, id }),
+        issuer: lender,
+        subject: SAM,
+      };
+      ctx.record({
+        type: "assessment-receipt",
+        assessment: plan.id,
+        ruleDigest: digestOf(plan),
+        agreement,
+        purpose: creditAssessment,
+        inputs: result.items.map((item) => digestOf(item.data)),
+        output: digestOf(statement),
+      });
+      return {
+        type: "deliver",
+        output: { statement: id },
+        intent: {
+          action: "use",
+          operation: PREQUAL_OP.id,
+          target: PREQUAL_OP.id,
+          purpose: creditAssessment,
+          recipient: SAM,
+          conversation,
+          parameters: {},
+        },
+        evidence: [await sourceClaim(key, statement)],
+      };
+    },
+  };
+}
+
+async function pageContent(key: SigningKey, text: string, at: Date) {
+  const part = {
+    id: newUrn(),
+    mediaType: "text/html",
+    bytes: text,
+    digest: digestContent(text),
+  };
+  const id = newUrn();
+  const claim = await sourceClaim(key, {
+    id,
+    issuer: PAGE_PUBLISHER,
+    claimType: PAGE_CLAIM,
+    method: "recorded-by-authority",
+    issuedAt: at.toISOString(),
+    contentDigest: part.digest,
+    terms: {
+      policy: {
+        id: `${id}#terms`,
+        permissions: ["use", "distribute"].map((action) => ({
+          type: "permission",
+          action,
+          target: id,
+          constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE }],
+        })),
+      },
+    },
+  });
+  return { part, claim };
 }

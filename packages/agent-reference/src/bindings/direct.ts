@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 /**
  * Direct local binding: an in-process message bus between runtimes. The wire unit is
  * serialised to JSON and back on every hop, exactly as it would be on a socket or file
@@ -62,7 +63,10 @@ export class DirectBus {
   }
 
   /** Deliver until quiescent or the step bound is reached (workflow loop bound). */
-  async run(intercept?: Interceptor): Promise<{ steps: number; bounded: boolean }> {
+  async run(
+    intercept?: Interceptor,
+    beforeDelivery?: (item: Parameters<Interceptor>[0]) => Promise<unknown> | boolean,
+  ): Promise<{ steps: number; bounded: boolean }> {
     let steps = 0;
     while (this.queue.length > 0) {
       if (steps >= this.maxSteps) return { steps, bounded: true };
@@ -72,6 +76,19 @@ export class DirectBus {
       if (!to) {
         this.trace.push(this.entry(item.from, undefined, item.out, "undeliverable"));
         continue;
+      }
+      if (beforeDelivery) {
+        const hop = { from: item.from, to, out: item.out };
+        let permission = beforeDelivery(hop);
+        // A promise is a barrier. Check again once it settles, before handing off the wire.
+        while (typeof permission !== "boolean") {
+          await permission;
+          permission = beforeDelivery(hop);
+        }
+        if (!permission) {
+          this.trace.push(this.entry(item.from, to, item.out, "dropped-in-transit"));
+          continue;
+        }
       }
       let wire: WireMessage = item.out.wire;
       const decision = intercept?.({ from: item.from, to, out: item.out });
