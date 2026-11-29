@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Claude Opus 5.5
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -618,10 +619,18 @@ export class AgentRuntime {
     // File ledgers can have a crash tail and recover only against the verified prefix.
     const recoversTail =
       this.ledger.requiresTrustedCheckpoint && this.ledger.recoverUncommittedSuffix;
-    if (
-      (this.ledger.reloaded && !savedHead) ||
-      (savedHead && !recoversTail && (head?.seq !== savedHead.seq || head.hash !== savedHead.hash))
-    )
+    // A ledger restored from a host checkpoint is saved atomically with the state, so its head
+    // must equal the saved head. Any other ledger may run ahead of the state after a crash
+    // between the ledger append and the state snapshot, but the saved head must still be an
+    // entry on its chain: a fresh, truncated or forked ledger is refused.
+    const savedHeadOnChain = (): boolean => {
+      if (!savedHead || !head) return false;
+      if (head.seq === savedHead.seq) return head.hash === savedHead.hash;
+      if (this.ledger.reloaded === true || head.seq < savedHead.seq) return false;
+      const entry = this.ledger.entries().find((e) => e.seq === savedHead.seq);
+      return entry?.hash === savedHead.hash;
+    };
+    if ((this.ledger.reloaded && !savedHead) || (savedHead && !recoversTail && !savedHeadOnChain()))
       throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
     for (const [id, seen] of Object.entries(this.state.seen))
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
