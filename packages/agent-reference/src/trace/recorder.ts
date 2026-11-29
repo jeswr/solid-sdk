@@ -244,6 +244,15 @@ export class TraceRecorder {
     };
   }
 
+  /** Release a finished batch from an unlinked, step-scoped recorder. */
+  async drain(): Promise<readonly TraceEvent[]> {
+    if (this.linkedJobs) throw new Error("Linked traces cannot be drained");
+    await this.complete();
+    this.settlementJobs.length = 0;
+    this.settlements.clear();
+    return this.list.splice(0);
+  }
+
   events(): readonly TraceEvent[] {
     return this.list;
   }

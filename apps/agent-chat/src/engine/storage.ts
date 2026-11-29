@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 import {
   actionDigest,
   type ConsentRecord,
@@ -72,10 +73,7 @@ function storedSession(value: unknown): StoredSession {
   return { generation: 0, snapshot: value };
 }
 
-export function indexedDbStorage(
-  demoMode: boolean,
-  factory?: Pick<IDBFactory, "open">,
-): SessionStorage {
+function connectToDatabase(demoMode: boolean, factory?: Pick<IDBFactory, "open">) {
   let database: Promise<IDBDatabase> | undefined;
   const connect = () => {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -94,6 +92,15 @@ export function indexedDbStorage(
     });
     return database;
   };
+
+  return connect;
+}
+
+export function indexedDbStorage(
+  demoMode: boolean,
+  factory?: Pick<IDBFactory, "open">,
+): SessionStorage {
+  const connect = connectToDatabase(demoMode, factory);
 
   async function transact<T>(
     mode: IDBTransactionMode,
@@ -150,38 +157,48 @@ export interface SessionPeers {
   acquire(onHandover?: () => void): Promise<boolean>;
   listen(receive: (event: PeerEvent) => void): void;
   publish(event: PeerEvent, otherMode?: boolean): void;
+  close?(): void;
 }
 
-export function browserPeers(demoMode: boolean): SessionPeers {
+export function browserPeers(demoMode: boolean, engine = false): SessionPeers {
+  const name = engine ? `${databaseName(demoMode)}-engine` : databaseName(demoMode);
+  const pending = new AbortController();
+  let release = () => {};
   let channel: BroadcastChannel | undefined;
   try {
-    channel = new BroadcastChannel("errand-session");
+    channel = new BroadcastChannel(engine ? "errand-engine-session" : "errand-session");
   } catch {
     // Generation checks still protect writes when the browser cannot broadcast.
   }
   return {
     acquire: (onHandover) =>
       new Promise<boolean>((resolve) => {
-        const locks = navigator.locks;
+        const locks = globalThis.navigator?.locks;
         if (!locks) {
-          resolve(true);
+          resolve(!engine);
           return;
         }
         void locks
-          .request(databaseName(demoMode), { mode: "exclusive", ifAvailable: true }, (lock) => {
+          .request(name, { mode: "exclusive", ifAvailable: true }, (lock) => {
             resolve(lock !== null);
             // The browser releases the lock when this document is destroyed.
-            if (lock) return new Promise<void>(() => {});
+            if (pending.signal.aborted) return;
+            if (lock)
+              return new Promise<void>((done) => {
+                release = done;
+              });
             if (onHandover) {
               void locks
-                .request(databaseName(demoMode), { mode: "exclusive" }, () => {
+                .request(name, { mode: "exclusive", signal: pending.signal }, () => {
                   onHandover();
-                  return new Promise<void>(() => {});
+                  return new Promise<void>((done) => {
+                    release = done;
+                  });
                 })
                 .catch(() => undefined);
             }
           })
-          .catch(() => resolve(true));
+          .catch(() => resolve(!engine));
       }),
     listen: (receive) => {
       channel?.addEventListener("message", ({ data }) => {
@@ -192,6 +209,11 @@ export function browserPeers(demoMode: boolean): SessionPeers {
     },
     publish: (event, otherMode = false) =>
       channel?.postMessage({ demoMode: otherMode ? !demoMode : demoMode, event }),
+    close: () => {
+      pending.abort();
+      release();
+      channel?.close();
+    },
   };
 }
 
@@ -513,5 +535,256 @@ export async function restoreSnapshot(value: unknown): Promise<
     snapshot: { ...value, chats, activity, ruleRecords, consumedApprovals },
     records,
     discardedRecords,
+  };
+}
+
+const ENGINE_KEY = "engine";
+const CONTROL_KEY = "engine-control";
+const LEDGER_PREFIX = "engine-ledger:";
+const ledgerRange = () => IDBKeyRange.bound(LEDGER_PREFIX, "engine-ledger;", false, true);
+const ledgerKey = (runtime: string, seq: number) =>
+  `${LEDGER_PREFIX}${JSON.stringify([runtime, seq])}`;
+
+interface EngineControl {
+  readonly generation: number;
+  readonly checkpoint?: number;
+  readonly principalKid?: string;
+  readonly halted?: boolean;
+  readonly stopped?: boolean;
+  readonly interrupted?: boolean;
+  readonly stops?: readonly string[];
+}
+
+export interface StoredEngine {
+  readonly generation: number;
+  readonly snapshot?: unknown;
+  readonly invalid: boolean;
+  readonly halted: boolean;
+  readonly stopped: boolean;
+  readonly interrupted: boolean;
+  readonly stops: readonly string[];
+}
+
+interface LedgerRow {
+  readonly seq: number;
+}
+
+interface Checkpoint {
+  readonly principal: { readonly kid: string };
+  readonly stopped: boolean;
+  readonly runtimes: Readonly<Record<string, { state?: string; entries: readonly LedgerRow[] }>>;
+}
+
+export interface EngineStorage {
+  load(): Promise<StoredEngine>;
+  /** Read control and checkpoint metadata without loading the history. */
+  loadControl(): Promise<StoredEngine>;
+  begin(expected: number): Promise<void>;
+  commit<T extends Checkpoint>(checkpoint: T, expected: number): Promise<number>;
+  halt(expected: number): Promise<number>;
+  queueStop(instruction: string, expected: number): Promise<number>;
+  clear(expected?: number, control?: { halted?: boolean; stopped?: boolean }): Promise<number>;
+  clearOtherMode(): Promise<void>;
+}
+
+function nextGeneration(generation: number): number {
+  if (!Number.isSafeInteger(generation + 1)) throw new Error("Errand storage generation exhausted");
+  return generation + 1;
+}
+
+function restoreLedgerRows(
+  snapshot: Record<string, unknown>,
+  keys: IDBValidKey[],
+  rows: unknown[],
+): Record<string, unknown> | undefined {
+  const runtimes = fields(snapshot.runtimes);
+  if (!runtimes || keys.length !== rows.length) return undefined;
+  const entries = new Map<string, LedgerRow[]>();
+  for (const [id, runtime] of Object.entries(runtimes)) {
+    const data = fields(runtime);
+    if (!data || Object.hasOwn(data, "entries")) return undefined;
+    entries.set(id, []);
+  }
+  for (const [i, key] of keys.entries()) {
+    if (typeof key !== "string" || !key.startsWith(LEDGER_PREFIX)) return undefined;
+    const row = fields(rows[i]);
+    if (!row || typeof row.seq !== "number" || !count(row.seq) || row.seq === 0) return undefined;
+    const parts: unknown = JSON.parse(key.slice(LEDGER_PREFIX.length));
+    if (!Array.isArray(parts) || typeof parts[0] !== "string") return undefined;
+    const id = parts[0];
+    const ledger = entries.get(id);
+    if (!ledger || key !== ledgerKey(id, row.seq)) return undefined;
+    ledger.push(row as typeof row & LedgerRow);
+  }
+  return {
+    ...snapshot,
+    runtimes: Object.fromEntries(
+      Object.entries(runtimes).map(([id, runtime]) => [
+        id,
+        { ...fields(runtime), entries: entries.get(id)?.sort((a, b) => a.seq - b.seq) },
+      ]),
+    ),
+  };
+}
+
+/** Runtime checkpoints have their own rows, independent of the legacy gate snapshot. */
+export function indexedDbEngineStorage(
+  demoMode: boolean,
+  factory?: Pick<IDBFactory, "open">,
+): EngineStorage {
+  const connect = connectToDatabase(demoMode, factory);
+
+  async function transaction<T>(
+    mode: IDBTransactionMode,
+    use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
+    includeLedger = false,
+  ): Promise<T> {
+    const db = await connect();
+    return new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(
+        STORE,
+        mode,
+        mode === "readwrite" ? { durability: "strict" } : undefined,
+      );
+      const store = tx.objectStore(STORE);
+      const checkpointRead = store.get(ENGINE_KEY);
+      const controlRead = store.get(CONTROL_KEY);
+      const keys = includeLedger ? store.getAllKeys(ledgerRange()) : undefined;
+      const entries = includeLedger ? store.getAll(ledgerRange()) : undefined;
+      const reads = [checkpointRead, controlRead, ...(keys && entries ? [keys, entries] : [])];
+      let remaining = reads.length;
+      let result: T;
+      const ready = () => {
+        if (--remaining) return;
+        try {
+          const row = fields(checkpointRead.result);
+          const raw = fields(controlRead.result);
+          const validControl = raw
+            ? count(raw.generation) &&
+              optional(count)(raw.checkpoint) &&
+              optional(string)(raw.principalKid) &&
+              optional(bool)(raw.interrupted) &&
+              optional(bool)(raw.halted) &&
+              optional(bool)(raw.stopped) &&
+              optional(strings)(raw.stops) &&
+              (raw.checkpoint === undefined || Number(raw.checkpoint) <= Number(raw.generation))
+            : controlRead.result === undefined;
+          const control =
+            validControl && raw ? (raw as unknown as EngineControl) : { generation: 0 };
+          const snapshot = fields(row?.snapshot);
+          let invalid =
+            !validControl ||
+            (checkpointRead.result === undefined
+              ? control.checkpoint !== undefined
+              : !snapshot ||
+                control.checkpoint === undefined ||
+                snapshot.generation !== control.checkpoint ||
+                fields(snapshot.principal)?.kid !== control.principalKid);
+          let restored = row?.snapshot;
+          if (!invalid && keys && entries) {
+            if (snapshot?.version === 3) {
+              try {
+                restored = restoreLedgerRows(snapshot, keys.result, entries.result);
+              } catch {
+                restored = undefined;
+              }
+              invalid = restored === undefined;
+            } else if (keys.result.length !== 0) {
+              invalid = true;
+            }
+          }
+          result = use(
+            {
+              generation: control.generation,
+              snapshot: restored,
+              invalid,
+              halted: control.halted === true,
+              stopped: raw?.stopped === true,
+              interrupted: control.interrupted === true,
+              stops: control.stops ?? [],
+            },
+            control,
+            store,
+          );
+        } catch (error) {
+          reject(error);
+          tx.abort();
+        }
+      };
+      for (const read of reads) read.onsuccess = ready;
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error ?? new Error("Errand transaction aborted"));
+    });
+  }
+
+  function write<T>(
+    expected: number | undefined,
+    use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
+  ): Promise<T> {
+    return transaction("readwrite", (saved, control, store) => {
+      if (expected !== undefined && expected !== control.generation) throw new GenerationConflict();
+      return use(saved, control, store);
+    });
+  }
+
+  return {
+    load: () => transaction("readonly", (saved) => saved, true),
+    loadControl: () => transaction("readonly", (saved) => saved),
+    begin: (expected) =>
+      write(expected, (saved, control, store) => {
+        if (saved.halted || saved.invalid || saved.stops.length) throw new GenerationConflict();
+        store.put({ ...control, interrupted: true }, CONTROL_KEY);
+      }),
+    commit: (checkpoint, expected) =>
+      write(expected, (saved, _control, store) => {
+        if (saved.halted || saved.invalid) throw new GenerationConflict();
+        const previous = saved.snapshot as (Checkpoint & { version: number }) | undefined;
+        const generation = nextGeneration(expected);
+        const runtimes = Object.fromEntries(
+          Object.entries(checkpoint.runtimes).map(([id, { entries, ...delta }]) => {
+            const prior = previous?.runtimes[id];
+            const state = delta.state ?? prior?.state;
+            if (state === undefined) throw new Error("Missing runtime state at checkpoint");
+            // Older engine checkpoints stored their history inline. Move it once, atomically.
+            if (previous?.version === 2) {
+              for (const entry of prior?.entries ?? []) store.add(entry, ledgerKey(id, entry.seq));
+            }
+            for (const entry of entries) store.add(entry, ledgerKey(id, entry.seq));
+            return [id, { ...delta, state }];
+          }),
+        );
+        const { stopped, ...data } = checkpoint;
+        const snapshot = { ...data, runtimes, version: 3, generation };
+        store.put({ snapshot }, ENGINE_KEY);
+        store.put(
+          { generation, checkpoint: generation, principalKid: snapshot.principal.kid, stopped },
+          CONTROL_KEY,
+        );
+        return generation;
+      }),
+    halt: (expected) =>
+      write(expected, (_saved, control, store) => {
+        const generation = nextGeneration(control.generation);
+        store.put({ ...control, generation, halted: true, interrupted: false }, CONTROL_KEY);
+        return generation;
+      }),
+    queueStop: (instruction, expected) =>
+      write(expected, (saved, control, store) => {
+        if (saved.invalid || saved.halted || !saved.snapshot) throw new GenerationConflict();
+        const generation = nextGeneration(control.generation);
+        store.put({ ...control, generation, stops: [...saved.stops, instruction] }, CONTROL_KEY);
+        return generation;
+      }),
+    clear: (expected, { halted = false, stopped = false } = {}) =>
+      write(expected, (_saved, control, store) => {
+        const generation = nextGeneration(control.generation);
+        store.delete(ENGINE_KEY);
+        store.delete(ledgerRange());
+        store.put({ generation, halted, stopped }, CONTROL_KEY);
+        return generation;
+      }),
+    clearOtherMode: async () => {
+      await indexedDbEngineStorage(!demoMode, factory).clear();
+    },
   };
 }

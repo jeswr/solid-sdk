@@ -248,6 +248,74 @@ it.each([
   expect(ledger.head()).toEqual(head);
 });
 
+it("rejects a saved state paired with a fresh ledger", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  await f.start(runtime);
+  await expect(f.make({ ledger: new MemoryLedger() })).rejects.toThrow(
+    /state snapshot.*ledger head/i,
+  );
+});
+
+it("accepts a crash tail on a live ledger but refuses a truncated, forked or restored-ahead one", async () => {
+  // AUTHORED-BY Claude Opus 5.5
+  const f = await controlsFixture();
+  await f.start(await f.make());
+  const saved = f.store.load().ledgerAuditHead;
+  if (!saved) throw new Error("Missing saved ledger head");
+  const at = "2026-11-21T09:00:00.000Z";
+  const tail = {
+    type: "message-out",
+    kind: "invoke",
+    id: "urn:test:tail",
+    conversation: "urn:test:c",
+    digest: "sha-256=tail",
+    at,
+  } as const;
+  // A crash between the ledger append and the state snapshot leaves the live ledger ahead.
+  f.ledger.append(tail as never, at);
+  expect(f.ledger.head().seq).toBe(saved.seq + 1);
+
+  const entries = f.ledger.entries();
+  const rebuild = (list: readonly (typeof entries)[number][]) => {
+    const ledger = new MemoryLedger();
+    for (const entry of list) ledger.append(entry.record as never, entry.at);
+    return ledger;
+  };
+  const truncated = rebuild(entries.filter((e) => e.seq < saved.seq));
+  await expect(f.make({ ledger: truncated })).rejects.toThrow(/state snapshot.*ledger head/i);
+  const forked = rebuild(entries.filter((e) => e.seq < saved.seq));
+  forked.append({ ...tail, id: "urn:test:fork" } as never, at);
+  forked.append(tail as never, at);
+  expect(forked.head().seq).toBeGreaterThanOrEqual(saved.seq);
+  await expect(f.make({ ledger: forked })).rejects.toThrow(/state snapshot.*ledger head/i);
+  // A ledger restored from a checkpoint is saved with the state, so it may not run ahead.
+  const restored = MemoryLedger.from(entries, { expectedHead: f.ledger.head() });
+  await expect(f.make({ ledger: restored })).rejects.toThrow(/state snapshot.*ledger head/i);
+  // The live ledger with its crash tail still opens, and startup checkpoints the new head.
+  await expect(f.make()).resolves.toBeDefined();
+  expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+});
+
+it("checkpoints startup and recognises a restored ledger through its structural marker", async () => {
+  const f = await controlsFixture();
+  await f.make();
+  expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+  await f.make(); // Restart with the same in-process ledger and state.
+  const structuralLedger = {
+    reloaded: true,
+    head: f.ledger.head.bind(f.ledger),
+    append: f.ledger.append.bind(f.ledger),
+    entries: f.ledger.entries.bind(f.ledger),
+  };
+  await expect(
+    f.make({
+      store: new MemoryStateStore(),
+      ledger: structuralLedger,
+    }),
+  ).rejects.toThrow(/state snapshot.*ledger head/i);
+});
+
 it("refuses a reloaded state without a ledger checkpoint", async () => {
   const f = await controlsFixture();
   await expect(

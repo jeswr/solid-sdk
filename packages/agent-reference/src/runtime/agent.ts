@@ -3,12 +3,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
-// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
-// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -193,7 +197,6 @@ import {
   type LedgerRangeEntry,
   type LedgerRecord,
   legacyApprovalRedaction,
-  MemoryLedger,
   verifyLedger,
   verifyLedgerAtHead,
   verifyLedgerEntrySeal,
@@ -296,6 +299,8 @@ export interface AgentRuntimeOptions {
   readonly mandateJws?: string;
   /** Owner-signed representation statement presented to peers (JWS). */
   readonly representationJws?: string;
+  /** A saved representation paired with the startup mandate and scoped to its operations. */
+  readonly mandateRepresentationJws?: string;
   readonly organizationMandateJws?: string;
   readonly authorityChainJws?: string;
   /** Accepted configuration ids, in preference order. */
@@ -655,11 +660,21 @@ export class AgentRuntime {
     this.state = this.store.load();
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
-    const memoryLedger = this.ledger instanceof MemoryLedger ? this.ledger : undefined;
-    if (
-      memoryLedger?.reloaded &&
-      (!savedHead || head?.seq !== savedHead.seq || head.hash !== savedHead.hash)
-    )
+    // File ledgers can have a crash tail and recover only against the verified prefix.
+    const recoversTail =
+      this.ledger.requiresTrustedCheckpoint && this.ledger.recoverUncommittedSuffix;
+    // A ledger restored from a host checkpoint is saved atomically with the state, so its head
+    // must equal the saved head. Any other ledger may run ahead of the state after a crash
+    // between the ledger append and the state snapshot, but the saved head must still be an
+    // entry on its chain: a fresh, truncated or forked ledger is refused.
+    const savedHeadOnChain = (): boolean => {
+      if (!savedHead || !head) return false;
+      if (head.seq === savedHead.seq) return head.hash === savedHead.hash;
+      if (this.ledger.reloaded === true || head.seq < savedHead.seq) return false;
+      const entry = this.ledger.entries().find((e) => e.seq === savedHead.seq);
+      return entry?.hash === savedHead.hash;
+    };
+    if ((this.ledger.reloaded && !savedHead) || (savedHead && !recoversTail && !savedHeadOnChain()))
       throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
     for (const [id, seen] of Object.entries(this.state.seen))
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
@@ -1282,7 +1297,7 @@ export class AgentRuntime {
     }
     if (!deferRecords) {
       rt.notificationDuties();
-      rt.persist();
+      if (!rt.ledger.requiresTrustedCheckpoint || rt.ledgerAuditTrusted) rt.persist();
     }
     return rt;
   }
@@ -1397,35 +1412,9 @@ export class AgentRuntime {
       const { mandate } = loaded;
       let representation: typeof this.mandateRepresentation;
       if (representationJws !== undefined) {
-        const check = await verifyStatement(representationJws, {
-          trust: this.trust,
-          typ: TYP.representation,
-          role: "party",
-          schema: representationSchema,
-          limits: this.limits,
-          verifier: this.identity.actor,
-          at,
-        });
-        const statement = check.payload;
-        if (
-          check.verification.outcome !== "valid" ||
-          !statement ||
-          check.signer?.subject !== mandate.issuer ||
-          statement.party !== mandate.issuer ||
-          statement.actor !== this.identity.actor ||
-          ![...this.keysByAlg.values()].some(({ kid }) => kid === statement.actorKid) ||
-          Date.parse(statement.issuedAt) > Date.parse(at) ||
-          Date.parse(statement.validFrom) < Date.parse(mandate.validFrom) ||
-          Date.parse(statement.validUntil) > Date.parse(mandate.validUntil) ||
-          Date.parse(statement.validUntil) <= Date.parse(statement.validFrom) ||
-          !statement.operations.every((op) =>
-            mandate.autonomous.permissions?.some(
-              ({ action, target }) => action === "use" && target === op,
-            ),
-          )
-        )
+        representation = await this.loadMandateRepresentation(representationJws, mandate, at);
+        if (!representation)
           return { ok: false, reason: "representation does not match the mandate" };
-        representation = { jws: representationJws, statement };
       }
       const invalid = mandateWindowFailure(mandate, this.now());
       if (invalid) return { ok: false, reason: invalid };
@@ -1436,7 +1425,7 @@ export class AgentRuntime {
         return { ok: false, reason: "mandate version must increase" };
       if (this.isRevoked(loaded)) return { ok: false, reason: "mandate-withdrawn" };
       try {
-        this.record(this.mandateGrant(loaded));
+        this.record(this.mandateGrant(loaded, representationJws));
         // A failed second append must never leave a valid verification for this attempt.
         this.record(loaded.verification);
       } catch {
@@ -1460,7 +1449,43 @@ export class AgentRuntime {
     });
   }
 
-  private mandateGrant({ mandate, digest }: LoadedMandate) {
+  private async loadMandateRepresentation(
+    representationJws: string,
+    mandate: OwnerMandate,
+    at: string,
+  ): Promise<typeof this.mandateRepresentation> {
+    const check = await verifyStatement(representationJws, {
+      trust: this.trust,
+      typ: TYP.representation,
+      role: "party",
+      schema: representationSchema,
+      limits: this.limits,
+      verifier: this.identity.actor,
+      at,
+    });
+    const statement = check.payload;
+    if (
+      check.verification.outcome !== "valid" ||
+      !statement ||
+      check.signer?.subject !== mandate.issuer ||
+      statement.party !== mandate.issuer ||
+      statement.actor !== this.identity.actor ||
+      ![...this.keysByAlg.values()].some(({ kid }) => kid === statement.actorKid) ||
+      Date.parse(statement.issuedAt) > Date.parse(at) ||
+      Date.parse(statement.validFrom) < Date.parse(mandate.validFrom) ||
+      Date.parse(statement.validUntil) > Date.parse(mandate.validUntil) ||
+      Date.parse(statement.validUntil) <= Date.parse(statement.validFrom) ||
+      !statement.operations.every((op) =>
+        mandate.autonomous.permissions?.some(
+          ({ action, target }) => action === "use" && target === op,
+        ),
+      )
+    )
+      return undefined;
+    return { jws: representationJws, statement };
+  }
+
+  private mandateGrant({ mandate, digest }: LoadedMandate, representationJws?: string) {
     return {
       type: "grant",
       id: mandate.id,
@@ -1468,6 +1493,7 @@ export class AgentRuntime {
       grantor: mandate.issuer,
       grantee: mandate.subject,
       digest,
+      ...(representationJws ? { representationDigest: digestOf(representationJws) } : {}),
       validUntil: mandate.validUntil,
       at: this.now(),
     };
@@ -1527,11 +1553,24 @@ export class AgentRuntime {
       this.mandateFailure = "mandate version differs from the saved mandate";
       return;
     }
+    const representationJws = this.options.mandateRepresentationJws;
+    if (representationJws !== undefined) {
+      const representation = await this.loadMandateRepresentation(
+        representationJws,
+        mandate,
+        this.now(),
+      );
+      if (!representation) {
+        this.mandateFailure = "representation does not match the mandate";
+        return;
+      }
+      this.mandateRepresentation = representation;
+    }
     recordMandate(loaded.verification);
     this.installMandate({ ...loaded, jws: source });
     const onGrantRecorded = grant?.load && grant.onGrantRecorded;
     recordMandate(
-      this.mandateGrant(loaded),
+      this.mandateGrant(loaded, representationJws),
       onGrantRecorded && ((entry) => onGrantRecorded(loaded, entry)),
     );
     if (
@@ -9147,6 +9186,11 @@ export class AgentRuntime {
     return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
+  /** Save the current state and audit head for a host-managed checkpoint. */
+  checkpoint(): Promise<void> {
+    return this.exclusive(async () => this.saveState());
+  }
+
   /** Apply the retention policy now (it also runs before new conversations are opened). */
   compact(): Promise<CompactionReport> {
     return this.exclusive(async () => {
@@ -11328,19 +11372,25 @@ export class AgentRuntime {
       this.pendingRateRefusals = 0;
       this.rateRefusalDetails = [];
     }
-    let prune: (() => void) | undefined;
+    const prune =
+      this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
+        ? this.ledger.preparePruning?.(
+            this.now(),
+            this.#implementationPending ? undefined : this.#implementation.digest,
+          )
+        : undefined;
+    this.saveState();
+    prune?.();
+  }
+
+  private saveState(): void {
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
-      prune = this.ledger.preparePruning?.(
-        this.now(),
-        this.#implementationPending ? undefined : this.#implementation.digest,
-      );
       this.state.ledgerAuditHead = this.trustedAuditHead();
-    } else if (this.ledger instanceof MemoryLedger) {
-      this.state.ledgerAuditHead = this.ledger.head();
+    } else if (this.ledger.reloaded !== undefined) {
+      this.state.ledgerAuditHead = this.ledger.head?.();
     }
     this.store.save(copyData(this.state));
     this.inboundCheckpointPending = false;
-    prune?.();
   }
 
   private result(

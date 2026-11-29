@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 /**
  * The evidence ledger: an append-only, hash-chained log of the separate records
  * (verification, representation, source authority, authorisation, agreement, grant,
@@ -105,6 +106,8 @@ export interface EvidenceLedger {
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
   preparePruning?(at: string, statement?: string): (() => void) | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
+  /** Present on host-managed ledgers that checkpoint state and entries together. */
+  readonly reloaded?: boolean;
   /** Bind the supplied implementation statement into the entry seal. */
   append<T extends LedgerRecord>(record: T, at: string, statement?: string): LedgerEntry;
   entries(): readonly LedgerEntry[];
