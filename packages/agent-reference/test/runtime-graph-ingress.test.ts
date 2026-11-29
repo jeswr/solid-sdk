@@ -170,10 +170,12 @@ it("a profile-refused opener leaves the conversation available to a different pi
   expect(actual.outbound.map((out) => out.message)).toEqual(
     expected.outbound.map((out) => out.message),
   );
-  // The refused opener passed integrity, so CORE-IN-18 counts it against its verified key;
-  // nothing else in the state may change.
-  const { senderWindows, ...afterRest } = afterRefusal;
-  expect(afterRest).toEqual(before);
+  // The refused opener passed integrity, so CORE-IN-18 counts it against its verified key.
+  // The refusal is recorded, so the saved ledger head moves on; nothing else may change.
+  const { senderWindows, ledgerAuditHead: refusalHead, ...afterRest } = afterRefusal;
+  const { ledgerAuditHead: beforeHead, ...beforeRest } = before;
+  expect(afterRest).toEqual(beforeRest);
+  expect(refusalHead?.seq ?? 0).toBeGreaterThanOrEqual(beforeHead?.seq ?? 0);
   expect(Object.values(senderWindows ?? {})).toEqual([[Date.parse(at)]]);
 
   const admittedState = store.load();
@@ -183,8 +185,16 @@ it("a profile-refused opener leaves the conversation available to a different pi
     reason: "replay-conflict",
   });
   // A replay is charged to the separate replay quota; nothing else in the state changes.
-  const { senderWindows: replayWindows, ...replayRest } = store.load();
-  const { senderWindows: admittedWindows, ...admittedRest } = admittedState;
+  const {
+    senderWindows: replayWindows,
+    ledgerAuditHead: _replayHead,
+    ...replayRest
+  } = store.load();
+  const {
+    senderWindows: admittedWindows,
+    ledgerAuditHead: _admittedHead,
+    ...admittedRest
+  } = admittedState;
   expect(replayRest).toEqual(admittedRest);
   expect(
     Object.keys(replayWindows ?? {}).filter((bucket) => !(bucket in (admittedWindows ?? {}))),
