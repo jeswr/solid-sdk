@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect } from "vitest";
 import type { GateContext } from "../../src/gates/common.js";

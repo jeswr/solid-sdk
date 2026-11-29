@@ -155,7 +155,9 @@ export const purposeStoreSnapshotSchema = z.strictObject({
 
 interface PurposeStorePersistence {
   readonly ledger: EvidenceLedger;
-  load(): { items: readonly StoredItem[]; tombstones?: readonly Tombstone[] } | undefined;
+  readonly snapshotLabel?: string;
+  /** Return the versioned snapshot, or undefined when there is no saved snapshot. */
+  load(): unknown;
   save(items: Iterable<StoredItem>, tombstones: readonly Tombstone[]): void;
   readonly fault?: (point: StoreFaultPoint) => void;
 }
@@ -192,9 +194,18 @@ export class PurposeBoundStore {
   ) {
     this.#ledger = persist?.ledger ?? new MemoryLedger();
     const saved = persist?.load();
-    if (saved) {
-      for (const item of saved.items) this.#items.set(item.id, item);
-      this.#tombstones.push(...(saved.tombstones ?? []));
+    if (saved !== undefined) {
+      const parsed = purposeStoreSnapshotSchema.safeParse(saved);
+      if (!parsed.success) {
+        const label = persist?.snapshotLabel ? ` ${persist.snapshotLabel}` : " snapshot";
+        throw new Error(
+          `purpose store${label} is malformed; refusing to open: ${parsed.error.issues[0]?.message ?? "invalid"}`,
+        );
+      }
+      // ODRL content is evaluated by the policy module on each decision.
+      for (const item of parsed.data.items as unknown as StoredItem[])
+        this.#items.set(item.id, item);
+      this.#tombstones.push(...(parsed.data.tombstones ?? []));
       for (const e of this.#ledger.entries()) {
         if (e.record.type === "data-stored") this.#stored.add(revisionKey(e.record));
         if (e.record.type === "data-erased") this.#erased.add(revisionKey(e.record));

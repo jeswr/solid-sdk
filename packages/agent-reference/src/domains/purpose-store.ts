@@ -15,9 +15,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "../platform
 import { FileLedger } from "../store/ledger.js";
 import {
   type InternalRole,
-  purposeStoreSnapshotSchema,
   PurposeBoundStore as Store,
-  type StoredItem,
   type StoreFaultPoint,
 } from "./purpose-store-core.js";
 
@@ -58,21 +56,9 @@ export class PurposeBoundStore extends Store {
       engine,
       persist && {
         ledger: new FileLedger(persist.ledgerPath),
-        load: () => {
-          if (!existsSync(persist.path)) return undefined;
-          const parsed = purposeStoreSnapshotSchema.safeParse(
-            JSON.parse(readFileSync(persist.path, "utf8")),
-          );
-          if (!parsed.success)
-            throw new Error(
-              `purpose store ${persist.path} is malformed; refusing to open: ${parsed.error.issues[0]?.message ?? "invalid"}`,
-            );
-          // ODRL content is evaluated by the policy module on each decision.
-          return {
-            items: parsed.data.items as unknown as StoredItem[],
-            tombstones: parsed.data.tombstones,
-          };
-        },
+        snapshotLabel: persist.path,
+        load: () =>
+          existsSync(persist.path) ? JSON.parse(readFileSync(persist.path, "utf8")) : undefined,
         save: (items, tombstones) => {
           const tmp = `${persist.path}.tmp`;
           writeFileSync(tmp, JSON.stringify({ version: 1, items: [...items], tombstones }), {

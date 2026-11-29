@@ -10,6 +10,7 @@ import { DirectBus } from "../src/bindings/direct.js";
 import type { JsonObject } from "../src/core/types.js";
 import { MODEL_MONTHLY, PREQUAL_OP } from "../src/domains/mortgage.js";
 import { PurposeBoundStore } from "../src/domains/purpose-store.js";
+import { PurposeBoundStore as SharedPurposeBoundStore } from "../src/domains/purpose-store-core.js";
 import { installHandler } from "../src/engine/handlers.js";
 import { loadCase } from "../src/engine/load.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
@@ -165,8 +166,9 @@ it("finishes the mortgage-core approval and intake exchange identically after a 
     if (reload) {
       store = MemoryStateStore.from(store.snapshot());
       ledger = MemoryLedger.from(structuredClone(ledger.entries()), { expectedHead: head });
-      expect(ledger.head()).toEqual(head);
+      expect(store.load().ledgerAuditHead).toEqual(ledger.head());
       consumer = await AgentRuntime.create({ ...first.options, store, ledger });
+      expect(store.load().ledgerAuditHead).toEqual(ledger.head());
     }
     expect(consumer.pendingApprovals()).toEqual(pending);
     expect(await consumer.receive(required(counter))).toMatchObject({
@@ -209,7 +211,7 @@ it("retains monthly spend and asks for approval once the remainder is too small"
   expect(f.effects()).toBe(4);
   expect(Object.values(f.store.load().paymentTotals)).toEqual([190_000]);
   f.replaceStore(MemoryStateStore.from(f.store.snapshot()));
-  f.replaceLedger(MemoryLedger.from(f.ledger.entries()));
+  f.replaceLedger(MemoryLedger.from(f.ledger.entries(), { expectedHead: f.ledger.head() }));
   const runtime = await f.make();
   const result = await f.pay(runtime, "over-remainder", 500);
   expect(result).toMatchObject({ task: { status: "pending-approval" }, effect: { attempts: 0 } });
@@ -220,6 +222,42 @@ it("retains monthly spend and asks for approval once the remainder is too small"
   );
 });
 
+it.each([
+  "old state and newer ledger",
+  "new state and truncated ledger",
+])("refuses to reload %s", async (mismatch) => {
+  const f = await paymentFixture();
+  await f.pay(f.rt, "first");
+  const oldSnapshot = f.store.snapshot();
+  const oldHead = f.ledger.head();
+  const oldEntries = f.ledger.entries().slice();
+  await f.pay(f.rt, "second");
+  expect(f.effects()).toBe(2);
+  expect(f.ledger.head().seq).toBeGreaterThan(oldHead.seq);
+
+  const useOldState = mismatch === "old state and newer ledger";
+  const store = MemoryStateStore.from(useOldState ? oldSnapshot : f.store.snapshot());
+  const head = useOldState ? f.ledger.head() : oldHead;
+  const ledger = MemoryLedger.from(useOldState ? f.ledger.entries() : oldEntries, {
+    expectedHead: head,
+  });
+  f.replaceStore(store);
+  f.replaceLedger(ledger);
+  await expect(f.make()).rejects.toThrow(/state snapshot.*ledger head/i);
+  expect(store.revision).toBe(0);
+  expect(ledger.head()).toEqual(head);
+});
+
+it("refuses a reloaded state without a ledger checkpoint", async () => {
+  const f = await controlsFixture();
+  await expect(
+    f.make({
+      store: MemoryStateStore.from({ version: 1 }),
+      ledger: MemoryLedger.from([], { expectedHead: LEDGER_GENESIS }),
+    }),
+  ).rejects.toThrow(/state snapshot.*ledger head/i);
+});
+
 it("retains a stop and refuses a later action after a reload", async () => {
   const f = await controlsFixture();
   const before = await f.make();
@@ -227,7 +265,7 @@ it("retains a stop and refuses a later action after a reload", async () => {
   await before.stop(await f.instruction("stop", 1));
   const after = await f.make({
     store: MemoryStateStore.from(f.store.snapshot()),
-    ledger: MemoryLedger.from(f.ledger.entries()),
+    ledger: MemoryLedger.from(f.ledger.entries(), { expectedHead: f.ledger.head() }),
   });
   expect(await f.start(after)).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
 });
@@ -243,7 +281,7 @@ it("retains an exhausted task step budget after a reload", async () => {
   const after = await f.make({
     ...options,
     store: MemoryStateStore.from(f.store.snapshot()),
-    ledger: MemoryLedger.from(f.ledger.entries()),
+    ledger: MemoryLedger.from(f.ledger.entries(), { expectedHead: f.ledger.head() }),
   });
   expect(await f.start(after)).toMatchObject({ reason: "budget-exceeded", outbound: [] });
 });
@@ -281,9 +319,12 @@ it.each([
   ["wrong prev", ([a, b, c]: LedgerEntry[]) => [a, { ...b, prev: LEDGER_GENESIS.hash }, c]],
   ["out-of-order sequence", ([a, b, c]: LedgerEntry[]) => [a, c, b]],
 ])("refuses a saved ledger with %s", (_name, corrupt) => {
-  const entries = corrupt([...sample().entries()]);
+  const ledger = sample();
+  const entries = corrupt([...ledger.entries()]);
   expect(verifyLedger(entries as LedgerEntry[]).ok).toBe(false);
-  expect(() => MemoryLedger.from(entries as LedgerEntry[])).toThrow(/corrupt ledger/i);
+  expect(() =>
+    MemoryLedger.from(entries as LedgerEntry[], { expectedHead: ledger.head() }),
+  ).toThrow(/corrupt ledger/i);
 });
 
 it("rejects a truncated saved chain when given the persisted head", () => {
@@ -295,9 +336,14 @@ it("rejects a truncated saved chain when given the persisted head", () => {
   );
 });
 
+it("requires a saved head even when called from JavaScript", () => {
+  expect(() => Reflect.apply(MemoryLedger.from, MemoryLedger, [[]])).toThrow(/head/i);
+});
+
 it("loads an independent copy and returns only entries after a verified head", () => {
-  const saved = structuredClone([...sample().entries()]);
-  const ledger = MemoryLedger.from(saved);
+  const initial = sample();
+  const saved = structuredClone([...initial.entries()]);
+  const ledger = MemoryLedger.from(saved, { expectedHead: initial.head() });
   const first = required(saved[0]);
   const last = required(saved[2]);
   expect(ledger.entriesSince(LEDGER_GENESIS)).toEqual(saved);
@@ -318,15 +364,30 @@ it("retains the current range commitment mode of a mixed chain and supports empt
   const legacy = sample();
   legacy.enableRangeCommitments();
   legacy.append({ type: "range" }, at);
-  const loaded = MemoryLedger.from(legacy.entries());
+  const loaded = MemoryLedger.from(legacy.entries(), { expectedHead: legacy.head() });
   const next = loaded.append({ type: "range" }, at);
   expect(next.recordDigest).toMatch(/^sha-256:/);
   expect(verifyLedger(loaded.entries()).ok).toBe(true);
-  expect(MemoryLedger.from([]).head()).toEqual(LEDGER_GENESIS);
-  expect(MemoryLedger.from([]).entriesSince(LEDGER_GENESIS)).toEqual([]);
+  const empty = MemoryLedger.from([], { expectedHead: LEDGER_GENESIS, rangeCommitments: true });
+  expect(empty.head()).toEqual(LEDGER_GENESIS);
+  expect(empty.entriesSince(LEDGER_GENESIS)).toEqual([]);
+  expect(empty.append({ type: "range" }, at).recordDigest).toMatch(/^sha-256:/);
+});
+
+it.each([
+  { version: 2, items: [] },
+  { version: 1, items: [], tombstones: [{ id: "urn:incomplete" }] },
+])("validates a snapshot returned by a purpose store persistence backend", (snapshot) => {
+  const ledger = new MemoryLedger();
   expect(
-    MemoryLedger.from([], { rangeCommitments: true }).append({ type: "range" }, at).recordDigest,
-  ).toMatch(/^sha-256:/);
+    () =>
+      new SharedPurposeBoundStore("urn:organisation", [], now, undefined, {
+        ledger,
+        load: () => snapshot,
+        save: () => {},
+      }),
+  ).toThrow(/purpose store.*malformed/i);
+  expect(ledger.head()).toEqual(LEDGER_GENESIS);
 });
 
 it("keeps file store use, setup, fixed keys, test doubles and the runner out of the host import graph", () => {

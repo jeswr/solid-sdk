@@ -135,8 +135,8 @@ function validSeal(entry: LedgerRangeEntry): boolean {
 }
 
 export interface MemoryLedgerOptions {
-  /** Independently saved head from the same checkpoint as the entries. */
-  readonly expectedHead?: LedgerHead;
+  /** Saved head from the same checkpoint as the entries. */
+  readonly expectedHead: LedgerHead;
   /** Mode to use before the first entry. A nonempty chain supplies its own mode. */
   readonly rangeCommitments?: boolean;
 }
@@ -146,21 +146,26 @@ export class MemoryLedger implements EvidenceLedger {
   protected readonly list: LedgerEntry[] = [];
   private committed = false;
   private tip: LedgerHead = { seq: 0, hash: GENESIS };
+  #reloaded = false;
 
-  static from(entries: readonly LedgerEntry[], options: MemoryLedgerOptions = {}): MemoryLedger {
+  static from(entries: readonly LedgerEntry[], options: MemoryLedgerOptions): MemoryLedger {
     if (!Array.isArray(entries))
       throw new TypeError("Corrupt ledger: expected an array of entries");
     const saved = structuredClone(entries);
-    const check = options.expectedHead
-      ? verifyLedgerAtHead(saved, options.expectedHead)
-      : verifyLedger(saved);
+    const check = verifyLedgerAtHead(saved, options?.expectedHead);
     if (!check.ok) throw new Error(`Corrupt ledger: ${check.problem}`);
     const ledger = new MemoryLedger();
+    ledger.#reloaded = true;
     for (const entry of saved) ledger.list.push(entry);
     const last = saved.at(-1);
     if (last) ledger.tip = { seq: last.seq, hash: last.hash };
     ledger.committed = last ? last.recordDigest !== undefined : (options.rangeCommitments ?? false);
     return ledger;
+  }
+
+  /** A restored chain must be paired with the state snapshot from its checkpoint. */
+  get reloaded(): boolean {
+    return this.#reloaded;
   }
 
   enableRangeCommitments(): void {

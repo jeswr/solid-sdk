@@ -75,3 +75,42 @@ IndexedDB integration belongs to 60-06f. The full workspace gate includes the
 trace-generating build, so verification used the package commands above.
 A proposed tracker bead would make the offline catalogue and labels tests account for the
 five manifest paths that require the optional SPARQ result-proof adapter.
+
+## Review round 1 fixes
+
+
+- Runtime saves now record the memory ledger head in the state snapshot. Creation
+  rejects a restored ledger paired with a snapshot whose head is missing or differs.
+  A successful reload checkpoints the startup records as well.
+- `MemoryLedger.from` requires `expectedHead`. The README explains that the
+  unkeyed chain detects corruption and can be recomputed by someone with write
+  access to storage. Detecting rollback of a complete older checkpoint requires
+  a monotonic counter outside browser storage, deferred to 60-06f.
+- The shared `PurposeBoundStore` validates versioned snapshots returned by any
+  persistence backend before restoring items, tombstones, or audit evidence.
+  Removed the duplicate author marker from the payment test helper.
+- `MemoryStateStore.from` still checks the version and fills in missing fields.
+  The legacy JSON file-state loader has no shared snapshot schema to reuse.
+
+Before the fix, seven regression checks failed. They covered both mismatched
+state and ledger directions, a missing state checkpoint, a missing ledger head,
+invalid purpose-store versions and tombstones, and the mortgage round trip's
+comparison of the saved state head with the ledger head.
+
+- The trace-safe compile (`npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`),
+  the Node import of the host entry point, `pnpm run typecheck`, and `pnpm run lint`
+  passed. The RDF pipeline reported zero failures and 216 existing allowances.
+- `AWP_STORE_RDF=1 pnpm exec vitest run test/loadable-stores.test.ts` passed all 20 tests.
+  The e0 suite passed all 17 tests. The downstream purpose-store and industrial
+  suites passed all 11 tests against the compiled package.
+- The loadable-store, durable-capability, platform seam, and file-ledger suites
+  passed all 69 tests with `--maxWorkers=1`. The oracle and scenario seam suites
+  passed in the combined run, which lost a worker in the file-state suite. A
+  single-worker rerun of `test/state-file-format.test.ts` with a 6 GiB Node heap
+  passed all 43 tests after a 2 GiB attempt exhausted its heap.
+- The full `vitest run --reporter=dot` reached its eight-minute limit before
+  producing totals. Running `test/labels.test.ts` separately passed four tests
+  and reproduced the known manifest failure for the five paths that require the
+  optional SPARQ result-proof adapter.
+- `node scripts/check-no-trace-change.mjs` passed. The mortgage and payment runs
+  preserved their traces, outlines, and manifest rows. `git diff --check` passed.
