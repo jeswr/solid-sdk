@@ -10520,7 +10520,7 @@ export class AgentRuntime {
 
   private checkApproval(
     v: Awaited<ReturnType<typeof verifyApproval>>,
-    evidence?: readonly EvidenceItem[],
+    extra?: { evidence?: readonly EvidenceItem[] },
   ): ApprovalCheck {
     const approval = v.ok ? v.approval : v.expiredApproval;
     const waiting = approval && this.state.pending[approval.actionDigest];
@@ -10566,14 +10566,14 @@ export class AgentRuntime {
       };
     const demand = this.getDomain(`_challenge:${waiting.conversation}`);
     if (
-      evidence !== undefined &&
+      extra !== undefined &&
       a.decision === "approve" &&
       challenge &&
       demand &&
       typeof demand === "object" &&
       !Array.isArray(demand) &&
       typeof demand.approval === "string" &&
-      !evidence.some((item) =>
+      !extra.evidence?.some((item) =>
         this.matchesApprovalAttestation(
           item,
           waiting.intent,
@@ -10615,7 +10615,7 @@ export class AgentRuntime {
   ): Promise<StepResult> {
     const verified = await this.verifyOwnerApproval(jws);
     this.record(verified.verification);
-    const check = this.checkApproval(verified, extra.evidence ?? []);
+    const check = this.checkApproval(verified, extra);
     if (!check.ok) {
       const { reason } = check;
       if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);

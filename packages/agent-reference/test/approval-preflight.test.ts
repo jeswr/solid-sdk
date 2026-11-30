@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
 import { base64url } from "jose";
 import { expect, it, vi } from "vitest";
-import { generateSigningKey, type OwnerApproval, signApproval } from "../src/host.js";
+import { digestOf, generateSigningKey, type OwnerApproval, signApproval } from "../src/host.js";
+import { CONFIGURATION_STEP_DOWN } from "../src/profile/configurations.js";
+import { paymentFixture } from "./helpers/payment.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
 it("checks an owner approval against the pending action without recording or consuming it", async () => {
@@ -69,4 +71,209 @@ it("checks an owner approval against the pending action without recording or con
     ok: false,
     reason: "approval-denied",
   });
+});
+
+it("refuses a consumed approval ID with a valid signature for a still-pending action", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const usedId = "urn:approval:used";
+  const sign = (pending: { actionDigest: string; intent: { conversation: string } }, id: string) =>
+    signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id,
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: pending.intent.conversation,
+      actionDigest: pending.actionDigest,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+    });
+  const first = required((await f.start(runtime)).pendingApproval);
+  expect(
+    await runtime.submitApproval(await sign(first, usedId), { consumeOnly: true }),
+  ).toMatchObject({ disposition: "local", reason: "execution-failed" });
+  expect(f.store.load().usedApprovals[usedId]).toBe(true);
+
+  const next = required((await f.start(runtime)).pendingApproval);
+  expect(await runtime.preflightApproval(await sign(next, "urn:approval:fresh"))).toEqual({
+    ok: true,
+  });
+  expect(await runtime.preflightApproval(await sign(next, usedId))).toEqual({
+    ok: false,
+    reason: "approval-denied",
+  });
+});
+
+it("persists a failed signature verification before accessing evidence", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const { actionDigest, intent } = required((await f.start(runtime)).pendingApproval);
+  const genuine = await f.cast.approval(principal.name, actionDigest, intent.conversation);
+  const [header, payload, signature] = genuine.split(".");
+  const alteredBytes = base64url.decode(required(signature));
+  alteredBytes[0] = required(alteredBytes[0]) ^ 1;
+  const forged = `${header}.${payload}.${base64url.encode(alteredBytes)}`;
+  const before = f.ledger.head();
+  const readEvidence = vi.fn(() => {
+    throw new Error("Evidence must not be read for a bad signature");
+  });
+
+  expect(
+    await runtime.submitApproval(forged, {
+      get evidence() {
+        return readEvidence();
+      },
+    }),
+  ).toMatchObject({ disposition: "rejected", reason: "approval-denied", outbound: [] });
+  expect(readEvidence).not.toHaveBeenCalled();
+  expect(f.ledger.entries().slice(before.seq)).toEqual([
+    expect.objectContaining({
+      record: expect.objectContaining({ type: "verification", outcome: "invalid" }),
+    }),
+  ]);
+  expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+});
+
+it("preflights the principal's stop without recording a refusal", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const { actionDigest, intent } = required((await f.start(runtime)).pendingApproval);
+  const approval = await f.cast.approval(principal.name, actionDigest, intent.conversation);
+  expect(await runtime.stop(await f.instruction("stop", 1))).toMatchObject({
+    disposition: "local",
+  });
+  const ledger = f.ledger.head();
+  const state = f.store.snapshot();
+  const trace = f.trace.events().length;
+
+  expect(await runtime.preflightApproval(approval)).toEqual({
+    ok: false,
+    reason: "stopped-by-principal",
+  });
+  expect(f.ledger.head()).toEqual(ledger);
+  expect(f.store.snapshot()).toBe(state);
+  expect(f.trace.events()).toHaveLength(trace);
+});
+
+it("preflights an expired challenge without closing it", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const { actionDigest, intent } = required((await f.start(runtime)).pendingApproval);
+  const conversation = intent.conversation;
+  const approval = await f.cast.approval(principal.name, actionDigest, conversation);
+  const saved = f.store.load();
+  const expiresAt = new Date(f.now().getTime() + 1_000).toISOString();
+  saved.conversations[conversation] = {
+    ...required(saved.conversations[conversation]),
+    phase: "challenged",
+    challenge: {
+      id: "urn:challenge:preflight",
+      nonce: "urn:nonce:preflight",
+      expiresAt,
+      by: "peer",
+      requestDigest: actionDigest,
+    },
+  };
+  f.store.save(saved);
+  const restored = await f.make();
+  expect(await restored.preflightApproval(approval)).toEqual({ ok: true });
+  const ledger = f.ledger.head();
+  const state = f.store.snapshot();
+  f.advance(1_000);
+
+  expect(await restored.preflightApproval(approval)).toEqual({ ok: false, reason: "expired" });
+  expect(restored.conversation(conversation)?.phase).toBe("challenged");
+  expect(restored.pendingApprovals()).toHaveLength(1);
+  expect(f.ledger.head()).toEqual(ledger);
+  expect(f.store.snapshot()).toBe(state);
+});
+
+it.each([
+  "live",
+  "expired",
+  "terminal conversation",
+  "other conversation",
+  "inbound history",
+])("preflights a configuration hold with %s", async (condition) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const conversation = required((await f.start(runtime)).conversation);
+  const saved = f.store.load();
+  const conv = required(saved.conversations[conversation]);
+  const intent = {
+    action: "use" as const,
+    target: CONFIGURATION_STEP_DOWN,
+    operation: CONFIGURATION_STEP_DOWN,
+    conversation,
+    parameters: { party: f.peer.identity.party },
+  };
+  const actionDigest = digestOf(intent);
+  const message = f.message(1);
+  saved.configurationHolds = {
+    [actionDigest]: {
+      intent,
+      wire: await f.signed(1),
+      messageId: message.id,
+      expiresAt: message.expiresAt,
+    },
+  };
+  if (condition === "terminal conversation")
+    saved.conversations[conversation] = { ...conv, phase: "refused" };
+  if (condition === "inbound history")
+    saved.conversations[conversation] = {
+      ...conv,
+      history: [
+        ...conv.history,
+        { direction: "in", id: message.id, kind: "invoke", phaseAfter: conv.phase },
+      ],
+    };
+  f.store.save(saved);
+  if (condition === "expired") f.advance(Date.parse(message.expiresAt) - f.now().getTime());
+  const restored = await f.make();
+  const approval = await f.cast.approval(
+    principal.name,
+    actionDigest,
+    condition === "other conversation" ? "urn:conversation:other" : conversation,
+  );
+  const ledger = f.ledger.head();
+  const state = f.store.snapshot();
+
+  expect(await restored.preflightApproval(approval)).toEqual(
+    condition === "live" ? { ok: true } : { ok: false, reason: "approval-denied" },
+  );
+  expect(f.ledger.head()).toEqual(ledger);
+  expect(f.store.snapshot()).toBe(state);
+  if (condition !== "live") {
+    expect(await restored.submitApproval(approval)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
+    expect(f.store.snapshot()).toBe(state);
+  }
+});
+
+it("preflights the exact payment terms, order and task budget shown in the ask", async () => {
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], { maxStepsPerTask: 1 });
+  const held = await f.pay(f.rt, "preflight", 600);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  expect(held.pendingApproval).toBe(actionDigest);
+  const scope = required(f.rt.paymentApprovalBinding(actionDigest));
+  const sign = (payment: typeof scope) =>
+    f.cast.approval("payer", actionDigest, conversation, "approve", "", payment);
+  const state = f.store.snapshot();
+  for (const payment of [
+    { ...scope, termsDigest: digestOf("other terms") },
+    { ...scope, orderDigest: digestOf("other order") },
+    { ...scope, taskBudget: { ...required(scope.taskBudget), task: "urn:task:other" } },
+  ]) {
+    expect(await f.rt.preflightApproval(await sign(payment))).toEqual({
+      ok: false,
+      reason: "approval-denied",
+    });
+  }
+  expect(await f.rt.preflightApproval(await sign(scope))).toEqual({ ok: true });
+  expect(f.effects()).toBe(0);
+  expect(f.store.snapshot()).toBe(state);
 });

@@ -926,15 +926,22 @@ export class EngineHost {
       if (!application || !ask || ask.kind !== "face-check") return blocked("missing-context");
       if (!approvalJws) return blocked("approval-mismatch");
       const approval = await shopper.preflightApproval(approvalJws);
-      if (!approval.ok && approval.reason !== "expired") return blocked(approval.reason);
-      if (!this.#answersAsk(ask, approvalJws, "approve")) return blocked("approval-mismatch");
       await this.#guard();
+      if (!approval.ok && approval.reason !== "expired") {
+        // Let the engine record the refusal without requesting an attestation.
+        const result = await shopper.submitApproval(approvalJws);
+        return blocked(result.reason ?? approval.reason);
+      }
+      if (!this.#answersAsk(ask, approvalJws, "approve")) return blocked("approval-mismatch");
       const now = this.#now();
       if (!approval.ok || Date.parse(ask.expiresAt) <= now.getTime()) {
         // Let the engine record the expired challenge.
         const result = await shopper.retryChallenge(ask.conversation);
-        this.#application = undefined;
-        return blocked(result.reason ?? "expired");
+        if (result.reason === "expired") this.#application = undefined;
+        return blocked(
+          result.reason ??
+            (result.pendingApproval ? "approval-required" : "assurance-insufficient"),
+        );
       }
       const evidence =
         attestationJws === undefined

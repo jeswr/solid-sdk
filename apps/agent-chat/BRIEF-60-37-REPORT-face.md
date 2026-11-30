@@ -56,3 +56,43 @@ continues to record expiry for an authentic approval for an expired challenge.
   dependency layout failed the same assertion at 2,575,621 bytes. The bundle test passed
   in isolation with temporary local copies of the nine symlinked dependency builds,
   including the artifact and worker checks. The workspace symlinks were restored.
+
+## Review round 1
+
+At `src/engine/host/host.ts:928`, returning directly from a failed preflight bypassed
+the engine's refusal recording. Errand now submits non-expiry preflight failures without
+evidence and returns the engine's reason. A forged signature or altered payload still
+leaves the face-check ask pending, with zero provider calls and no statement admitted.
+The shopper's ledger now contains a sealed failed verification for the submitted bytes.
+
+At `src/engine/host/host.ts:938`, preflight could see an expired challenge and the retry
+could see a live one after the clock moved backward. Errand now clears the application
+only when the engine confirms expiry. If the engine parks the live ask again, Errand
+returns `approval-required` and keeps the ask usable. At
+`packages/agent-reference/src/runtime/agent.ts:10618`, submission now passes its options
+through to the shared check so that reading evidence happens at the original attestation
+check, after the signature and preceding guards.
+
+- Before the fix, `test/face-check-order.test.ts` failed on the missing ledger entries
+  and the corrected clock left the second submission blocked with `missing-context`.
+  The true-expiry case already passed. The corrected-clock test now checks that the
+  same approval can proceed on the second submission.
+- Before the fix, `packages/agent-reference/test/approval-preflight.test.ts` threw from
+  an evidence getter on a bad signature. It now checks the denial and the persisted
+  ledger head. The preflight cases for a principal stop, an expired challenge, payment
+  terms, order and budget, and configuration holds passed before the fix. The hold
+  cases cover a live hold, an expired hold, a terminal conversation, a mismatched
+  conversation and prior inbound history. The replay test consumes an ID, then uses
+  a still-pending action for both a fresh ID and the consumed ID.
+- The package compiled with the prescribed `tsc` and generated-file copy commands,
+  typechecked, and passed 163 tests across the preflight, challenge approval, configuration
+  step-down, payment and mandate reload, principal stop, and prose reply suites. The
+  trace check preserved both scenarios' traces, outlines and manifest rows. The agent
+  layer guard and Biome at error level passed.
+- Errand passed lint with the same seven existing warnings, typecheck, and all 85
+  focused face-check order, host boundary, approval and passkey tests.
+- The single full coverage run (`NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1`)
+  passed all 260 tests across 15 files, including the Pages worker and single-file artifact
+  checks. It met all coverage thresholds with 95.7% line coverage and 86.45% branch coverage.
+  Verification used temporary local copies of the nine symlinked dependency builds for
+  TypeScript and bundle resolution. The original symlinks were restored.
