@@ -1,7 +1,23 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
-import { expect, test } from "@playwright/test";
+// AUTHORED-BY Codex GPT-6
+import { expect, test, type Worker } from "@playwright/test";
 import type { FromHost } from "../src/engine/worker/protocol.js";
 import { confirmDemo, send, virtualPasskey } from "./browser.ts";
+
+async function pauseSigning(worker: Worker, fail = false) {
+  await worker.evaluate((fail) => {
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    const gate = new Promise<void>((resolve) => Reflect.set(globalThis, "releaseSigning", resolve));
+    Reflect.set(globalThis, "signingEntered", false);
+    crypto.subtle.sign = async (...args) => {
+      crypto.subtle.sign = sign;
+      Reflect.set(globalThis, "signingEntered", true);
+      await gate;
+      if (fail) throw new Error("Signing failed after verification.");
+      return sign(...args);
+    };
+  }, fail);
+}
 
 for (const simulated of [true, false]) {
   test(`verification ends before delayed signing (simulated=${simulated})`, async ({ page }) => {
@@ -19,20 +35,7 @@ for (const simulated of [true, false]) {
     for (const fail of [true, false]) {
       // Delay the actual device signature after verification, first failing it and then
       // allowing a retry to drive the real signed purchase to completion.
-      await worker.evaluate((fail) => {
-        const sign = crypto.subtle.sign.bind(crypto.subtle);
-        const gate = new Promise<void>((resolve) =>
-          Reflect.set(globalThis, "releaseSigning", resolve),
-        );
-        Reflect.set(globalThis, "signingEntered", false);
-        crypto.subtle.sign = async (...args) => {
-          crypto.subtle.sign = sign;
-          Reflect.set(globalThis, "signingEntered", true);
-          await gate;
-          if (fail) throw new Error("Signing failed after verification.");
-          return sign(...args);
-        };
-      }, fail);
+      await pauseSigning(worker, fail);
       await approve.click();
       const verification = page.getByRole("dialog", { name: "Confirm it is you" });
       if (simulated) await confirmDemo(page);
@@ -71,6 +74,65 @@ for (const simulated of [true, false]) {
     await expect(
       page.locator(".progress").filter({ hasText: "Checking the purchase" }),
     ).toContainText("1 of 1 done");
+  });
+
+  test(`Stop during signing prevents the verified purchase (simulated=${simulated})`, async ({
+    page,
+  }) => {
+    if (!simulated) await virtualPasskey(page);
+    await page.goto(simulated ? "/?demo=1" : "/");
+    await page.getByRole("button", { name: "Confirm setup", exact: true }).click();
+    if (simulated) await confirmDemo(page);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await send(page, "buy socks");
+    const approve = page.getByRole("button", { name: "Approve once", exact: true });
+    await expect(approve).toBeVisible();
+    const worker = page.workers()[0];
+    if (!worker) throw new Error("Missing the engine worker");
+    await pauseSigning(worker);
+    await worker.evaluate(() => {
+      const post = self.postMessage.bind(self);
+      self.postMessage = (message: FromHost) => {
+        if (message.type === "error")
+          Reflect.set(globalThis, "signingRefusal", message.error.message);
+        post(message);
+      };
+    });
+    await approve.click();
+    if (simulated) await confirmDemo(page);
+    await expect(page.getByRole("dialog", { name: "Signing…" })).toBeVisible();
+    await expect
+      .poll(() => worker.evaluate(() => Reflect.get(globalThis, "signingEntered")))
+      .toBe(true);
+    await expect(page.getByRole("dialog", { name: "Confirm it is you" })).toHaveCount(0);
+    await expect(page.locator(".receipt-head")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Stop Errand", exact: true }).click();
+    await expect(page.locator(".stopped-banner")).toContainText(
+      "Stopped. Errand will take no action until you resume.",
+    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Cancelled by stop:/ })).toBeVisible();
+    const progress = page.locator(".progress").filter({ hasText: "Checking the purchase" });
+    await expect(progress).toContainText("0 of 1 done");
+    await expect(progress.locator(".steps .stopped")).toHaveCount(1);
+
+    // Let the already verified signature finish and wait for the host's final refusal.
+    await worker.evaluate(() => Reflect.get(globalThis, "releaseSigning")());
+    await expect
+      .poll(() => worker.evaluate(() => Reflect.get(globalThis, "signingRefusal")))
+      .toBe("The shopping session changed.");
+    await expect(page.locator(".receipt-head")).toHaveCount(0);
+    await expect(progress).not.toContainText("needs you");
+    await expect(
+      page.getByText(/You approved this|Nothing was approved|Verification was cancelled/),
+    ).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(".stopped-banner")).toBeVisible();
+    await expect(page.locator(".receipt-head")).toHaveCount(0);
+    await expect(progress.locator(".steps .stopped")).toHaveCount(1);
+    await expect(progress).toContainText("0 of 1 done");
+    await expect(page.getByRole("button", { name: /^Cancelled by stop:/ })).toBeVisible();
   });
 }
 
