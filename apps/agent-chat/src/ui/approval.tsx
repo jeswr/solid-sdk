@@ -16,7 +16,7 @@ import {
 } from "../engine/engine.js";
 import { Icon } from "./art.js";
 import { FactRow } from "./chat.js";
-import { captureFocus, useDialog } from "./dialog.js";
+import { captureFocus, restoreFocus, useDialog } from "./dialog.js";
 import { forgetPasskey, verifySigningChallenge } from "./passkey.js";
 
 export function HoldToConfirm({
@@ -91,6 +91,7 @@ function VerifyPrompt({
     onEscape: onCancel,
     initialFocus: cancel,
     returnFocus,
+    fallbackFocus: () => document.getElementById("composer"),
   });
   return (
     <div
@@ -124,13 +125,44 @@ function VerifyPrompt({
   );
 }
 
+function SigningPrompt({ returnFocus }: { returnFocus: () => HTMLElement | null }) {
+  const dialog = useDialog<HTMLDivElement>({
+    returnFocus,
+    fallbackFocus: () => document.getElementById("composer"),
+  });
+  return (
+    <div
+      ref={dialog}
+      tabIndex={-1}
+      className="device"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Signing…"
+    >
+      <div className="panel">
+        <strong role="status">Signing…</strong>
+        <p>Your verification is complete. Use Stop Errand to stop further work.</p>
+      </div>
+    </div>
+  );
+}
+
 export function useSigning(simulated: boolean) {
   const [prompt, setPrompt] = useState(false);
+  const [executing, setExecuting] = useState(false);
   const [locked, setLocked] = useState(false);
   const [error, setError] = useState<string>();
   const current = useRef<AbortController | undefined>(undefined);
+  const verifying = useRef(false);
   const simulation = useRef<((verified: boolean) => void) | undefined>(undefined);
   const returnFocus = useRef<() => HTMLElement | null>(() => null);
+  const finished = useRef(false);
+  useLayoutEffect(() => {
+    if (!locked && finished.current) {
+      finished.current = false;
+      restoreFocus(returnFocus.current(), document.getElementById("composer"));
+    }
+  });
   useEffect(
     () => () => {
       current.current?.abort();
@@ -146,30 +178,46 @@ export function useSigning(simulated: boolean) {
     current.current = controller;
     setLocked(true);
     setError(undefined);
+    let authorized = false;
     try {
       await operation(async (_bytes, _kind, challenge) => {
         if (controller.signal.aborted) return { status: "cancelled" };
-        if (!simulated) {
-          setPrompt(true);
-          return await verifySigningChallenge(
-            challenge,
-            PRINCIPAL.name,
-            undefined,
-            controller.signal,
-          );
-        }
+        verifying.current = true;
+        setExecuting(false);
         setPrompt(true);
-        const verified = await new Promise<boolean>((resolve) => {
-          simulation.current = resolve;
-        });
-        simulation.current = undefined;
-        return verified && !controller.signal.aborted
-          ? { status: "verified", challenge }
-          : { status: "cancelled" };
+        try {
+          let result: Awaited<ReturnType<Authorize>>;
+          if (simulated) {
+            const verified = await new Promise<boolean>((resolve) => {
+              simulation.current = resolve;
+            });
+            result =
+              verified && !controller.signal.aborted
+                ? { status: "verified", challenge }
+                : { status: "cancelled" };
+          } else {
+            result = await verifySigningChallenge(
+              challenge,
+              PRINCIPAL.name,
+              undefined,
+              controller.signal,
+            );
+          }
+          if (result.status === "verified") {
+            authorized = true;
+            setExecuting(true);
+          }
+          return result;
+        } finally {
+          // Verification controls must be gone before the authorized operation continues.
+          verifying.current = false;
+          simulation.current = undefined;
+          setPrompt(false);
+        }
       });
     } catch (failure) {
       setError(
-        controller.signal.aborted
+        controller.signal.aborted && !authorized
           ? "Verification was cancelled. Nothing was approved."
           : failure instanceof Error
             ? failure.message
@@ -177,22 +225,29 @@ export function useSigning(simulated: boolean) {
       );
     } finally {
       current.current = undefined;
+      // A cancelled ceremony can close before the host returns its refusal. Restore
+      // again after this commit re-enables (or remounts) the signing trigger.
+      finished.current = true;
       setPrompt(false);
+      setExecuting(false);
       setLocked(false);
     }
   }
 
-  const dialog = prompt && (
+  const dialog = prompt ? (
     <VerifyPrompt
       simulated={simulated}
       returnFocus={() => returnFocus.current()}
       onConfirm={() => simulation.current?.(true)}
       onCancel={() => {
+        if (!verifying.current) return;
         current.current?.abort();
         simulation.current?.(false);
       }}
     />
-  );
+  ) : executing ? (
+    <SigningPrompt returnFocus={() => returnFocus.current()} />
+  ) : null;
 
   return { sign, locked, error, dialog };
 }

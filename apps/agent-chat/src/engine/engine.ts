@@ -188,9 +188,39 @@ export class Engine {
         ? { ...entry, authority: "Simulated face check" }
         : entry,
     );
-    const chat = { ...saved, activity, usedLive: host.usedLive || saved.usedLive === true };
+    // A restored host has already dropped expired requests. Reconcile saved cards even
+    // when this engine never saw the request in #current.
+    const pending = new Set(host.pending().map((ask) => ask.actionDigest));
+    let reconciled = false;
+    const at = this.#now();
+    const chats = saved.chats.map((chat: Chat) => ({
+      ...chat,
+      messages: chat.messages.map((message): ChatMessage => {
+        if (
+          (message.type !== "approval" && message.type !== "progress") ||
+          (message.requestId && pending.has(message.requestId))
+        )
+          return message;
+        if (message.type === "approval" && message.state === "pending") {
+          reconciled = true;
+          return { ...message, state: host.stopped ? "cancelled" : "expired", resolvedAt: at };
+        }
+        if (message.type === "progress" && message.steps.some((step) => step.state === "asked")) {
+          reconciled = true;
+          return {
+            ...message,
+            requestId: undefined,
+            steps: message.steps.map((step) =>
+              step.state === "asked" ? { ...step, state: "stopped" } : step,
+            ),
+          };
+        }
+        return message;
+      }),
+    }));
+    const chat = { ...saved, chats, activity, usedLive: host.usedLive || saved.usedLive === true };
     if (
-      activity.some((entry, index) => entry !== saved.activity[index]) &&
+      (reconciled || activity.some((entry, index) => entry !== saved.activity[index])) &&
       kid &&
       !readOnly &&
       !host.readOnly

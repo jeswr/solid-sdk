@@ -12,7 +12,8 @@ const dialogs: Dialog[] = [];
 const inert = new Set<HTMLElement>();
 const active = () => dialogs.at(-1);
 const stop = () => document.querySelector<HTMLElement>("[data-dialog-stop]");
-const selector = "button, a[href], input, select, textarea, [tabindex]";
+const selector =
+  'button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable="false"]), audio[controls], video[controls], [tabindex]';
 
 /** Remember the signing trigger before React disables or remounts its hold control. */
 export function captureFocus() {
@@ -30,7 +31,11 @@ export function captureFocus() {
 }
 
 function available(element: HTMLElement): boolean {
-  if (element.tabIndex < 0 || element.matches(":disabled")) return false;
+  const editable =
+    element.isContentEditable &&
+    !element.parentElement?.isContentEditable &&
+    !element.hasAttribute("tabindex");
+  if ((element.tabIndex < 0 && !editable) || element.matches(":disabled")) return false;
   for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
     const style = getComputedStyle(parent);
     if (
@@ -55,6 +60,21 @@ function controls(dialog: Dialog): HTMLElement[] {
 function focusDialog(dialog: Dialog) {
   const initial = dialog.options.current.initialFocus?.current;
   (initial && available(initial) ? initial : (controls(dialog)[0] ?? dialog.element)).focus();
+}
+
+/** Restore a trigger after it is enabled, or the composer if completion removed it. */
+export function restoreFocus(target: Element | null, fallback?: HTMLElement | null) {
+  const current = active();
+  const candidate =
+    target instanceof HTMLElement && target.isConnected && available(target) ? target : fallback;
+  if (
+    candidate instanceof HTMLElement &&
+    candidate.isConnected &&
+    available(candidate) &&
+    (!current || allowed(current, candidate))
+  )
+    candidate.focus();
+  else if (current) focusDialog(current);
 }
 
 function allowed(dialog: Dialog, target: EventTarget | null) {
@@ -135,18 +155,7 @@ export function useDialog<T extends HTMLElement>(options: Options = {}) {
       }
       // Wait for React to re-enable the signing controls before restoring focus.
       queueMicrotask(() => {
-        const current = active();
-        const target = latest.current.returnFocus?.() ?? previous;
-        const fallback = latest.current.fallbackFocus?.();
-        const candidate = target instanceof HTMLElement && available(target) ? target : fallback;
-        if (
-          candidate instanceof HTMLElement &&
-          candidate.isConnected &&
-          available(candidate) &&
-          (!current || allowed(current, candidate))
-        )
-          candidate.focus();
-        else if (current) focusDialog(current);
+        restoreFocus(latest.current.returnFocus?.() ?? previous, latest.current.fallbackFocus?.());
       });
     };
   }, []);
