@@ -196,7 +196,7 @@ export function App({
         )}
         {ready && (state.readOnly || state.storageNotice || state.restoreNotice) && (
           <div className="column muted" role="status">
-            {state.readOnly && (
+            {state.readOnly && !state.restoreNotice && (
               <div>
                 Errand is open in another tab. This tab is read-only. You can still press Stop here.
               </div>

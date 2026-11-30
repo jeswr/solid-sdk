@@ -61,6 +61,40 @@ function fixture() {
 const authorize = async (_bytes: Uint8Array, _kind: string, challenge: string) =>
   ({ status: "verified", challenge }) as const;
 
+it("clears working when the owner's Stop write fails after aborting a turn", async () => {
+  const f = fixture();
+  const owner = f.open(true);
+  const sampling = deferred();
+  const finish = deferred();
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), authorize);
+    owner.enableLive(async () => {
+      sampling.resolve();
+      await finish.promise;
+      return { text: "Done" };
+    });
+    owner.engine.setCore("live");
+    const turn = owner.send("Buy socks");
+    await sampling.promise;
+    expect(owner.engine.getState()).toMatchObject({ working: true, readOnly: false });
+    f.storage.queueStop.mockRejectedValueOnce(new DOMException("I/O fault", "UnknownError"));
+
+    await owner.engine.stop();
+    await turn;
+    expect(f.storage.queueStop).toHaveBeenCalledOnce();
+    expect(owner.engine.getState()).toMatchObject({
+      working: false,
+      stopped: false,
+      readOnly: false,
+      storageNotice: "I/O fault",
+    });
+  } finally {
+    finish.resolve();
+    await owner.engine.close();
+  }
+});
+
 it("keeps a paid order's chat, Activity and signed records when all Stop writes fail", async () => {
   const f = fixture();
   const owner = f.open(true);

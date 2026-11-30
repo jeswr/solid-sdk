@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
-import type { ToHost } from "../src/engine/worker/protocol.js";
+import type { FromHost, ToHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { sessionStorage } from "./helpers/session-storage.js";
 import { channelWorker } from "./helpers/worker.js";
@@ -78,12 +78,14 @@ function fixture(storage = sessionStorage()) {
     demoMode = true,
     modeStorage = storage,
     inspect?: (message: ToHost) => void,
+    inspectHost?: (message: FromHost) => void,
   ) => {
     const options = { commit: "tab-takeover", demoMode };
     const endpoint = channelWorker(
       (request) => EngineHost.open({ ...request, storage: modeStorage }),
       inspect,
     );
+    if (inspectHost) endpoint.addEventListener("message", ({ data }) => inspectHost(data));
     const tab = await WorkerHost.open(endpoint, options);
     tabs.push(tab);
     return tab;
@@ -91,8 +93,12 @@ function fixture(storage = sessionStorage()) {
   return {
     ...tabBrowser,
     open,
-    session: (inspect?: (message: ToHost) => void) =>
-      new Session({ storage, demoMode: true, openHost: () => open(true, storage, inspect) }),
+    session: (inspect?: (message: ToHost) => void, inspectHost?: (message: FromHost) => void) =>
+      new Session({
+        storage,
+        demoMode: true,
+        openHost: () => open(true, storage, inspect, inspectHost),
+      }),
     close: async () => {
       await Promise.all(tabs.map((tab) => tab.close()));
     },
@@ -102,6 +108,8 @@ function fixture(storage = sessionStorage()) {
 const presence = (tab: WorkerHost, hidden: boolean, verificationOpen = false, takeOver = false) =>
   tab.updateTab(hidden, verificationOpen, takeOver);
 const takeover = expect.objectContaining({ demoMode: true, event: "takeover" });
+const authorize = async (_bytes: Uint8Array, _kind: string, challenge: string) =>
+  ({ status: "verified", challenge }) as const;
 
 function deferred() {
   let resolve!: () => void;
@@ -276,6 +284,152 @@ it("finishes the outgoing tab's chat save before the next owner reads it", async
     await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
     expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
       expect.objectContaining({ text: "Save this before switching tabs" }),
+    );
+  } finally {
+    finish.resolve();
+    await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
+  }
+});
+
+it("keeps the visible owner's lock while a Stop write is pending outside the checkpoint queue", async () => {
+  const storage = sessionStorage();
+  const started = deferred();
+  const finish = deferred();
+  const f = fixture({
+    ...storage,
+    async queueStop(...args) {
+      started.resolve();
+      await finish.promise;
+      return storage.queueStop(...args);
+    },
+  });
+  try {
+    const owner = await f.open();
+    presence(owner, false);
+    const follower = await f.open();
+    const stop = owner.stop();
+    await started.promise;
+    try {
+      presence(follower, false, false, true);
+      await follower.exportRecords();
+      expect(f.post).toHaveBeenCalledWith(takeover);
+      // This sync point has no checkpoint of its own and waits for any queued handover.
+      await owner.exportRecords();
+      expect(f.released).not.toHaveBeenCalled();
+      expect(owner.readOnly).toBe(false);
+      expect(follower.readOnly).toBe(true);
+    } finally {
+      finish.resolve();
+      await stop;
+    }
+    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+    expect(follower.stopped).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+it("keeps the saved chat and Activity when the new owner's chat read fails", async () => {
+  const storage = sessionStorage();
+  const loadChat = vi.fn(storage.loadChat);
+  const failedRead = deferred();
+  const f = fixture({ ...storage, loadChat });
+  const owner = f.session();
+  let follower: Session | undefined;
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), authorize);
+    follower = f.session();
+    await follower.engine.ready;
+    expect(follower.engine.getState()).toMatchObject({ readOnly: true, activity: [] });
+
+    await owner.send("Buy socks");
+    const { deviceKid, chats, activity } = owner.engine.getState();
+    if (!deviceKid) throw new Error("Expected the saved principal key");
+    expect(activity).toContainEqual(expect.objectContaining({ filter: "asked" }));
+    const saved = await storage.loadChat?.(deviceKid);
+    expect(saved).toMatchObject({ chats, activity });
+    loadChat.mockImplementationOnce(async () => {
+      failedRead.resolve();
+      throw new DOMException("I/O fault", "UnknownError");
+    });
+
+    follower.engine.updateTab(false, false, true);
+    await failedRead.promise;
+    await follower.engine.exportRecords();
+    follower.engine.newChat();
+    await follower.engine.flushPersistence();
+    expect(await storage.loadChat?.(deviceKid)).toEqual(saved);
+    expect(follower.engine.getState()).toMatchObject({
+      readOnly: true,
+      restoreNotice: "Chat could not be loaded. This tab is read-only. Reload to try again.",
+    });
+  } finally {
+    await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
+  }
+});
+
+it("saves search results when a hidden owner flushes during the completed progress save", async () => {
+  const storage = sessionStorage();
+  const started = deferred();
+  const finish = deferred();
+  const flushRequested = deferred();
+  const f = fixture({
+    ...storage,
+    async saveChat(kid, chat, signal) {
+      if (
+        chat.chats.some(({ messages }) =>
+          messages.some(
+            (message) =>
+              message.type === "progress" && message.steps.some(({ state }) => state === "done"),
+          ),
+        )
+      ) {
+        started.resolve();
+        await finish.promise;
+      }
+      await storage.saveChat?.(kid, chat, signal);
+    },
+  });
+  const owner = f.session(undefined, (message) => {
+    if (message.type === "flush-chat") flushRequested.resolve();
+  });
+  let follower: Session | undefined;
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), authorize);
+    follower = f.session();
+    await follower.engine.ready;
+    owner.engine.updateTab(true, true);
+    const turn = owner.send("Find shoes");
+    await started.promise;
+    try {
+      follower.engine.updateTab(false, false, true);
+      await flushRequested.promise;
+      expect(f.released).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve();
+      await turn;
+    }
+
+    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    const { chats, activeChat } = follower.engine.getState();
+    expect(chats.find(({ id }) => id === activeChat)?.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "progress",
+          title: "Finding products",
+          steps: [expect.objectContaining({ state: "done" })],
+        }),
+        expect.objectContaining({
+          type: "products",
+          items: expect.arrayContaining([expect.objectContaining({ id: "p:roadrunner" })]),
+        }),
+      ]),
     );
   } finally {
     finish.resolve();

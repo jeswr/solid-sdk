@@ -40,6 +40,7 @@ import {
   CHAT_HANDOVER_FAILED,
   type EngineStorage,
   GenerationConflict,
+  IN_MEMORY,
   indexedDbEngineStorage,
   type SessionPeers,
   type StoredEngine,
@@ -162,7 +163,6 @@ export interface MandateDrafts {
 const NOTICE =
   "A live session with a real clock and session keys. It cannot be reproduced and is not conformance evidence.";
 const APPROVAL_DURATION = 5 * 60_000;
-const IN_MEMORY = "This session will not be kept.";
 const INTERRUPTED = "A task was interrupted when the page reloaded.";
 const READ_ONLY = "The shopping session is open in another tab.";
 const STOP_WRITE_BACKOFF = [25, 50, 100];

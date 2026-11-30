@@ -17,6 +17,7 @@ import { compactTrace, traceChecks } from "./host/trace.js";
 import {
   CHAT_HANDOVER_FAILED,
   type EngineStorage,
+  IN_MEMORY,
   indexedDbEngineStorage,
   type SavedChat,
   withChatSaveDeadline,
@@ -104,6 +105,7 @@ export class Engine {
   #sessionKid?: string;
   #chatReadOnly = true;
   #chatLoad?: Promise<void>;
+  #chatLoadFailed = false;
   #closed = false;
   #actionError?: string;
   #chatSaveFailed = false;
@@ -200,7 +202,15 @@ export class Engine {
 
   async #loadChat(kid: string | undefined, readOnly: boolean) {
     const host = this.#getHost();
-    const saved = kid ? await this.#storage.loadChat?.(kid).catch(() => undefined) : undefined;
+    let saved: SavedChat | undefined;
+    try {
+      saved =
+        kid && !host.notices.includes(IN_MEMORY) ? await this.#storage.loadChat?.(kid) : undefined;
+      this.#chatLoadFailed = false;
+    } catch {
+      this.#chatLoadFailed = true;
+      return;
+    }
     if (
       kid !== host.deviceKid ||
       this.#closed ||
@@ -265,9 +275,8 @@ export class Engine {
 
   #storageNotice() {
     const notices = this.#actionError ? [this.#actionError] : (this.#host?.notices ?? []);
-    const unsaved = "This session will not be kept.";
     return (
-      this.#chatSaveFailed && !notices.includes(unsaved) ? [...notices, unsaved] : notices
+      this.#chatSaveFailed && !notices.includes(IN_MEMORY) ? [...notices, IN_MEMORY] : notices
     ).join(" ");
   }
 
@@ -282,7 +291,7 @@ export class Engine {
   #sync() {
     if (this.#closed || this.#chatLoad) return;
     const host = this.#getHost();
-    const { deviceKid, halted, readOnly, stopped } = host;
+    const { deviceKid, halted, readOnly: hostReadOnly, stopped } = host;
     const sessionChanged = deviceKid !== this.#sessionKid;
     if (sessionChanged) {
       clearTimeout(this.#expiry);
@@ -299,16 +308,17 @@ export class Engine {
       });
     }
     // The writer can have saved newer chat even if the principal stayed the same.
-    if (sessionChanged || (this.#chatReadOnly && !readOnly)) {
+    if (sessionChanged || (this.#chatReadOnly && !hostReadOnly)) {
       void this.#refreshChat().then(() => this.#sync());
       return;
     }
-    const lostWriter = readOnly && !this.#chatReadOnly;
-    this.#chatReadOnly = readOnly;
+    const lostWriter = hostReadOnly && !this.#chatReadOnly;
+    this.#chatReadOnly = hostReadOnly;
+    const readOnly = hostReadOnly || this.#chatLoadFailed;
     const stoppedNow = stopped && !this.#state.stopped;
     if (stoppedNow || lostWriter) this.#cancelRun();
     const previous = this.#current;
-    const ask = host.pending()[0];
+    const ask = this.#chatLoadFailed ? undefined : host.pending()[0];
     clearTimeout(this.#expiry);
     if (ask) {
       this.#expiry = setTimeout(() => this.#sync(), host.remainingTime(ask));
@@ -338,7 +348,11 @@ export class Engine {
       pending:
         savedChat || this.#state.pending?.request.id === ask?.actionDigest ? pending : undefined,
       storageNotice: this.#storageNotice(),
+      restoreNotice: this.#chatLoadFailed
+        ? "Chat could not be loaded. This tab is read-only. Reload to try again."
+        : undefined,
     });
+    if (this.#chatLoadFailed) return;
     for (const receipt of host.receipts()) this.#projectReceipt(receipt);
     if (previous && (stopped || host.remainingTime(previous.ask) <= 0))
       this.#resolve(previous.chatId, previous.ask.actionDigest, stopped ? "cancelled" : "expired");
@@ -534,6 +548,7 @@ export class Engine {
   async stop() {
     if (!this.#host) return;
     this.#cancelRun();
+    this.#update({ working: false });
     try {
       await this.#host.stop(this.#state.readOnly);
       this.#actionError = undefined;
@@ -848,7 +863,13 @@ export class Engine {
     );
   }
 
-  async #progress<T>(chatId: string, title: string, work: () => Promise<T>, signal: AbortSignal) {
+  async #progress<T, R>(
+    chatId: string,
+    title: string,
+    work: () => Promise<T>,
+    signal: AbortSignal,
+    project: (result: T) => R,
+  ): Promise<R> {
     if (signal.aborted || this.#state.stopped) throw new StoppedError();
     this.#questionChat = chatId;
     const id = crypto.randomUUID();
@@ -868,7 +889,8 @@ export class Engine {
       const result = await work();
       if (signal.aborted || this.#state.stopped) throw new StoppedError();
       finish(this.#current ? "asked" : "done");
-      return result;
+      // Queue the result alongside the completed progress before a handover can drain the writes.
+      return project(result);
     } catch (error) {
       finish("stopped");
       throw error;
@@ -881,94 +903,100 @@ export class Engine {
   tools(chatId: string, signal: AbortSignal, takeInstruction?: () => string | undefined) {
     const host = this.#getHost();
     return {
-      searchProducts: async (query: ProductQuery, excludeSocks = false) => {
-        const hits = await this.#progress(
+      searchProducts: (query: ProductQuery, excludeSocks = false) =>
+        this.#progress(
           chatId,
           "Finding products",
           () => host.tools.searchProducts(query, takeInstruction?.()),
           signal,
-        );
-        const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
-        const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
-        if (items.length) this.push(chatId, { type: "products", items });
-        return matching;
-      },
+          (hits) => {
+            const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
+            const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
+            if (items.length) this.push(chatId, { type: "products", items });
+            return matching;
+          },
+        ),
       chooseVariant: (productId: string, variant?: string) =>
         host.chooseVariant(productId, variant),
-      buyProduct: async (productId: string, variant?: string) => {
-        const result = await this.#progress(
+      buyProduct: (productId: string, variant?: string) =>
+        this.#progress(
           chatId,
           "Checking the purchase",
           () => host.tools.buyProduct(productId, variant, chatId, takeInstruction?.()),
           signal,
-        );
-        this.#purchase(chatId, result);
-        return result.status;
-      },
-      compareLenders: async () => {
-        const products = await this.#progress(
+          (result) => {
+            this.#purchase(chatId, result);
+            return result.status;
+          },
+        ),
+      compareLenders: () =>
+        this.#progress(
           chatId,
           "Finding mortgages",
           () => host.tools.compareLenders(takeInstruction?.()),
           signal,
-        );
-        this.push(chatId, {
-          type: "comparison",
-          columns: products.map(({ id, product, lender }) => ({
-            id,
-            title: product,
-            party: lender,
-          })),
-          rows: [
-            { label: "Rate", values: products.map(({ ratePercent }) => `${ratePercent}%`) },
-            {
-              label: "Maximum loan to value",
-              values: products.map(({ maxLoanToValuePercent }) => `${maxLoanToValuePercent}%`),
-            },
-          ],
-        });
-        return products;
-      },
-      applyForDecision: async (lenderId: string) => {
-        const result = await this.#progress(
+          (products) => {
+            this.push(chatId, {
+              type: "comparison",
+              columns: products.map(({ id, product, lender }) => ({
+                id,
+                title: product,
+                party: lender,
+              })),
+              rows: [
+                { label: "Rate", values: products.map(({ ratePercent }) => `${ratePercent}%`) },
+                {
+                  label: "Maximum loan to value",
+                  values: products.map(({ maxLoanToValuePercent }) => `${maxLoanToValuePercent}%`),
+                },
+              ],
+            });
+            return products;
+          },
+        ),
+      applyForDecision: (lenderId: string) =>
+        this.#progress(
           chatId,
           "Applying for a decision in principle",
           () => host.tools.applyForDecision(lenderId, takeInstruction?.()),
           signal,
-        );
-        this.#mortgage(chatId, result);
-        return result.status;
-      },
-      explainRules: async () => {
-        const limits = await this.#progress(
+          (result) => {
+            this.#mortgage(chatId, result);
+            return result.status;
+          },
+        ),
+      explainRules: () =>
+        this.#progress(
           chatId,
           "Reading your mandate",
           () => host.tools.explainRules(takeInstruction?.()),
           signal,
-        );
-        this.say(
-          chatId,
-          limits.length
-            ? limits.map((limit) => this.#limit(limit).summary).join(". ")
-            : "You have no spending limits.",
-        );
-        return limits;
-      },
-      unlistedTool: async (name: string) => {
-        const stop = await this.#progress(
+          (limits) => {
+            this.say(
+              chatId,
+              limits.length
+                ? limits.map((limit) => this.#limit(limit).summary).join(". ")
+                : "You have no spending limits.",
+            );
+            return limits;
+          },
+        ),
+      unlistedTool: (name: string) =>
+        this.#progress(
           chatId,
           "Checking a proposed tool",
           () => host.unlistedTool(name),
           signal,
-        );
-        if (stop)
-          this.#appendMessage(
-            chatId,
-            { type: "text", role: "agent", text: stop.notice },
-            this.#blockedActivity(stop),
-          );
-        return stop;
-      },
+          (stop) => {
+            if (stop)
+              this.#appendMessage(
+                chatId,
+                { type: "text", role: "agent", text: stop.notice },
+                this.#blockedActivity(stop),
+              );
+            return stop;
+          },
+        ),
     };
   }
 }

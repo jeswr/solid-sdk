@@ -182,3 +182,76 @@ The final commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
   (2768/2993), 86.96% branches (1962/2256), 96.81% functions (730/754) and 96.04%
   lines (2504/2607). All configured thresholds passed.
 - `git diff --check` passed.
+
+## Review round 2
+
+### sst-ans.66
+
+- **Incoming chat read failure (high).** Still open at
+  `src/engine/engine.ts:203`. A rejected chat read was treated as an absent row,
+  so acquiring the lock enabled writes from the stale window. The window now
+  stays read-only on a failed read, suspends chat and Activity projections, and
+  asks the user to reload. Stop remains available. The regression opens a
+  follower before the owner saves a purchase question, fails the follower's
+  first read as owner, and attempts New chat. Before the fix the stored chat
+  and Activity differed from the owner's saved row. Removing the read-only
+  check also reproduced the overwrite.
+  [Chat load](src/engine/engine.ts#L203) · [Read-only state](src/engine/engine.ts#L315) ·
+  [Notice](src/ui/App.tsx#L197) · [Test](test/tab-takeover.test.ts#L334)
+- **Hidden owner drops search results (medium).** Still open at
+  `src/engine/engine.ts:149` and `src/engine/engine.ts:877`. Finishing progress
+  awaited the chat write queue before the tool could enqueue its results.
+  The worker's flush could finish in that gap. Each tool now enqueues its
+  result projection in the same continuation that queues completed progress.
+  The regression pauses the “Find shoes” progress save, observes the worker's
+  flush request, then lets the write finish. The next owner must restore the
+  completed progress and Roadrunner product cards. The cards were absent
+  before the fix and disappeared again when their projection moved out of
+  the progress helper.
+  [Progress and results](src/engine/engine.ts#L866) · [Test](test/tab-takeover.test.ts#L376)
+- **Visible owner with a pending call (low).** The coverage gap was open at
+  `test/tab-takeover.test.ts:213`. Holding the checkpoint commit also held
+  the serialization queue, which masked removal of the worker's pending-call
+  check. The new worker test holds a Stop write outside that queue, checks
+  that the lock stays with the owner while the write is pending, and checks
+  that the follower takes over and loads the Stop afterward. The existing
+  worker code passed the test. Removing the pending-call check caused the
+  owner to release the lock before the write finished.
+  [Stop write](src/engine/host/host.ts#L654) · [Worker guard](src/engine/worker/serve.ts#L152) ·
+  [Test](test/tab-takeover.test.ts#L296)
+
+### sst-ans.67
+
+- **Failed owner Stop leaves the window busy (medium).** Still open at
+  `src/engine/engine.ts:536`. Aborting a turn skips Session's usual working
+  cleanup, and `App.tsx:71` uses that flag when reporting whether the visible
+  owner can yield. Stop now clears `working` when it aborts the turn. The
+  regression holds a live turn, fails the owner's Stop write, and checks that
+  the ended turn leaves `working` clear, the session running, and the error
+  visible. It failed before the fix and with the cleanup removed.
+  [Stop](src/engine/engine.ts#L548) · [Tab presence](src/ui/App.tsx#L67) ·
+  [Test](test/stop-write-retry.test.ts#L64)
+
+### Cross-lane edits
+
+The only reload-host file edit moved the existing in-memory notice constant
+from `host.ts` to `storage.ts` so the window can preserve the intentional
+in-memory startup path. The window continues to hold the lock after a chat
+read failure until reload or a peer takeover. Reload retries the read.
+
+### Round 2 verification
+
+Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` exited 0. Biome checked 62 files with zero errors and seven
+  existing warnings, six in `src/styles.css` and one in `test/trace.test.ts`.
+  The error-level check passed on all six changed TypeScript files.
+- `pnpm run typecheck` exited 0 with zero diagnostics.
+- The focused run passed all 22 tests in two files.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` exited 0.
+  All 279 tests in 16 files passed in 935.61 seconds. V8 reported 92.5% statements
+  (2775/3000), 87.06% branches (1973/2266), 96.83% functions (735/759) and
+  96.05% lines (2511/2614). All configured thresholds passed.
+- `git diff --check` passed.
+
+Playwright remains for the lead.
