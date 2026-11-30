@@ -83,3 +83,51 @@ Updated wording
   package type check, and error-level Biome passed.
 - `node scripts/check-no-trace-change.mjs` passed for both scenarios. The trace, outline, index,
   and manifest paths have an empty Git diff.
+
+## Review fix (60-34b)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
+
+| Finding | Change and regression coverage |
+| --- | --- |
+| High, payment validity | `git diff origin/main...HEAD` is empty for `src/gates/payment.ts` and `src/wire/payment.ts`. The finding came from the stale review range. |
+| Medium, receipt release | The effect-conclusion method is identical to the PR base. It already saves the conclusion before releasing the receipt. The finding came from the stale review range. |
+| Medium, failed ledger seed | Recover floors from the chain through the last row before the verification failure, provided that prefix verifies on its own. Unverified rows can add unknown floors only in spare slots, with those slots discarded first on later eviction. An unverifiable prefix or a head mismatch without a failing row seeds no floors. Only verified rows can seed a missing eviction budget. The capacity-two file-ledger test previously saved both fabricated parties, dropped the genuine floor, and lost its budget timestamp. The memory-ledger test still verifies that an unknown floor alone spends no budget. |
+| Medium, unbound representative approval | Before asking for or consuming approval, check the slot that would be needed if representation for the claimed party succeeds. The authority check still controls the memory update. The unbound entry-email test previously returned `pending-approval` at the cap. The replay test previously recorded the approval as used after refusing its message with `capacity`. |
+| Low, fractional capacity | Validate `maxSeenMessages` with the existing positive-safe-integer limit checks. No workspace caller sets a fractional value. The runtime construction test with capacity `1.5` and cap `1` previously succeeded. |
+| Low, durable consumption | The replay test checks the persisted snapshot at the `message-in` append for the exact spent approval ID, the removed hold, and the absence of a replay entry. Concurrent submissions of the same signed answer admit once. Removing either the `usedApprovals` assignment or the callback's `persist()` made both signer cases fail at the saved approval ID assertion. |
+
+### BL-9 wording
+
+> The per-party memory survives restarts
+> and uses the configured replay-set capacity as its size limit. The reference engine
+> requires this capacity to be a positive safe integer. Time alone never expires
+> an entry.
+
+> On upgrade, the reference
+> engine seeds a missing list from retained eviction records. If ledger verification fails, it
+> warns before saving the migration and restores floors and seeds any missing eviction budget
+> from the prefix it can verify before the first failing row. If it can verify that prefix,
+> remaining rows may supply unknown floors for identifiable parties only in spare slots.
+> These floors leave active floors, verified evictions and the eviction budget intact. The
+> agent discards them first when later evictions need room.
+
+> If the cap prevents an eviction known to be required, the agent refuses with
+> `capacity` before requesting configuration approval. For an unbound signer whose
+> representation would update configuration memory, the agent checks the capacity that
+> would apply to the represented party before requesting approval. If a held offer hits
+> this capacity check on replay, the hold and unused approval remain available for retry
+> while valid.
+
+### Verification
+
+- Manual TypeScript compile and generated-file copy, package typecheck, and error-level
+  Biome passed.
+- Both trace comparisons passed. The committed traces, outlines, and manifest have an
+  empty Git diff.
+- All 150 tests passed across no-step-down, configuration extends, configuration matrix,
+  labels, JSON-LD fixtures, and the conformance matrix. The 68 no-step-down tests
+  passed again after restoring the source from the two approval probes.
+- All five selected engine data-contract tests and all 18 Personal Agent review-fix tests
+  passed. The Personal Agent run used the installed workspace Vitest binary and a
+  temporary local link to the compiled Agent Reference package.

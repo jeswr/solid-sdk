@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -30,6 +31,7 @@ import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import { decodeJws } from "../src/wire/inspect.js";
 import {
   isMessagePacket,
   verifyMessagePacket,
@@ -647,20 +649,34 @@ it("warns once and preserves unknown floors when the ledger cannot be verified",
   );
 });
 
-it("reports a failed file-ledger seed without advancing the saved checkpoint", async () => {
+it("keeps the verified floor and budget when fabricated rows overflow a failed file-ledger seed", async () => {
   const f = await fixture();
   const directory = mkdtempSync(join(tmpdir(), "agent-eviction-seed-"));
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const ledger = new FileLedger(join(directory, "ledger.nq"));
   const at = f.now().toISOString();
-  ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
+  const genuineAt = new Date(f.now().getTime() - 1).toISOString();
+  const genuine = {
+    party: sender.party,
+    configuration: CONFIG_ED25519,
+    lastSeenAt: genuineAt,
+    at: genuineAt,
+  };
+  ledger.append({ type: evictionType, ...genuine }, genuineAt);
+  for (let i = 0; i < 3; i++)
+    ledger.append({ type: evictionType, party: `urn:party:original:${i}`, lastSeenAt: at, at }, at);
   const checkpoint = ledger.head();
   f.store.save({ ...f.store.load(), ledgerAuditHead: checkpoint });
   const entries = ledger.entries.bind(ledger);
+  const substitutions = [sender.party, "urn:party:fabricated:1", "urn:party:fabricated:2"];
   const corrupted = vi
     .spyOn(ledger, "entries")
     .mockImplementation(() =>
-      entries().map((entry) => ({ ...entry, record: { ...entry.record, party: principal.party } })),
+      entries().map((row) =>
+        row.seq === 1
+          ? row
+          : { ...row, record: { ...row.record, party: substitutions[row.seq - 2] } },
+      ),
     );
   onTestFinished(() => {
     corrupted.mockRestore();
@@ -677,26 +693,23 @@ it("reports a failed file-ledger seed without advancing the saved checkpoint", a
   const load = vi.fn(() => {
     throw new Error("startup interrupted");
   });
+  const options = { ledger, limits: { maxSeenMessages: 2 } };
   await expect(
-    f.make(
-      undefined,
-      f.store,
-      { ledger },
-      {
-        authorizationGrant: { load, check: async () => undefined },
-      },
-    ),
+    f.make(undefined, f.store, options, {
+      authorizationGrant: { load, check: async () => undefined },
+    }),
   ).rejects.toThrow("startup interrupted");
   expect(warningsAtSave).toEqual([1]);
   expect(warnings()).toMatchObject([
     { kind: "record", caption: expect.stringContaining("hash mismatch") },
   ]);
   expect(f.store.load()).toMatchObject({
-    configurationEvictions: [{ party: principal.party, lastSeenAt: at, at }],
+    configurationEvictions: [{ party: substitutions[1], lastSeenAt: at, at }, genuine],
+    configurationEvictionTimes: [Date.parse(genuineAt)],
     ledgerAuditHead: checkpoint,
   });
   expect(ledger.head()).toEqual(checkpoint);
-  await f.make(undefined, f.store, { ledger });
+  await f.make(undefined, f.store, options);
   expect(warnings()).toHaveLength(1);
 });
 
@@ -867,7 +880,22 @@ it("disables evictions by default when replay capacity is one", async () => {
   expect(f.store.load().configurationEvictions).toEqual([]);
 });
 
-it("enforces the eviction cap after verifying an unbound signer's representation", async () => {
+it("rejects a fractional replay capacity of 1.5", async () => {
+  const f = await fixture();
+  await expect(
+    f.make(
+      undefined,
+      f.store,
+      { limits: { maxSeenMessages: 1.5 } },
+      { maxConfigurationEvictionsPerReplayWindow: 1 },
+    ),
+  ).rejects.toThrow(new RangeError("limit maxSeenMessages must be a positive safe integer"));
+});
+
+it.each([
+  CONFIG_ED25519,
+  entry,
+])("enforces the eviction cap for an unbound representative offering %s", async (configuration) => {
   const f = await fixture();
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - replayWindow - 1).toISOString();
@@ -886,11 +914,18 @@ it("enforces the eviction cap after verifying an unbound signer's representation
     {},
     f.peer.actorKey.kid,
   );
-  const result = await f.send(runtime, f.invoke(1));
+  const offer = f.invoke(1, configuration);
+  const result = await f.send(runtime, offer);
   expect(result).toMatchObject({ disposition: "rejected", reason: "capacity", outbound: [] });
   expect(result.admitted).toBeUndefined();
   expect(f.store.load().strongestConfigurations).toEqual(state.strongestConfigurations);
   expect(f.store.load().configurationEvictions).toEqual([]);
+  expect(runtime.pendingApprovals()).toHaveLength(0);
+  expect(f.trace.events()).not.toContainEqual(expect.objectContaining({ kind: "ask-principal" }));
+  if (configuration === entry) {
+    expect(f.store.load().seen[offer.id]).toBeUndefined();
+    expect(f.store.load().recordMessages[offer.id]).toBeUndefined();
+  }
   expect(f.onInvoke).not.toHaveBeenCalled();
 });
 
@@ -920,7 +955,10 @@ it("seeds recent eviction times when upgrading a snapshot that only has a list",
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
 });
 
-it("keeps an outstanding approval usable when the eviction cap blocks its replay", async () => {
+it.each([
+  false,
+  true,
+])("preserves a capacity-blocked approval and durably consumes it once on retry (unbound signer: %s)", async (unbound) => {
   const f = await fixture();
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
@@ -944,6 +982,7 @@ it("keeps an outstanding approval usable when the eviction cap blocks its replay
     configurationEvictionTimes: [evictionTime],
   });
   const limits = { maxSeenMessages: 3 };
+  const unboundKid = unbound ? f.peer.actorKey.kid : undefined;
   const runtime = await f.make(
     undefined,
     f.store,
@@ -951,6 +990,7 @@ it("keeps an outstanding approval usable when the eviction cap blocks its replay
     {
       maxConfigurationEvictionsPerReplayWindow: 2,
     },
+    unboundKid,
   );
   const offer = f.invoke(1, entry);
   const { pendingApproval } = await f.send(runtime, offer);
@@ -958,7 +998,7 @@ it("keeps an outstanding approval usable when the eviction cap blocks its replay
   const approval = await f.cast.approval(principal.name, request.actionDigest, offer.conversation);
   runtime.close();
 
-  const restarted = await f.make(undefined, f.store, { limits });
+  const restarted = await f.make(undefined, f.store, { limits }, {}, unboundKid);
   const before = f.store.load();
   expect(await restarted.submitApproval(approval)).toMatchObject({
     disposition: "rejected",
@@ -970,7 +1010,29 @@ it("keeps an outstanding approval usable when the eviction cap blocks its replay
   expect(f.store.load().seen[offer.id]).toBeUndefined();
   expect(f.onInvoke).not.toHaveBeenCalled();
   f.advance(1);
-  expect(await restarted.submitApproval(approval)).toMatchObject({ admitted: true });
+  const approvalId = String(required(decodeJws(approval).payload?.id));
+  const append = f.ledger.append.bind(f.ledger);
+  const savedAtIngress = vi.fn(() => f.store.load());
+  const ledgerSpy = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (record.type === "message-in" && "id" in record && record.id === offer.id) savedAtIngress();
+    return append(record, ...args);
+  });
+  onTestFinished(() => ledgerSpy.mockRestore());
+  const [first, second] = await Promise.all([
+    restarted.submitApproval(approval),
+    restarted.submitApproval(approval),
+  ]);
+  expect(first).toMatchObject({ admitted: true });
+  expect(savedAtIngress).toHaveBeenCalledTimes(1);
+  const saved = required(savedAtIngress.mock.results[0]?.value);
+  expect(saved.usedApprovals[approvalId]).toBe(true);
+  expect(saved.configurationHolds?.[request.actionDigest]).toBeUndefined();
+  expect(saved.seen[offer.id]).toBeUndefined();
+  expect(second).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    detail: "approval already used",
+  });
   expect(restarted.pendingApprovals()).toHaveLength(0);
   expect(f.onInvoke).toHaveBeenCalledTimes(1);
 });

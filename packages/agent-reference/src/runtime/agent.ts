@@ -11,6 +11,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
@@ -6438,6 +6439,21 @@ export class AgentRuntime {
       }
       if (!Object.hasOwn(memory, eviction.party)) this.addConfigurationEviction(eviction);
     };
+    const readEviction = (row: LedgerEntry): ConfigurationMemoryEviction | undefined => {
+      if (row?.record?.type !== "configuration-memory-evicted") return undefined;
+      const { party, configuration, lastSeenAt, at } = row.record;
+      if (typeof party !== "string" || !isIri(party)) return undefined;
+      return {
+        party,
+        ...(typeof configuration === "string" &&
+        isIri(configuration) &&
+        configuration !== UNKNOWN_EVICTED_CONFIGURATION
+          ? { configuration }
+          : {}),
+        lastSeenAt: typeof lastSeenAt === "string" && isIsoInstant(lastSeenAt) ? lastSeenAt : now,
+        at: typeof at === "string" && isIsoInstant(at) ? at : now,
+      };
+    };
     const saved = this.state.configurationEvictions;
     if (saved) {
       for (const eviction of saved) restore(eviction);
@@ -6451,39 +6467,39 @@ export class AgentRuntime {
           head || this.ledger.requiresTrustedCheckpoint
             ? verifyLedgerAtHead(prefix, head)
             : verifyLedger(prefix);
-        if (!check.ok) {
-          warning = check.problem ?? "ledger verification failed";
-          // Unverified rows can require approval but cannot supply a floor or use eviction budget.
-          this.state.configurationEvictionTimes ??= [];
-        }
-        for (const row of prefix) {
-          if (row?.record?.type !== "configuration-memory-evicted") continue;
-          const { party, configuration, lastSeenAt, at } = row.record;
-          if (typeof party !== "string" || !isIri(party)) continue;
-          restore({
-            party,
-            ...(check.ok &&
-            typeof configuration === "string" &&
-            isIri(configuration) &&
-            configuration !== UNKNOWN_EVICTED_CONFIGURATION
-              ? { configuration }
-              : {}),
-            lastSeenAt:
-              typeof lastSeenAt === "string" && isIsoInstant(lastSeenAt) ? lastSeenAt : now,
-            at: typeof at === "string" && isIsoInstant(at) ? at : now,
-          });
+        if (!check.ok) warning = check.problem ?? "ledger verification failed";
+        const verified = check.ok ? prefix : prefix.slice(0, check.firstBadIndex ?? 0);
+        // A pruned prefix still needs its own checkpoint. A head mismatch alone provides no split.
+        if (check.ok || (check.firstBadIndex !== undefined && verifyLedger(verified).ok)) {
+          for (const row of verified) {
+            const eviction = readEviction(row);
+            if (eviction) restore(eviction);
+          }
+          if (!check.ok) {
+            const evictions = this.configurationEvictions;
+            const retained = [...evictions.values()];
+            for (const row of prefix.slice(verified.length)) {
+              if (evictions.size >= this.limits.maxSeenMessages) break;
+              const eviction = readEviction(row);
+              if (!eviction) continue;
+              const { party, lastSeenAt, at } = eviction;
+              if (!Object.hasOwn(memory, party) && !evictions.has(party))
+                evictions.set(party, { party, lastSeenAt, at });
+            }
+            // Put uncertain floors first so future evictions also discard them before verified ones.
+            for (const eviction of retained) this.addConfigurationEviction(eviction);
+          }
         }
       }
     }
     this.state.configurationEvictions = [...this.configurationEvictions.values()];
     if (
       !this.state.configurationEvictionTimes &&
-      seedTimes.length &&
-      this.configurationEvictionCap > 0
+      (warning || (seedTimes.length && this.configurationEvictionCap > 0))
     )
       this.state.configurationEvictionTimes = seedTimes
         .sort((a, b) => a - b)
-        .slice(-this.configurationEvictionCap);
+        .slice(Math.max(0, seedTimes.length - this.configurationEvictionCap));
     return warning;
   }
 
@@ -6503,7 +6519,7 @@ export class AgentRuntime {
     const evictions = this.configurationEvictions;
     evictions.delete(eviction.party);
     evictions.set(eviction.party, eviction);
-    if (evictions.size > Math.ceil(this.limits.maxSeenMessages)) {
+    if (evictions.size > this.limits.maxSeenMessages) {
       const oldest = evictions.keys().next();
       if (!oldest.done) evictions.delete(oldest.value);
     }
@@ -6579,6 +6595,32 @@ export class AgentRuntime {
     );
   }
 
+  private representedPartyForCapacity(
+    msg: AnyMessage,
+    conv: ConversationState | undefined,
+  ): Iri | undefined {
+    const party = msg.from.onBehalfOf;
+    if (!party || this.rememberedConfiguration(party) === UNKNOWN_EVICTED_CONFIGURATION)
+      return undefined;
+    const operation =
+      msg.kind === "accept"
+        ? conv?.operation
+        : msg.kind === "propose" || (msg.kind === "invoke" && msg.body.basis.kind !== "public")
+          ? msg.body.operation
+          : undefined;
+    const handler = operation && this.handlers.get(operationKey(operation));
+    if (
+      !handler?.requiresRepresentation ||
+      (msg.kind === "invoke" && !handler.onInvoke) ||
+      (msg.kind === "propose" &&
+        (!handler.onProposal || handler.description.pattern !== "negotiate"))
+    )
+      return undefined;
+    // A representation can only establish the claimed party. Test its slot without claiming it
+    // or using its floor for the approval. The authority check still verifies the representation.
+    return party;
+  }
+
   private async checkInboundConfiguration(
     msg: AnyMessage,
     messageDigest: string,
@@ -6605,7 +6647,27 @@ export class AgentRuntime {
       this.state.configurationRefusals[messageDigest] = msg.expiresAt;
       return this.refuseConfigurationStepDown(msg, ingress, party, previous);
     }
-    const eviction = party && this.configurationMemorySlot(party, at, ingress.admission);
+    const conv = this.state.conversations[msg.conversation];
+    const opening =
+      !conv || (conv.peer.actor === subject && !conv.history.some((h) => h.direction === "in"));
+    const floor = opening
+      ? (previous ??
+        (!party
+          ? this.acceptedConfigurationList().find(
+              (id) =>
+                configurationAtLeast(id, msg.configuration) &&
+                !configurationAtLeast(msg.configuration, id),
+            )
+          : undefined))
+      : undefined;
+    const needsApproval = floor !== undefined && !configurationAtLeast(msg.configuration, floor);
+    const capacityParty =
+      party ??
+      (!ingress.settlement && (needsApproval || decision)
+        ? this.representedPartyForCapacity(msg, conv)
+        : undefined);
+    const eviction =
+      capacityParty && this.configurationMemorySlot(capacityParty, at, ingress.admission);
     if (eviction && this.configurationEvictionsInWindow(at).length >= this.configurationEvictionCap)
       this.refuseConfigurationMemorySlot(
         at,
@@ -6613,32 +6675,19 @@ export class AgentRuntime {
         ingress.admission,
       );
     decision?.consume();
-    const conv = this.state.conversations[msg.conversation];
-    if (!conv || (conv.peer.actor === subject && !conv.history.some((h) => h.direction === "in"))) {
+    if (needsApproval) {
       const evicted = !!party && this.configurationEvictions.has(party);
-      const floor =
-        previous ??
-        (!party
-          ? this.acceptedConfigurationList().find(
-              (id) =>
-                configurationAtLeast(id, msg.configuration) &&
-                !configurationAtLeast(msg.configuration, id),
-            )
-          : undefined);
-      if (floor && !configurationAtLeast(msg.configuration, floor)) {
-        const blocked = await this.checkConfigurationStepDown(
-          msg,
-          messageDigest,
-          wire,
-          ingress,
-          sender,
-          floor,
-          previous,
-          evicted,
-          decision,
-        );
-        if (blocked) return blocked;
-      }
+      return this.checkConfigurationStepDown(
+        msg,
+        messageDigest,
+        wire,
+        ingress,
+        sender,
+        floor,
+        previous,
+        evicted,
+        decision,
+      );
     }
     return undefined;
   }
