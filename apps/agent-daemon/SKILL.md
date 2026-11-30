@@ -130,3 +130,14 @@ summary reads only the signed payload; a summary failure is a recorded
 `malformed` refusal. The daemon refuses any projection whose preview does not
 start with the gate's own summary (CORE-OUT-7), and refuses a Proposer
 declaration that a pre-opened gate cannot sign.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80f) -->
+Prose replies and memory writes. `OutboundMapping.reply` is the only way to send free
+text; the gate, never the host, builds the content part, digest, deliver body and
+intent. Keep the recipient bound to the conversation's pinned peer party and the
+digest to the gate's own admitted verdict. A released prose payload must stay one
+text/plain part bound by digest and named by the deliver output; the gate summary
+carries its exact text. Staged `remember` proposals reach memory only through
+`createRememberApprovals.settle`: an approval verified by the executor's approval
+store for the exact terms digest, consumed before `approveRemember` runs, never reused
+for another proposal. Settle under the lease and never while stopped.

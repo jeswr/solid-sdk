@@ -219,6 +219,47 @@ ignore the draft's preview and terms digest. A missing mapping or the deny-all
 reference mandate prevents new releases. The gate holds `ask-principal` actions
 without granting approval.
 
+### Free-text replies
+
+`outbound.reply(proposal)` is the explicit free-text reply operation (UNS-13a). It
+returns `{ inReplyTo, text, action, recipient? }` for a draft that answers one peer
+request in the draft's conversation, or `undefined`. Only a draft that `plan` does not
+map can become a prose reply; a draft both return is refused with
+`unsupported-operation`. The host never supplies the content part, its digest, the
+deliver body or the intent. The gate builds them:
+
+- the recipient is the conversation's peer party, and that peer's actor must still be
+  pinned in the gate's trust store. A `recipient` from the host must match it.
+  Otherwise the release is refused with `not-authorised`.
+- the digest is the one the gate recorded when it admitted `inReplyTo` in the same
+  conversation. A message the gate never admitted there is refused with
+  `protocol-violation`. Admitted verdicts written before this change carry no digest,
+  so they cannot be answered in prose.
+- empty text is `malformed`, and text over 32,768 UTF-8 bytes is `bounds-exceeded`,
+  before the reference runtime is called. The answered operation's content profile
+  must set `proseReply`; its `maxBytes` is enforced by the runtime.
+- the intent names the draft's operation, target and purpose, the host's reference
+  action, and `{ inReplyTo, contentDigest }`, so the reference action digest covers
+  the exact text.
+
+The release then follows the same receipt, ledger and recovery path as any other
+effect. The signed payload carries one `text/plain` part, `authorship:
+model-output` and `inReplyTo`; the gate checks that shape on render and in
+`verifyOwn`, and refuses any other content or authorship. The gate summary adds
+`inReplyTo` and the exact signed `text`, so the owner's executor approval, which binds
+the compact JWS, covers the exact text on every carriage. A changed draft for the
+same proposal is refused with `proposal-conflict`; a second reply to an answered
+request is refused by the runtime.
+
+Limits. The reference gate refuses a prose reply whose mandate decision needs an
+action-level approval (`approval-required`). It stops or asks (`context-not-clear`)
+whenever a task-context item lacks terms that permit distributing it to the
+recipient; the peer's own request always enters the context with default terms, so
+in practice every prose reply stops until the engine treats an answer to that request
+as clear. The shipped send bindings validate payloads with the suite message
+schema, which has no content parts, so they refuse a prose payload. See
+`BRIEF-60-80f-REPORT.md`.
+
 Pass `gate.verifyOwn` as the `verify` option of **every** send half. It checks the
 actor signature and requires the exact compact JWS in the gate's durable record
 and reference outbox for the expected proposal and conversation under the active
@@ -374,6 +415,38 @@ Owner recall verifies the stored, unexpired owner-signed approval against the
 exact TriG bytes and destination and validates the resource against the promotion
 SHACL shapes. It skips resources that fail either check. Owner memory results
 carry the four permitted graphs as RDF/JS quads and nanopublication metadata.
+
+### Owner-approved memory writes
+
+`createRememberApprovals({ directory, ownerWebId, approvals, memory })` connects staged
+`remember` proposals to signed owner approvals. Pass its `queueApproval` to
+`createAgentMemory`, and pass `{ settle }` as `DaemonOptions.remember`.
+`directory` is a private local directory (for example
+`<stateDirectory>/memory-approvals`); each queued proposal is kept there, by ID, with
+its target and terms digest, so pending proposals survive a restart. A requeue under
+different terms is refused.
+
+`approvals` is the executor's verifying approval store, extended to return each
+approval's signed `document`. It must verify owner WebID assertionMethod proofs with
+`verifyApproval`; parsing alone grants nothing. `settle` asks it for approvals of
+each pending proposal's exact terms digest and also checks the returned proposal,
+digest and expiry itself. Then it calls `approveRemember`, which verifies the signed
+document again against the staged bytes and destination before it writes. Outcomes:
+
+- `approved`: the fact was written to its target.
+- `denied`: a verified denial is final. Nothing is written, and the proposal leaves
+  the queue.
+- `pending`: no verified approval for those terms exists yet.
+- `failed`: `approval-unavailable` (the store failed), `approval-refused` (memory
+  refused the document, which is never offered for that proposal again),
+  `approval-replayed` (only approvals another settlement consumed were found) or
+  `memory-write-failed` (the proposal keeps the approval it consumed and retries with
+  that approval only).
+
+An approval is consumed before memory is written, so it can never settle a second
+proposal. The daemon settles on every maintenance pass (startup and every 30 seconds)
+under the process lease, and skips while the agent is stopped. A local state failure
+(an unreadable or renamed record) fails the pass and fences execution.
 
 ## Stop and resume
 
