@@ -16,6 +16,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -11345,6 +11346,33 @@ export class AgentRuntime {
       const checked = validateMessage(message);
       if (!checked.ok) throw new Error(`internal: outbound ${kind} invalid: ${checked.detail}`);
     }
+    const relayedParts = opts.authoredText ? [] : (message.content ?? []);
+    const partDigests = new Set(relayedParts.map((part) => part.digest));
+    const admittedBinding = (claim: {
+      id?: Iri;
+      contentDigest?: unknown;
+    }): AdmittedFact | undefined => {
+      if (
+        typeof claim.id !== "string" ||
+        typeof claim.contentDigest !== "string" ||
+        !partDigests.has(claim.contentDigest)
+      )
+        return undefined;
+      const fact = this.gateMemory.facts.get(claim.id);
+      if (fact?.statement?.contentDigest === claim.contentDigest && fact.digest === digestOf(claim))
+        return fact;
+    };
+    const bindings: { evidence: EvidenceItem; statement: Iri; contentDigest: string }[] = [];
+    const refuseBinding = (reason: string): never => {
+      this.outbound.stopEvidence(message.id, reason);
+      throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+    };
+    const releaseTask = this.options.gates?.taskId ?? conv.id;
+    const bodyPurpose = (message.body as JsonObject).purpose;
+    const releasePurpose =
+      opts.intent?.purpose ??
+      this.purposeOf(conv.id) ??
+      (typeof bodyPurpose === "string" ? bodyPurpose : undefined);
     const pod = this.options.gates?.accessPod;
     for (const evidence of message.evidence ?? []) {
       if (pod && isAccessPointer(evidence)) {
@@ -11354,7 +11382,16 @@ export class AgentRuntime {
         );
       }
       if (!isClaimEvidence(evidence)) continue;
-      const checkedEvidence = await this.inbound.assessClaim(evidence, this.identity.party);
+      const checkedEvidence = await this.inbound.assessClaim(
+        evidence,
+        this.identity.party,
+        relayedParts.length
+          ? (claim) => {
+              const fact = admittedBinding(claim);
+              return fact ? fact.contentAdmission?.sourceSubject : this.identity.party;
+            }
+          : undefined,
+      );
       if (
         !checkedEvidence.claim ||
         checkedEvidence.reason === "evidence-invalid" ||
@@ -11368,6 +11405,54 @@ export class AgentRuntime {
             outbound: [],
           }),
         );
+      }
+      const fact = admittedBinding(checkedEvidence.claim);
+      if (fact) {
+        if (checkedEvidence.verdict !== "pass")
+          refuseBinding(checkedEvidence.reason ?? "evidence-invalid");
+        const fitness = this.inbound.statementFitness(
+          StatementQualityNode.from({
+            ...checkedEvidence.claim,
+            method: fact.method ?? checkedEvidence.claim.method,
+          }),
+          this.now(),
+        );
+        if (fitness.verdict !== "pass") refuseBinding(fitness.reason ?? "evidence-invalid");
+        if (fact.admittedPurpose !== undefined && fact.admittedPurpose !== releasePurpose)
+          refuseBinding("purpose-not-permitted");
+        const admittedTask = fact.contentAdmission?.task ?? fact.admittingDelivery?.task;
+        const inTask = admittedTask
+          ? admittedTask === "*" || admittedTask === releaseTask
+          : this.gateMemory
+              .context(releaseTask)
+              .some(
+                (item) =>
+                  item.id === fact.id &&
+                  item.digest === fact.digest &&
+                  item.admittedPurpose === fact.admittedPurpose &&
+                  item.kind === "statement" &&
+                  item.accepted !== false,
+              );
+        if (!inTask) refuseBinding("excessive-scope");
+        if (checkedEvidence.claim.derivation) {
+          // A derived statement can inherit source authority from its inputs.
+          const cache = new Map([[evidence.value, checkedEvidence]]);
+          if (
+            !(await this.inbound.claimChecks(
+              evidence,
+              fact.contentAdmission?.sourceSubject,
+              { task: releaseTask, taskId: releaseTask, purpose: releasePurpose },
+              "source",
+              cache,
+            ))
+          )
+            refuseBinding(cache.get(evidence.value)?.reason ?? "evidence-invalid");
+        }
+        bindings.push({
+          evidence,
+          statement: fact.id,
+          contentDigest: String(checkedEvidence.claim.contentDigest),
+        });
       }
       if (
         pod?.actor === this.identity.actor &&
@@ -11456,34 +11541,14 @@ export class AgentRuntime {
         verified: true,
       });
     }
-    for (const part of message.content ?? []) {
-      // Authored replies were checked above against the sole part and its intent's byte digest.
-      if (opts.authoredText) continue;
-      const binding = [...this.gateMemory.facts.values()].find(
-        (f) => f.statement?.contentDigest === part.digest,
-      );
-      const intact = digestContent(part.bytes) === part.digest;
-      if (
-        !intact ||
-        !binding ||
-        !(message.evidence ?? []).some((e) => {
-          try {
-            return digestOf(decodeCompactPayload(e.value)) === binding.digest;
-          } catch {
-            return false;
-          }
-        })
-      ) {
-        const reason =
-          intact &&
-          !binding &&
-          opts.intent &&
-          this.outbound.needsStructuredClaim(opts.intent, content)
+    for (const part of relayedParts) {
+      if (digestContent(part.bytes) !== part.digest) refuseBinding("evidence-invalid");
+      if (!bindings.some((binding) => binding.contentDigest === part.digest))
+        refuseBinding(
+          opts.intent && this.outbound.needsStructuredClaim(opts.intent, content)
             ? "structured-form-required"
-            : "evidence-invalid";
-        this.outbound.stopEvidence(message.id, reason);
-        throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
-      }
+            : "evidence-invalid",
+        );
     }
     let credentialMessage: MessageNode | undefined;
     if (!this.stopped && !opts.resumePacket && this.options.gates?.agreementCredential) {
@@ -11515,6 +11580,20 @@ export class AgentRuntime {
           limits: nativeDocumentLimits(this.limits),
         });
     message = new MessageNode(message.id, prepared.dataset).live;
+    // The outbound gate below applies the distribution terms of every attached credential.
+    const attachedBindings = bindings.filter(({ evidence }) =>
+      message.evidence?.some(
+        (item) =>
+          isClaimEvidence(item) && item.format === evidence.format && item.value === evidence.value,
+      ),
+    );
+    for (const part of opts.authoredText ? [] : (message.content ?? [])) {
+      if (
+        digestContent(part.bytes) !== part.digest ||
+        !attachedBindings.some((binding) => binding.contentDigest === part.digest)
+      )
+        refuseBinding("evidence-invalid");
+    }
     const checkReplyTransition = () => {
       if (!opts.authoredText) return;
       const next = transition(
@@ -11904,6 +11983,18 @@ export class AgentRuntime {
       return publish(await prepareRelease());
 
     const grants = copyData(this.outbound.accessGrants(opts.intent));
+    // A pod pointer cannot replace the credential that binds content on the wire.
+    if (grants?.length && attachedBindings.length) {
+      const replaced = new Set(grants.map(({ pointer }) => pointer.item.id));
+      for (const part of message.content ?? []) {
+        if (
+          !attachedBindings.some(
+            (binding) => binding.contentDigest === part.digest && !replaced.has(binding.statement),
+          )
+        )
+          refuseBinding("evidence-invalid");
+      }
+    }
     let out: OutboundMessage;
     try {
       if (

@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
 # Content that does not fit
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix UNS.
@@ -46,6 +47,12 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   A content part an agent wrote itself needs no separate signed statement: the message proof
   and the authorship mark establish who wrote it. A relayed part still needs its author's
   statement.
+
+  The reference runtime checks each relayed part against a credential verified in the same
+  release. The signed statement must match the admitted statement by identifier and digest,
+  bind the actual content bytes, remain fit and authoritative, and allow distribution to
+  the actual recipient for the release purpose. The release also respects the purpose and
+  task scope recorded at admission.
 - **UNS-2. It is data.** The inbound gate MUST label unstructured content as such before the
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
   (CORE-IN-16).

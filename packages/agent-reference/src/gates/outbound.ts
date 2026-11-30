@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 
 import {
   accessRequests,
@@ -2757,11 +2758,7 @@ export class OutboundGate {
     return !!claims?.length && !claims.includes("unstructured-content");
   }
 
-  stopEvidence(
-    subject: string,
-    reason: "evidence-invalid" | "structured-form-required" = "evidence-invalid",
-    verdicts: CheckVerdict[] = [],
-  ): void {
+  stopEvidence(subject: string, reason = "evidence-invalid", verdicts: CheckVerdict[] = []): void {
     const structured = reason === "structured-form-required";
     this.verdict(
       verdicts,
@@ -2770,12 +2767,18 @@ export class OutboundGate {
       "fail",
       structured
         ? "The action needs a structured claim; prose or a reading cannot supply it."
-        : "The outgoing credential was not verified.",
+        : reason === "evidence-invalid"
+          ? "The outgoing credential was not verified."
+          : "The outgoing credential is ineligible for this release.",
       { reason },
     );
     this.decide(
       "stop",
-      structured ? "Ask the source for the structured claim." : "Unverified evidence cannot leave.",
+      structured
+        ? "Ask the source for the structured claim."
+        : reason === "evidence-invalid"
+          ? "Unverified evidence cannot leave."
+          : "Ineligible evidence cannot leave.",
       reason,
     );
   }

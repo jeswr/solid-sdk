@@ -1,16 +1,27 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)",
   "schema": "agent-conformance/0.1",
   "document": "04-unstructured-content.md",
   "requirements": [
     {
       "id": "UNS-1",
       "status": "partly",
-      "code": ["src/runtime/agent.ts", "src/wire/attachments.ts"],
-      "tests": ["test/prose-reply.test.ts", "test/content-parts.test.ts"],
+      "code": [
+        "src/runtime/agent.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/gates/quality.ts",
+        "src/model/store/memory.ts",
+        "src/wire/attachments.ts"
+      ],
+      "tests": [
+        "test/prose-reply.test.ts",
+        "test/content-parts.test.ts",
+        "test/outbound-content-binding.test.ts"
+      ],
       "traces": [],
       "reasons": [],
-      "note": "The statement exemption covers the runtime-authored prose reply part, with a signed round trip and separate evidence binding for relayed parts; no published trace exercises the exemption."
+      "note": "The runtime-authored prose exemption has signed round-trip coverage. Relayed content requires an attached, verified credential for the exact admitted statement and intact bytes. Release rechecks reliance fitness, source and organisation status, admission purpose and task, and the distribution terms for the actual recipient and purpose. The authored exemption lacks published trace coverage."
     },
     {
       "id": "UNS-13a",

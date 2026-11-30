@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
@@ -140,6 +141,8 @@ export interface AdmittedFact {
   readonly terms?: ItemTerms;
   readonly identifiers?: readonly string[];
   readonly admittedPurpose?: string;
+  /** Admission context needed to recheck a relayed content statement. */
+  readonly contentAdmission?: { readonly task: Iri; readonly sourceSubject?: Iri };
   readonly dataUseGrant?: import("@jeswr/solid-odrl").OdrlPolicy;
   readonly statement?: import("../core/types.js").JsonObject;
 }

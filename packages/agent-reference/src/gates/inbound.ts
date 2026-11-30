@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 
 import {
   type AccessPointer,
@@ -294,6 +295,10 @@ export class InboundGate {
   private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
 
   constructor(private readonly deps: InboundDeps) {}
+
+  statementFitness(quality: StatementQualityNode, at: string) {
+    return fitnessOf(quality, this.deps.gate.reliance, at);
+  }
 
   private organizations(): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
@@ -1386,6 +1391,7 @@ export class InboundGate {
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
+    subjectOf?: (claim: Claim) => Iri | undefined,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1531,7 +1537,7 @@ export class InboundGate {
       ((s.derivation as JsonObject).assurance === "recomputed" || opaqueDerivation(s as JsonObject))
     )
       return { verdict: "pass", reason: "source-accepted", claim: s };
-    const about = sourceSubject ?? subject;
+    const about = sourceSubject ?? (subjectOf ? subjectOf(s) : subject);
     const input = {
       evaluator: this.deps.identity.actor,
       source: issuer,
@@ -2242,7 +2248,7 @@ export class InboundGate {
       ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
       : certified
         ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
-        : fitnessOf(quality, this.deps.gate.reliance, at);
+        : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
@@ -2428,6 +2434,12 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
+      ...(typeof c.contentDigest === "string" && {
+        contentAdmission: {
+          task: this.deps.gate.taskId ?? need.taskId ?? "*",
+          ...(!c.subject && subject ? { sourceSubject: subject } : {}),
+        },
+      }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
       id: c.id ?? digestOf(c),
