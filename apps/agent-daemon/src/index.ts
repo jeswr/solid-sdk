@@ -30,6 +30,7 @@ export {
   type RememberApprovalOptions,
   type RememberApprovalStore,
   type RememberOutcome,
+  type SettleOptions,
 } from "./remember.js";
 export type * from "./types.js";
 export { PodWorkspace } from "./workspace.js";

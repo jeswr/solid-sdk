@@ -641,7 +641,16 @@ export function createDaemon(o: DaemonOptions): Daemon {
       await authority;
       if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
       // Owner-approved memory writes run under the lease, never while the agent is stopped.
-      if (o.remember && (await o.executor.status()) !== "stopped") await o.remember.settle();
+      // The fence is checked again for each record right before its write. Memory faults are
+      // isolated per record and never fence outbound effects; counts only, no record content.
+      if (o.remember && (await o.executor.status()) !== "stopped") {
+        const outcomes = await o.remember
+          .settle({ proceed: async () => (await o.executor.status()) !== "stopped" })
+          .catch(() => [{ status: "failed" }]);
+        const failed = outcomes.filter(({ status }) => status === "failed" || status === "invalid");
+        if (failed.length > 0)
+          o.log?.(scrubLog(`Memory approvals: ${failed.length} record(s) failed or quarantined`));
+      }
       if (now() >= heartbeat) {
         await o.workspace.heartbeat(new Date(now()), await o.executor.status());
         heartbeat = now() + HEARTBEAT_MS;

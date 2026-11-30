@@ -32,6 +32,14 @@ export interface RememberApprovalOptions {
   readonly now?: () => Date;
 }
 
+export interface SettleOptions {
+  /**
+   * The daemon's authority fence, checked for each record immediately before memory is
+   * written. Return false (or throw) while the agent is stopped.
+   */
+  readonly proceed?: () => boolean | Promise<boolean>;
+}
+
 export interface PendingRemember {
   readonly proposal: string;
   readonly target: string;
@@ -54,29 +62,59 @@ export type RememberOutcome =
         | "approval-unavailable"
         | "approval-refused"
         | "approval-replayed"
-        | "memory-write-failed";
-    };
+        | "memory-write-failed"
+        | "state-write-failed"
+        | "stopped"
+        | "unexpected-target";
+    }
+  /** A local record that is unreadable or not stored under its proposal's name. It is skipped. */
+  | { readonly record: string; readonly status: "invalid" };
 
 const digest = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
 const iri = z.string().max(4096).refine(isIri);
-const terms = { proposal: iri, target: iri, termsDigest: digest };
-const decided = { ...terms, approval: iri, document: digest };
+const use = z.strictObject({ approval: iri, document: digest });
+const base = {
+  proposal: iri,
+  target: iri,
+  termsDigest: digest,
+  // Every approval this proposal ever consumed. None of them can settle another proposal.
+  consumed: z.array(use).max(64).optional(),
+  // Documents memory refused for this proposal; they are never offered to it again.
+  refused: z.array(digest).max(64).optional(),
+};
+const decided = { ...base, approval: iri, document: digest };
 const recordSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("pending"),
-    ...terms,
-    // Documents memory refused for this proposal; they are never offered to it again.
-    refused: z.array(digest).max(64).optional(),
-  }),
-  // The approval is consumed before memory is written, so a crash can only finish with it.
+  z.strictObject({ state: z.literal("pending"), ...base }),
+  // The approval is consumed before memory is written. Recovery retries it while it is valid.
   z.strictObject({ state: z.literal("settling"), ...decided }),
   z.strictObject({ state: z.literal("approved"), ...decided }),
   z.strictObject({ state: z.literal("denied"), ...decided }),
 ]);
 type RememberRecord = z.infer<typeof recordSchema>;
+type Use = z.infer<typeof use>;
 
 const filePattern = /^remember-[a-f0-9]{64}\.json$/;
 const fileName = (proposal: string) => `remember-${digestOf(proposal).slice(8)}.json`;
+const memoryRefusal = (error: unknown) =>
+  error instanceof Error && error.message.startsWith("Memory approval refused");
+
+function uses(record: RememberRecord): Use[] {
+  const all = [...(record.consumed ?? [])];
+  if (record.state !== "pending")
+    all.push({ approval: record.approval, document: record.document });
+  return all;
+}
+function unique(list: readonly Use[]): Use[] {
+  const seen = new Set<string>();
+  return list
+    .filter(({ approval, document }) => {
+      const key = `${approval} ${document}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(-64);
+}
 
 /**
  * Durable approval queue for staged `remember` proposals. Pass `queueApproval` to
@@ -97,13 +135,16 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
     if (fileName(record.proposal) !== name) throw new Error("Remember record name mismatch");
     return record;
   }
-  async function records(): Promise<RememberRecord[]> {
+  /** Every record, each either parsed or marked invalid; one bad file never hides the rest. */
+  async function records(): Promise<{ name: string; record?: RememberRecord }[]> {
     const names = (await readdir(directory)).filter((name) => filePattern.test(name)).sort();
-    const result: RememberRecord[] = [];
+    const result: { name: string; record?: RememberRecord }[] = [];
     for (const name of names) {
-      const record = await read(name);
-      if (!record) throw new Error("Missing remember record");
-      result.push(record);
+      try {
+        result.push({ name, record: await read(name) });
+      } catch {
+        result.push({ name });
+      }
     }
     return result;
   }
@@ -120,8 +161,10 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
   async function settleOne(
     record: Extract<RememberRecord, { state: "pending" | "settling" }>,
     consumed: { ids: Set<string>; documents: Set<string> },
+    proceed: NonNullable<SettleOptions["proceed"]>,
   ): Promise<RememberOutcome> {
     const { proposal, target, termsDigest } = record;
+    const terms = { proposal, target, termsDigest };
     const at = now();
     let found: Awaited<ReturnType<RememberApprovalStore["findVerified"]>>;
     try {
@@ -138,36 +181,61 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
         Date.parse(approval.expires) > at.getTime() &&
         typeof approval.document === "string",
     );
-    const refused = new Set(record.state === "pending" ? (record.refused ?? []) : []);
-    const fresh = verified.filter(({ document }) => !refused.has(digestBytes(document)));
-    const usable = (approval: (typeof verified)[number]) =>
-      record.state === "settling"
-        ? approval.id === record.approval && digestBytes(approval.document) === record.document
-        : !consumed.ids.has(approval.id) && !consumed.documents.has(digestBytes(approval.document));
-    const candidates = fresh.filter(usable);
-    // Only approvals already consumed by another settlement remain: a replay.
-    if (record.state === "pending" && candidates.length === 0 && fresh.length > 0)
-      return { proposal, status: "failed", reason: "approval-replayed" };
-    const denial = candidates.find(({ decision }) => decision === "deny");
-    const approval = candidates.find(({ decision }) => decision === "approve");
-    const chosen = denial ?? approval;
-    if (!chosen) return { proposal, status: "pending" };
-    const decision = {
-      proposal,
-      target,
-      termsDigest,
-      approval: chosen.id,
-      document: digestBytes(chosen.document),
-    };
-    if (chosen === denial) {
-      consumed.ids.add(decision.approval);
-      consumed.documents.add(decision.document);
-      await write({ state: "denied", ...decision });
-      return { proposal, status: "denied", approval: chosen.id };
+    const history = uses(record);
+    // A verified denial of these terms wins in every state, before anything is written,
+    // including over an approval this proposal already consumed.
+    const denial = verified.find(({ decision }) => decision === "deny");
+    if (denial) {
+      const decision = { approval: denial.id, document: digestBytes(denial.document) };
+      await write({
+        state: "denied",
+        ...terms,
+        ...decision,
+        consumed: unique([...history, decision]),
+      });
+      return { proposal, status: "denied", approval: denial.id };
     }
+    const approvals_ = verified.filter(({ decision }) => decision === "approve");
+    // Recovery retries the approval it consumed while that approval is still verified: the
+    // promotion is idempotent, so a partial write completes under the same authority.
+    let chosen =
+      record.state === "settling"
+        ? approvals_.find(
+            (a) => a.id === record.approval && digestBytes(a.document) === record.document,
+          )
+        : undefined;
+    if (!chosen) {
+      // Any new write needs fresh authority: an approval no settlement has consumed.
+      const refused = new Set(record.refused ?? []);
+      const fresh = approvals_.filter(({ document }) => !refused.has(digestBytes(document)));
+      chosen = fresh.find(
+        (a) => !consumed.ids.has(a.id) && !consumed.documents.has(digestBytes(a.document)),
+      );
+      if (!chosen)
+        // Only approvals another settlement (or an earlier attempt) consumed remain: a replay.
+        return fresh.length > 0
+          ? { proposal, status: "failed", reason: "approval-replayed" }
+          : { proposal, status: "pending" };
+    }
+    const decision = { approval: chosen.id, document: digestBytes(chosen.document) };
+    const history2 = unique([...history, decision]);
     consumed.ids.add(decision.approval);
     consumed.documents.add(decision.document);
-    await write({ state: "settling", ...decision });
+    await write({
+      state: "settling",
+      ...terms,
+      ...decision,
+      consumed: history2,
+      ...(record.refused ? { refused: record.refused } : {}),
+    });
+    // The authority fence, immediately before the only external write.
+    let allowed: boolean;
+    try {
+      allowed = (await proceed()) === true;
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) return { proposal, status: "failed", reason: "stopped" };
     let written: string;
     try {
       written = await memory.approveRemember(proposal, {
@@ -175,23 +243,21 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
         document: chosen.document,
       });
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("Memory approval refused")) {
+      if (memoryRefusal(error)) {
         // Memory refused the signed document itself, so nothing was written. Return to
-        // pending and never offer that document to this proposal again.
-        const previous = record.state === "pending" ? (record.refused ?? []) : [];
+        // pending; the document stays consumed and refused for this proposal.
         await write({
           state: "pending",
-          proposal,
-          target,
-          termsDigest,
-          refused: [...new Set([...previous, decision.document])].slice(-64),
+          ...terms,
+          consumed: history2,
+          refused: [...new Set([...(record.refused ?? []), decision.document])].slice(-64),
         });
         return { proposal, status: "failed", reason: "approval-refused" };
       }
       return { proposal, status: "failed", reason: "memory-write-failed" };
     }
-    if (written !== target) throw new Error("Memory promoted the proposal to another target");
-    await write({ state: "approved", ...decision });
+    if (written !== target) return { proposal, status: "failed", reason: "unexpected-target" };
+    await write({ state: "approved", ...terms, ...decision, consumed: history2 });
     return { proposal, status: "approved", target, approval: chosen.id };
   }
 
@@ -210,25 +276,48 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
       if (existing.target !== pending.target || existing.termsDigest !== pending.termsDigest)
         throw new Error("Remember proposal conflicts with the queued terms");
     },
+    /** Valid pending proposals. Invalid records are reported by `settle`, never listed. */
     async pending(): Promise<readonly PendingRemember[]> {
-      return (await records())
-        .filter(({ state }) => state === "pending" || state === "settling")
-        .map(({ proposal, target, termsDigest }) => ({ proposal, target, termsDigest }));
+      return (await records()).flatMap(({ record }) =>
+        record && (record.state === "pending" || record.state === "settling")
+          ? [{ proposal: record.proposal, target: record.target, termsDigest: record.termsDigest }]
+          : [],
+      );
     },
-    /** Pair pending proposals with verified owner approvals. Serialized within this instance. */
-    settle(): Promise<readonly RememberOutcome[]> {
+    /**
+     * Pair pending proposals with verified owner approvals. Serialized within this instance.
+     * Each record succeeds or fails on its own; only an unreadable directory rejects.
+     */
+    settle(settleOptions: SettleOptions = {}): Promise<readonly RememberOutcome[]> {
+      const proceed = settleOptions.proceed ?? (() => true);
       return serial(async () => {
         const all = await records();
         const consumed = { ids: new Set<string>(), documents: new Set<string>() };
-        for (const record of all)
-          if (record.state !== "pending") {
-            consumed.ids.add(record.approval);
-            consumed.documents.add(record.document);
-          }
+        for (const { record } of all)
+          if (record)
+            for (const { approval, document } of uses(record)) {
+              consumed.ids.add(approval);
+              consumed.documents.add(document);
+            }
         const outcomes: RememberOutcome[] = [];
-        for (const record of all)
-          if (record.state === "pending" || record.state === "settling")
-            outcomes.push(await settleOne(record, consumed));
+        for (const { name, record } of all) {
+          if (!record) {
+            // A missing (raced) or unreadable record; quarantined for this pass only.
+            outcomes.push({ record: name, status: "invalid" });
+            continue;
+          }
+          if (record.state !== "pending" && record.state !== "settling") continue;
+          try {
+            outcomes.push(await settleOne(record, consumed, proceed));
+          } catch {
+            // A local state write failed; this record retries next pass, the others continue.
+            outcomes.push({
+              proposal: record.proposal,
+              status: "failed",
+              reason: "state-write-failed",
+            });
+          }
+        }
         return outcomes;
       });
     },

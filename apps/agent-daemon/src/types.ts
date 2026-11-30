@@ -67,9 +67,15 @@ export interface DaemonOptions {
   readonly memory: { recall(query: string): Promise<unknown> };
   /**
    * Pairs staged `remember` proposals with verified owner approvals (createRememberApprovals).
-   * Settled on every maintenance pass under the lease, skipped while the agent is stopped.
+   * Settled on every maintenance pass under the lease, skipped while the agent is stopped;
+   * `proceed` re-checks the stop fence right before each memory write. A failed or quarantined
+   * record is logged as a count and never fences outbound effects.
    */
-  readonly remember?: { settle(): Promise<unknown> };
+  readonly remember?: {
+    settle(options: {
+      proceed(): Promise<boolean>;
+    }): Promise<readonly { readonly status: string }[]>;
+  };
   /** Read trusted owner selections, never flags supplied by channel content. */
   readonly isFlagged: (account: string, thread: string) => Promise<boolean>;
   /**
