@@ -94,8 +94,13 @@ reference `verifyFederationChain`, at response time, and fail a route through an
 register before reading scope. Unreachable or unverifiable gives `lookup-failed` and never
 falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); cache signed
 statements, not decisions; budget lookups before any fetch. Record lookups content-free:
-digests for declared identities, configured block and register IRIs only. Re-check blocks,
-pins and registers before reusing a saved admission. All lookup state stays in ES private
+digests for declared identities, configured block and register IRIs only, and accepted
+lookups only when the runtime verified with that key. After each admitting receive, check the
+runtime's verified sender and declared party against the own list and record the admission
+basis (`trust-admission`); reuse a saved admission only while that basis (pin thumbprint and
+identities, or register IRI, scope and root keys) still holds, never without one. Register
+answers authenticate senders only; never grant source authority from them, because the
+effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits. All lookup state stays in ES private
 fields: the reference runtime walks the gate context for known identifiers.
 
 Maintain 30-second authority reconciliation independent of ingest and 60-second

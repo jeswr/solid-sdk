@@ -186,8 +186,8 @@ match the configured WebIDs when the daemon starts.
   block, which beats a pin and every register entry. `unroot <root-iri>`,
   `unregister <register-iri>` and `unblock <party-iri>` withdraw them (a root only once no
   register names it). Identifiers with spaces or control characters are rejected before
-  anything is shown. Each command shows the effective values (thumbprints, scope, hop
-  limit, answer lifetime, consultation position), confirms without holding a lock, then
+  anything is shown. Each command shows the effective values (thumbprints, scope, the
+  delegating root's current thumbprints, hop limit, answer lifetime, consultation position), confirms without holding a lock, then
   takes the process lease and writes the private `trust-registers.json` (mode 0600) only
   if the change still produces the review the operator confirmed. Nothing a peer or a
   model sends can add a root, a register or a block.
@@ -213,11 +213,20 @@ HTTP and A2A alike) and before it verifies the signature. Each runtime receive h
 scope; no acceptance outlives it.
 
 - **Blocks** apply to the identities bound to the signing key (a pinned key's subject and
-  the party it represents) and to the declared actor and party. A block refuses
-  `source-not-authoritative` before any lookup. A saved admission is reused for a retried
-  delivery only while the identities behind it (rebuilt from the gate ledger) are still
-  pinned or listed by a configured register and not blocked; otherwise the retry refuses
-  `unknown-key`.
+  the party it represents) and to the declared actor and party. On compact JWS the key seam
+  refuses a block `source-not-authoritative` before any lookup. After every admitting
+  receive, the gate checks the runtime's verified sender and declared party (its
+  `verification` and `message-in` records) against the own list again; this is what covers
+  signed documents, whose key seam sees only a kid. A block found there refuses the
+  delivery `source-not-authoritative` before the daemon imports it or counts its facts,
+  though the reference runtime has already processed the message internally.
+- **Saved admissions:** after each admission the gate records its basis (`trust-admission`,
+  digests only): the key thumbprint, the verified actor, the declared party and the pinned
+  party, or the register's IRI plus a fingerprint of its scope and root key thumbprints. A
+  retried delivery reuses its saved verdict only while that basis still holds: nothing in it
+  blocked, and the same pin or the same register scope and root keys in effect. A missing
+  basis (unsigned, pruned or older admissions) or a changed one refuses `unknown-key`; the
+  sender must send fresh evidence.
 - **Register lookups** run only for a compact-JWS message signed by an unpinned key whose
   declared actor is not pinned, not the gate and acts for itself (`onBehalfOf` absent or
   equal to the actor): a register vouches for one party, so the party must sign as itself.
@@ -231,23 +240,30 @@ scope; no acceptance outlives it.
   answer lists the sender's key. A route through a register other than the configured one
   refuses `lookup-failed` before scope is interpreted.
 - **Order and outcomes (TF-7):** no entry moves to the next register; an unreachable,
-  timed-out (5 s) or unverifiable answer refuses `lookup-failed` and stops; an answer
-  outside the scope refuses `source-not-authoritative`; no register listing the party
-  refuses `source-unknown`.
-- **Caching and budget:** fetched statements are kept per register, party and purpose and
-  verified again for every message, for at most the register's `maxAnswerSeconds`
-  (whatever expiry the register signed); "no entry" and unreachable answers for one
-  minute. Lookups are budgeted per window (default 60 a minute, `registerLimits`) and per
-  declared party (default 6); over budget, nothing is fetched or recorded and the message
-  refuses `lookup-failed`.
+  timed-out or unverifiable answer refuses `lookup-failed` and stops; an answer outside the
+  scope refuses `source-not-authoritative`; no register listing the party refuses
+  `source-unknown`. Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
+  (8 s, `registerDeadlineMs`) bounds all register calls of a lookup.
+- **Caching and budget:** a chain is kept per register, party, purpose and key, verified
+  again for every message, and reused until the earlier of the register's
+  `maxAnswerSeconds` and the chain's signed expiry. A cached chain that no longer verifies
+  gets one fresh fetch. "No entry" and unreachable answers are kept per party for one
+  minute. Only fetches are budgeted, after the cache: per window (default 60 a minute) and
+  per declared party (default 6, `registerLimits`). Over budget, nothing is fetched or
+  recorded and the message refuses `lookup-failed`; a sender whose current chain is cached
+  goes on to the runtime's signature check whatever other traffic claims its identity.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
-  the gate decision it supports, content-free as described for `awp gate status`.
+  the gate decision it supports, content-free as described for `awp gate status`. An
+  accepted lookup is recorded only when the runtime verified the message with that key;
+  block records have their own window (default 120 a minute).
 - **Resolver:** when registers or blocks are configured, the gate passes a trust resolver.
-  A register acceptance answers a source question only within its receive, for the
-  register's purpose and claim kinds, and a recipient question only for the operations the
-  operator listed (`operations`), never for a registered role. Outbound, an intent with a
-  task that is not a reply to the verified sender, to a party neither pinned nor so
-  accepted, resolves `no-route`, which the reference outbound gate records as
+  A register answer never makes a source an authority: the engine relies on claims for an
+  effective purpose (an agreement's purpose before the message's own) that its source
+  query does not carry, so the daemon cannot establish that it equals the register's. A
+  register acceptance answers a recipient question only within its receive and for the
+  operations the operator listed (`operations`), never for a registered role. Outbound, an
+  intent with a task that is not a reply to the verified sender, to a party neither pinned
+  nor so accepted, resolves `no-route`, which the reference outbound gate records as
   `indeterminate` with reason `lookup-failed`; a blocked recipient fails `not-authorised`.
   Intents without a task and replies to the verified sender pass as before.
 
@@ -255,7 +271,9 @@ A register-only sender's invocation that needs no reply is admitted. When the re
 the sender's key, the reference runtime's reply release still requires a pinned recipient
 key (`recipientBound`), so that step is refused `not-authorised` after the inbound admit
 (engine follow-up sst-ans.290). The document path (`resolveDeclared`) applies pins and
-blocks only; it carries no declared party to look up.
+blocks at the key seam and the declared-party block after the receive; it carries no
+declared party to look up a register for. `awp gate status` counts verdicts as the live gate
+would reuse them under the current configuration.
 
 Refused content stays outside the inbox, models and suite audit. The reference
 ledger records the decision locally. Plain human mail and chat remain available

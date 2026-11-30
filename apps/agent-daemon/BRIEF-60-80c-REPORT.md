@@ -190,3 +190,26 @@ scope, `source-unknown` for no route).
   --maxWorkers=2 test/trust-registers.test.ts`: 44 passed. With the round 0 sources swapped in:
   28 failed, 16 passed.
 - Same, full daemon suite: 21 files, 399 tests passed.
+
+## Review round 2
+
+Review: `reviews/60-80c-gpt-review-2.md` (FAIL). Coordinator items 1 to 9:
+
+| Item | Status | Change | Test (fails first on round 1) |
+| --- | --- | --- | --- |
+| 1 [high] A register re-added under the same IRI revives admissions | Fixed | After each admission the gate records its basis in the gate ledger (`trust-admission`, digests only): key thumbprint, verified actor, declared party, pinned party, or register IRI plus a fingerprint of its scope (root, purpose, claim types, operations, hop limit, answer cap) and the root's key thumbprints. Reuse requires the basis to be present and unchanged. A missing basis now refuses even with no block, which also closes the pruned-ledger exception | "does not revive an admission when a withdrawn register returns under a root with a same IRI, new key / new IRI" |
+| 2 H3 rest: saved basis drops `onBehalfOfClaim` | Fixed | The basis keeps the declared party and is checked against blocks like the fresh path | "refuses a saved and a fresh delivery once their declared party is blocked" |
+| 3 H2 rest: signed documents skip a declared-party block | Fixed in the daemon, with a residual | After every admitting receive the gate reads the runtime's `verification` and `message-in` records for that message and checks the verified sender and declared party against the own list. A block refuses `source-not-authoritative` before the daemon imports the delivery or counts its facts. Residual: the reference runtime has already processed the message (its handler ran; any reply stays in the local outbox). Bead title: "agent-reference: pass the declared sender and party of a signed document to the gate key seam (resolveDeclared)" | "refuses a signed document whose declared party is blocked" |
+| 4 H4 rest: the reliance purpose can differ from the envelope purpose | Fixed by withholding | The daemon cannot see the agreement purpose, so a register answer never makes a source an authority; register keys authenticate senders only. Bead title: "agent-reference: pass the effective reliance purpose to TrustResolver.resolveSource so register authority can be scoped to it" | "serves a register key only inside its receive and never grants source authority" |
+| 5 Claude M2 rest: no whole-lookup deadline | Fixed | One deadline (`registerDeadlineMs`, default 8 s) bounds every register call of a lookup; each call waits at most the smaller of its timeout and the time left | "ends a slow lookup at one deadline across all register calls" |
+| 6 [medium] An expired cached chain blocks a fresh lookup | Fixed | Reuse is capped at the verified chain's signed expiry; chains are cached per key (kid); a cached chain that no longer verifies gets one budgeted fresh fetch | "asks again once a cached chain's signed expiry passes, before the operator's cap"; "asks again for a rotated key without a restart" |
+| 7 [medium] Quota lockout | Fixed | Only fetches are charged, after the cache check; cached evidence goes on to the runtime's signature check. Accepted lookups are recorded only when the runtime verified with that key; block records have their own window (`registerLimits.records`, default 120) | "budgets register fetches per window and per party, never a cached sender" (impostor keys use up the party budget, a forged message naming the cached key fails `bad-signature` without an accepted record, the genuine sender is still admitted) |
+| 8 [medium] Register confirmation and root key changes | Fixed | The register review shows the delegating root's current thumbprints, so a root re-keyed under the same IRI changes the review compared under the lock | "refuses a register confirmed against a root key that changed meanwhile" |
+| 9 [low] Offline and live status disagree | Fixed | `readGateStatus` counts through the same `trustedVerdicts` projection | asserted in the declared-party test |
+
+The round 1 concurrency unit test now queries from receive B while receive A holds its
+acceptance (it passes on round 1 as well).
+
+Commands: `tsc` (src and tests) pass; `biome check apps/agent-daemon` clean (53 files);
+`test/trust-registers.test.ts` 52 passed (10 failed and 42 passed with the round 1 sources
+swapped in); full daemon suite (`--maxWorkers=2`) 21 files, 407 tests passed.
