@@ -20,6 +20,7 @@ import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import { main } from "./cli.js";
 import { FdReader, MAX_MCP_LINE_BYTES, runMcpServer } from "./mcp/server.js";
 import { FileStateStore } from "./store/state.js";
@@ -192,7 +193,8 @@ describe("local MCP server (official SDK, in-process streams)", () => {
     await s.done;
   });
 
-  it("a FIFO stdin reports EOF when its last writer closes (non-blocking fd; the phase-5 hang)", async () => {
+  it("a FIFO stdin reports EOF when its last writer closes (non-blocking fd; the phase-5 hang)", async (ctx) => {
+    await needs("spawn")(ctx);
     const dir = mkdtempSync(join(tmpdir(), "awp-fifo-"));
     dirs.push(dir);
     const fifo = join(dir, "in");

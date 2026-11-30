@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { AGENT } from "@jeswr/agent-mandate";
-import { canonicalJson, digestOf } from "@jeswr/agent-model";
+import { canonicalJson, digestBytes, digestOf } from "@jeswr/agent-model";
 import { describe, expect, it, vi } from "vitest";
 import { signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
 import {
@@ -10,7 +11,7 @@ import {
   proposalApprovalTerms,
   proposalTermsDigest,
 } from "../src/index.js";
-import { control, harness, NOW, seal, UNTIL } from "./helpers.js";
+import { control, harness, NOW, OWNER, seal, UNTIL } from "./helpers.js";
 
 it("hashes body-free approval terms while binding every private proposal field", async () => {
   const h = harness();
@@ -394,6 +395,50 @@ describe("DESIGN §4.1 ordered enforcement", () => {
     expect(h.options.tokens.send).not.toHaveBeenCalled();
     expect(h.records.size).toBe(0);
     if (policy === "confirm-required") h.confirm(e);
+    expect(await h.executor.transmit(e.proposal.id)).toMatchObject({ status: "sent" });
+  });
+  it.each([
+    ["authorship", { authorship: { method: "model-output", onBehalfOf: OWNER } }],
+    [
+      "content",
+      { content: [{ id: "urn:part:1", mediaType: "text/plain", digest: "d", bytes: "Hi" }] },
+    ],
+  ])("step 5: model-written free text (%s) needs an owner approval under autonomous permission", async (_member, extra) => {
+    const h = harness();
+    const e = await h.enqueue("urn:proposal:prose", 0, extra);
+    // The mandate grants SendMessage autonomously; it still cannot carry unapproved prose.
+    expect(await h.executor.transmit(e.proposal.id)).toEqual({
+      status: "awaiting-approval",
+      reason: "approval-required",
+    });
+    expect(h.binding.send.transmit).not.toHaveBeenCalled();
+    expect(h.options.tokens.send).not.toHaveBeenCalled();
+    expect(h.records.size).toBe(0);
+    h.confirm(e);
+    expect(await h.executor.transmit(e.proposal.id)).toMatchObject({ status: "sent" });
+    expect(h.records.get(e.proposal.id)?.underApproval).toBe("urn:approval:0");
+  });
+  it("step 5: an undecodable signed payload needs an owner approval under autonomous permission", async () => {
+    const h = harness();
+    // A footer-url-only carriage never decodes the payload for its preview.
+    Object.assign(h.binding.carriage, { structured: "footer-url-only" });
+    vi.mocked(h.binding.send.preview).mockResolvedValue(
+      "Signed message: https://agent.example/m/1",
+    );
+    const e = await h.enqueue();
+    Object.assign(e.renderable, { compactJws: "e30.bm90LWpzb24.c2ln" });
+    const bytes = canonicalJson(e.renderable);
+    Object.assign(e, {
+      wire: { bytes, mediaType: "application/json", digest: digestBytes(bytes) },
+      wireDigest: digestBytes(bytes),
+    });
+    seal(e);
+    expect(await h.executor.transmit(e.proposal.id)).toEqual({
+      status: "awaiting-approval",
+      reason: "approval-required",
+    });
+    expect(h.binding.send.transmit).not.toHaveBeenCalled();
+    h.confirm(e);
     expect(await h.executor.transmit(e.proposal.id)).toMatchObject({ status: "sent" });
   });
   it("step 9: a new denial blocks queued autonomous work on re-evaluation", async () => {

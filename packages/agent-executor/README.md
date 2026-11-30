@@ -24,9 +24,14 @@ call the send binding, reserve a commitment or consume a provider attempt.
 that summary and renders the channel wire. `composeApprovalPreview` places the one-line
 summary under `What the gate decided:`, followed by a blank line and the exact channel
 preview. The heading is reserved and the composed text must fit 16,384 characters.
+`approvalPreview(summary, binding, wire, renderable)` is the exact check both use: a host
+that publishes entries can call it to rebuild the expected preview before showing it.
 Both the projector and executor check that a channel carrying the signed envelope
 shows the released JWS payload. The gate summary must also pass the channel previews'
-character validation. `approvalRule`, when present, is unsigned host metadata bound
+character validation. `assertPreviewableText(text)` lets a host check free text, raw and
+before JSON escaping, against the strictest human-text carriage (control, invisible or
+layout characters and every preview heading) before the text is signed.
+`approvalRule`, when present, is unsigned host metadata bound
 by the approval digest. Verified mandates and approvals establish authority.
 
 The executor reconstructs the entire preview byte for byte using the summary callback
@@ -71,7 +76,9 @@ lookup and before handing over send credentials, closing asynchronous revocation
   and clock. It must never return parsed-but-unverified approvals. The executor also
   checks proposal/digest/expiry/decision on every authorization path and gives a verified
   denial precedence over autonomous permission as well as positive approvals. A positive
-  approval is required only when policy demands it. An unavailable approval store queues
+  approval is required when policy demands it, and always when the signed payload carries
+  model-written free text (an `authorship` or `content` member) or cannot be decoded: an
+  autonomous permission never covers prose the owner has not approved. An unavailable approval store queues
   the action as `awaiting-approval(approval-unavailable)` until denials can be checked.
 - `ControlStore.listVerified(ownerWebId)` must return only owner-proof-verified controls.
   Future, expired and wrong-owner records are ignored. An active Halt wins timestamp
