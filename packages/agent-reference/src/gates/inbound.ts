@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 
 import {
   type AccessPointer,
@@ -126,6 +127,7 @@ import {
   CURABLE_CLAIM_FAILURES,
   checkRefs,
   claimRequest,
+  contentScopesOf,
   defaultName,
   type GateContext,
   type GateMemory,
@@ -2481,7 +2483,7 @@ export class InboundGate {
     need: { purpose?: Iri; taskId?: string; contentTask?: string },
   ): ContentAdmissionScope[] {
     const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
-    const scopes = prior?.digest === digestOf(c) ? [...(prior.contentAdmission?.scopes ?? [])] : [];
+    const scopes = prior?.digest === digestOf(c) ? [...contentScopesOf(prior)] : [];
     const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
     if (!task) return scopes;
     const scope: ContentAdmissionScope = {

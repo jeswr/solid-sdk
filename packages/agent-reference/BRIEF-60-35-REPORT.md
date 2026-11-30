@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35c) -->
 
 # Brief 60-35 report
 
@@ -216,3 +217,103 @@ content.
   conformance-matrix 16/16, conformance-claim 26/26, mortgage-suite-scenarios 9/9.
 - Biome at error level on the changed files: exit 0. `node scripts/check-agent-layers.mjs`: pass.
 - Agent Chat was not run. Its dependencies are not installed in this worktree.
+
+## Review fix (60-35c)
+
+This section answers the GPT re-review (FAIL) and the Fable re-review (PASS with lows) of
+`be3af9fe0`.
+
+### Changes
+
+1. **Nothing irreversible before the last recheck (GPT).** For a release that carries relayed
+   content, `announce()` now runs after the record mirror's last flush and the final recheck,
+   with no wait in between. `announce()` records the outbound gate's `go` decision, consumes
+   the approval and emits the transport `message-out` event with the packet. The `message-out`
+   ledger record stays before the flush as the write-ahead record, so the ledger of a
+   successful release is unchanged and every committed trace is preserved. The `go` decision of
+   such a release reaches the mirror at the next flush, as on the pod-reference path, which
+   already announces after publishing. A refusal at the last recheck now also undoes the action
+   counted against the task budget, the identifiers remembered for the conversation and any
+   notification duty created for the message, alongside the earlier undo, and records
+   `message-release-aborted`. The record audit treats `message-release-aborted` like a gate
+   decision that is not `go`: the aborted release's authorisation decision and checks cannot be
+   used to judge a later release. Releases without relayed content keep the old order.
+2. **Saved single-scope admissions (GPT).** `contentScopesOf()` in `src/gates/common.ts` reads
+   the `c21cd6d28` shape (`contentAdmission: { task, sourceSubject? }`) as one scope with the
+   fact's admitted purpose and its source subject. A saved `*` task reads as no scope (fail
+   closed, as for new admissions without a task). A re-admission seeds its scope set from the
+   same reader, so the restored scope is kept beside the new one. A fact with neither shape
+   still falls back to its admitting delivery.
+3. **Authored copies of content items (GPT).** `holdsRelayedContent()` also matches a
+   `kind: "content"` item in any task memory, so a part received without a statement cannot
+   be sent back as authored prose. UNS-1 now says: a part the sender presents as its own MUST
+   NOT have the same digest as a whole content part the agent holds; this catches an exact copy
+   and does not detect an excerpt, a paraphrase or a re-encoding.
+4. **Terms at the current time (GPT).** The rechecks after the waits re-evaluate each bound
+   statement's distribution terms at the current time, through a new
+   `OutboundGate.distributionTerms()` that uses the same inputs as the gate's data-terms check
+   (gate name, recipient-role resolver, release purpose, actual recipient, retention days).
+   The recheck before the gate skips this, so the gate's own data-terms verdict still appears
+   in the trace. UNS-1 now says that fitness and terms are rechecked after every wait, and that
+   no release decision, approval use or carriage may happen before the last recheck passes.
+5. **Lows.**
+   - Any matching scope may supply the source subject. If the first scope's subject fails the
+     source rule, each other matching scope with a different subject is tried, and the first
+     that passes is used for the source and derivation checks.
+   - A proposal's declared purpose is read from `body.terms.purpose` (`declaredPurpose()`), so
+     a proposal whose terms purpose differs from its intent's purpose is refused by the gate.
+   - The pod reference grant comparison and the joint-outcome failure report now use the
+     binding's `releasePurpose()` result instead of the old intent-then-conversation chain.
+     Where the purposes conflict, the release is refused either way.
+   - A3 now has a test: an invoke plan message whose body purpose differs from its intent
+     purpose is stopped by the outbound gate with `purpose-not-permitted`, and the same message
+     with matching purposes is released.
+
+Design choices made fail-closed: the legacy `*` task gives no scope; the terms recheck refuses
+when the terms are indeterminate as well as when they fail; a late refusal never announces.
+
+### Mutations
+
+Each new barrier was mutated once; the named test was run with `--maxWorkers=1`.
+
+| Mutation | Result |
+| --- | --- |
+| C1 announce relayed content before the last flush again | killed (approved final-flush expiry) |
+| C1b drop the task-budget undo | killed (same test) |
+| C2 drop the single-scope reader | killed (host and delivered legacy restores) |
+| C3 drop the content-item lookup in the authored-copy check | killed |
+| C4 drop the terms refusal in the recheck | killed (terms lapse during recipient verification) |
+| C5 try only the first matching scope | killed (any-scope source authority) |
+| C6 drop the outbound gate's purpose refusal (A3) | killed (plan message purpose conflict) |
+| C7 ignore `body.terms.purpose` | killed (declared purpose unit test) |
+| C8 drop the record audit's reset on `message-release-aborted` | killed (synthetic ledger in `test/record-audit.test.ts`) |
+
+### Tests
+
+New cases in `test/outbound-content-binding.test.ts` (31 in total): expiry during the final
+flush of an approved release (approval not consumed, no `go`, no transport event with the
+packet, task budget unchanged, audit ok); terms that lapse while the recipient is verified;
+a host admission restored from the single-scope shape, then re-admitted in another
+conversation; a saved `*` task; a delivered admission restored with its source subject; an
+authored reply copying a content part held without a statement; any-scope source authority;
+the gate's purpose refusal for a plan message; and `declaredPurpose()`. New case in
+`test/record-audit.test.ts`: an aborted release does not judge a later one.
+
+- `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, `pnpm run -s typecheck`: pass.
+- `node scripts/check-no-trace-change.mjs`: traces, outlines and manifest rows preserved.
+- Single-worker vitest: outbound-content-binding 31/31 (also with `AWP_STORE_RDF=1`),
+  prose-reply 48/48, conformance-matrix 16/16, record-audit 7/7, content-parts 4/4,
+  content 44/44, approval-release 9/9, email 36/36, solid-by-reference 25/25,
+  implementation-statement 19/19, loadable-stores 23/23, mortgage-suite-scenarios 9/9.
+- Biome at error level on the changed files: exit 0. `node scripts/check-agent-layers.mjs`: pass.
+
+### Still open
+
+- Fable finding 1: scopes a peer's delivery adds under a shared gate task id are not told
+  apart from the principal's own admissions.
+- Source authority and organisation status are still looked up once per release, not after
+  the waits; fitness and terms are the synchronous rechecks.
+- A late refusal does not restore the `_purpose` domain value for pointer releases or other
+  state outside the staged release (for content releases no such value is set).
+- The scope list has no upper bound.
+

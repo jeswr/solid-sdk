@@ -18,6 +18,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -87,8 +88,8 @@ import { checkOrganisationApprovals, organisationApprovalSchema } from "../gates
 import {
   type AdmittedFact,
   alternativeInstalled,
-  type ContentAdmissionScope,
   type ContextItem,
+  contentScopesOf,
   type GateContext,
   GateMemory,
   resolutionTrace,
@@ -100,7 +101,12 @@ import {
   InboundGate,
   type IntegrityResult,
 } from "../gates/inbound.js";
-import { OutboundGate, type ProposalOrigin, releasePurpose } from "../gates/outbound.js";
+import {
+  declaredPurpose,
+  OutboundGate,
+  type ProposalOrigin,
+  releasePurpose,
+} from "../gates/outbound.js";
 import { paymentDigest, periodKey, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
@@ -7936,14 +7942,20 @@ export class AgentRuntime {
     return undefined;
   }
 
-  /** Whether an admitted or held statement binds content with this digest. */
+  /**
+   * Whether the agent holds content with this digest: bound by an admitted or held statement,
+   * or received as a content part in any task memory (a part admitted without a statement).
+   */
   private holdsRelayedContent(digest: string): boolean {
     const memory = this.gateMemory;
     return (
       [...memory.facts.values(), ...Object.values(memory.precedenceHolds)].some(
         (fact) => fact.statement?.contentDigest === digest,
       ) ||
-      Object.values(memory.relianceHolds).some((hold) => hold.statement.contentDigest === digest)
+      Object.values(memory.relianceHolds).some((hold) => hold.statement.contentDigest === digest) ||
+      Object.values(memory.contexts).some((items) =>
+        items.some((item) => item.kind === "content" && item.digest === digest),
+      )
     );
   }
 
@@ -11156,6 +11168,14 @@ export class AgentRuntime {
         known.terms.add(value);
       }
     }
+    // One purpose for the signed body, the content binding, reference grants and the
+    // distribution terms (UNS-1). A conflict leaves no release purpose, which fails closed.
+    const released = releasePurpose(
+      opts.intent?.purpose,
+      this.purposeOf(conv.id),
+      declaredPurpose(opts.resume?.body ?? body),
+    );
+    const purposeOfRelease = released.ok ? released.purpose : undefined;
     let references: ReturnType<typeof referencesIn>;
     try {
       references = referencesIn(body);
@@ -11179,7 +11199,7 @@ export class AgentRuntime {
         grant.ref !== reference.ref ||
         grant.reader.actor !== conv.peer.actor ||
         grant.reader.party !== conv.peer.party ||
-        grant.purpose !== (opts.intent?.purpose ?? this.purposeOf(conv.id)) ||
+        grant.purpose !== purposeOfRelease ||
         Date.parse(grant.validUntil) <= Date.parse(this.now()) ||
         digestOf([...new Set(reference.claimTypes)].sort()) !==
           digestOf([...new Set(grant.items.map((i) => i.claimType))].sort()) ||
@@ -11410,28 +11430,10 @@ export class AgentRuntime {
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     };
     const releaseTask = this.options.gates?.taskId ?? conv.id;
-    // One purpose for the signed body, the content binding and the distribution terms.
-    const released = releasePurpose(
-      opts.intent?.purpose,
-      this.purposeOf(conv.id),
-      (message.body as JsonObject).purpose,
-    );
     if (relayedParts.length && !released.ok) this.refusePurposeConflict(message.id);
-    const purposeOfRelease = released.ok ? released.purpose : undefined;
-    // Each scope comes from one real admission; facts saved before scopes were kept fall back
-    // to the delivery that admitted them.
-    const scopesOf = (fact: AdmittedFact): readonly ContentAdmissionScope[] =>
-      fact.contentAdmission?.scopes ??
-      (fact.admittingDelivery
-        ? [
-            {
-              task: fact.admittingDelivery.task,
-              ...(fact.admittedPurpose ? { purpose: fact.admittedPurpose } : {}),
-            },
-          ]
-        : []);
-    const releaseScope = (fact: AdmittedFact) =>
-      scopesOf(fact).find(
+    // Each scope comes from one real admission (`contentScopesOf` reads the earlier shapes).
+    const releaseScopes = (fact: AdmittedFact) =>
+      contentScopesOf(fact).filter(
         (scope) =>
           scope.task === releaseTask &&
           scope.purpose !== undefined &&
@@ -11449,13 +11451,13 @@ export class AgentRuntime {
         );
       }
       if (!isClaimEvidence(evidence)) continue;
-      const checkedEvidence = await this.inbound.assessClaim(
+      let checkedEvidence = await this.inbound.assessClaim(
         evidence,
         this.identity.party,
         relayedParts.length
           ? (claim) => {
               const fact = admittedBinding(claim);
-              return fact ? releaseScope(fact)?.sourceSubject : this.identity.party;
+              return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
             }
           : undefined,
       );
@@ -11475,23 +11477,39 @@ export class AgentRuntime {
       }
       const fact = admittedBinding(checkedEvidence.claim);
       if (fact) {
-        if (checkedEvidence.verdict !== "pass")
-          refuseBinding(checkedEvidence.reason ?? "evidence-invalid");
+        // Any matching admission scope may supply the source subject: the first that passes.
+        const matching = releaseScopes(fact);
+        let scope = matching[0];
+        for (const other of matching.slice(1)) {
+          if (checkedEvidence.verdict === "pass") break;
+          if (other.sourceSubject === scope?.sourceSubject) continue;
+          const retried = await this.inbound.assessClaim(
+            evidence,
+            this.identity.party,
+            () => other.sourceSubject,
+          );
+          if (retried.verdict === "pass" && retried.claim) {
+            checkedEvidence = retried;
+            scope = other;
+          }
+        }
+        const claim = checkedEvidence.claim;
+        if (!claim || checkedEvidence.verdict !== "pass")
+          return refuseBinding(checkedEvidence.reason ?? "evidence-invalid");
         const quality = StatementQualityNode.from({
-          ...checkedEvidence.claim,
-          method: fact.method ?? checkedEvidence.claim.method,
+          ...claim,
+          method: fact.method ?? claim.method,
         });
         const fitness = this.inbound.statementFitness(quality, this.now());
         if (fitness.verdict !== "pass") refuseBinding(fitness.reason ?? "evidence-invalid");
-        const scopes = scopesOf(fact);
+        const scopes = contentScopesOf(fact);
         if (
           scopes.length &&
-          !scopes.some((scope) => scope.purpose !== undefined && scope.purpose === purposeOfRelease)
+          !scopes.some((each) => each.purpose !== undefined && each.purpose === purposeOfRelease)
         )
           refuseBinding("purpose-not-permitted");
-        const scope = releaseScope(fact);
         if (!scope) refuseBinding("excessive-scope");
-        if (checkedEvidence.claim.derivation) {
+        if (claim.derivation) {
           // A derived statement can inherit source authority from its inputs.
           const cache = new Map([[evidence.value, checkedEvidence]]);
           if (
@@ -11508,15 +11526,15 @@ export class AgentRuntime {
         bindings.push({
           evidence,
           statement: fact.id,
-          digest: digestOf(checkedEvidence.claim),
-          contentDigest: String(checkedEvidence.claim.contentDigest),
+          digest: digestOf(claim),
+          contentDigest: String(claim.contentDigest),
           quality,
         });
       }
       if (
         pod?.actor === this.identity.actor &&
         kind === "deliver" &&
-        pod.stored(String(checkedEvidence.claim.id)) &&
+        pod.stored(String(checkedEvidence.claim?.id)) &&
         opts.intent?.parameters.access === undefined
       ) {
         this.outbound.stopDisclosure(message.id);
@@ -11577,7 +11595,7 @@ export class AgentRuntime {
       if (!ok) {
         this.outbound.checkDerivationRelease({
           subject: message.id,
-          purpose: opts.intent?.purpose ?? this.purposeOf(conv.id) ?? "",
+          purpose: purposeOfRelease ?? "",
           recipient: conv.peer.party ?? "",
           inputs: [],
           way: "joint outcome",
@@ -11640,10 +11658,18 @@ export class AgentRuntime {
         });
     message = new MessageNode(message.id, prepared.dataset).live;
     // UNS-1: each relayed part stays bound to an attached statement verified above, with intact
-    // bytes, the same admitted statement and current fitness. Rechecked after preparation and
-    // again after every wait before the message reaches the outbox. The outbound gate below
-    // applies the distribution terms of every attached credential.
-    const recheckBindings = (current: AnyMessage): string | undefined => {
+    // bytes, the same admitted statement, current fitness and distribution terms that still
+    // allow this recipient and purpose now. Rechecked after preparation and again after every
+    // wait; the last recheck runs before the release is announced or reaches the outbox. The
+    // outbound gate below applies the full distribution checks of every attached credential.
+    const agreement = conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const retentionDays =
+      typeof opts.intent?.parameters.retentionDays === "number"
+        ? opts.intent.parameters.retentionDays
+        : typeof agreement?.terms.retentionDays === "number"
+          ? agreement.terms.retentionDays
+          : undefined;
+    const recheckBindings = (current: AnyMessage, afterGate = true): string | undefined => {
       for (const part of opts.authoredText ? [] : (current.content ?? [])) {
         if (digestContent(part.bytes) !== part.digest) return "evidence-invalid";
         const binding = bindings.find(
@@ -11660,10 +11686,22 @@ export class AgentRuntime {
           return "evidence-invalid";
         const fitness = this.inbound.statementFitness(binding.quality, this.now());
         if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
+        if (!afterGate) continue;
+        // The outbound gate applied the terms; recheck them at the current time after its waits.
+        const terms = this.outbound.distributionTerms(
+          this.gateMemory.facts.get(binding.statement)?.terms,
+          {
+            target: binding.statement,
+            ...(purposeOfRelease ? { purpose: purposeOfRelease } : {}),
+            ...(current.to ? { recipient: current.to.party ?? current.to.actor } : {}),
+            ...(retentionDays === undefined ? {} : { retentionDays }),
+          },
+        );
+        if (terms.verdict !== "pass") return terms.reason ?? "terms-not-acceptable";
       }
       return undefined;
     };
-    const prepareFailure = recheckBindings(message);
+    const prepareFailure = recheckBindings(message, false);
     if (prepareFailure) refuseBinding(prepareFailure);
     const checkReplyTransition = () => {
       if (!opts.authoredText) return;
@@ -11976,6 +12014,8 @@ export class AgentRuntime {
           throw new Error("The reference delivery record is unavailable");
       } else this.record({ type: "message-out", ...deliveryRecord });
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
+      const actionsBefore = [...this.taskBudget(conversationId).actions];
+      const identifiersBefore = this.gateMemory.identifiers[message.conversation];
       this.countAction(conversationId);
       const announce = this.outbound.seal(message, wire, {
         vocabulary,
@@ -11993,7 +12033,7 @@ export class AgentRuntime {
           this.record({ type: "message-out", ...deliveryRecord });
           announce(() => recordApprovalConsumption?.());
         };
-      } else announce();
+      } else if (!bindings.length) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -12032,6 +12072,8 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "record-unavailable", outbound: [] }),
         );
+      // Relayed content is announced only after this last recheck, with no wait in between, so
+      // a refusal here leaves no go decision, consumed approval or carriage event behind.
       const lateFailure = recheckBindings(message);
       if (lateFailure) {
         // The staged release never reaches the outbox; undo what it staged.
@@ -12041,9 +12083,17 @@ export class AgentRuntime {
         this.state.duties.transfers = this.state.duties.transfers.filter(
           (transfer) => transfer.message !== message.id,
         );
+        for (const [id, duty] of Object.entries(this.state.notificationDuties))
+          if (duty.use === message.id) delete this.state.notificationDuties[id];
+        const budget = this.taskBudget(conversationId);
+        budget.actions.splice(0, budget.actions.length, ...actionsBefore);
+        if (identifiersBefore === undefined)
+          delete this.gateMemory.identifiers[message.conversation];
+        else this.gateMemory.identifiers[message.conversation] = identifiersBefore;
         this.record({ type: "message-release-aborted", id: message.id, reason: lateFailure });
         refuseBinding(lateFailure);
       }
+      if (!pointers && bindings.length) announce();
       if (pointers) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);

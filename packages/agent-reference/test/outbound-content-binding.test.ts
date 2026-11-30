@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 import { expect, it } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
+import { declaredPurpose } from "../src/gates/outbound.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -12,7 +14,7 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
 import type { ReplyPlan } from "../src/runtime/operations.js";
-import { mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
@@ -51,7 +53,7 @@ const derivationRule = ruleSchema.parse({
 
 type Gates = NonNullable<AgentRuntimeOptions["gates"]>;
 type Controls = Awaited<ReturnType<typeof controlsFixture>>;
-type Admission = { purpose?: string; taskId?: string | null };
+type Admission = { purpose?: string; taskId?: string | null; subject?: string };
 
 async function fixture({
   expiringAuthority = false,
@@ -610,4 +612,277 @@ it("refuses an authored reply that copies held relayed content", async () => {
   const own = await f.runtime.sendMessage(conversation, reply("We open on Tuesday."));
   // Prose the core wrote itself reaches the ordinary context check instead.
   expect(own).toMatchObject({ reason: "context-not-clear" });
+});
+
+function records(f: Controls): JsonObject[] {
+  return f.ledger.entries().map(({ record }) => record as JsonObject);
+}
+
+/** Rewrites the saved admission of a statement into the single-scope shape of c21cd6d28. */
+function saveLegacyAdmission(
+  f: Controls,
+  id: string,
+  legacy: { task: string; sourceSubject?: string },
+  delivery?: { receipt: string; task: string },
+) {
+  const state = f.store.load();
+  for (const items of Object.values(state.contextItems))
+    for (const item of items as unknown as Record<string, unknown>[])
+      if (item.id === id) {
+        item.contentAdmission = legacy;
+        if (delivery) item.admittingDelivery = delivery;
+      }
+  f.store.save(state);
+}
+
+it("announces nothing when the statement expires during the final flush of an approved release", async () => {
+  let armed = false;
+  const f = await fixture({
+    gates: (controls) => ({
+      // The principal decides every use, so the release consumes an approval when announced.
+      personDecisions: [{ action: "use", decider: "principal" as const }],
+      recordMirror: {
+        flush: async () => {
+          // The first flush after the write-ahead record is the last one before the outbox.
+          if (
+            armed &&
+            controls.ledger.entries().some(({ record }) => record.type === "message-out")
+          ) {
+            armed = false;
+            controls.advance(1000);
+          }
+          return true;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue", { validUntil: f.nextTick });
+  const held = await f.send(admitted);
+  const pending = required(held.pendingApproval);
+  const approval = await f.cast.approval(
+    principal.name,
+    pending.actionDigest,
+    pending.intent.conversation,
+  );
+  const eventsBefore = f.trace.events().length;
+  const budgetsBefore = f.store.load().taskBudgets;
+  armed = true;
+  refused(await f.runtime.submitApproval(approval), "stale-data", f.runtime);
+  expect(armed).toBe(false);
+  const types = ledgerTypes(f);
+  expect(types).toContain("message-out");
+  expect(types).toContain("message-release-aborted");
+  // No go decision, no consumed approval and no carriage event for the packet.
+  expect(records(f)).not.toContainEqual(
+    expect.objectContaining({ type: "gate-decision", gate: "outbound-gate", outcome: "go" }),
+  );
+  expect(types).not.toContain("approval-consumed");
+  const id = required(records(f).find((record) => record.type === "approval")?.id as string);
+  expect(f.store.load().usedApprovals[id]).toBeUndefined();
+  expect(f.trace.events().slice(eventsBefore)).not.toContainEqual(
+    expect.objectContaining({ part: "transport", kind: "message-out" }),
+  );
+  expect(f.store.load().outbox).toEqual({});
+  // The refused release does not count against the task's action budget.
+  expect(f.store.load().taskBudgets).toEqual(budgetsBefore);
+  expect((await f.runtime.auditRecord()).ok).toBe(true);
+});
+
+it("refuses content whose distribution terms lapse while the recipient is verified", async () => {
+  let advanceOnCheck = false;
+  const f = await fixture({
+    gates: (controls) => ({
+      webId: {
+        resolve: async () => undefined,
+        recipient: async () => {
+          if (advanceOnCheck) controls.advance(1000);
+          return undefined;
+        },
+      },
+    }),
+  });
+  const id = "urn:statement:catalogue";
+  const distribute = permit("distribute", id, [purpose], [sender.party]);
+  const admitted = await f.admit(id, {
+    terms: {
+      policy: {
+        id: `${id}#terms`,
+        permissions: [
+          permit("use", id, [purpose]),
+          {
+            ...distribute,
+            constraints: [
+              ...(distribute.constraints ?? []),
+              { leftOperand: "dateTime", operator: "lt", rightOperand: f.nextTick },
+            ],
+          },
+        ],
+      },
+    } as unknown as JsonObject,
+  });
+  advanceOnCheck = true;
+  refused(await f.send(admitted), "not-authorised", f.runtime);
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({ part: "outbound-gate", check: "data-terms", verdict: "pass" }),
+  );
+  expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it("restores a host admission saved in the single-scope shape", async () => {
+  const f = await fixture();
+  const id = "urn:statement:catalogue";
+  const jws = await f.statement(id);
+  const evidence = f.credential(jws);
+  expect(await f.admitJws(jws)).toEqual({ admitted: 1, refused: 0 });
+  f.runtime.close();
+  saveLegacyAdmission(f, id, { task: releaseConversation });
+  let runtime = await f.make();
+  refused(
+    await f.send(evidence, { agent: runtime, conversation: otherConversation }),
+    "excessive-scope",
+    runtime,
+  );
+  // A later admission in another conversation keeps the restored scope beside its own.
+  expect(
+    await runtime.admitStatements([{ jws }], {
+      task: "catalogue",
+      purpose: otherPurpose,
+      taskId: otherConversation,
+    }),
+  ).toEqual({ admitted: 1, refused: 0 });
+  runtime.close();
+  runtime = await f.make();
+  released(await f.send(evidence, { agent: runtime }), evidence);
+  const scopes = Object.values(f.store.load().contextItems)
+    .flat()
+    .filter((item) => item.id === id)
+    .map((item) => item.contentAdmission?.scopes);
+  expect(scopes.at(-1)).toEqual([
+    { task: releaseConversation, purpose },
+    { task: otherConversation, purpose: otherPurpose },
+  ]);
+});
+
+it("restores a host admission saved under the single-scope wildcard as no scope", async () => {
+  const f = await fixture();
+  const id = "urn:statement:catalogue";
+  const admitted = await f.admit(id);
+  f.runtime.close();
+  saveLegacyAdmission(f, id, { task: "*" });
+  const runtime = await f.make();
+  refused(await f.send(admitted, { agent: runtime }), "excessive-scope", runtime);
+});
+
+it("restores a delivered admission saved in the single-scope shape with its source subject", async () => {
+  const f = await fixture({ scopedSource: true });
+  const id = "urn:statement:catalogue";
+  const admitted = await f.admit(id);
+  f.runtime.close();
+  // The delivery fallback alone would lose the subject the source rule is scoped to.
+  saveLegacyAdmission(
+    f,
+    id,
+    { task: releaseConversation, sourceSubject: subject },
+    { receipt: "urn:receipt:catalogue", task: releaseConversation },
+  );
+  const runtime = await f.make();
+  released(await f.send(admitted, { agent: runtime }), admitted);
+});
+
+it("refuses an authored reply that copies a content part held without a statement", async () => {
+  const f = await fixture({ prose: true });
+  const incoming = await f.runtime.receive(
+    await craftSigned(f.peer, { ...f.message(1, true), content: [part] }),
+  );
+  expect(incoming).toMatchObject({ disposition: "accepted", admitted: true });
+  expect(
+    Object.values(f.store.load().contextItems)
+      .flat()
+      .some((item) => item.kind === "content" && item.digest === part.digest),
+  ).toBe(true);
+  const conversation = required(incoming.conversation);
+  const inReplyTo = required(incoming.messageId);
+  const plan: ReplyPlan = {
+    kind: "reply",
+    inReplyTo,
+    digest: required(incoming.messageDigest),
+    text: part.bytes,
+    intent: {
+      action: "use",
+      operation: operation.id,
+      recipient: sender.party,
+      target: operation.id,
+      conversation,
+      purpose,
+      parameters: { inReplyTo, contentDigest: part.digest },
+    },
+  };
+  refused(await f.runtime.sendMessage(conversation, plan), "evidence-invalid");
+});
+
+it("relays content when any admission scope still satisfies the source rule", async () => {
+  const f = await fixture({ scopedSource: true, expiringAuthority: true });
+  const otherSubject = "urn:catalogue:archive";
+  // A second, lasting rule covers only the other subject.
+  f.cast.rule(principal.name, {
+    id: "urn:rule:catalogue-archive-source",
+    version: "1",
+    source,
+    claimTypes: [claimType],
+    subjects: [otherSubject],
+  });
+  const runtime = await f.restart();
+  const jws = await f.statement("urn:statement:catalogue");
+  for (const admitted of [subject, otherSubject])
+    expect(
+      await runtime.admitStatements([{ jws }], {
+        task: "catalogue",
+        purpose,
+        subject: admitted,
+        taskId: releaseConversation,
+      }),
+    ).toEqual({ admitted: 1, refused: 0 });
+  // The first scope's rule lapses; the second scope's rule still holds.
+  f.advance(1000);
+  const evidence = f.credential(jws);
+  released(await f.send(evidence, { agent: runtime }), evidence);
+});
+
+it("refuses a plan message whose body and intent name different purposes at the gate", async () => {
+  const f = await fixture();
+  // A refused start leaves the conversation open for a plan message.
+  const admitted = await f.admit("urn:statement:catalogue");
+  refused(await f.send(admitted, { planPurpose: otherPurpose }), "purpose-not-permitted");
+  const sent = (bodyPurpose: string) =>
+    f.runtime.sendMessage(releaseConversation, {
+      kind: "invoke",
+      body: { operation, input: {}, basis: { kind: "public" }, purpose: bodyPurpose },
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        recipient: sender.party,
+        conversation: releaseConversation,
+        purpose,
+        parameters: {},
+      },
+    });
+  const before = records(f).length;
+  const conflicting = await sent(otherPurpose);
+  expect(conflicting.outbound).toEqual([]);
+  expect(records(f).slice(before)).toContainEqual(
+    expect.objectContaining({
+      type: "gate-decision",
+      gate: "outbound-gate",
+      outcome: "stop",
+      reason: "purpose-not-permitted",
+    }),
+  );
+  expect((await sent(purpose)).outbound).toHaveLength(1);
+});
+
+it("reads a proposal's declared purpose from its terms", () => {
+  expect(declaredPurpose({ terms: { purpose } })).toBe(purpose);
+  expect(declaredPurpose({ purpose, terms: { purpose: otherPurpose } })).toBe(purpose);
+  expect(declaredPurpose({ terms: {} })).toBeUndefined();
 });

@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 
 import {
   accessRequests,
@@ -229,6 +230,16 @@ export function releasePurpose(
     return { ok: false };
   const purpose = intended ?? declared ?? named(conversationPurpose);
   return purpose === undefined ? { ok: true } : { ok: true, purpose };
+}
+
+/** The purpose a message body declares: its own `purpose`, or a proposal's signed terms. */
+export function declaredPurpose(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const { purpose, terms } = body as { purpose?: unknown; terms?: unknown };
+  if (typeof purpose === "string") return purpose;
+  const termsPurpose =
+    terms && typeof terms === "object" ? (terms as { purpose?: unknown }).purpose : undefined;
+  return typeof termsPurpose === "string" ? termsPurpose : undefined;
 }
 
 function article(word: string): string {
@@ -2451,6 +2462,27 @@ export class OutboundGate {
     );
   }
 
+  /**
+   * UNS-1: re-evaluate an item's distribution terms at the current time, exactly as the data
+   * terms check does, for the last recheck of a relayed part after the release's waits.
+   */
+  distributionTerms(
+    terms: ItemTerms | undefined,
+    use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
+  ): TermsVerdict {
+    return evaluateItemTerms(terms, {
+      name: this.deps.gate.name,
+      agent: this.deps.identity.actor,
+      action: "distribute",
+      target: use.target,
+      ...(use.purpose ? { purpose: use.purpose } : {}),
+      ...(use.recipient ? { recipient: use.recipient } : {}),
+      ...(use.retentionDays === undefined ? {} : { retentionDays: use.retentionDays }),
+      at: this.deps.now(),
+      recipientAllowed: (label) => this.recipientAllows(use.recipient, label),
+    });
+  }
+
   private recipientAllows(party: string | undefined, role: string): boolean {
     return (
       !!party &&
@@ -2945,7 +2977,7 @@ export class OutboundGate {
     const released = releasePurpose(
       opts.intent?.purpose,
       this.deps.conversationPurpose?.(envelope.conversationId),
-      body.purpose,
+      declaredPurpose(body),
     );
     const purpose = released.ok ? released.purpose : undefined;
     const retentionDays =

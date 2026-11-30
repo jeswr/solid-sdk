@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35); AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35); AUTHORED-BY Claude Opus 5.5 (Brief 60-35b); AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)",
   "schema": "agent-conformance/0.1",
   "document": "04-unstructured-content.md",
   "requirements": [
@@ -36,7 +36,7 @@
         "not-authorised",
         "prohibited"
       ],
-      "note": "The runtime-authored prose exemption has signed round-trip coverage, and an authored part that copies held relayed content is refused. Relayed content requires an attached, verified credential for the exact admitted statement and intact bytes. Release runs under one purpose shared by the signed body and both gates, and refuses a plan and intent that disagree. It rechecks reliance fitness, source and organisation status, derived inputs, a matching admission scope (purpose and task, one per real admission, no wildcard), and the distribution terms for the actual recipient and purpose. Fitness and attachment are rechecked after preparation and after every wait before the outbox. Relayed content never travels with a pod access request. The authored exemption lacks published trace coverage."
+      "note": "The runtime-authored prose exemption has signed round-trip coverage, and an authored part whose digest equals a whole content part the agent holds (bound by a statement or kept in task memory) is refused; excerpts and paraphrases are not detected. Relayed content requires an attached, verified credential for the exact admitted statement and intact bytes. Release runs under one purpose shared by the signed body and both gates, and refuses a plan and intent that disagree. It rechecks reliance fitness, source and organisation status, derived inputs, a matching admission scope (purpose and task, one per real admission, no wildcard), and the distribution terms for the actual recipient and purpose. Fitness, attachment and distribution terms (at the current time) are rechecked after preparation and after every wait; relayed content is announced (go decision, approval consumption, carriage event) only after the last recheck, and a late refusal undoes the staged release. Relayed content never travels with a pod access request. The authored exemption lacks published trace coverage."
     },
     {
       "id": "UNS-13a",

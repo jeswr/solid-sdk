@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35c) -->
 # Content that does not fit
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix UNS.
@@ -57,9 +58,11 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   message whose action and body name different purposes MUST be refused. The release MUST
   fall within a purpose and task recorded at a real admission of that statement. An admission
   without a task records no scope, and a later admission adds its own scope without widening
-  an earlier one. The sender MUST recheck the statement's fitness after every wait and before
-  the message is published. A part the sender presents as its own MUST NOT carry the bytes of
-  relayed content it holds.
+  an earlier one. The sender MUST recheck the statement's fitness and terms after every wait,
+  and no release decision, approval use or carriage of the message may happen before the last
+  recheck passes. A part the sender presents as its own MUST NOT have the same digest as
+  a whole content part the agent holds. This catches an exact copy; it does not detect an
+  excerpt, a paraphrase or a re-encoding.
 - **UNS-2. It is data.** The inbound gate MUST label unstructured content as such before the
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
   (CORE-IN-16).
