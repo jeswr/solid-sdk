@@ -2,8 +2,9 @@
 # Reference engine conformance matrix
 
 Each JSON file follows one document in [the agent specification](../../../docs/specs/agent/).
-Rows are in spec order. The matrix covers the core, the eleven layer documents, the
-baseline and conformance. The test reads their numbered definitions directly from Markdown.
+Rows are in spec order. The matrix covers the core, the prose reply clauses UNS-1 and
+UNS-13a, the eleven layer documents, the baseline and conformance. The test reads their
+numbered definitions directly from Markdown.
 
 The file has an `x-authored-by` marker, the schema `agent-conformance/0.1`, the spec
 `document` filename including `.md`, and a `requirements` array.

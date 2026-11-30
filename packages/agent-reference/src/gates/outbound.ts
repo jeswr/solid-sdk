@@ -1142,6 +1142,7 @@ export class OutboundGate {
     budgetExceeded = false,
     approval?: { id: Iri; decision: "approve" | "deny" },
     mayAskBudget = true,
+    actionApprovalUnavailable?: string,
   ): Release {
     const checked = this.checkAction(
       intent,
@@ -1149,7 +1150,8 @@ export class OutboundGate {
       evidence,
       budgetExceeded,
       approval,
-      mayAskBudget,
+      mayAskBudget && actionApprovalUnavailable === undefined,
+      actionApprovalUnavailable,
     );
     if (!this.deps.stopped?.()) return checked;
     const subject = actionDigest(intent);
@@ -1219,6 +1221,7 @@ export class OutboundGate {
     budgetExceeded: boolean,
     approval: { id: Iri; decision: "approve" | "deny" } | undefined,
     mayAskBudget: boolean,
+    actionApprovalUnavailable?: string,
   ): Release {
     this.setAction(intent);
     const selected =
@@ -1236,6 +1239,12 @@ export class OutboundGate {
     this.activePaymentDocument = undefined;
     const subject = actionDigest(intent);
     const verdicts: CheckVerdict[] = [];
+    const stopForRequiredApproval = (detail: string): Release => {
+      const reason = "approval-required";
+      this.verdict(verdicts, subject, "limits-approval", "fail", detail, { reason });
+      this.decide("stop", detail, reason);
+      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+    };
     const ctx = this.deps.gate;
     const matched = this.findRule(decision.matchedRule);
     const ruleRef = matched
@@ -1335,6 +1344,8 @@ export class OutboundGate {
                 ? "required"
                 : "unneeded",
       });
+      if (!result.ok && result.ask && actionApprovalUnavailable)
+        return stopForRequiredApproval(actionApprovalUnavailable);
       for (const v of result.verdicts)
         this.verdict(
           verdicts,
@@ -1448,6 +1459,8 @@ export class OutboundGate {
           scope.recipient,
           this.deps.now(),
         );
+      if (!approved && actionApprovalUnavailable)
+        return stopForRequiredApproval(actionApprovalUnavailable);
       this.verdict(
         verdicts,
         subject,
@@ -1808,6 +1821,7 @@ export class OutboundGate {
         return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
       }
       if (!approved) {
+        if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
         this.deps.memory.relianceBindings[subject] = binding;
         const request =
           `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
@@ -1893,6 +1907,7 @@ export class OutboundGate {
           typeof person.decider === "object" ? person.decider.role : undefined,
         ))
     ) {
+      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
       const roles =
         approvals?.roles ??
         (person && typeof person.decider === "object" ? [person.decider.role] : []);
@@ -2001,6 +2016,7 @@ export class OutboundGate {
       };
     }
     if (effective.outcome === "approval-required" && (!budgetExceeded || limitText || demandText)) {
+      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
       const reason = limitText ? "limit-exceeded" : "approval-required";
       const request =
         demandText && demanded
