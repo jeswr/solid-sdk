@@ -13,7 +13,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -30,6 +29,26 @@ import { main } from "./cli.js";
 import { accessToken, helperExchange, login } from "./operations.js";
 import { GOOGLE, MICROSOFT, type Transport, verifyIdentity } from "./providers.js";
 import { CredentialStore, type Grant, HelperError, writeFully } from "./store.js";
+
+/**
+ * Fault injection for the store's file writes. With `failTempWrites` set, every write to a file
+ * opened under a `.tmp` name fails with EIO; everything else passes through to node:fs.
+ */
+const fsFaults = vi.hoisted(() => ({ failTempWrites: false, tempFds: new Set<number>() }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const openSync = ((path: import("node:fs").PathLike, ...rest: unknown[]) => {
+    const fd = (fs.openSync as (...a: unknown[]) => number)(path, ...rest);
+    if (fsFaults.failTempWrites && String(path).endsWith(".tmp")) fsFaults.tempFds.add(fd);
+    return fd;
+  }) as typeof fs.openSync;
+  const writeSync = ((fd: number, ...rest: unknown[]) => {
+    if (fsFaults.failTempWrites && fsFaults.tempFds.has(fd))
+      throw Object.assign(new Error("EIO: injected temporary-file write failure"), { code: "EIO" });
+    return (fs.writeSync as (...a: unknown[]) => number)(fd, ...rest);
+  }) as typeof fs.writeSync;
+  return { ...fs, default: { ...fs, openSync, writeSync }, openSync, writeSync };
+});
 
 const NOW0 = Date.parse("2026-10-19T08:00:00Z");
 const GOOGLE_CLIENT = "000000000000-synthetic.apps.googleusercontent.com";
@@ -191,6 +210,8 @@ let dir: string;
 let clock: number;
 const now = () => new Date(clock);
 beforeEach(() => {
+  fsFaults.failTempWrites = false;
+  fsFaults.tempFds.clear();
   dir = join(mkdtempSync(join(tmpdir(), "awp-cred-test-")), "store");
   clock = NOW0;
 });
@@ -1104,16 +1125,15 @@ describe("review corrections: ID-token claims, stored times, grant binding, comp
     await (await browserLogin(fake)).result;
     const before = readFileSync(grantFile(), "utf8");
     const next = { ...readGrant(), updatedAt: new Date(NOW0 + 1).toISOString() };
-    const store = new CredentialStore(dir);
-    // The temporary file cannot be created: its directory is gone while the store is open.
-    // (A read-only mode would not stop root, so this holds for every account.)
-    renameSync(join(dir, "grants"), join(dir, "grants.away"));
+    // Writing the temporary file fails (an injected EIO, which holds for every account, root
+    // included); the live record stays at its path and must not be touched.
+    fsFaults.failTempWrites = true;
     try {
-      expect(() => store.putGrant(next)).toThrow(/ENOENT/);
-      expect(readdirSync(join(dir, "grants.away"))).toEqual(["personal.json"]);
+      expect(() => new CredentialStore(dir).putGrant(next)).toThrow(/injected temporary-file/);
     } finally {
-      renameSync(join(dir, "grants.away"), join(dir, "grants"));
+      fsFaults.failTempWrites = false;
     }
+    expect(fsFaults.tempFds.size).toBe(1); // the failure hit the temporary file, not the record
     expect(readFileSync(grantFile(), "utf8")).toBe(before);
     expect(readdirSync(join(dir, "grants"))).toEqual(["personal.json"]);
   });

@@ -204,21 +204,32 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     ]);
   });
 
-  it("a missing binary, a hang or an oversized reply is indeterminate", () => {
+  it("a missing binary is indeterminate", () => {
     expect(
       sparqPolicyEngine({ binary: join(work, "does-not-exist") }).evaluate(m.autonomous, request)
         .effect,
     ).toBe("indeterminate");
+  });
+
+  // A refused spawn is indeterminate too, so each case also checks it reached its own limit.
+  it("a hang is indeterminate once the deadline kills it", async (ctx) => {
+    await needs("spawn")(ctx);
     const hang = standIn("hang", "setInterval(()=>{},1000);");
     const t0 = Date.now();
-    expect(
-      sparqPolicyEngine({ binary: hang, timeoutMs: 300 }).evaluate(m.autonomous, request).effect,
-    ).toBe("indeterminate");
+    const v = sparqPolicyEngine({ binary: hang, timeoutMs: 300 }).evaluate(m.autonomous, request);
+    expect(v).toMatchObject({
+      effect: "indeterminate",
+      reason: expect.stringMatching(/ETIMEDOUT/),
+    });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(300);
     expect(Date.now() - t0).toBeLessThan(3_000);
+  });
+
+  it("an oversized reply is indeterminate once the output limit stops it", async (ctx) => {
+    await needs("spawn")(ctx);
     const flood = standIn("flood", `process.stdout.write("x".repeat(200000));`);
-    expect(sparqPolicyEngine({ binary: flood }).evaluate(m.autonomous, request).effect).toBe(
-      "indeterminate",
-    );
+    const v = sparqPolicyEngine({ binary: flood }).evaluate(m.autonomous, request);
+    expect(v).toMatchObject({ effect: "indeterminate", reason: expect.stringMatching(/ENOBUFS/) });
   });
 
   it("never falls back: an unavailable SPARQ engine yields an indeterminate decision the default would permit", async () => {

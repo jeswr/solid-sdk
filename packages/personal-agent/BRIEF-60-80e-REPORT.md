@@ -174,3 +174,46 @@ owned by the throwaway account. I removed the account and the copy afterwards.
 - Other workspace packages with loopback or subprocess tests could adopt the same probe,
   `needs()` guard and reporter. They would need to be shared from a common test-support
   location rather than copied.
+
+## Review fixes (round 1, `reviews/60-80e-gpt-review-1.md`)
+
+- **`runHelper` maps only EPERM.** Only a synchronous `EPERM` from `spawn()` becomes
+  `CredentialError("unavailable")`. Any other synchronous throw is rethrown as the identical
+  object: a `TypeError` with `ERR_INVALID_ARG_TYPE`, `EACCES`, `ENOENT`, or an error without
+  a code. Node emits EACCES asynchronously, which the existing `error` handler already maps.
+  The new test "any other synchronous spawn throw is passed through unchanged" failed before
+  the change: the `TypeError` came back as a `CredentialError`.
+- **The failed-write test keeps the live record in place.** The grant stays at
+  `grants/personal.json`. A partial `node:fs` mock in `credentials.test.ts` passes every call
+  through, except that while `failTempWrites` is set, writes to a file opened under a `.tmp`
+  name fail with an injected `EIO`. This holds for every account. The test checks that
+  exactly one temporary file was hit, that the live record is byte-identical, and that no
+  temporary file remains. I also ran a mutant that writes an existing grant in place, without
+  the temporary file. Under that mutant the previous rename-away version passed and the new
+  version fails (`expected [Function] to throw an error`).
+- **The policy-engine process cases are split.**
+  - "a missing binary is indeterminate" stays independent of spawn.
+  - The hang case declares `needs("spawn")` and must report `ETIMEDOUT` after at least the
+    300 ms deadline.
+  - The oversized-reply case declares `needs("spawn")` and must report `ENOBUFS`.
+
+  With spawn forbidden, the old combined test passed. The new cases fail with the declared
+  reason, and the missing-binary case still passes.
+- **A sandboxed run skips only on a permission denial.** With `AWP_TEST_SANDBOXED=1`, a
+  test is skipped only when every missing capability was refused with `EPERM` or `EACCES`
+  (`isPermissionDenial`). Any other probe failure still fails, and its message says so: a
+  timeout, a child exiting nonzero, a `SIGSYS` kill, or a denial beside such a failure. The new
+  test failed before the change: the ETIMEDOUT probe produced a plain capability error
+  rather than the "not a permission denial" refusal.
+- **Lows.**
+  - The reporter group now reads "other failing test(s) hit a listen/spawn refusal during
+    execution". The summary test failed on the old label.
+  - `src/test-support/free-port.test.ts` checks the retry rule with a scripted `node:http`.
+    Two `EADDRINUSE` errors followed by a bind succeed after three attempts. `EPERM`, `EACCES`
+    and `EADDRNOTAVAIL` each reject after one attempt with the stated message. This behaviour
+    already existed, so the test passed at once. A mutant that retries every error fails two
+    of its three cases.
+
+README and SKILL.md now state the EPERM/EACCES rule.
+
+Round 1 verification: package suite `pnpm -w exec vitest run --root packages/personal-agent --maxWorkers=2`, 626 passed in 60 files. Package `tsc -p tsconfig.json --noEmit` passed. Biome reported no errors on the changed files.

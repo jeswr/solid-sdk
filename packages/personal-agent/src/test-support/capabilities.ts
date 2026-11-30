@@ -104,6 +104,13 @@ export async function probeCapabilities(options: ProbeOptions = {}): Promise<Cap
   return { listen, spawn };
 }
 
+/** Permission denials: the only probe failures a sandboxed run may record as not run. */
+export const PERMISSION_DENIALS: readonly string[] = ["EPERM", "EACCES"];
+
+export function isPermissionDenial(status: CapabilityStatus): boolean {
+  return !status.available && PERMISSION_DENIALS.includes(status.code);
+}
+
 /** `sandbox forbids listen: EPERM (listen EPERM: operation not permitted 127.0.0.1:0)` */
 export function describeMissing(capability: Capability, status: CapabilityStatus): string {
   if (status.available) return `${capability} is available`;

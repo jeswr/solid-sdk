@@ -20,7 +20,8 @@ export interface TestOutcome {
 /**
  * The summary lines, or none when every capability was available and no failure looks like a
  * sandbox refusal. Tests are listed in three groups: not run in a sandboxed run, failed because
- * a declared capability is missing, and failed with a listen/spawn refusal they did not declare.
+ * a declared capability is missing, and other failures that hit a listen/spawn refusal during
+ * execution (an undeclared need, or a refusal the probe did not see, such as one executable).
  */
 export function summarise(
   probe: CapabilityProbe | undefined,
@@ -63,7 +64,7 @@ export function summarise(
     declared,
   );
   list(
-    `${undeclared.length} other failing test(s) show a listen/spawn refusal and do not declare the capability:`,
+    `${undeclared.length} other failing test(s) hit a listen/spawn refusal during execution:`,
     undeclared,
   );
   if (strayErrors.length > 0) {

@@ -184,6 +184,48 @@ describe("needs()", () => {
     );
   });
 
+  it("still fails a sandboxed run when the probe failed for a reason other than a permission denial", async () => {
+    vi.stubEnv(SANDBOX_ENV, "1");
+    const skip = vi.fn();
+    const odd: CapabilityProbe[] = [
+      {
+        listen: { available: false, code: "ETIMEDOUT", detail: "listen did not complete" },
+        spawn: { available: true },
+      },
+      {
+        listen: { available: true },
+        spawn: { available: false, code: "exit-1", detail: "a child ended with status 1" },
+      },
+    ];
+    for (const probe of odd)
+      await expect(
+        (await guardWith(probe, "listen", "spawn"))({ skip: skip as never }),
+      ).rejects.toThrow(
+        /not a permission denial \(EPERM or EACCES\), so it fails even with AWP_TEST_SANDBOXED=1/,
+      );
+    // A denial beside an unexpected failure does not excuse the unexpected one.
+    const mixed: CapabilityProbe = {
+      listen: noListen.listen,
+      spawn: { available: false, code: "SIGSYS", detail: "killed" },
+    };
+    await expect(
+      (await guardWith(mixed, "listen", "spawn"))({ skip: skip as never }),
+    ).rejects.toThrow(/sandbox forbids spawn: SIGSYS/);
+    expect(skip).not.toHaveBeenCalled();
+    // EACCES is a permission denial like EPERM.
+    const eacces: CapabilityProbe = {
+      listen: { available: true },
+      spawn: { available: false, code: "EACCES", detail: "spawnSync node EACCES" },
+    };
+    const skipped = vi.fn(() => {
+      throw new Error("skipped");
+    });
+    await expect((await guardWith(eacces, "spawn"))({ skip: skipped as never })).rejects.toThrow(
+      "skipped",
+    );
+    expect(skipped).toHaveBeenCalledOnce();
+  });
+
   it("refuses a malformed marker instead of guessing", async () => {
     vi.stubEnv(SANDBOX_ENV, "true");
     await expect((await guardWith(noListen, "listen"))({ skip: vi.fn() as never })).rejects.toThrow(
@@ -243,7 +285,7 @@ describe("run summary", () => {
     expect(text).toContain(
       "1 test(s) FAILED because a capability they need is missing:\n  - f > declared",
     );
-    expect(text).toContain("do not declare the capability:\n  - f > undeclared");
+    expect(text).toContain("hit a listen/spawn refusal during execution:\n  - f > undeclared");
     expect(text).toContain(
       "1 unhandled error(s) show a listen/spawn refusal:\n  - listen EPERM: operation not permitted 127.0.0.1:1",
     );

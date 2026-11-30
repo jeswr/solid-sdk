@@ -171,11 +171,14 @@ export function runHelper(
     let child: ReturnType<typeof start>;
     try {
       child = start();
-    } catch {
-      // Node throws some start failures (EPERM in a sandbox) instead of emitting "error":
-      // the same typed refusal, before any deadline exists.
+    } catch (error) {
       settled = true;
-      reject(new CredentialError("unavailable", "the credential helper could not be started"));
+      // Node throws EPERM (a sandbox refusing the start) instead of emitting "error": the same
+      // typed refusal, before any deadline exists. Anything else is not a start failure and
+      // passes through unchanged.
+      if ((error as NodeJS.ErrnoException | null)?.code === "EPERM")
+        reject(new CredentialError("unavailable", "the credential helper could not be started"));
+      else reject(error);
       return;
     }
     let out = "";
