@@ -792,3 +792,238 @@ each run.
 | Agent layer guard, RDF pipeline guard and `git diff --check` | Passed. The RDF pipeline retains 215 existing findings. |
 | Unedited trace guard | Passed. Both replays preserved traces, outlines and manifest rows with 298 runs, zero disagreements and five existing blocked paths. |
 | Signed dataset queries, group-rule property test, mortgage scenarios, conformance, labels, fixture JSON-LD, derivation, branch comparison, origin-hosted proofs, engine, embedded assets and browser scenarios | 325 passed across 12 Vitest files. Each file ran separately with one worker and a 2 GB Node heap. |
+
+
+## Contributions (60-29f)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f) -->
+
+The holder stores the person, rule digest and digest of the contributing records for
+each rule. The record digest preserves duplicate claims, ignores claim order and
+uses the evaluator's period filtering. A subject answer makes its exact contributions known.
+Co-consent makes known only the contributions needed to clear a failing group.
+The holder charges each relied-on consent once, atomically with the release, and
+refuses if its terms differ from the subject's. The pre-save check uses the latest
+registry and rechecks the grant, consent and co-consent liveness.
+
+The requested January case needs an additional check. January and January–February
+have different rule digests, so an exact-contribution group has two people in each
+period and both groups satisfy the contribution rule. The holder also compares
+source sums of the same input kind and field across rule digests and refuses when
+the difference touches too few non-excluded people. This is a pairwise check.
+The per-input check for compound answers remains in place so an answer with
+different direct-input coverage still refuses a below-minimum group.
+
+Registry version 3 retains legacy population records. A reader with incomplete
+contribution history cannot receive either kind of answer. Legacy subject records
+exclude people from minima and do not establish any known contributions.
+The upgrade test that previously expected a population answer with unknown legacy
+history now expects both grant kinds to refuse. Existing history assertions and
+the history-limit fixture now use the contribution format.
+
+Population grant binding and verification failures use `rule-not-accepted` on the
+wire and retain private ledger details. Trace sink failures are recorded in the
+holder ledger and the holder returns the committed signed answer. The conformance
+rows for DA-11 and DA-14 through DA-16 reflect the updated behavior.
+
+### Specification changes
+
+**DA-11 before**
+
+> - **DA-11. Population grant.** A population grant names the dataset, the reader, the
+>   purpose, the rules, a way of selecting rows, a minimum number of people of at least
+>   two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+>   covers fewer distinct people than the minimum. The holder MUST count only people
+>   whose records contribute to the calculation after applying the rule's input-kind,
+>   period and validity checks. A population grant MUST NOT name a subject, and its
+>   minimum MUST NOT be set below two by any party. The minimum is also enforced across a
+>   reader's answers (DA-16).
+
+**DA-11 after**
+
+> - **DA-11. Population grant.** A population grant names the dataset, the reader, the
+>   purpose, the rules, a way of selecting rows, a minimum number of people of at least
+>   two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+>   covers fewer distinct people than the minimum. The holder MUST count only people
+>   whose records contribute to the calculation after applying the rule's input-kind,
+>   period and validity checks. A population grant MUST NOT name a subject, and its
+>   minimum MUST NOT be set below two by any party. The holder MUST also apply the
+>   contribution checks in DA-16 and recheck the grant's expiry immediately before
+>   recording a release.
+
+**DA-16 before**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. For each reader, across all the holder's datasets,
+>   a *group* is a largest set of people such that every population answer released to
+>   that reader counted either all of them as contributors or none of them, and at least
+>   one counted them. A group's minimum is the largest minimum of the answers that counted
+>   it. Its countable members are those about whom the holder has released no subject-scoped
+>   answer to that reader.
+>
+>   The holder MUST NOT release a population answer or a subject-scoped answer to a reader
+>   if, once that release is recorded, any group would have at least one and fewer than its
+>   minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
+>   evaluates several rules, each rule's contributors count as a separate answer.
+>
+>   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+>   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+>   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+>   it names the same holder, reader and purpose and includes the digest of every rule
+>   the answer evaluates. It MUST refuse the request if any of these checks fails. If the
+>   group check would otherwise refuse the answer, the holder MAY repeat the check treating
+>   the co-consenting people as people it has already answered about for that reader. If
+>   it releases an answer on that basis, it MUST durably record each co-consenting person
+>   as a person it has answered about for that reader and spend one answer from each
+>   co-consent's cap in the same atomic step as the release check and record. The holder
+>   MUST recheck withdrawals, expiry and caps in that step. If the group check already
+>   allows the release, the holder MUST leave the co-consents' caps and release history
+>   untouched by their presentation.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST refuse subject-scoped answers to a reader until it has population release
+>   history for that reader. If an earlier population release may still be missing from
+>   that history, the holder MUST continue to refuse subject-scoped answers.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses exact isolation of small
+>   groups. A large maximum or a total close to zero can still narrow the range of possible
+>   values. A refusal after an earlier answer can signal a small change in membership, and
+>   whether a subject query is refused can reveal that the subject belongs to a cohort
+>   close to its minimum. The holder accepts these disclosures. The refusal carries no
+>   aggregate value. A family of threshold rules can map a distribution even when the
+>   contributors stay the same. The holder controls this through the rules it approves.
+>   Split registries and release history lost during an upgrade defeat the history check.
+>
+>   Because release history persists, a cohort whose membership changes by a small number
+>   can stay unanswerable for that reader until the change reaches the minimum.
+
+**DA-16 after**
+
+> - **DA-16. Mixing the two.** A *contribution* is one person's input records for one
+>   rule. It is identified by the person, the digest of the rule and a digest of the
+>   exact records that contributed to the calculation, including inputs to any rules it
+>   depends on. For each reader, across all its datasets, the holder MUST durably record
+>   the contributions that each rule counted in a population answer and its minimum.
+>   For a subject-scoped answer it MUST record the subject's contribution to every rule
+>   it evaluated. A contribution is *known* to that reader when the holder records it as
+>   released by a subject-scoped answer or as covered by a co-consent it relied on.
+>   A different rule or different input records are a different contribution.
+>
+>   A *group* is a largest set of contributions such that each recorded population rule
+>   evaluation counted all of them or counted none of them, and at least one counted
+>   them. Its minimum is the largest minimum of the evaluations that counted it. A
+>   contribution is countable if it is neither known nor from a person excluded on
+>   upgrade. The holder MUST refuse either kind of answer with `rule-not-accepted` if
+>   recording it would leave any group with an unknown contribution and fewer countable
+>   contributions than its minimum. This includes groups with no countable contributions.
+>   A group consisting entirely of known contributions satisfies the check.
+>
+>   For a population answer that combines several inputs, the holder MUST also check
+>   groups of people across the direct source inputs in that answer. A group consists of
+>   people counted by exactly the same inputs after removing known contributions. Each
+>   such group MUST contain at least the grant minimum of people who are not excluded.
+>   Before releasing a source sum, the holder MUST also compare it with each earlier sum
+>   to that reader of the same input kind and field under a different rule. If the input
+>   records differ, the holder MUST refuse with `rule-not-accepted` unless the number of
+>   non-excluded people with different input records reaches the larger of the two
+>   minima. This also applies to sums evaluated in a compound population answer.
+>
+>   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+>   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+>   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+>   it names the same holder, reader and purpose and includes the digest of every rule
+>   the answer evaluates. It MUST refuse if any of these checks fails. If the group check
+>   would otherwise refuse the answer, the holder MAY rely on co-consents to cover the
+>   remaining unknown contributions in the failing groups. A co-consent can cover only
+>   that person's contribution for a rule it names, using the records that currently
+>   contribute to that rule. The holder MUST refuse if any relied-on co-consent's terms
+>   differ from the subject consent's terms. On release, the holder MUST record as known
+>   only the co-consented contributions it relied on and spend one answer from each
+>   relied-on co-consent's cap, in the same atomic step as the release check and record.
+>   The holder MUST recheck withdrawals, expiry and caps in that step.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST likewise exclude people from a reader's minimum if the reader's legacy
+>   subject release entries identify people alone. Exclusion establishes no known
+>   contribution. The holder MUST refuse subject-scoped answers to a reader until it has
+>   population release history for that reader if the old registry lacked release
+>   history. If any earlier population release to a reader may be missing or lacks its
+>   exact contributions, the holder MUST refuse both population and subject-scoped answers
+>   to that reader.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses exact isolation of small
+>   groups. A large maximum or a total close to zero can still narrow the range of possible
+>   values. A refusal after an earlier answer can signal a small change in membership, and
+>   whether a subject query is refused can reveal that the subject belongs to a cohort
+>   close to its minimum. A refused subject-scoped request costs the reader nothing, so
+>   the reader can try different subsets of co-consents and infer which people share the
+>   group. A refusal carries no value. The holder accepts these disclosures. A family of
+>   threshold rules can map a distribution even when the contributions stay the same.
+>   The holder controls this through the rules it approves. Split registries and
+>   undetected loss of release history defeat the history check.
+>
+>   Because release history persists, a small change in who contributes or in their
+>   input records can keep a cohort unanswerable for that reader until the change reaches
+>   the minimum.
+
+### Barrier mutations
+
+Each mutation ran the signed dataset-query test file once. The source was restored
+after each run.
+
+| Mutated behavior | Regression that failed | Failures |
+|---|---|---|
+| Group by person | The 37-to-30 repeat after a record expires and both rule-specific knowledge cases | 3 |
+| Treat a person as known for every rule | The two rule-specific subject and co-consent cases | 2 |
+| Allow every zero-countable group | The nested population release that isolates the excluded legacy subject | 1 |
+| Charge every presented co-consent when any is used | The unrelated co-consenter's cap was spent | 1 |
+
+### Validation
+
+| Check | Result |
+|---|---|
+| `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs` and `pnpm run -s typecheck` | Passed |
+| `pnpm run -s lint` | Passed. The RDF pipeline reported zero failures and 215 allowlisted findings. |
+| `node scripts/check-agent-layers.mjs`, schema export check, and `git diff --check` | Passed |
+| `node scripts/check-no-trace-change.mjs` | Passed. Both replays preserved traces, outlines and manifest rows. Each reported 298 runs, zero disagreements and five blocked paths. |
+| Vitest | 369 tests passed across 13 files. The run covered signed dataset queries, the contribution oracle, mortgage scenarios, both conformance suites, labels, JSON-LD fixtures, derivation, branch comparison, origin-hosted proofs, the engine catalogue, embedded assets and browser-platform scenarios. Each file ran separately with one worker and a 2 GB heap. |
+
+The full workspace gate invokes the trace-generating package build and was skipped
+under the brief's build restriction.

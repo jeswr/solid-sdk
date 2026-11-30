@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
@@ -11,9 +12,10 @@ import { digestBytes, digestOf } from "../core/canonical.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import { type Json, type JsonObject, REASON_CODES, type ReasonCode } from "../core/types.js";
 import {
-  contributesRuleInput,
   currentRuleInput,
+  type DerivationRule,
   evaluateRule,
+  ruleInputRecords,
   ruleInputs,
   ruleSchema,
   validateRules,
@@ -141,17 +143,28 @@ interface QueryReservation {
   nonce: string;
   sequence: number;
 }
+interface Contribution {
+  person: string;
+  rule: string;
+  records: string;
+}
+interface RuleContributions {
+  contributions: Contribution[];
+  sumFamily?: string;
+}
 interface PopulationRelease {
   minimumPeople: number;
-  contributors: string[][];
+  rules: RuleContributions[];
 }
-type ReleaseCandidate = { subject: string } | PopulationRelease;
+type ReleaseCandidate = { known: Contribution[] } | PopulationRelease;
 interface ReaderReleases {
-  subjects: string[];
+  known: Contribution[];
   populations: PopulationRelease[];
+  legacySubjects?: string[];
+  legacyPopulations?: LegacyPopulationRelease[];
 }
 interface HolderRegistry {
-  version: 2;
+  version: 3;
   grants: Record<string, string>;
   withdrawn: string[];
   readers: Record<string, ReaderReleases>;
@@ -159,13 +172,17 @@ interface HolderRegistry {
   unknownLegacyPopulations?: boolean;
   unknownLegacyWithdrawals?: boolean;
 }
+interface LegacyPopulationRelease {
+  minimumPeople: number;
+  contributors: string[][];
+}
+type LegacyRegistry = Partial<Omit<HolderRegistry, "version" | "readers">> & {
+  version?: 2;
+  readers?: Record<string, { subjects: string[]; populations: LegacyPopulationRelease[] }>;
+};
 interface VerifiedConsent {
   consent: SubjectQueryConsent;
   digest: string;
-}
-interface EvaluatedDerivation {
-  ruleDigest: string;
-  chain: { derivation: EvaluatedDerivation }[];
 }
 
 /** One instance per holder party, backed by the holder's durable state store. */
@@ -205,10 +222,13 @@ export class DatasetHolderState {
 
   load(state = this.store.load()): HolderRegistry {
     this.assertOpen();
-    const current = state.domain[this.key] as unknown as HolderRegistry | undefined;
-    if (current?.version === 2) return current;
+    const current = state.domain[this.key] as unknown as
+      | HolderRegistry
+      | LegacyRegistry
+      | undefined;
+    if (current?.version === 3) return current;
     const grants = { ...current?.grants };
-    const legacySubjects = new Set<string>();
+    const legacySubjects = new Set(current?.legacySubjects);
     const legacyGrantDigests = new Set<string>();
     for (const [digest, jws] of Object.entries(
       (state.domain[legacyGrantsKey] ?? {}) as JsonObject,
@@ -221,25 +241,40 @@ export class DatasetHolderState {
         legacyGrantDigests.add(digest);
       }
     }
-    const readers = current?.readers ?? {};
+    const readers = Object.fromEntries(
+      Object.entries(current?.readers ?? {}).map(([reader, { subjects, populations }]) => [
+        reader,
+        {
+          known: [],
+          populations: [],
+          legacySubjects: subjects,
+          legacyPopulations: populations,
+        },
+      ]),
+    );
     const queryAttempts = Object.entries(state.domain).filter(([key]) => key.startsWith("query:"));
     const missingHistory =
-      state.domain[legacyGrantsKey] !== undefined ||
-      (!current?.readers && queryAttempts.length > 0);
+      current?.version !== 2 &&
+      (state.domain[legacyGrantsKey] !== undefined ||
+        (!current?.readers && queryAttempts.length > 0));
     return {
-      version: 2,
+      version: 3,
       grants,
-      withdrawn: [],
+      withdrawn: current?.version === 2 ? (current.withdrawn ?? []) : [],
       readers,
-      ...(missingHistory ? { legacySubjects: [...legacySubjects] } : {}),
-      ...(missingHistory &&
-      queryAttempts.some(
-        ([, attempt]) => !legacyGrantDigests.has((attempt as unknown as QueryState).grantDigest),
-      )
+      ...(missingHistory || current?.legacySubjects ? { legacySubjects: [...legacySubjects] } : {}),
+      ...(current?.unknownLegacyPopulations ||
+      (missingHistory &&
+        queryAttempts.some(
+          ([, attempt]) => !legacyGrantDigests.has((attempt as unknown as QueryState).grantDigest),
+        ))
         ? { unknownLegacyPopulations: true }
         : {}),
       // Old compact digests cannot identify all encodings of a withdrawn consent.
-      ...(current?.withdrawn?.length ? { unknownLegacyWithdrawals: true } : {}),
+      ...(current?.unknownLegacyWithdrawals ||
+      (current?.version !== 2 && current?.withdrawn?.length)
+        ? { unknownLegacyWithdrawals: true }
+        : {}),
     };
   }
 
@@ -289,7 +324,15 @@ export class DatasetHolderState {
 function releasesFor(registry: HolderRegistry, reader: string): ReaderReleases {
   return Object.hasOwn(registry.readers, reader)
     ? registry.readers[reader]!
-    : { subjects: [], populations: [] };
+    : { known: [], populations: [] };
+}
+
+function historyUnavailable(registry: HolderRegistry, releases: ReaderReleases): boolean {
+  return Boolean(registry.unknownLegacyPopulations || releases.legacyPopulations?.length);
+}
+
+function excludedPeople(registry: HolderRegistry, releases: ReaderReleases): ReadonlySet<string> {
+  return new Set([...(registry.legacySubjects ?? []), ...(releases.legacySubjects ?? [])]);
 }
 
 function spentConsent(state: RuntimeState, consent: SubjectQueryConsent, key: string): number {
@@ -325,85 +368,204 @@ function coConsentUnavailable(
   }
 }
 
-function evaluatedRuleDigests({ ruleDigest, chain }: EvaluatedDerivation): string[] {
-  return [ruleDigest, ...chain.flatMap(({ derivation }) => evaluatedRuleDigests(derivation))];
-}
-
-function queryRuleInputs(rule: z.infer<typeof ruleSchema>): string[] {
+function queryRuleInputs(rule: DerivationRule): string[] {
   const { params } = rule;
   return "conditions" in params && params.conditions
     ? params.conditions.map(({ input }) => input)
     : ruleInputs(rule);
 }
 
-/** Check the groups formed by recording this candidate alongside all earlier releases. */
-export function releaseAllowed(
-  releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
-  candidate: ReleaseCandidate,
-  coConsentingPeople?: ReadonlySet<string>,
-): boolean {
-  return releaseBasis(releases, candidate, coConsentingPeople) !== undefined;
-}
+const contributionKey = ({ person, rule, records }: Contribution): string =>
+  `${person}\0${rule}\0${records}`;
 
-function releaseBasis(
-  releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
-  candidate: ReleaseCandidate,
-  coConsentingPeople?: ReadonlySet<string>,
-): "candidate" | "co-consents" | undefined {
-  if (releaseGroupsAllowed(releases, candidate)) return "candidate";
-  if (
-    "subject" in candidate &&
-    coConsentingPeople?.size &&
-    releaseGroupsAllowed(releases, candidate, coConsentingPeople)
-  )
-    return "co-consents";
-}
-
-function releaseGroupsAllowed(
-  releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
-  candidate: ReleaseCandidate,
-  coConsentingPeople?: ReadonlySet<string>,
-): boolean {
-  const known = new Set([
-    ...releases.subjects,
-    ...(releases.legacySubjects ?? []),
-    ...(coConsentingPeople ?? []),
-  ]);
-  const populations = releases.populations.slice();
-  if ("subject" in candidate) known.add(candidate.subject);
-  else populations.push(candidate);
-
-  const membership = new Map<string, { sets: number[]; minimum: number }>();
-  let setIndex = 0;
-  for (const { minimumPeople, contributors } of populations) {
-    for (const people of contributors) {
-      for (const person of people) {
-        if (known.has(person)) continue;
-        const entry = membership.get(person);
-        if (entry) {
-          entry.sets.push(setIndex);
-          entry.minimum = Math.max(entry.minimum, minimumPeople);
-        } else {
-          membership.set(person, { sets: [setIndex], minimum: minimumPeople });
-        }
+function contributionGroups(
+  sets: { contributions: Contribution[]; minimum: number }[],
+  key = contributionKey,
+) {
+  const membership = new Map<
+    string,
+    { contribution: Contribution; sets: number[]; minimum: number }
+  >();
+  for (const [index, { contributions, minimum }] of sets.entries()) {
+    for (const contribution of contributions) {
+      const id = key(contribution);
+      const entry = membership.get(id);
+      if (entry) {
+        if (entry.sets.at(-1) !== index) entry.sets.push(index);
+        entry.minimum = Math.max(entry.minimum, minimum);
+      } else {
+        membership.set(id, { contribution, sets: [index], minimum });
       }
-      setIndex++;
     }
   }
 
-  const groups = new Map<string, { count: number; minimum: number }>();
-  // Every member of a group belongs to the same sets and has the same minimum.
-  // A group with no countable members needs no entry.
-  for (const { sets, minimum } of membership.values()) {
+  const groups = new Map<string, { contributions: Contribution[]; minimum: number }>();
+  for (const { contribution, sets, minimum } of membership.values()) {
     const signature = sets.join(",");
     const group = groups.get(signature);
-    if (group) group.count++;
-    else groups.set(signature, { count: 1, minimum });
+    if (group) group.contributions.push(contribution);
+    else groups.set(signature, { contributions: [contribution], minimum });
   }
-  for (const { count, minimum } of groups.values()) {
-    if (count < minimum) return false;
+  return groups.values();
+}
+
+/** Check the groups formed by recording this candidate alongside all earlier releases. */
+export function releaseAllowed(releases: ReaderReleases, candidate: ReleaseCandidate): boolean {
+  return releaseBasis(releases, candidate) !== undefined;
+}
+
+function releaseBasis(
+  releases: ReaderReleases,
+  candidate: ReleaseCandidate,
+  excluded: ReadonlySet<string> = new Set(releases.legacySubjects),
+  offered: Contribution[] = [],
+): Contribution[] | undefined {
+  const known = new Set(releases.known.map(contributionKey));
+  const populations = releases.populations.slice();
+  if ("known" in candidate) {
+    for (const contribution of candidate.known) known.add(contributionKey(contribution));
+  } else {
+    populations.push(candidate);
+  }
+  const offeredKeys = new Set(offered.map(contributionKey));
+  const reliedOn: Contribution[] = [];
+  const sets = populations.flatMap(({ minimumPeople, rules }) =>
+    rules.map(({ contributions }) => ({ contributions, minimum: minimumPeople })),
+  );
+  for (const { contributions, minimum } of contributionGroups(sets)) {
+    const unknown = contributions.filter(
+      (contribution) => !known.has(contributionKey(contribution)),
+    );
+    if (!unknown.length || unknown.filter(({ person }) => !excluded.has(person)).length >= minimum)
+      continue;
+    // Making contributions known only reduces the countable total. An already failing
+    // group can pass with co-consents only if they cover every still-unknown contribution.
+    if (unknown.some((contribution) => !offeredKeys.has(contributionKey(contribution))))
+      return undefined;
+    reliedOn.push(...unknown);
+  }
+  return reliedOn;
+}
+
+function sumFamily(rule: DerivationRule): string | undefined {
+  if (rule.template !== "sum" || !("completeness" in rule.params)) return;
+  return digestOf({ input: rule.params.input, field: rule.params.field });
+}
+
+function hasSmallSumDifference(
+  candidate: PopulationRelease,
+  history: PopulationRelease[],
+  excluded: ReadonlySet<string>,
+) {
+  for (const { contributions, sumFamily } of candidate.rules) {
+    if (!sumFamily) continue;
+    const current = new Map(contributions.map(({ person, records }) => [person, records]));
+    for (const earlier of history) {
+      const minimum = Math.max(candidate.minimumPeople, earlier.minimumPeople);
+      for (const rule of earlier.rules) {
+        if (rule.sumFamily !== sumFamily || rule.contributions[0]?.rule === contributions[0]?.rule)
+          continue;
+        const previous = new Map(
+          rule.contributions.map(({ person, records }) => [person, records]),
+        );
+        const people = new Set([...current.keys(), ...previous.keys()]);
+        const changed = [...people].filter(
+          (person) => current.get(person) !== previous.get(person),
+        );
+        if (changed.length && changed.filter((person) => !excluded.has(person)).length < minimum)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
+function compoundPeopleMeetMinimum(
+  leaves: Contribution[][],
+  releases: ReaderReleases,
+  minimum: number,
+  excluded: ReadonlySet<string>,
+): boolean {
+  if (leaves.length < 2) return true;
+  const known = new Set(releases.known.map(contributionKey));
+  const sets = leaves.map((entries) => ({
+    contributions: entries.filter((entry) => !known.has(contributionKey(entry))),
+    minimum,
+  }));
+  for (const group of contributionGroups(sets, ({ person }) => person)) {
+    if (group.contributions.filter(({ person }) => !excluded.has(person)).length < minimum)
+      return false;
   }
   return true;
+}
+
+function collectRuleContributions(
+  rules: DerivationRule[],
+  dependencyFor: (kind: string) => DerivationRule | undefined,
+  rows: readonly DatasetRow[],
+  at: string,
+  holder: string,
+) {
+  const evaluated = new Map<DerivationRule, RuleContributions>();
+  const leaves: Contribution[][] = [];
+  const collect = (rule: DerivationRule): RuleContributions => {
+    const cached = evaluated.get(rule);
+    if (cached) return cached;
+    // An invalid dependency cycle cannot supply records or pass evaluation.
+    evaluated.set(rule, { contributions: [] });
+    const ruleDigest = digestOf(rule);
+    const allRecords = new Map<string, string[]>();
+    let sourceSum = false;
+    for (const kind of new Set(queryRuleInputs(rule))) {
+      if ("completeness" in rule.params && kind === rule.params.completeness) continue;
+      const dependency = dependencyFor(kind);
+      if (dependency) {
+        for (const input of collect(dependency).contributions) {
+          const records = allRecords.get(input.person) ?? [];
+          records.push(contributionKey(input));
+          allRecords.set(input.person, records);
+        }
+        continue;
+      }
+      sourceSum = true;
+      const recordsByPerson = new Map<string, string[]>();
+      if (rule.inputsFrom.includes(holder)) {
+        for (const { person, claims } of rows) {
+          for (const claim of claims) {
+            if (claim.claimType !== kind || !currentRuleInput(claim, at)) continue;
+            const asOf = typeof claim.asOf === "string" ? claim.asOf : at;
+            const inputs = ruleInputRecords({ ...claim, asOf }, rule);
+            if (!inputs.length) continue;
+            const records = recordsByPerson.get(person) ?? [];
+            records.push(
+              digestOf(
+                Array.isArray(claim.monthly) && "field" in rule.params
+                  ? { ...claim, monthly: inputs }
+                  : claim,
+              ),
+            );
+            recordsByPerson.set(person, records);
+          }
+        }
+      }
+      const covered: Contribution[] = [];
+      for (const [person, records] of recordsByPerson) {
+        covered.push({ person, rule: ruleDigest, records: digestOf(records.toSorted()) });
+        allRecords.set(person, (allRecords.get(person) ?? []).concat(records));
+      }
+      leaves.push(covered);
+    }
+    const contributions = Array.from(allRecords, ([person, records]) => ({
+      person,
+      rule: ruleDigest,
+      records: digestOf(records.toSorted()),
+    }));
+    const family = sourceSum ? sumFamily(rule) : undefined;
+    const result = { contributions, ...(family ? { sumFamily: family } : {}) };
+    evaluated.set(rule, result);
+    return result;
+  };
+  return { rules: rules.map(collect), leaves };
 }
 
 export class LocalDatasetHolder {
@@ -423,7 +585,7 @@ export class LocalDatasetHolder {
   ) {
     if (options.holderState.party !== options.identity)
       throw new Error("Dataset holder state belongs to a different party");
-    this.gate = new ServiceGate(options);
+    this.gate = new ServiceGate({ ...options, sink: (event) => this.emitTrace(event) });
     this.rows = z.array(datasetRowSchema).parse(structuredClone(options.rows));
     for (const row of this.rows) {
       const rows = this.rowsByPerson.get(row.person) ?? [];
@@ -603,13 +765,25 @@ export class LocalDatasetHolder {
     }
     return undefined;
   }
+  private emitTrace(event: TraceEventInput) {
+    try {
+      this.options.sink?.(event);
+    } catch {
+      try {
+        this.gate.record("query-trace-sink-failed", { part: event.part, kind: event.kind });
+      } catch {
+        // Best effort: a committed answer still needs to reach the reader.
+      }
+    }
+  }
+
   async query(jws: string) {
     const gateRun = ++this.gateRun;
     const events: TraceEventInput[] = [];
     const emit = (event: TraceEventInput) => events.push(event);
     const requestGate = new ServiceGate({ ...this.options, sink: emit });
     const refuse = () => {
-      this.options.sink?.({
+      this.emitTrace({
         part: "inbound-gate",
         kind: "decision",
         check: "authority",
@@ -645,7 +819,7 @@ export class LocalDatasetHolder {
         return refuse();
       }
       if (!result.ok) return refuse();
-      for (const event of events) this.options.sink?.(event);
+      for (const event of events) this.emitTrace(event);
       return result;
     }
 
@@ -654,8 +828,6 @@ export class LocalDatasetHolder {
       return refuse();
     }
     this.options.holderState.prune(this.options.now());
-    // Population queries keep their existing detailed checks after request admission.
-    for (const event of events) this.options.sink?.(event);
     const verified = await this.gate.verify(
       r.grant,
       "awp-query-grant+jws",
@@ -667,11 +839,14 @@ export class LocalDatasetHolder {
       !grant ||
       verified.signer?.subject !== this.options.identity ||
       !this.matchesRequest(grant, r)
-    )
-      return this.gate.fail("not-authorised");
+    ) {
+      requestGate.fail("not-authorised");
+      return refuse();
+    }
 
-    const sink = (event: TraceEventInput) => this.options.sink?.(event);
-    return this.answer(gateRun, r, grant, this.gate, sink);
+    // Population queries keep their detailed release checks after request admission.
+    for (const event of events) this.emitTrace(event);
+    return this.answer(gateRun, r, grant, this.gate, (event) => this.emitTrace(event));
   }
 
   private matchesRequest(grant: QueryGrant | SubjectQueryGrant, request: DatasetRequest): boolean {
@@ -725,7 +900,7 @@ export class LocalDatasetHolder {
     gate.check("terms");
     gate.check("fitness");
     gate.decision();
-    if (Date.parse(g.validUntil) <= Date.parse(this.options.now()))
+    if (!instantBefore(this.options.now(), g.validUntil))
       return required(release("data-terms", "expired"));
     const protocol = g.protocol.find((p) => digestOf(p) === digestOf(r.protocol));
     if (r.purpose !== g.purpose || !protocol)
@@ -739,7 +914,6 @@ export class LocalDatasetHolder {
       if ("reason" in checked) return required(release("data-terms", checked.reason));
       coConsents = checked.verified;
     }
-    const coConsentingPeople = new Set(coConsents.map(({ consent }) => consent.subject));
     const holderState = this.options.holderState;
     const state = holderState.store.load();
     const registry = holderState.load(state);
@@ -749,12 +923,21 @@ export class LocalDatasetHolder {
     const grantDigest = digestOf(g);
     const requestDigest = digestOf(r);
     const capKey = consent && consentKey(digestOf(consent));
+    const checkHistory = (registry: HolderRegistry, releases: ReaderReleases) => {
+      if (
+        historyUnavailable(registry, releases) ||
+        (g.type === "SubjectQueryGrant" && registry.legacySubjects && !releases.populations.length)
+      )
+        return release("disclosure", "rule-not-accepted");
+    };
     const checkCoConsents = (state: RuntimeState, registry: HolderRegistry) => {
       if (!coConsents.length) return;
       const reason = coConsentUnavailable(coConsents, state, registry, this.options.now());
       if (reason)
         return release(reason === "limit-exceeded" ? "limits-approval" : "data-terms", reason);
     };
+    const missingHistory = checkHistory(registry, releases);
+    if (missingHistory) return missingHistory;
     if (g.type === "SubjectQueryGrant" && consent && capKey) {
       const unavailable = this.unavailable(g, consent, registry);
       if (unavailable) return required(release("data-terms", unavailable));
@@ -763,11 +946,6 @@ export class LocalDatasetHolder {
         consent.maxAnswers
       )
         return required(release("limits-approval", "limit-exceeded"));
-      if (
-        registry.unknownLegacyPopulations ||
-        (registry.legacySubjects && !releases.populations.length)
-      )
-        return required(release("disclosure", "prohibited"));
       const refused = checkCoConsents(state, registry);
       if (refused) return refused;
     } else if (releases.populations.length >= maxPopulationReleases) {
@@ -816,63 +994,87 @@ export class LocalDatasetHolder {
       const selected = cohort
         ? this.rows.filter((row) => row.labels[cohort.field] === cohort.equals)
         : this.subjectRows(subject);
+      const findRule = (id: string) =>
+        protocol.rules.find((rule) => rule.id === id || rule.output === id);
+      const dependencyFor = (kind: string) => {
+        const dependency = findRule(kind);
+        return dependency && findRule(dependency.id);
+      };
       const reachable: typeof protocol.rules = [];
-      const visit = (id: string) => {
-        const rule = protocol.rules.find((r) => r.id === id || r.output === id);
+      const visit = (rule: DerivationRule | undefined) => {
         if (!rule || reachable.includes(rule)) return;
         reachable.push(rule);
-        queryRuleInputs(rule).forEach(visit);
+        for (const kind of queryRuleInputs(rule)) visit(dependencyFor(kind));
       };
-      visit(protocol.rule);
+      visit(findRule(protocol.rule));
       const leaves = reachable.flatMap((rule) =>
         queryRuleInputs(rule)
           .filter(
             (kind) =>
               !("completeness" in rule.params && kind === rule.params.completeness) &&
-              !protocol.rules.some((r) => r.output === kind || r.id === kind),
+              !findRule(kind),
           )
           .map((kind) => ({ kind, rule })),
       );
       const at = this.options.now();
       const inputTime = (asOf: unknown) => (typeof asOf === "string" ? asOf : at);
-      const covering = leaves.map(
-        ({ kind, rule }) =>
-          new Set(
-            selected
-              .filter(
-                (row) =>
-                  rule.inputsFrom.includes(this.options.identity) &&
-                  row.claims.some(
-                    (claim) =>
-                      claim.claimType === kind &&
-                      currentRuleInput(claim, at) &&
-                      contributesRuleInput({ ...claim, asOf: inputTime(claim.asOf) }, rule),
-                  ),
-              )
-              .map((row) => row.person),
-          ),
+      const coverage = collectRuleContributions(
+        reachable,
+        dependencyFor,
+        selected,
+        at,
+        this.options.identity,
       );
       if (
-        !covering.length ||
+        !coverage.leaves.length ||
         (g.type === "SubjectQueryGrant" &&
           (selected.some((row) => row.person !== subject) ||
-            covering.some((people) => people.size !== 1 || !people.has(subject))))
+            coverage.leaves.some(
+              (entries) => entries.length !== 1 || entries[0]?.person !== subject,
+            )))
       )
         return required(release("disclosure", "prohibited"));
       const candidate: ReleaseCandidate =
         g.type === "SubjectQueryGrant"
-          ? { subject }
-          : { minimumPeople: g.minimumPeople, contributors: covering.map((people) => [...people]) };
-      const checkDisclosure = () => {
+          ? { known: coverage.rules.flatMap(({ contributions }) => contributions) }
+          : { minimumPeople: g.minimumPeople, rules: coverage.rules };
+      const offered = coConsents.flatMap(({ consent }) =>
+        collectRuleContributions(
+          reachable,
+          dependencyFor,
+          this.subjectRows(consent.subject),
+          at,
+          this.options.identity,
+        ).rules.flatMap(({ contributions }) => contributions),
+      );
+      const checkBasis = (registry: HolderRegistry, releases: ReaderReleases) => {
+        const excluded = excludedPeople(registry, releases);
         if (
-          !releaseAllowed(
-            { ...releases, legacySubjects: registry.legacySubjects },
-            candidate,
-            coConsentingPeople,
-          )
+          "rules" in candidate &&
+          (!compoundPeopleMeetMinimum(
+            coverage.leaves,
+            releases,
+            candidate.minimumPeople,
+            excluded,
+          ) ||
+            hasSmallSumDifference(candidate, releases.populations, excluded))
         )
-          return release("disclosure", "rule-not-accepted");
-        if (g.type === "QueryGrant" && covering.some((people) => people.size < g.minimumPeople))
+          return { refusal: required(release("disclosure", "rule-not-accepted")) };
+        const reliedOn = releaseBasis(releases, candidate, excluded, offered);
+        if (!reliedOn) return { refusal: required(release("disclosure", "rule-not-accepted")) };
+        const people = new Set(reliedOn.map(({ person }) => person));
+        const charged = coConsents.filter(({ consent }) => people.has(consent.subject));
+        if (charged.some((entry) => digestOf(entry.consent.terms) !== digestOf(consent?.terms)))
+          return { refusal: required(release("data-terms", "terms-not-acceptable")) };
+        return { reliedOn, charged };
+      };
+      const checkDisclosure = () => {
+        const checked = checkBasis(registry, releases);
+        if (checked.refusal) return checked.refusal;
+        if (
+          g.type === "QueryGrant" &&
+          coverage.leaves.some((entries) => entries.length < g.minimumPeople)
+        )
           return release("disclosure", "prohibited");
         release("disclosure");
       };
@@ -966,9 +1168,9 @@ export class LocalDatasetHolder {
       if (!evaluated.ok) return required(release("evidence", evaluated.reason));
       // One source-private snapshot commitment, never per-person rows or identifiers.
       const statement = evaluated.statement,
-        derivation = statement.derivation as JsonObject & EvaluatedDerivation;
+        derivation = statement.derivation as JsonObject;
       if (coConsents.length) {
-        const rules = evaluatedRuleDigests(derivation);
+        const rules = reachable.map(digestOf);
         if (coConsents.some(({ consent }) => !rules.every((rule) => consent.rules.includes(rule))))
           return required(release("data-terms", "purpose-not-permitted"));
         const refused = checkDisclosure();
@@ -1003,15 +1205,18 @@ export class LocalDatasetHolder {
       const latest = holderState.store.load();
       const latestRegistry = holderState.load(latest);
       const latestReleases = releasesFor(latestRegistry, g.reader.party);
-      const basis = releaseBasis(
-        { ...latestReleases, legacySubjects: latestRegistry.legacySubjects },
-        candidate,
-        coConsentingPeople,
-      );
-      if (!basis) return required(release("disclosure", "rule-not-accepted"));
-      if (g.type === "SubjectQueryGrant" && consent && capKey) {
-        const unavailable = this.unavailable(g, consent, latestRegistry);
-        if (unavailable) return required(release("data-terms", unavailable));
+      const unavailable =
+        g.type === "SubjectQueryGrant" && consent
+          ? this.unavailable(g, consent, latestRegistry)
+          : instantBefore(this.options.now(), g.validUntil)
+            ? undefined
+            : "expired";
+      if (unavailable) return required(release("data-terms", unavailable));
+      const historyRefusal = checkHistory(latestRegistry, latestReleases);
+      if (historyRefusal) return historyRefusal;
+      const checked = checkBasis(latestRegistry, latestReleases);
+      if (checked.refusal) return checked.refusal;
+      if ("known" in candidate && consent && capKey) {
         const committed = (latest.domain[key] as unknown as QueryState | undefined) ?? stored;
         const spent = spentConsent(latest, consent, capKey);
         // Distinct in-flight requests might bind a previously unused identifier differently.
@@ -1026,21 +1231,20 @@ export class LocalDatasetHolder {
         committed.requests[r.id] = requestDigest;
         latest.domain[key] = committed as unknown as Json;
         latest.domain[capKey] = { count: spent + 1 };
-        if (!latestReleases.subjects.includes(subject)) latestReleases.subjects.push(subject);
-        if (basis === "co-consents") {
-          for (const { consent, digest } of coConsents) {
-            if (!latestReleases.subjects.includes(consent.subject))
-              latestReleases.subjects.push(consent.subject);
-            const capKey = consentKey(digest);
-            latest.domain[capKey] = { count: spentConsent(latest, consent, capKey) + 1 };
-          }
+        const known = new Map(latestReleases.known.map((entry) => [contributionKey(entry), entry]));
+        for (const entry of [...candidate.known, ...checked.reliedOn])
+          known.set(contributionKey(entry), entry);
+        latestReleases.known = [...known.values()];
+        for (const { consent, digest } of checked.charged) {
+          const coCapKey = consentKey(digest);
+          latest.domain[coCapKey] = { count: spentConsent(latest, consent, coCapKey) + 1 };
         }
         this.gate.record("query-counted", {
           grant: g.id,
           count: committed.count,
           request: requestDigest,
         });
-      } else if ("contributors" in candidate) {
+      } else if ("rules" in candidate) {
         if (latestReleases.populations.length >= maxPopulationReleases)
           return required(release("limits-approval", "limit-exceeded"));
         latestReleases.populations.push(candidate);

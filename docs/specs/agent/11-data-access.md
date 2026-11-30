@@ -4,6 +4,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -99,8 +100,9 @@ request-admission failures for either kind.
   covers fewer distinct people than the minimum. The holder MUST count only people
   whose records contribute to the calculation after applying the rule's input-kind,
   period and validity checks. A population grant MUST NOT name a subject, and its
-  minimum MUST NOT be set below two by any party. The minimum is also enforced across a
-  reader's answers (DA-16).
+  minimum MUST NOT be set below two by any party. The holder MUST also apply the
+  contribution checks in DA-16 and recheck the grant's expiry immediately before
+  recording a release.
 - **DA-12. Subject-scoped grant.** A subject-scoped grant lets a named reader ask a
   source about one named subject whom the source holds records about. It names the
   dataset, the reader, the purpose, the subject, the rules, a cap on related queries and
@@ -138,33 +140,48 @@ request-admission failures for either kind.
   stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
   outside the consent's own purpose or sharing beyond the reader. The source's signature
   covers the terms (DER-22).
-- **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
-  person it releases a subject-scoped answer about and the contributors and minimum of
-  every population answer it releases. For each reader, across all the holder's datasets,
-  a *group* is a largest set of people such that every population answer released to
-  that reader counted either all of them as contributors or none of them, and at least
-  one counted them. A group's minimum is the largest minimum of the answers that counted
-  it. Its countable members are those about whom the holder has released no subject-scoped
-  answer to that reader.
+- **DA-16. Mixing the two.** A *contribution* is one person's input records for one
+  rule. It is identified by the person, the digest of the rule and a digest of the
+  exact records that contributed to the calculation, including inputs to any rules it
+  depends on. For each reader, across all its datasets, the holder MUST durably record
+  the contributions that each rule counted in a population answer and its minimum.
+  For a subject-scoped answer it MUST record the subject's contribution to every rule
+  it evaluated. A contribution is *known* to that reader when the holder records it as
+  released by a subject-scoped answer or as covered by a co-consent it relied on.
+  A different rule or different input records are a different contribution.
 
-  The holder MUST NOT release a population answer or a subject-scoped answer to a reader
-  if, once that release is recorded, any group would have at least one and fewer than its
-  minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
-  evaluates several rules, each rule's contributors count as a separate answer.
+  A *group* is a largest set of contributions such that each recorded population rule
+  evaluation counted all of them or counted none of them, and at least one counted
+  them. Its minimum is the largest minimum of the evaluations that counted it. A
+  contribution is countable if it is neither known nor from a person excluded on
+  upgrade. The holder MUST refuse either kind of answer with `rule-not-accepted` if
+  recording it would leave any group with an unknown contribution and fewer countable
+  contributions than its minimum. This includes groups with no countable contributions.
+  A group consisting entirely of known contributions satisfies the check.
+
+  For a population answer that combines several inputs, the holder MUST also check
+  groups of people across the direct source inputs in that answer. A group consists of
+  people counted by exactly the same inputs after removing known contributions. Each
+  such group MUST contain at least the grant minimum of people who are not excluded.
+  Before releasing a source sum, the holder MUST also compare it with each earlier sum
+  to that reader of the same input kind and field under a different rule. If the input
+  records differ, the holder MUST refuse with `rule-not-accepted` unless the number of
+  non-excluded people with different input records reaches the larger of the two
+  minima. This also applies to sums evaluated in a compound population answer.
 
   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
   it names the same holder, reader and purpose and includes the digest of every rule
-  the answer evaluates. It MUST refuse the request if any of these checks fails. If the
-  group check would otherwise refuse the answer, the holder MAY repeat the check treating
-  the co-consenting people as people it has already answered about for that reader. If
-  it releases an answer on that basis, it MUST durably record each co-consenting person
-  as a person it has answered about for that reader and spend one answer from each
-  co-consent's cap in the same atomic step as the release check and record. The holder
-  MUST recheck withdrawals, expiry and caps in that step. If the group check already
-  allows the release, the holder MUST leave the co-consents' caps and release history
-  untouched by their presentation.
+  the answer evaluates. It MUST refuse if any of these checks fails. If the group check
+  would otherwise refuse the answer, the holder MAY rely on co-consents to cover the
+  remaining unknown contributions in the failing groups. A co-consent can cover only
+  that person's contribution for a rule it names, using the records that currently
+  contribute to that rule. The holder MUST refuse if any relied-on co-consent's terms
+  differ from the subject consent's terms. On release, the holder MUST record as known
+  only the co-consented contributions it relied on and spend one answer from each
+  relied-on co-consent's cap, in the same atomic step as the release check and record.
+  The holder MUST recheck withdrawals, expiry and caps in that step.
 
   The holder MUST make this check and the record of the release in one atomic step. It
   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
@@ -184,22 +201,29 @@ request-admission failures for either kind.
 
   On upgrade from a registry without release history, the holder MUST exclude every
   person named in a recorded subject grant from every reader's population minimum.
-  It MUST refuse subject-scoped answers to a reader until it has population release
-  history for that reader. If an earlier population release may still be missing from
-  that history, the holder MUST continue to refuse subject-scoped answers.
+  It MUST likewise exclude people from a reader's minimum if the reader's legacy
+  subject release entries identify people alone. Exclusion establishes no known
+  contribution. The holder MUST refuse subject-scoped answers to a reader until it has
+  population release history for that reader if the old registry lacked release
+  history. If any earlier population release to a reader may be missing or lacks its
+  exact contributions, the holder MUST refuse both population and subject-scoped answers
+  to that reader.
 
   Two readers who pool their answers can difference them. A value the reader learns
   elsewhere is outside the history. The group rule addresses exact isolation of small
   groups. A large maximum or a total close to zero can still narrow the range of possible
   values. A refusal after an earlier answer can signal a small change in membership, and
   whether a subject query is refused can reveal that the subject belongs to a cohort
-  close to its minimum. The holder accepts these disclosures. The refusal carries no
-  aggregate value. A family of threshold rules can map a distribution even when the
-  contributors stay the same. The holder controls this through the rules it approves.
-  Split registries and release history lost during an upgrade defeat the history check.
+  close to its minimum. A refused subject-scoped request costs the reader nothing, so
+  the reader can try different subsets of co-consents and infer which people share the
+  group. A refusal carries no value. The holder accepts these disclosures. A family of
+  threshold rules can map a distribution even when the contributions stay the same.
+  The holder controls this through the rules it approves. Split registries and
+  undetected loss of release history defeat the history check.
 
-  Because release history persists, a cohort whose membership changes by a small number
-  can stay unanswerable for that reader until the change reaches the minimum.
+  Because release history persists, a small change in who contributes or in their
+  input records can keep a cohort unanswerable for that reader until the change reaches
+  the minimum.
 
 The question itself can reveal things about the asker. A query to a public service MUST
 carry no personal data, and the asker filters on its own side. The holder's outbound gate

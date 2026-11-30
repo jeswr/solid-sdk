@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 /** A closed, deterministic template set. These rules contain data, never executable text. */
@@ -215,14 +216,23 @@ export function currentRuleInput(
   return !statement.validUntil || Date.parse(String(statement.validUntil)) > Date.parse(at);
 }
 
+/** The records a statement supplies to this rule's calculation. */
+export function ruleInputRecords(
+  statement: Readonly<Record<string, unknown>>,
+  rule: DerivationRule,
+) {
+  const p = rule.params;
+  if (!("field" in p)) return [statement];
+  const rows = inputRows(statement);
+  return "months" in p ? rows : rows.filter((row) => inRulePeriod(row, p.period));
+}
+
 /** Whether a dated input supplies any rows to this rule's calculation. */
 export function contributesRuleInput(
   statement: Readonly<Record<string, unknown>>,
   rule: DerivationRule,
 ): boolean {
-  const p = rule.params;
-  if (!("field" in p)) return true;
-  return inputRows(statement).some((row) => "months" in p || inRulePeriod(row, p.period));
+  return ruleInputRecords(statement, rule).length > 0;
 }
 
 /** Called only with the runtime's memory. Unadmitted or foreign-task items are never inputs. */
@@ -352,7 +362,10 @@ export function evaluateRule(options: {
     } else {
       const statements = get(p.input);
       const allRows = statements?.flatMap(inputRows);
-      const rows = "months" in p ? allRows : allRows?.filter((row) => inRulePeriod(row, p.period));
+      const rows =
+        "months" in p
+          ? allRows
+          : statements?.flatMap((statement) => ruleInputRecords(statement, r));
       const numeric = rows?.map((row) =>
         row && typeof row === "object" && !Array.isArray(row)
           ? (row as Record<string, unknown>)[p.field]
