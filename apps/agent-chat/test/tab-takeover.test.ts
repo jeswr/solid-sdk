@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
+import type { ToHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { sessionStorage } from "./helpers/session-storage.js";
 import { channelWorker } from "./helpers/worker.js";
@@ -73,10 +74,15 @@ function browser() {
 function fixture(storage = sessionStorage()) {
   const tabBrowser = browser();
   const tabs: WorkerHost[] = [];
-  const open = async (demoMode = true, modeStorage = storage) => {
+  const open = async (
+    demoMode = true,
+    modeStorage = storage,
+    inspect?: (message: ToHost) => void,
+  ) => {
     const options = { commit: "tab-takeover", demoMode };
-    const endpoint = channelWorker((request) =>
-      EngineHost.open({ ...request, storage: modeStorage }),
+    const endpoint = channelWorker(
+      (request) => EngineHost.open({ ...request, storage: modeStorage }),
+      inspect,
     );
     const tab = await WorkerHost.open(endpoint, options);
     tabs.push(tab);
@@ -85,7 +91,8 @@ function fixture(storage = sessionStorage()) {
   return {
     ...tabBrowser,
     open,
-    session: () => new Session({ storage, demoMode: true, openHost: () => open() }),
+    session: (inspect?: (message: ToHost) => void) =>
+      new Session({ storage, demoMode: true, openHost: () => open(true, storage, inspect) }),
     close: async () => {
       await Promise.all(tabs.map((tab) => tab.close()));
     },
@@ -94,6 +101,7 @@ function fixture(storage = sessionStorage()) {
 
 const presence = (tab: WorkerHost, hidden: boolean, verificationOpen = false, takeOver = false) =>
   tab.updateTab(hidden, verificationOpen, takeOver);
+const takeover = expect.objectContaining({ demoMode: true, event: "takeover" });
 
 function deferred() {
   let resolve!: () => void;
@@ -103,27 +111,47 @@ function deferred() {
   return { promise, resolve };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
-it("returns the lock to a reloaded active tab after its waiting peer acquired it", async () => {
-  const f = fixture();
+it("returns the lock when the reloaded tab asks during a visible peer's restore", async () => {
+  const storage = sessionStorage();
+  const started = deferred();
+  const finish = deferred();
+  const load = vi.fn(storage.load);
+  const f = fixture({ ...storage, load });
   try {
     const original = await f.open();
     await original.setMandate(await original.mandateDraft());
     const kid = original.deviceKid;
     const waiting = await f.open();
     expect(waiting.readOnly).toBe(true);
-    presence(waiting, true);
+    presence(waiting, false);
+    load.mockImplementationOnce(async () => {
+      started.resolve();
+      await finish.promise;
+      return storage.load();
+    });
     await original.close();
-    await vi.waitFor(() => expect(waiting.readOnly).toBe(false));
+    await started.promise;
 
     const reloaded = await f.open();
     presence(reloaded, false, false, true);
-    await vi.waitFor(() => expect(reloaded.readOnly).toBe(false));
+    await reloaded.exportRecords();
+    expect(f.post).toHaveBeenCalledWith(takeover);
+    expect(reloaded.readOnly).toBe(true);
+    finish.resolve();
+    await waiting.exportRecords();
+    await vi.waitFor(() => expect(f.released).toHaveBeenCalledTimes(2));
+    await reloaded.exportRecords();
+    expect(reloaded.readOnly).toBe(false);
     expect(waiting.readOnly).toBe(true);
     expect(reloaded.deviceKid).toBe(kid);
     expect(reloaded.hasMandate).toBe(true);
   } finally {
+    finish.resolve();
     await f.close();
   }
 });
@@ -153,22 +181,21 @@ it("keeps the requester read-only while the visible owner has an open verificati
     presence(owner, false, true);
     const follower = await f.open();
     presence(follower, false, false, true);
-    await vi.waitFor(() =>
-      expect(f.post).toHaveBeenCalledWith({ demoMode: true, event: "takeover" }),
-    );
+    await vi.waitFor(() => expect(f.post).toHaveBeenCalledWith(takeover));
     expect(owner.readOnly).toBe(false);
     expect(follower.readOnly).toBe(true);
 
     presence(owner, false);
-    await owner.exportRecords();
-    presence(follower, false, false, true);
     await vi.waitFor(() => expect(follower.readOnly).toBe(false));
   } finally {
     await f.close();
   }
 });
 
-it("keeps a visible owner during a pending call and waits for its checkpoint once hidden", async () => {
+it.each([
+  true,
+  false,
+])("waits for an in-flight call before yielding (visibility changes: %s)", async (hideOwner) => {
   const storage = sessionStorage();
   const started = deferred();
   const finish = deferred();
@@ -196,7 +223,7 @@ it("keeps a visible owner during a pending call and waits for its checkpoint onc
     expect(follower.readOnly).toBe(true);
     expect(owner.readOnly).toBe(false);
     // The old tab's visibility event can arrive after the new tab's focus request.
-    presence(owner, true);
+    if (hideOwner) presence(owner, true);
     await expect(owner.mandateDraft()).rejects.toThrow(/busy/);
     expect(follower.readOnly).toBe(true);
     expect(commit).toHaveBeenCalledTimes(3);
@@ -241,7 +268,7 @@ it("finishes the outgoing tab's chat save before the next owner reads it", async
 
     follower.engine.updateTab(false, false, true);
     await follower.engine.exportRecords();
-    expect(f.post).toHaveBeenCalledWith({ demoMode: true, event: "takeover" });
+    expect(f.post).toHaveBeenCalledWith(takeover);
     expect(f.released).not.toHaveBeenCalled();
 
     finish.resolve();
@@ -253,6 +280,154 @@ it("finishes the outgoing tab's chat save before the next owner reads it", async
   } finally {
     finish.resolve();
     await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
+  }
+});
+
+it("does not save a New chat click after the outgoing window acknowledges its flush", async () => {
+  const storage = sessionStorage();
+  let outgoingChat: string | undefined;
+  const acknowledged = deferred();
+  const allowLateWrite = deferred();
+  const saveChat = vi.fn(async (...args: Parameters<NonNullable<typeof storage.saveChat>>) => {
+    if (args[1].activeChat === outgoingChat) await allowLateWrite.promise;
+    await storage.saveChat?.(...args);
+  });
+  const f = fixture({ ...storage, saveChat });
+  const owner = f.session((message) => {
+    if (message.type !== "chat-flushed" || !message.ok) return;
+    expect(owner.engine.getState().readOnly).toBe(false);
+    owner.engine.newChat();
+    outgoingChat = owner.engine.getState().activeChat;
+    acknowledged.resolve();
+  });
+  let follower: Session | undefined;
+  try {
+    await owner.engine.ready;
+    follower = f.session();
+    await follower.engine.ready;
+    expect(follower.engine.getState().readOnly).toBe(true);
+    follower.engine.updateTab(false, false, true);
+    await acknowledged.promise;
+    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    follower.engine.newChat();
+    await follower.engine.flushPersistence();
+    const { activeChat, deviceKid } = follower.engine.getState();
+    if (!deviceKid) throw new Error("Expected the saved principal key");
+    allowLateWrite.resolve();
+    await owner.engine.flushPersistence();
+    expect(await storage.loadChat?.(deviceKid)).toMatchObject({ activeChat });
+    expect(saveChat).toHaveBeenCalledOnce();
+  } finally {
+    allowLateWrite.resolve();
+    await f.close();
+    await Promise.all([owner.engine.close(), follower?.engine.close()]);
+  }
+});
+
+it("keeps the lock when a requester closes before the visible owner can yield", async () => {
+  const f = fixture();
+  try {
+    const owner = await f.open();
+    presence(owner, false, true);
+    const follower = await f.open();
+    presence(follower, false, false, true);
+    await follower.exportRecords();
+    expect(f.post).toHaveBeenCalledWith(takeover);
+    await follower.close();
+    presence(owner, true);
+    await owner.exportRecords();
+    expect(owner.readOnly).toBe(false);
+    expect(f.released).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("keeps asking when another waiting tab gets the lock first", async () => {
+  const f = fixture();
+  try {
+    const owner = await f.open();
+    const background = await f.open();
+    presence(background, true);
+    const focused = await f.open();
+    presence(focused, false, false, true);
+
+    await vi.waitFor(() => expect(f.released).toHaveBeenCalledTimes(2));
+    await focused.exportRecords();
+    expect(focused.readOnly).toBe(false);
+    expect(owner.readOnly).toBe(true);
+    expect(background.readOnly).toBe(true);
+    expect(f.released).toHaveBeenCalledTimes(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  "rejected",
+  "unanswered",
+])("keeps the lock and lets Stop proceed when a chat flush is %s", async (failure) => {
+  const f = fixture();
+  const started = deferred();
+  const finish = deferred();
+  try {
+    const owner = await f.open();
+    owner.beforeTabHandover(async () => {
+      started.resolve();
+      if (failure === "rejected") throw new Error("I/O fault");
+      await finish.promise;
+    });
+    const follower = await f.open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    presence(follower, false, false, true);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.useRealTimers();
+    await vi.waitFor(() =>
+      expect(owner.notices).toContain("The outgoing tab could not save its chat."),
+    );
+    expect(follower.readOnly).toBe(true);
+    await owner.stop();
+    expect(owner.stopped).toBe(true);
+  } finally {
+    finish.resolve();
+    await f.close();
+  }
+});
+
+it("clears working after Start over aborts a turn and cannot acquire the other mode lock", async () => {
+  const f = fixture();
+  const owner = f.session();
+  const started = deferred();
+  const finish = deferred();
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), async (_bytes, _kind, challenge) => ({
+      status: "verified",
+      challenge,
+    }));
+    await f.open(false, sessionStorage());
+    owner.enableLive(async () => {
+      started.resolve();
+      await finish.promise;
+      return { text: "Done" };
+    });
+    owner.engine.setCore("live");
+    const turn = owner.send("Buy socks");
+    await started.promise;
+    expect(owner.engine.getState().working).toBe(true);
+    await owner.engine.startOver();
+    await turn;
+    expect(owner.engine.getState()).toMatchObject({
+      working: false,
+      resetting: false,
+      readOnly: false,
+      storageNotice: "Close Errand in the other mode to start over.",
+    });
+  } finally {
+    finish.resolve();
     await owner.engine.close();
     await f.close();
   }

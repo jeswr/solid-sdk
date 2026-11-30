@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { compactVerify, decodeJwt, importJWK } from "jose";
-import { confirmDemo, holdUntil, send, virtualPasskey } from "./browser.ts";
+import { confirmDemo, holdUntil, openBackgroundPage, send, virtualPasskey } from "./browser.ts";
 
 async function openDemo(page: Page) {
   await page.addInitScript(() => {
@@ -166,7 +166,7 @@ test("a read-only page can stop the owner, then takes over when the owner closes
   await send(page, "help with my errand");
   await expect(page.getByText(/In this demo I can shop/)).toBeVisible();
 
-  const second = await context.newPage();
+  const second = await openBackgroundPage(context);
   await second.goto("/?demo=1");
   await expect(second.getByText("Errand is open in another tab", { exact: false })).toBeVisible();
   await expect(second.getByRole("textbox")).toBeDisabled();

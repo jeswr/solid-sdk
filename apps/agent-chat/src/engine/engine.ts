@@ -14,7 +14,13 @@ import type {
   SpendingMeter,
 } from "./host/tools.js";
 import { compactTrace, traceChecks } from "./host/trace.js";
-import { type EngineStorage, indexedDbEngineStorage, type SavedChat } from "./storage.js";
+import {
+  CHAT_HANDOVER_FAILED,
+  type EngineStorage,
+  indexedDbEngineStorage,
+  type SavedChat,
+  withChatSaveDeadline,
+} from "./storage.js";
 import type {
   ActivityChecks,
   ActivityEntry,
@@ -93,6 +99,7 @@ export class Engine {
   #current?: { ask: PrincipalAsk; chatId: string };
   #questionChat?: string;
   #writes: Promise<void> = Promise.resolve();
+  #chatHandover = false;
   #run = new AbortController();
   #sessionKid?: string;
   #chatReadOnly = true;
@@ -129,13 +136,25 @@ export class Engine {
         return;
       }
       this.#host = host;
-      host.beforeTabHandover(async () => {
+      host.beforeTabHandover(async (signal) => {
         // The window saves chat after receiving a checkpoint from the worker.
+        if (this.#chatSaveFailed) this.#saveChat();
         let writes: Promise<void>;
         do {
           writes = this.#writes;
           await writes;
+          signal.throwIfAborted();
         } while (writes !== this.#writes);
+        if (this.#chatSaveFailed) throw new Error(CHAT_HANDOVER_FAILED);
+        // Fence writes before the worker can receive the acknowledgement.
+        this.#chatHandover = true;
+        signal.addEventListener(
+          "abort",
+          () => {
+            this.#chatHandover = false;
+          },
+          { once: true },
+        );
       });
       this.#unsubscribe = host.subscribe(() => {
         this.#trace = undefined;
@@ -220,9 +239,11 @@ export class Engine {
       if (change && !patch) return;
       const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
       let saveFailed = this.#chatSaveFailed;
-      if (kid && this.#host?.readOnly === false && this.#storage.saveChat) {
+      if (kid && !this.#chatHandover && this.#host?.readOnly === false && this.#storage.saveChat) {
         try {
-          await this.#storage.saveChat(kid, { chats, activeChat, activity, usedLive });
+          await withChatSaveDeadline(async (signal) => {
+            await this.#storage.saveChat?.(kid, { chats, activeChat, activity, usedLive }, signal);
+          });
           saveFailed = false;
         } catch {
           saveFailed = true;
@@ -254,7 +275,7 @@ export class Engine {
     return this.#writes;
   }
 
-  updateTab(hidden: boolean, verificationOpen: boolean, takeOver = false): void {
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
     this.#host?.updateTab(hidden, verificationOpen, takeOver);
   }
 
@@ -514,7 +535,7 @@ export class Engine {
     if (!this.#host) return;
     this.#cancelRun();
     try {
-      await this.#host.stop();
+      await this.#host.stop(this.#state.readOnly);
       this.#actionError = undefined;
       this.#sync();
     } catch (error) {
@@ -533,7 +554,7 @@ export class Engine {
   async startOver() {
     if (!this.#host || this.#state.resetting || this.#state.readOnly) return;
     this.#cancelRun();
-    this.#update({ resetting: true });
+    this.#update({ resetting: true, working: false });
     clearTimeout(this.#expiry);
     try {
       await this.#writes;
@@ -639,6 +660,7 @@ export class Engine {
   }
 
   newChat() {
+    if (this.#chatHandover) return;
     const chat = newChat();
     this.#editChat({ activeChat: chat.id, chats: [...this.#state.chats, chat] });
   }

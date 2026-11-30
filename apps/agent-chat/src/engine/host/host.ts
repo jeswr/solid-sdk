@@ -37,11 +37,14 @@ import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
 import { PRINCIPAL } from "../presentation.js";
 import {
   browserPeers,
+  CHAT_HANDOVER_FAILED,
   type EngineStorage,
   GenerationConflict,
   indexedDbEngineStorage,
   type SessionPeers,
   type StoredEngine,
+  type TakeoverRequest,
+  withChatSaveDeadline,
 } from "../storage.js";
 import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
 import {
@@ -224,8 +227,8 @@ export class EngineHost {
   #queued = 0;
   #authorizing = 0;
   #yielding = false;
-  #requestedYield?: () => void;
-  #flushBeforeYield?: () => Promise<void>;
+  #requestedYield?: TakeoverRequest;
+  #flushBeforeYield?: (signal: AbortSignal) => Promise<void>;
   #ready = false;
   #halted = false;
   #stopped = false;
@@ -346,7 +349,10 @@ export class EngineHost {
           host.#writer = true;
           void host.#serial(() => host.#refresh(true)).catch(() => undefined);
         },
-        (yieldLock) => host.#yieldToPeer(yieldLock),
+        (request) => {
+          host.#requestedYield = request;
+          host.reconsiderTabHandover();
+        },
       );
       // A queued handover can arrive before the initial acquisition promise resumes.
       host.#writer ||= acquire;
@@ -444,22 +450,19 @@ export class EngineHost {
     return () => this.#listeners.delete(listener);
   }
 
-  updateTab(
-    hidden: boolean,
-    verificationOpen: boolean,
-    takeOver = false,
-    hasPendingCall?: () => boolean,
-  ): void {
-    const becameHidden = hidden && !this.#tabHidden;
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
     this.#tabHidden = hidden;
     this.#verificationOpen = verificationOpen;
-    this.#hasPendingCall = hasPendingCall;
-    if (takeOver && !this.#writer) this.#peers?.requestTakeover?.();
-    if (becameHidden && this.#requestedYield) this.#yieldToPeer(this.#requestedYield);
+    if (takeOver !== undefined) this.#peers?.requestTakeover?.(takeOver && !this.#writer);
+    this.reconsiderTabHandover();
   }
 
-  beforeTabHandover(flush: () => Promise<void>): void {
+  beforeTabHandover(
+    flush: (signal: AbortSignal) => Promise<void>,
+    hasPendingCall?: () => boolean,
+  ): void {
     this.#flushBeforeYield = flush;
+    this.#hasPendingCall = hasPendingCall;
   }
 
   #canYield(queued: number): boolean {
@@ -474,32 +477,42 @@ export class EngineHost {
     );
   }
 
-  #yieldToPeer(yieldLock: () => void): void {
-    if (!this.#writer || this.#closed || this.#yielding) return;
-    if (!this.#canYield(0)) {
-      // A focus request can reach this worker before the window reports it is hidden.
-      this.#requestedYield = yieldLock;
+  reconsiderTabHandover(): void {
+    const request = this.#requestedYield;
+    if (!request || this.#yielding || !this.#canYield(0)) return;
+    if (!request.isCurrent()) {
+      this.#requestedYield = undefined;
       return;
     }
-    this.#requestedYield = undefined;
     this.#yielding = true;
     void this.#serial(async () => {
-      if (this.#canYield(1)) await this.#flushBeforeYield?.();
-      if (!this.#canYield(1)) {
-        if (!this.#closed) this.#requestedYield = yieldLock;
-        return;
+      if (!request.isCurrent() || !this.#canYield(1)) return;
+      const controller = new AbortController();
+      try {
+        if (this.#flushBeforeYield) await withChatSaveDeadline(this.#flushBeforeYield, controller);
+        if (!request.isCurrent() || !this.#canYield(1)) return;
+        this.#requestedYield = undefined;
+        this.#notices.delete(CHAT_HANDOVER_FAILED);
+        this.#kid = this.deviceKid;
+        this.#writer = false;
+        this.#epoch++;
+        this.#discard();
+        this.#publish();
+        request.yieldLock();
+      } catch {
+        this.#requestedYield = undefined;
+        if (!this.#closed) {
+          this.#notices.add(CHAT_HANDOVER_FAILED);
+          this.#publish();
+        }
+      } finally {
+        // The window may resume chat writes after it receives the outcome of the handover.
+        controller.abort();
       }
-      this.#kid = this.deviceKid;
-      this.#writer = false;
-      this.#epoch++;
-      this.#discard();
-      this.#publish();
-      yieldLock();
-    })
-      .catch(() => undefined)
-      .finally(() => {
-        this.#yielding = false;
-      });
+    }).finally(() => {
+      this.#yielding = false;
+      this.reconsiderTabHandover();
+    });
   }
 
   close(): Promise<void> {
@@ -595,11 +608,12 @@ export class EngineHost {
   }
 
   stop(jws: string): Promise<StepResult>;
-  stop(): Promise<undefined>;
-  async stop(jws?: string): Promise<StepResult | undefined> {
+  stop(readOnly?: boolean): Promise<undefined>;
+  async stop(input?: string | boolean): Promise<StepResult | undefined> {
     if (this.#closed) throw new Error("The shopping session is closed.");
     if (this.#halted) throw new Error(SAVE_FAILED);
     const storage = this.#storage;
+    const jws = typeof input === "string" ? input : undefined;
     if (!storage) {
       if (jws !== undefined) return this.#instruction("stop", jws);
       if (!this.#principal) throw new Error("No session signing key");
@@ -616,7 +630,7 @@ export class EngineHost {
       return;
     }
     if (jws !== undefined) throw new Error("Use the session stop for a saved host");
-    const retryWrites = !this.#writer;
+    const retryWrites = input === true || this.readOnly;
     let failures = 0;
     let kid: string | undefined;
     let attempt: { instruction: string; generation: number } | undefined;
@@ -1243,6 +1257,7 @@ export class EngineHost {
     this.#queued++;
     const result = this.#queue.then(run).finally(() => {
       this.#queued--;
+      if (!this.#queued) this.reconsiderTabHandover();
     });
     this.#queue = result.catch(() => undefined);
     return result;
@@ -1381,6 +1396,7 @@ export class EngineHost {
       throw new AuthorizationError("Passkey declined or could not be verified.", { cause: error });
     } finally {
       this.#authorizing--;
+      if (!this.#authorizing) this.reconsiderTabHandover();
     }
     throw new AuthorizationError(
       failure === undefined

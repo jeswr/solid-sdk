@@ -1,11 +1,21 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
-import { expect, type Locator, type Page } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 
 export const browserLaunchOptions = {
   executablePath: process.env.PW_CHROMIUM,
   // Pages includes optional Google Fonts. Use the local font fallbacks in browser tests.
   args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"],
 };
+
+export async function openBackgroundPage(context: BrowserContext) {
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    // Chromium can emulate focus for every Playwright page. Exercise Stop from a waiting tab.
+    Object.defineProperty(document, "hasFocus", { value: () => false });
+    window.addEventListener("focus", (event) => event.stopImmediatePropagation(), true);
+  });
+  return page;
+}
 
 export async function holdUntil(page: Page, name: RegExp, ready: Locator) {
   const button = page.getByRole("button", { name }).last();

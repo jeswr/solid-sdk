@@ -35,7 +35,8 @@ export class WorkerHost {
   #view!: HostView;
   #catalogue!: Catalogue;
   #failure?: Error;
-  #flushBeforeYield?: () => Promise<void>;
+  #flushBeforeYield?: (signal: AbortSignal) => Promise<void>;
+  #chatFlush?: { id: number; controller: AbortController };
 
   private constructor(
     private readonly endpoint: ClientEndpoint,
@@ -102,13 +103,24 @@ export class WorkerHost {
       return;
     }
     if (message.type === "flush-chat") {
+      this.#chatFlush?.controller.abort();
+      const controller = new AbortController();
+      this.#chatFlush = { id: message.id, controller };
       const ok = await Promise.resolve()
-        .then(() => this.#flushBeforeYield?.())
+        .then(() => this.#flushBeforeYield?.(controller.signal))
         .then(
           () => true,
           () => false,
         );
-      if (!this.#failure) this.endpoint.postMessage({ type: "chat-flushed", ok });
+      if (!controller.signal.aborted)
+        this.endpoint.postMessage({ type: "chat-flushed", id: message.id, ok });
+      return;
+    }
+    if (message.type === "flush-chat-done") {
+      if (this.#chatFlush?.id === message.id) {
+        this.#chatFlush.controller.abort();
+        this.#chatFlush = undefined;
+      }
       return;
     }
     if (message.type === "verify") {
@@ -141,6 +153,7 @@ export class WorkerHost {
   #disconnect(error: Error) {
     if (this.#failure) return;
     this.#failure = error;
+    this.#chatFlush?.controller.abort();
     this.endpoint.terminate();
     for (const call of this.#calls.values()) call.reject(error);
     this.#calls.clear();
@@ -275,16 +288,16 @@ export class WorkerHost {
     return this.#call("startOver", [restart]);
   }
 
-  stop() {
-    return this.#call("stop", []);
+  stop(readOnly = false) {
+    return this.#call("stop", [readOnly]);
   }
 
-  updateTab(hidden: boolean, verificationOpen: boolean, takeOver = false): void {
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
     if (!this.#failure)
       this.endpoint.postMessage({ type: "tab", hidden, verificationOpen, takeOver });
   }
 
-  beforeTabHandover(flush: () => Promise<void>): void {
+  beforeTabHandover(flush: (signal: AbortSignal) => Promise<void>): void {
     this.#flushBeforeYield = flush;
   }
 

@@ -23,8 +23,8 @@ type Call = {
 export type ToHost =
   | { type: "open"; id: number; options: OpenOptions }
   | Call
-  | { type: "tab"; hidden: boolean; verificationOpen: boolean; takeOver: boolean }
-  | { type: "chat-flushed"; ok: boolean }
+  | { type: "tab"; hidden: boolean; verificationOpen: boolean; takeOver?: boolean }
+  | { type: "chat-flushed"; id: number; ok: boolean }
   | { type: "verification"; id: number; result: AuthorizationResult };
 
 export interface Failure {
@@ -34,7 +34,8 @@ export interface Failure {
 
 export type FromHost =
   | { type: "state"; view: HostView }
-  | { type: "flush-chat" }
+  | { type: "flush-chat"; id: number }
+  | { type: "flush-chat-done"; id: number }
   | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> }
   | { type: "result"; id: number; value: unknown }
   | { type: "error"; id: number; error: Failure };

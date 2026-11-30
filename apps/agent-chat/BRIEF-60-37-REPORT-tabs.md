@@ -63,6 +63,13 @@ has the same chat, Activity and signed records. The other-mode lock regression i
 - `src/engine/engine.ts` syncs writer changes, drains the chat writes, and retains
   the visible chat when Start over cannot acquire the other mode's lock.
 - `test/approval.test.ts` updates the App doubles and verifies reload and focus.
+- In round 1, `src/engine/host/host.ts` reevaluates tab handover and preserves the
+  window's read-only state for Stop. The worker protocol files identify each chat
+  flush and report when it ends. The host changes touch tab, queue and Stop paths.
+- `e2e/browser.ts`, `e2e/demo.spec.ts` and `e2e/production.smoke.ts` explicitly open
+  a background page for the existing read-only Stop scenarios. Playwright can
+  emulate focus for all pages, so the fixture supplies background focus behavior
+  to the second page. Both tests keep their read-only, Stop and persistence assertions.
 
 ## Verification
 
@@ -79,3 +86,99 @@ Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
   lines (2416/2522), meeting every configured threshold.
 
 Browser verification remains for the lead. `git diff --check` passed.
+
+## Review round 1
+
+### sst-ans.66
+
+- **Outgoing stale write (GPT high and Claude low).** Still open at
+  `engine.ts:223` and `storage.ts:385`. The window used its last worker view to
+  decide whether to save a chat. A New chat click after the flush reply could
+  replace the whole chat and Activity row under the same principal key. The
+  window now drains earlier writes, then blocks persistent chat edits before
+  acknowledging the flush. The worker publishes the read-only view before
+  ending a successful flush. Flush IDs keep late replies from completing a later
+  handover. The regression delayed the outgoing write until after the new owner
+  saved. It reproduced the overwritten row before the fix, and now checks that
+  only the new owner wrote. [Window](src/engine/engine.ts#L138) ·
+  [Worker](src/engine/worker/serve.ts#L126) · [Test](test/tab-takeover.test.ts#L288)
+- **Requests parked during restore, a verification sheet or a call (both reviews,
+  medium).** Still open at `host.ts:458` and `host.ts:477`. The host reconsidered
+  a waiting request only when its window became hidden. The host now rechecks
+  when tab presence changes, the serialized queue drains, verification finishes,
+  or the worker's pending-call count reaches zero. The reload test now sends the
+  request during the visible peer's restore. The sheet and visible-call tests
+  use one request from the waiting tab and check that the owner stays writable
+  until it can yield. All three cases failed before the fix. The hidden-owner
+  checkpoint case still verifies that release waits for the checkpoint.
+  [Host](src/engine/host/host.ts#L480) · [Worker](src/engine/worker/serve.ts#L188) ·
+  [Reload test](test/tab-takeover.test.ts#L119) · [Sheet and call tests](test/tab-takeover.test.ts#L177)
+- **Stale requests and multiple waiters (Claude medium and low).** Still open at
+  `host.ts:477` and `storage.ts:101`. A waiting tab sent one anonymous request,
+  which an owner could act on after the requester closed. The Web Locks queue
+  could also grant an earlier background waiter first. The channel now includes
+  a requester ID. An eligible waiting tab renews its request every 250 ms, and
+  the owner treats it as expired after two seconds without renewal. Blur, close
+  and lock acquisition cancel the request. The owner checks that the request is
+  current before and after draining its chat. The closed-requester and
+  three-tab regressions both failed before the fix.
+  [Channel](src/engine/storage.ts#L93) · [Tests](test/tab-takeover.test.ts#L329)
+- **Rejected or unanswered chat flush (Claude low).** Still open at
+  `host.ts:487` and `host.ts:499`. A rejected flush was silent, and an unanswered
+  flush held the host queue indefinitely. A flush now has a five-second deadline.
+  A failure keeps the lock with the owner and publishes “The outgoing tab could
+  not save its chat.” A window chat save uses the same deadline and aborts its
+  IndexedDB transaction on expiry. Both cases failed before the fix. The tests
+  now check the owner sees the notice and can complete Stop.
+  [Host](src/engine/host/host.ts#L489) · [Storage](src/engine/storage.ts#L349) ·
+  [Tests](test/tab-takeover.test.ts#L368)
+- **Already-focused new tab (Claude low).** Still open at `App.tsx:40`. A new
+  document could be focused before the listener was installed. The first presence
+  update checks focus and visibility when the app is ready. The new-tab case in
+  the App test failed before the change, and the reload case still passes.
+  [App](src/ui/App.tsx#L73) · [Test](test/approval.test.ts#L47)
+
+### sst-ans.67
+
+- **Stop during writer restore (GPT medium).** Still open at `host.ts:346` and
+  `host.ts:619`. The lock callback set the writer flag before the checkpoint was
+  restored, which disabled retries while the window still showed read-only. The
+  retry decision now uses the host's effective read-only state and the window's
+  state at the Stop click. The regression blocks the restore, fails the first
+  write, and requires the retry to save while the window still shows read-only.
+  Before the fix, Stop returned after the first failure.
+  [Host](src/engine/host/host.ts#L612) · [Test](test/stop-write-retry.test.ts#L138)
+- **Working state after a refused Start over (GPT low).** Still open at
+  `engine.ts:535` and `session.ts:48`. An aborted turn skipped its usual cleanup.
+  Start over now clears `working` as it aborts the turn. A regression with a
+  running turn and the other mode's lock held failed before the fix and now
+  checks that the original session stays usable and reports the lock conflict.
+  [Engine](src/engine/engine.ts#L554) · [Test](test/tab-takeover.test.ts#L400)
+- **Backoff coverage (GPT low).** The production delays were already 25, 50 and
+  100 ms at `host.ts:165`. The old regression checked attempts and signature reuse
+  without checking elapsed time. The strengthened test passed with the existing
+  production delays and failed when all three delays were temporarily changed to
+  zero. It controls the clock and checks both sides of each retry boundary.
+  [Test](test/stop-write-retry.test.ts#L88)
+
+The writable-tab Stop error path still has a separate edge case. If Stop aborts a
+turn and then its write fails, the window can retain `working` because it never
+observes a stopped state. The review's Start over fix clears `working` for resets.
+[Stop](src/engine/engine.ts#L534) · [Turn cleanup](src/engine/session.ts#L47)
+
+### Round 1 verification
+
+The pre-fix focused run had 11 failures and 13 passes. The focused run after the
+fixes passed all 24 tests in three files. Playwright remains for the lead, including
+the background-page fixture used by the two existing read-only Stop scenarios.
+
+The final commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` exited 0. Biome checked 62 files with zero errors and seven
+  existing warnings. The error-level check passed on all 13 changed TypeScript files.
+- `pnpm run typecheck` exited 0 with zero diagnostics.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` exited 0.
+  All 275 tests in 16 files passed in 947.58 seconds. V8 reported 92.48% statements
+  (2768/2993), 86.96% branches (1962/2256), 96.81% functions (730/754) and 96.04%
+  lines (2504/2607). All configured thresholds passed.
+- `git diff --check` passed.

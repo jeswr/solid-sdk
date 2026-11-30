@@ -44,7 +44,12 @@ function hold(name: string) {
   expect(button(`${name} (press and hold)`).textContent).toBe("Keep holding…");
 }
 
-it("shows the restoring status until the saved state is ready", async () => {
+it.each([
+  true,
+  false,
+])("requests takeover when the focused app is ready (restoring: %s)", async (restoring) => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const scrollTo = window.HTMLElement.prototype.scrollTo;
   window.HTMLElement.prototype.scrollTo = vi.fn();
   let publish: () => void = () => {};
@@ -64,8 +69,10 @@ it("shows the restoring status until the saved state is ready", async () => {
   } as unknown as Session;
 
   try {
-    await act(async () => root.render(createElement(App, { session, restoring: true })));
-    expect(container.querySelector('[role="status"]')?.textContent).toBe("Restoring your session");
+    await act(async () => root.render(createElement(App, { session, restoring })));
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      restoring ? "Restoring your session" : "Starting the agent",
+    );
     expect(button("Stop Errand").disabled).toBe(true);
     expect(updateTab).not.toHaveBeenCalled();
     await act(async () => {
@@ -82,6 +89,8 @@ it("shows the restoring status until the saved state is ready", async () => {
     expect(updateTab).toHaveBeenCalledTimes(2);
     expect(updateTab).toHaveBeenLastCalledWith(document.hidden, false, true);
   } finally {
+    focus.mockRestore();
+    visibility.mockRestore();
     window.HTMLElement.prototype.scrollTo = scrollTo;
   }
 });

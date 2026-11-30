@@ -6,6 +6,29 @@ export class GenerationConflict extends Error {}
 const STORE = "session";
 const LEGACY_KEY = "current";
 const CHAT_KEY = "engine-chat";
+const CHAT_SAVE_TIMEOUT_MS = 5_000;
+const TAKEOVER_RETRY_MS = 250;
+const TAKEOVER_LEASE_MS = 2_000;
+export const CHAT_HANDOVER_FAILED = "The outgoing tab could not save its chat.";
+
+export async function withChatSaveDeadline(
+  save: (signal: AbortSignal) => Promise<void>,
+  controller = new AbortController(),
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(CHAT_HANDOVER_FAILED);
+      controller.abort(error);
+      reject(error);
+    }, CHAT_SAVE_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([save(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function databaseName(demoMode: boolean): string {
   return demoMode ? "errand-simulated" : "errand";
@@ -36,9 +59,17 @@ function connectToDatabase(demoMode: boolean, factory?: Pick<IDBFactory, "open">
 
 export type PeerEvent = "stop" | "reset" | "save-failed";
 
+export interface TakeoverRequest {
+  isCurrent(): boolean;
+  yieldLock(): void;
+}
+
 export interface SessionPeers {
-  acquire(onHandover?: () => void, onTakeover?: (yieldLock: () => void) => void): Promise<boolean>;
-  requestTakeover?(): void;
+  acquire(
+    onHandover?: () => void,
+    onTakeover?: (request: TakeoverRequest) => void,
+  ): Promise<boolean>;
+  requestTakeover?(request: boolean): void;
   withOtherModeLock?(clear: () => Promise<void>): Promise<void>;
   listen(receive: (event: PeerEvent) => void): void;
   publish(event: PeerEvent, otherMode?: boolean): void;
@@ -48,13 +79,24 @@ export interface SessionPeers {
 export function browserPeers(demoMode: boolean): SessionPeers {
   const name = `${databaseName(demoMode)}-engine`;
   const pending = new AbortController();
+  const tab = crypto.randomUUID();
+  let waiting = false;
   let release: (() => void) | undefined;
+  let retry: ReturnType<typeof setInterval> | undefined;
+  let latest: { tab: string; expires: number } | undefined;
   let channel: BroadcastChannel | undefined;
   try {
     channel = new BroadcastChannel("errand-engine-session");
   } catch {
     // Generation checks still protect writes when the browser cannot broadcast.
   }
+  const ask = () => channel?.postMessage({ demoMode, event: "takeover", tab });
+  const cancel = () => {
+    if (retry === undefined) return;
+    clearInterval(retry);
+    retry = undefined;
+    channel?.postMessage({ demoMode, event: "takeover-cancelled", tab });
+  };
   return {
     acquire: (onHandover, onTakeover) =>
       new Promise<boolean>((resolve) => {
@@ -65,27 +107,45 @@ export function browserPeers(demoMode: boolean): SessionPeers {
         }
         const hold = () =>
           new Promise<void>((done) => {
+            cancel();
             release = done;
           });
         const waitForLock = () => {
           if (!onHandover || pending.signal.aborted) return;
+          waiting = true;
           void locks
             .request(name, { mode: "exclusive", signal: pending.signal }, (lock) => {
+              waiting = false;
               if (!lock || pending.signal.aborted) return;
               const held = hold();
               onHandover();
               return held;
             })
-            .catch(() => undefined);
+            .catch(() => {
+              waiting = false;
+              cancel();
+            });
         };
         channel?.addEventListener("message", ({ data }) => {
           const current = release;
-          if (!current || data?.demoMode !== demoMode || data.event !== "takeover") return;
-          onTakeover?.(() => {
-            if (current !== release) return;
-            release = undefined;
-            current();
-            waitForLock();
+          if (!current || data?.demoMode !== demoMode || typeof data.tab !== "string") return;
+          const requester = data.tab;
+          if (data.event === "takeover-cancelled" && latest?.tab === requester) latest = undefined;
+          if (data.event !== "takeover") return;
+          latest = { tab: requester, expires: Date.now() + TAKEOVER_LEASE_MS };
+          onTakeover?.({
+            isCurrent: () =>
+              current === release &&
+              latest !== undefined &&
+              latest.tab === requester &&
+              latest.expires > Date.now(),
+            yieldLock: () => {
+              if (current !== release) return;
+              latest = undefined;
+              release = undefined;
+              current();
+              waitForLock();
+            },
           });
         });
         void locks
@@ -98,9 +158,13 @@ export function browserPeers(demoMode: boolean): SessionPeers {
           })
           .catch(() => resolve(false));
       }),
-    requestTakeover: () => {
-      if (!release && !pending.signal.aborted)
-        channel?.postMessage({ demoMode, event: "takeover" });
+    requestTakeover: (request) => {
+      if (!request) cancel();
+      else if (waiting && channel && retry === undefined) {
+        retry = setInterval(ask, TAKEOVER_RETRY_MS);
+        retry.unref?.();
+        ask();
+      }
     },
     withOtherModeLock: (clear) =>
       navigator.locks.request(
@@ -122,6 +186,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
       channel?.postMessage({ demoMode: otherMode ? !demoMode : demoMode, event }),
     close: () => {
       pending.abort();
+      cancel();
       release?.();
       release = undefined;
       channel?.close();
@@ -222,7 +287,7 @@ export interface EngineStorage {
   clearOtherMode(): Promise<void>;
   clearLegacy?(): Promise<void>;
   loadChat?(kid: string): Promise<SavedChat | undefined>;
-  saveChat?(kid: string, chat: SavedChat): Promise<void>;
+  saveChat?(kid: string, chat: SavedChat, signal?: AbortSignal): Promise<void>;
 }
 
 function nextGeneration(generation: number): number {
@@ -286,8 +351,10 @@ export function indexedDbEngineStorage(
     mode: IDBTransactionMode,
     use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
     includeLedger = false,
+    signal?: AbortSignal,
   ): Promise<T> {
     const db = await connect();
+    signal?.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const tx = db.transaction(
         STORE,
@@ -295,6 +362,14 @@ export function indexedDbEngineStorage(
         mode === "readwrite" ? { durability: "strict" } : undefined,
       );
       const store = tx.objectStore(STORE);
+      const abort = () => {
+        try {
+          tx.abort();
+        } catch {
+          // IndexedDB can finish the transaction before dispatching its completion event.
+        }
+      };
+      signal?.addEventListener("abort", abort, { once: true });
       const checkpointRead = store.get(ENGINE_KEY);
       const controlRead = store.get(CONTROL_KEY);
       const old = includeLedger ? store.get(LEGACY_KEY) : undefined;
@@ -358,8 +433,14 @@ export function indexedDbEngineStorage(
         }
       };
       for (const read of reads) read.onsuccess = ready;
-      tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(tx.error ?? new Error("Errand transaction aborted"));
+      tx.oncomplete = () => {
+        signal?.removeEventListener("abort", abort);
+        resolve(result);
+      };
+      tx.onabort = () => {
+        signal?.removeEventListener("abort", abort);
+        reject(tx.error ?? new Error("Errand transaction aborted"));
+      };
     });
   }
 
@@ -382,12 +463,17 @@ export function indexedDbEngineStorage(
       const row = fields(await readRow(CHAT_KEY));
       return row?.kid === kid ? (row.chat as SavedChat | undefined) : undefined;
     },
-    saveChat: (kid, chat) =>
-      write(undefined, (saved, _control, store) => {
-        if (saved.invalid || saved.halted || saved.principalKid !== kid)
-          throw new GenerationConflict();
-        store.put({ kid, chat }, CHAT_KEY);
-      }),
+    saveChat: (kid, chat, signal) =>
+      transaction(
+        "readwrite",
+        (saved, _control, store) => {
+          if (saved.invalid || saved.halted || saved.principalKid !== kid)
+            throw new GenerationConflict();
+          store.put({ kid, chat }, CHAT_KEY);
+        },
+        false,
+        signal,
+      ),
     load: () => transaction("readonly", (saved) => saved, true),
     loadControl: () => transaction("readonly", (saved) => saved),
     loadGeneration: async () =>

@@ -37,7 +37,8 @@ export function App({
   const resume = useSigning(engine.demoMode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
-  const wantsTakeover = useRef(restoring === true);
+  const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
+  const sentPresence = useRef(false);
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
   const pending = state.pending;
@@ -72,21 +73,26 @@ export function App({
   );
 
   useLayoutEffect(() => {
-    const update = () => {
-      if (!ready) return;
-      engine.updateTab(document.hidden, verificationOpen, wantsTakeover.current);
-      wantsTakeover.current = false;
+    const update = (takeOver?: boolean) => {
+      if (ready) engine.updateTab(document.hidden, verificationOpen, takeOver);
+      else if (takeOver !== undefined) pendingTakeover.current = takeOver;
     };
-    const focus = () => {
-      wantsTakeover.current = true;
-      update();
-    };
-    update();
-    document.addEventListener("visibilitychange", update);
+    const focus = () => update(true);
+    const blur = () => update(false);
+    const visibility = () => update(document.hidden ? false : document.hasFocus() || undefined);
+    if (ready) {
+      const initiallyFocused = !sentPresence.current && !document.hidden && document.hasFocus();
+      update(pendingTakeover.current ?? (initiallyFocused || undefined));
+      pendingTakeover.current = undefined;
+      sentPresence.current = true;
+    }
+    document.addEventListener("visibilitychange", visibility);
     window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
     return () => {
-      document.removeEventListener("visibilitychange", update);
+      document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
     };
   }, [engine, ready, verificationOpen]);
 

@@ -3,6 +3,7 @@ import { EngineHost } from "../host/host.js";
 import type { AuthorizationResult, Authorize } from "../host/persist.js";
 import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
 import { lenders, PRODUCTS } from "../host/world.js";
+import { CHAT_HANDOVER_FAILED } from "../storage.js";
 import type { Catalogue, Command, CommandArgs, HostEndpoint, ToHost } from "./protocol.js";
 
 export function readHostView(host: EngineHost) {
@@ -53,7 +54,7 @@ function commands(
   return {
     close: () => host.close(),
     startOver: (restart: boolean) => host.startOver(restart),
-    stop: () => host.stop(),
+    stop: (readOnly: boolean) => host.stop(readOnly),
     resume: () => host.resume(authorize),
     mandateDraft: (...args: Parameters<EngineHost["mandateDraft"]>) => host.mandateDraft(...args),
     setMandate: (draft: Parameters<EngineHost["setMandate"]>[0]) =>
@@ -97,7 +98,8 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
   let trace: ReturnType<EngineHost["trace"]> | undefined;
   let verificationId = 0;
   let pendingCalls = 0;
-  let finishChatFlush: ((ok: boolean) => void) | undefined;
+  let flushId = 0;
+  let chatFlush: { id: number; finish: (ok: boolean) => void } | undefined;
   const verifications = new Map<number, (result: AuthorizationResult) => void>();
 
   const authorize =
@@ -124,14 +126,30 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
         opening = open(message.options);
         const host = await opening;
         host.beforeTabHandover(
-          () =>
+          (signal) =>
             new Promise<void>((resolve, reject) => {
-              finishChatFlush = (ok) => {
-                if (ok) resolve();
-                else reject(new Error("The outgoing tab could not save its chat."));
+              const id = ++flushId;
+              chatFlush = {
+                id,
+                finish: (ok) => {
+                  if (ok) resolve();
+                  else reject(new Error(CHAT_HANDOVER_FAILED));
+                },
               };
-              endpoint.postMessage({ type: "flush-chat" });
+              signal.addEventListener(
+                "abort",
+                () => {
+                  if (chatFlush?.id === id) {
+                    chatFlush = undefined;
+                    reject(signal.reason);
+                  }
+                  endpoint.postMessage({ type: "flush-chat-done", id });
+                },
+                { once: true },
+              );
+              endpoint.postMessage({ type: "flush-chat", id });
             }),
+          () => pendingCalls > 0,
         );
         const publish = () => {
           trace = undefined;
@@ -153,8 +171,8 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
       if (command === "close") {
         closing = true;
         unsubscribe?.();
-        finishChatFlush?.(false);
-        finishChatFlush = undefined;
+        chatFlush?.finish(false);
+        chatFlush = undefined;
         for (const complete of verifications.values()) complete({ status: "cancelled" });
         verifications.clear();
       }
@@ -169,17 +187,23 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
       endpoint.postMessage({ type: "error", id, error });
     } finally {
       pendingCalls--;
+      if (!pendingCalls)
+        void opening?.then(
+          (host) => host.reconsiderTabHandover(),
+          () => undefined,
+        );
     }
   }
 
   endpoint.addEventListener("message", ({ data }) => {
     if (data.type === "chat-flushed") {
-      finishChatFlush?.(data.ok);
-      finishChatFlush = undefined;
+      if (chatFlush?.id === data.id) {
+        chatFlush.finish(data.ok);
+        chatFlush = undefined;
+      }
     } else if (data.type === "tab") {
       void opening?.then(
-        (host) =>
-          host.updateTab(data.hidden, data.verificationOpen, data.takeOver, () => pendingCalls > 0),
+        (host) => host.updateTab(data.hidden, data.verificationOpen, data.takeOver),
         () => undefined,
       );
     } else if (data.type === "verification") {

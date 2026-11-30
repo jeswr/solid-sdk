@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { holdUntil, send, virtualPasskey } from "./browser.ts";
+import { holdUntil, openBackgroundPage, send, virtualPasskey } from "./browser.ts";
 import { productionPaths } from "./production-server.ts";
 
 test("worker, passkey approval, reload, cross-tab Stop and trace export", async ({
@@ -67,7 +67,7 @@ test("worker, passkey approval, reload, cross-tab Stop and trace export", async 
 
   await send(page, "buy jacket");
   await expect(page.getByRole("button", { name: "Raise limit", exact: true })).toBeVisible();
-  const second = await context.newPage();
+  const second = await openBackgroundPage(context);
   await second.goto(".");
   await expect(second.getByText(/Errand is open in another tab/)).toBeVisible();
   await expect(second.getByRole("textbox", { name: "Message Errand" })).toBeDisabled();

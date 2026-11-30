@@ -7,22 +7,36 @@ import { sessionStorage } from "./helpers/session-storage.js";
 
 const STOP_ERROR = "Stop could not be saved. Please try again.";
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function fixture() {
   const store = sessionStorage();
   const queueStop = vi.fn(store.queueStop);
   const loadControl = vi.fn(store.loadControl);
+  const load = vi.fn(store.load);
   const storage = {
     ...store,
+    load,
     loadControl,
     queueStop,
     clear: vi.fn(store.clear),
     clearOtherMode: vi.fn(store.clearOtherMode),
   };
   const listeners = new Set<(event: PeerEvent) => void>();
+  let handover: (() => void) | undefined;
   function options(owner: boolean) {
     let listener: ((event: PeerEvent) => void) | undefined;
     const peers: SessionPeers = {
-      acquire: async () => owner,
+      acquire: async (onHandover) => {
+        if (!owner) handover = onHandover;
+        return owner;
+      },
       listen: (receive) => {
         listener = receive;
         listeners.add(receive);
@@ -36,7 +50,12 @@ function fixture() {
     };
     return { commit: "stop-write-retry", demoMode: true, storage, peers };
   }
-  return { storage, options, open: (owner: boolean) => new Session(options(owner)) };
+  return {
+    storage,
+    options,
+    open: (owner: boolean) => new Session(options(owner)),
+    grantLock: () => handover?.(),
+  };
 }
 
 const authorize = async (_bytes: Uint8Array, _kind: string, challenge: string) =>
@@ -64,9 +83,27 @@ it("keeps a paid order's chat, Activity and signed records when all Stop writes 
     reader = f.open(false);
     await reader.engine.ready;
     expect(reader.engine.getState().readOnly).toBe(true);
-    f.storage.queueStop.mockRejectedValue(new DOMException("I/O fault", "UnknownError"));
+    const firstWrite = deferred();
+    f.storage.queueStop.mockImplementation(async () => {
+      firstWrite.resolve();
+      throw new DOMException("I/O fault", "UnknownError");
+    });
     f.storage.loadControl.mockClear();
-    await reader.engine.stop();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const stop = reader.engine.stop();
+      await firstWrite.promise;
+      let attempts = 1;
+      for (const delay of [25, 50, 100]) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(f.storage.queueStop).toHaveBeenCalledTimes(attempts);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.storage.queueStop).toHaveBeenCalledTimes(++attempts);
+      }
+      await stop;
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(reader.engine.getState()).toMatchObject({
       stopped: false,
@@ -94,6 +131,55 @@ it("keeps a paid order's chat, Activity and signed records when all Stop writes 
   } finally {
     await reader?.engine.close();
     await reloaded?.engine.close();
+    await owner.engine.close();
+  }
+});
+
+it("retries Stop while a newly granted writer is still restoring and read-only", async () => {
+  const f = fixture();
+  const owner = f.open(true);
+  const reader = f.open(false);
+  const restoreStarted = deferred();
+  const finishRestore = deferred();
+  const stopWritten = deferred();
+  const load = f.storage.load.getMockImplementation();
+  const writeStop = f.storage.queueStop.getMockImplementation();
+  if (!load || !writeStop) throw new Error("Expected the storage implementations");
+  try {
+    await Promise.all([owner.engine.ready, reader.engine.ready]);
+    await owner.engine.close();
+    f.storage.load.mockImplementationOnce(async () => {
+      restoreStarted.resolve();
+      await finishRestore.promise;
+      return load();
+    });
+    f.grantLock();
+    await restoreStarted.promise;
+    expect(reader.engine.getState().readOnly).toBe(true);
+    f.storage.queueStop
+      .mockRejectedValueOnce(new DOMException("I/O fault", "UnknownError"))
+      .mockImplementationOnce(async (...args) => {
+        const generation = await writeStop(...args);
+        stopWritten.resolve();
+        return generation;
+      });
+
+    const stop = reader.engine.stop();
+    try {
+      await expect(
+        Promise.race([stopWritten.promise.then(() => "written"), stop.then(() => "returned")]),
+      ).resolves.toBe("written");
+      expect(reader.engine.getState().readOnly).toBe(true);
+    } finally {
+      finishRestore.resolve();
+      await stop;
+    }
+    expect(f.storage.queueStop).toHaveBeenCalledTimes(2);
+    expect(reader.engine.getState()).toMatchObject({ stopped: true, storageNotice: "" });
+    expect(f.storage.clear).not.toHaveBeenCalled();
+  } finally {
+    finishRestore.resolve();
+    await reader.engine.close();
     await owner.engine.close();
   }
 });
