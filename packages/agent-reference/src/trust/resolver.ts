@@ -8,9 +8,8 @@
  * kind of party. Every answer carries the path that produced it, when it was checked and
  * when it expires.
  *
- * The own list for sources is the local trust store's source-authority rules, so the gate and
- * the pilot's domain handlers read the same rules. Roots and registers here are synthetic
- * in-memory fixtures.
+ * For sources, the principal's blocks take precedence over the local trust store's
+ * source-authority rules. Roots and registers here are synthetic in-memory fixtures.
  */
 import type { Iri } from "../core/types.js";
 import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
@@ -198,9 +197,7 @@ export class TrustResolver {
     const question = `Is ${name(input.source)} an authority for ${input.claimType} claims${
       input.subject ? ` about ${name(input.subject)}` : ""
     }?`;
-    const blocked = this.pinnedOnly
-      ? (this.opts.ownList ?? []).find((e) => e.party === input.source && e.block)
-      : undefined;
+    const blocked = this.opts.ownList?.find((e) => e.party === input.source && e.block);
     const a = blocked
       ? {
           outcome: "not-accepted" as const,
