@@ -272,9 +272,14 @@ the gate seals the message and records those verdicts in agent-audit. The
 
 The executor-only `@jeswr/agent-channels/a2a/send` and `…/mcp/send` halves carry a
 gate-released compact JWS to a peer's A2A endpoint or a remote MCP tool server. Nothing
-sends over A2A or MCP by default: a trusted preload that composes the executor
-(daemon source cannot import send subpaths) adds them explicitly, with endpoints
-from operator configuration only:
+sends over A2A or MCP by default. The daemon does not build them itself: the layer lint
+keeps send subpaths executor-only, so daemon source cannot import them, and the
+executor (with its bindings, accounts and token provider) is composed by the operator's
+trusted preload, the same place every other send half is configured. That preload adds
+them explicitly, with endpoints from operator configuration only.
+`test/carriage-send-e2e.test.ts`, the one daemon file the lint lets import these two
+subpaths, is the reference composition: gate release, the real projector, executor
+transmit over loopback, reply intake and the gate's verdict, for both bindings.
 
 ```ts
 import { createA2aSend } from "@jeswr/agent-channels/a2a/send";
@@ -289,7 +294,9 @@ const a2a = createA2aSend({
   peers: [{ actor: "https://peer.example/#agent", endpoint: "https://peer.example/a2a" }],
 });
 const mcp = createMcpSend({
-  account: toolAccount, // TokenProvider.send returns the channel token for this server only
+  // TokenProvider.send must return { access: "send", accessToken, resource } with resource
+  // equal to the pinned endpoint; any other grant is refused before any request (TR-7).
+  account: toolAccount,
   verify: gate.verifyOwn,
   receiveReply: replies.mcp,
   peer: { actor: "https://tools.example/#agent", endpoint: "https://tools.example/mcp" },
@@ -298,7 +305,9 @@ const mcp = createMcpSend({
 ```
 
 The peer is chosen by the signed `to.actor`; content, agent cards and responses never
-supply an endpoint. Responses are read under a byte bound (64 KiB by default).
+supply an endpoint. The transport cancels a response past its byte bound (64 KiB by
+default). The approval preview is the signed message followed by the pinned endpoint in
+the executor's human-text section, so projection accepts it.
 HTTP status, A2A task state and MCP `isError` carry no verdict (TR-8).
 `createCarriageReplies` passes a response that declares a signed copy to
 `gate.receiveCarriage` as `a2a-result` or `mcp-result` carriage, with
@@ -306,10 +315,13 @@ HTTP status, A2A task state and MCP `isError` carry no verdict (TR-8).
 by the peer, its signed `inReplyTo` names that sent outbox message, it stays in the same
 conversation, and it comes from the sent message's recipient (TR-4); otherwise it is
 refused (`wrong-audience`, `bad-signature`, `not-authorised` for an MCP result naming
-another server's token, or `malformed`). A response without a signed copy, such as a
-peer gate's unsigned receipt, is never treated as a reply and never reaches the gate.
-Only an admitted reply counts as a reply. The executor records the send as
-accepted when the reply is admitted or the status is 2xx, and as uncertain otherwise.
+another server's token, or `malformed`). The MCP intake checks that against the resource
+the send grant was issued for (`sent.resource`); without one, the response is not a
+reply. A response without a signed copy, such as a peer gate's unsigned receipt, is never
+treated as a reply and never reaches the gate. Only an admitted reply counts as a reply.
+The executor records the send as accepted when a reply is admitted or when a 2xx body is
+the JSON-RPC result for the sent ID (and, for MCP, not `isError`), and as uncertain
+otherwise, including a 2xx JSON-RPC error.
 
 The reference bindings make no idempotency guarantee, so neither send half offers
 lookup or idempotent resend: an unresolved attempt stays uncertain for the operator,

@@ -103,8 +103,10 @@ intake for the channels A2A and MCP send halves, and the `a2a-result`/`mcp-resul
 gate carriage with `replyTo`. Keep TR-8: never derive a verdict from HTTP status, task
 state or `isError`, and never pass unsigned content to the gate as a reply. Keep TR-4:
 `replyTo` must reach the runtime as `directHttp.replyTo`, so a reply correlates with the
-sent outbox message and its conversation. Daemon code must not import send subpaths;
-operators compose them in the trusted preload. `mcp-http` is the cloud ID for remote MCP;
+sent outbox message and its conversation. MCP intake uses the grant's `sent.resource`,
+never the endpoint, and refuses without it. Daemon code must not import send subpaths;
+operators compose them in the trusted preload. Only `test/carriage-send-e2e.test.ts` may
+import `a2a/send` and `mcp/send` (a narrow layer-lint exception) for the end-to-end test. `mcp-http` is the cloud ID for remote MCP;
 `mcp` stays local-only.
 
 Installer confirmation precedes all filesystem writes. Refuse existing plist files

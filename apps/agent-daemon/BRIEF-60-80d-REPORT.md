@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1) -->
 
 # Brief 60-80d report: A2A and MCP send carriage (sst-ans.30; TR-1, TR-4, TR-8)
 
@@ -146,14 +147,11 @@ changes, no new dependencies and no network beyond 127.0.0.1 in tests.
 
 ### Remaining limits
 
-- **No end-to-end test of real binding to real gate in one test.**
-  - Layer lint forbids daemon source and tests from importing `@jeswr/agent-channels/*/send`
-    (fixture `scripts/__fixtures__/agent-layers/daemon-send`), and channels cannot import
-    agent-reference or the daemon.
-  - The channels tests therefore prove the send halves against reference-generated golden
-    bodies with a stub `receiveReply`. The daemon tests prove the reply intake and gate
-    against real reference frames sent by a test-local sender.
-  - The two halves meet only at the typed `CarriageResponse`/`SentMessage` contract.
+Superseded items from round 1 are marked; see "Review round 1" below.
+
+- **End-to-end test (resolved in round 1).** A narrow layer-lint exception now lets
+  `apps/agent-daemon/test/carriage-send-e2e.test.ts`, and only that file, import the two
+  bare send subpaths; it composes the real binding, projector, executor and gate.
 - **Synthetic peers.** The daemon tests build pinned peers with the same `Cast` fixture
   that `src/testing.ts` uses, not with `createTestGate` itself. `createTestGate` uses the
   deny-all mandate, so it cannot release a message.
@@ -163,12 +161,15 @@ changes, no new dependencies and no network beyond 127.0.0.1 in tests.
   - A peer reply that is a document packet with large attachments therefore needs a
     larger `maxResponseBytes`.
   - The outgoing base64 copy is capped at 16 KiB (the reference string bound).
-- **Delivery record.** A 2xx response without an admitted reply is recorded as accepted
-  delivery: the peer's HTTP layer took the bytes. It does not mean the peer acted. Only
-  the gate's admission of a correlated signed reply shows that.
-- **MCP preflight.** Discovery and the tool list are fetched on every attempt, after
-  `TokenProvider.send` and before the dispatch fence. They are read-only requests, but they
-  present the bearer token, which is bound to the pinned server.
+- **Delivery record (tightened in round 1).** Without an admitted reply, only a 2xx JSON-RPC
+  result for the sent ID (for MCP, not `isError`) is recorded as accepted delivery. It does
+  not mean the peer acted; only the gate's admission of a correlated signed reply shows that.
+- **MCP preflight (fenced in round 1).** Discovery and the tool list are fetched on every
+  attempt. Each request is now fenced like the call; they still present the bearer token,
+  which the grant's `resource` binds to the pinned server.
+- **MCP SSE responses.** The call sends the reference `Accept: application/json,
+  text/event-stream` (the reference server requires both). A reply in an SSE body is not
+  parsed: it is not a reply, and the send is uncertain unless a JSON result arrives.
 - **No retry resolution.** There is no lookup or idempotent resend, because the reference
   makes no promise, so operators resolve uncertain attempts.
 - **Changed profile IDs.** The `A2A_DATA_PART` and `MCP_STRUCTURED` constants changed IDs
@@ -179,11 +180,32 @@ changes, no new dependencies and no network beyond 127.0.0.1 in tests.
 
 ### Recommended follow-ups
 
-- Give operators a channels-side test composition, or a narrowly scoped layer-lint
-  exception for one daemon integration test. Either would let one test drive
-  `createA2aSend`/`createMcpSend` into `createCarriageReplies` end to end.
+- Daemon composition of the send halves from operator configuration (one account per
+  pinned MCP resource) is deferred to the trusted preload; file a tracker bead if the
+  daemon should build them itself, which needs a lint decision.
+- Parse a single bounded SSE `message` event in the MCP intake if real servers answer in SSE.
 - If the reference A2A or MCP binding gains an idempotency key or a status lookup, add
   `lookup`/`idempotentResend` to the send halves.
 - Optionally cache MCP discovery and the tool list per binding for their `ttlMs`.
 - Optionally verify A2A agent cards (`checkAgentCard`) against the pinned key at
   configuration time.
+
+## Review round 1
+
+Reviews: `reviews/60-80d-gpt-review-1.md` and `reviews/60-80d-claude-review-1.md` (both FAIL).
+Each fix has a test that fails on the pre-round source (verified by stashing the source and
+rerunning: 9 channel tests, and 5 daemon tests including all 4 end-to-end tests, fail).
+
+| Finding | Severity | Fix | Test (fails before) |
+| --- | --- | --- | --- |
+| Previews fail executor projection with preview-mismatch | high (GPT) | Preview is `withSignedMessage(...)`: the signed message, then the human-text heading and `Carried over <A2A or MCP> to the endpoint the operator pinned:\n<endpoint>`, the executor's supported layout | `carriage-send.test.ts` checks the executor rule for both bindings; `carriage-send-e2e.test.ts` projects through `createDaemonOutboxProjector` (the executor's `createOutboxProjector`) and transmits through `createExecutor` for both |
+| MCP token not bound to the destination; intake fabricated the resource | high (GPT) / medium (Claude) | `SendGrant.resource` (channels and executor types, optional). MCP `authorize` refuses a grant whose resource is missing or differs from the pinned endpoint before any request (not-sent). `SentMessage.resource` carries the real grant resource; the MCP intake uses it and refuses without it | two-server test: grants for server A, another path or none send zero requests to either server; daemon intake without `resource` is not a reply and never calls the gate |
+| Preflight requests unfenced | medium (both) | Every exchange runs `current()` + `io.assertAuthority()` in `beforeDispatch`; only `tools/call` calls `dispatched()` | happy path fences 3 times; preflight-refusal cases fence once per request; a halt after discovery stops `tools/list` (rejects with the fence's error); an expiry after discovery stops it unsent |
+| 2xx recorded as delivered whatever the body | medium (Claude) | Accepted only when the gate admits a reply, or the 2xx body is JSON-RPC 2.0 with the sent ID, a `result` object and no `error` (MCP: not `isError: true`). Otherwise uncertain. JSON-RPC errors stay uncertain, not not-sent: the request was dispatched and the reference promises nothing about the peer's processing | TR-8 table: 200 refusal, 200 JSON-RPC error, wrong ID, wrong version, non-object result, non-JSON and 204 are uncertain; MCP `isError` and JSON-RPC error results are uncertain; e2e records an unsigned 500 JSON-RPC error as `uncertain` |
+| Response bound applied after the transport buffered 1 MiB | medium (GPT) | `OriginFetchOptions.maxResponseBytes` sets the outer guard's `maxBytes` and is passed to the transport factory as `maxBytes`; the send halves pass their bound | a peer that streams 80 KiB and never ends is cancelled well before the guard deadline (fails by timeout before); origins test for the configured cap and its validation |
+| `tools` array-like object accepted | low (GPT) | `Array.isArray(tools)` in the tool-list checks | `{ 0: tool, length: 1 }` refused before the call |
+| Missing reply cases | low (GPT) | none needed | correlated signed `refuse` under HTTP 200 is admitted as the gate's verdict; a correlated reply signed by another pinned actor is refused `wrong-audience` |
+| Daemon tests did not use the send halves | low (Claude) | narrow lint exception for `apps/agent-daemon/test/carriage-send-e2e.test.ts`, bare `a2a/send` and `mcp/send` specifiers only | `test/agent-layers.test.mjs` admits only that file's two bare imports; other send subpaths, relative paths, other daemon tests and daemon source stay refused |
+| Daemon composes neither send half | low (Claude) | README states why: send subpaths are executor-only and the executor is composed in the trusted preload; the e2e test is the reference composition | docs only |
+| MCP SSE reply dropped | low (Claude) | not changed: the reference server requires the SSE Accept value; documented as a limit | none |
+| `gate.ts` overlaps lane B | low (Claude) | no further `gate.ts` edits in this round | none |
