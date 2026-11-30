@@ -1386,7 +1386,7 @@ export class InboundGate {
     return { pointer: p, claim: { ...p.item, subject: p.owner, terms: p.terms.supplier } };
   }
 
-  /** Auxiliary publishers are assessed with the same authority policy as claim issuers. */
+  /** Auxiliary publishers use their scoped policy with the principal's veto. */
   private readonly assessAuxiliarySource = (lookup: SourceLookup) => {
     const { assessment, resolution } = assessSourceAuthority(
       lookup,
@@ -1410,6 +1410,8 @@ export class InboundGate {
     verdict: Verdict;
     reason?: string;
     claim?: Claim;
+    signer?: PinnedKey;
+    indexBlock?: Resolution;
     verifiedCondition?: false;
     methodOverride?: string;
     resolution?: Resolution;
@@ -1551,7 +1553,7 @@ export class InboundGate {
       s.derivation &&
       ((s.derivation as JsonObject).assurance === "recomputed" || opaqueDerivation(s as JsonObject))
     )
-      return { verdict: "pass", reason: "source-accepted", claim: s };
+      return { verdict: "pass", reason: "source-accepted", claim: s, signer: check.signer };
     const about = sourceSubject ?? subject;
     const input = {
       evaluator: this.deps.identity.actor,
@@ -1570,6 +1572,21 @@ export class InboundGate {
         claim: s,
         ...(resolution ? { resolution } : {}),
       };
+    // A signed attestation also relies on the verified actor-to-party binding.
+    if (
+      outcome === "accepted" &&
+      metadata.method === "derived" &&
+      (s.derivation as JsonObject | undefined)?.assurance === "attested" &&
+      check.signer?.role === "actor" &&
+      check.signer.party
+    ) {
+      const block = this.deps.gate.resolver?.resolveSourceBlock({
+        ...input,
+        source: check.signer.party,
+      });
+      if (block)
+        return { verdict: "fail", reason: "source-not-authoritative", claim: s, resolution: block };
+    }
     const verdict: Verdict =
       outcome === "accepted" ? "pass" : outcome === "unresolved" ? "indeterminate" : "fail";
     const reason =
@@ -1836,11 +1853,13 @@ export class InboundGate {
     }
     if (
       phase === "source" &&
+      !r.indexBlock &&
       r.verdict === "pass" &&
       r.claim?.claimType === "mortgage.product" &&
       this.deps.gate.trustedIndex &&
       need.carriedBy === this.deps.gate.trustedIndex.source
     ) {
+      let indexBlock: Resolution | undefined;
       const ok = await checkIndexReceipt(
         item,
         need.messageEvidence ?? [],
@@ -1849,12 +1868,36 @@ export class InboundGate {
         this.deps.now(),
         this.deps.identity.actor,
         (entry) => this.deps.record(entry),
-        this.assessAuxiliarySource,
+        (lookup) => {
+          const { assessment, resolution } = assessSourceAuthority(
+            lookup,
+            this.deps.trust,
+            this.deps.gate.resolver,
+          );
+          indexBlock = resolution;
+          return assessment;
+        },
       );
       if (!ok) {
-        r = { ...r, verdict: "fail", reason: "evidence-invalid" };
+        r = indexBlock
+          ? { ...r, indexBlock }
+          : { ...r, verdict: "fail", reason: "evidence-invalid" };
         cache.set(item.value, r);
       }
+    }
+    if (r.indexBlock) {
+      if (phase === "source" && r.claim) {
+        const reason = "source-not-authoritative";
+        this.verdictEvent(
+          "source",
+          "fail",
+          "The principal blocked the index that supplied this receipt.",
+          { reason, ...resolutionTrace(r.indexBlock, this.deps.gate) },
+          { kind: "withheld-statement", evidence: item, claim: r.claim },
+        );
+        this.failedClaim(r.claim, reason, need.taskId ?? need.task);
+      }
+      return false;
     }
     let c = r.claim;
     let label = c ? this.labelOf(c) : "A relayed statement";
@@ -1970,6 +2013,7 @@ export class InboundGate {
       }
       const result = await verifyOpaqueDerivation({
         statement: c as JsonObject,
+        signer: r.signer,
         gate: this.deps.gate,
         purpose: need.purpose ?? "",
         at: this.deps.now(),

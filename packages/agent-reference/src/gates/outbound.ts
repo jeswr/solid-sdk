@@ -34,6 +34,7 @@ import type {
 import type { PodGrant } from "../standins/pod-access.js";
 import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
 import { termsLinks } from "../trace/linked.js";
+import type { Resolution } from "../trust/resolver.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
@@ -419,7 +420,11 @@ export class OutboundGate {
     return false;
   }
 
-  rejectEffect(intent: ActionIntent, reason: string): readonly CheckVerdict[] {
+  rejectEffect(
+    intent: ActionIntent,
+    reason: string,
+    resolution?: Resolution,
+  ): readonly CheckVerdict[] {
     this.setAction(intent);
     const verdicts: CheckVerdict[] = [];
     this.verdict(
@@ -428,10 +433,32 @@ export class OutboundGate {
       "evidence",
       "fail",
       `The effect is stopped before execution: ${reason}.`,
-      { reason },
+      { reason, ...(resolution ? resolutionTrace(resolution, this.deps.gate) : {}) },
     );
     this.decide("stop", "Required effect evidence is unavailable or withdrawn.", reason);
     return verdicts;
+  }
+
+  private refuseBlockedDeliberation(
+    verdicts: CheckVerdict[],
+    subject: string,
+    resolution: Resolution,
+  ): "source-not-authoritative" {
+    const reason = "source-not-authoritative";
+    this.verdict(
+      verdicts,
+      subject,
+      "disclosure",
+      "fail",
+      "The principal blocked the platform that recorded the approvals.",
+      { reason, ...resolutionTrace(resolution, this.deps.gate) },
+    );
+    this.decide(
+      "stop",
+      "The platform's record cannot establish approval to rely on this definition.",
+      reason,
+    );
+    return reason;
   }
 
   /** Profile key control and trust/representation remain separate checks. */
@@ -1508,6 +1535,10 @@ export class OutboundGate {
           scope.recipient,
           this.deps.now(),
         );
+      if (typeof approved === "object") {
+        const reason = this.refuseBlockedDeliberation(verdicts, subject, approved);
+        return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+      }
       if (!approved && actionApprovalUnavailable)
         return stopForRequiredApproval(actionApprovalUnavailable);
       this.verdict(
@@ -2968,6 +2999,10 @@ export class OutboundGate {
           intent.recipient,
           this.deps.now(),
         );
+      if (typeof approved === "object") {
+        this.setAction(intent);
+        return finish("stop", this.refuseBlockedDeliberation(verdicts, digest, approved));
+      }
       this.verdict(
         verdicts,
         digest,

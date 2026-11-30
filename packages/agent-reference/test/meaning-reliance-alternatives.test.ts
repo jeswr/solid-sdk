@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { scenarioSchema } from "../src/engine/schema.js";
 import * as quality from "../src/gates/quality.js";
 
 const root = join(import.meta.dirname, "..");
@@ -120,6 +121,47 @@ it("requires principalsâ€™ exact-exchange term approvals rather than the agentsâ
     paths[1]?.trace?.events.find((event) => event.fact?.claimType === "term.deliberation")?.fact
       ?.value,
   ).toMatchObject({ principalApprovals: 0 });
+}, 300_000);
+
+it("refuses negotiated meaning from a blocked platform with both exact-exchange approvals", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-main");
+  const configuration = scenario.configurations.find(({ id }) => id === "meaning-negotiated")!;
+  const platform = "https://deliberation.example/#platform";
+  scenario.trust.ownLists["sam-agent"]!.push({ party: platform, tasks: [], block: true });
+  configuration.world.branches = [];
+  const script = scenarioSchema.shape.script.parse(configuration.world.script);
+  const consent = script.findIndex(({ id }) => id === "consent");
+  const baselineConsent = scenario.script.findIndex(({ id }) => id === "consent");
+  if (consent < 0 || baselineConsent < 0) throw new Error("Missing consent step.");
+  scenario.script = scenario.script.slice(0, baselineConsent);
+  configuration.world.script = script.slice(0, consent);
+  const [path] = await runScenario(profile, scenario, {
+    configuration: configuration.id,
+    compare: false,
+  });
+  const events = path?.trace?.events;
+  expect(
+    events?.find((event) => event.fact?.claimType === "term.deliberation")?.fact?.value,
+  ).toMatchObject({
+    principalApprovals: 2,
+  });
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "disclosure",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      resolution: expect.objectContaining({
+        path: expect.arrayContaining([
+          expect.objectContaining({ kind: "own-list", says: expect.stringContaining("blocked") }),
+        ]),
+      }),
+    }),
+  );
+  expect(
+    events?.some(
+      (event) => event.check === "disclosure" && event.caption.includes("principals approved"),
+    ),
+  ).toBe(false);
 }, 300_000);
 
 it("uses an accepted index certificate and falls back to per-record freshness outside its category", async () => {

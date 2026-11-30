@@ -8,6 +8,7 @@ import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
 import { memoryLink } from "../trace/linked.js";
 import type { TraceSink } from "../trace/recorder.js";
+import { assessSourceAuthority, type Resolution, type TrustResolver } from "../trust/resolver.js";
 
 export const negotiatedMeaningSchema = z.strictObject({
   platform: z.string(),
@@ -182,7 +183,8 @@ export class FictionalDeliberationPlatform {
     at: string,
     trust: TrustStore,
     verifier: string,
-  ): boolean {
+    resolver?: TrustResolver,
+  ): boolean | Resolution {
     const record = this.records.get(exchange);
     if (
       !record ||
@@ -192,15 +194,7 @@ export class FictionalDeliberationPlatform {
       !record.proposal.strings("principals").includes(peer)
     )
       return false;
-    const authority = trust.assessSource({
-      evaluator: verifier,
-      source: this.identity,
-      claimType: "term.deliberation",
-      subject: this.settings.term,
-      at,
-    });
-    if (authority.outcome !== "accepted") return false;
-    return record.proposal
+    const approved = record.proposal
       .strings("principals")
       .every((person) =>
         record.approvals.some(
@@ -209,5 +203,18 @@ export class FictionalDeliberationPlatform {
             Date.parse(approval.string("validUntil")!) > Date.parse(at),
         ),
       );
+    if (!approved) return false;
+    const { assessment, resolution } = assessSourceAuthority(
+      {
+        evaluator: verifier,
+        source: this.identity,
+        claimType: "term.deliberation",
+        subject: this.settings.term,
+        at,
+      },
+      trust,
+      resolver,
+    );
+    return resolution ?? assessment.outcome === "accepted";
   }
 }

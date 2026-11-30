@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import type { Scenario } from "../src/engine/schema.js";
 
 it("uses only scoped own-list keys, confines the mortgage, and withholds the stranger returned by the index", async () => {
   const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
@@ -106,6 +107,19 @@ it("requires an unexpired cached registration for an offline regulated-role rest
   const party = "urn:lender";
   const at = "2026-11-13T09:00:00Z";
   const expiresAt = "2026-11-14T09:00:00Z";
+  const root = "urn:root";
+  const register = "urn:register";
+  const pinnedRegistrations = [
+    {
+      id: "urn:entry",
+      party,
+      authorizedFor: [task],
+      status: "authorized" as const,
+      expiresAt,
+      root,
+      register,
+    },
+  ];
   const options = {
     principal: "Sam",
     trust: TrustStore.empty("urn:sam"),
@@ -117,19 +131,60 @@ it("requires an unexpired cached registration for an offline regulated-role rest
   expect(new TrustResolver(options).resolveRecipient(input).outcome).toBe("no-route");
   const resolver = new TrustResolver({
     ...options,
-    pinnedRegistrations: [
-      {
-        id: "urn:entry",
-        party,
-        authorizedFor: [task],
-        status: "authorized",
-        expiresAt,
-      },
-    ],
+    pinnedRegistrations,
   });
   expect(resolver.resolveRecipient(input)).toMatchObject({
     outcome: "accepted",
     expires: expiresAt,
   });
   expect(resolver.resolveRecipient({ ...input, at: expiresAt }).outcome).toBe("not-accepted");
+  for (const blocked of [root, register]) {
+    const blockedResolver = new TrustResolver({
+      ...options,
+      ownList: [...options.ownList, { party: blocked, tasks: [], block: true }],
+      pinnedRegistrations,
+    });
+    const result = blockedResolver.resolveRecipient(input);
+    expect(result.outcome).toBe("blocked");
+    expect(result.path).toContainEqual(
+      expect.objectContaining({
+        kind: "own-list",
+        says: expect.stringContaining(blocked),
+      }),
+    );
+    expect(blockedResolver.resolveRecipient({ ...input, at: expiresAt }).outcome).toBe(
+      "not-accepted",
+    );
+  }
 });
+
+it("excludes a blocked register before provisioning the offline mortgage snapshot", async () => {
+  const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
+  const configuration = scenario.configurations.find(({ id }) => id === "trust-pinned-list")!;
+  configuration.world.branches = [];
+  const trust = configuration.world.trust as Pick<Scenario["trust"], "ownLists">;
+  const entries = trust.ownLists["sam-agent"];
+  const register = scenario.trust.root?.delegates.find(
+    ({ answersFor }) => answersFor === "lenders",
+  );
+  if (!entries || !register) throw new Error("Offline registration fixture is missing.");
+  const block = { party: register.id, tasks: [], block: true };
+  scenario.trust.ownLists["sam-agent"]!.push(block);
+  entries.push(block);
+  const consent = scenario.script.findIndex(({ id }) => id === "consent");
+  if (consent < 0) throw new Error("Missing consent step.");
+  scenario.script = scenario.script.slice(0, consent);
+  const [path] = await runScenario(profile, scenario, {
+    configuration: configuration.id,
+    compare: false,
+  });
+  expect(path?.trace?.events).toContainEqual(
+    expect.objectContaining({
+      agent: "sams-agent",
+      check: "data-terms",
+      verdict: "fail",
+      reason: "not-authorised",
+      caption: expect.stringContaining("registration"),
+    }),
+  );
+}, 180_000);

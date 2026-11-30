@@ -2272,25 +2272,6 @@ async function runPath(
       : [];
     const ownList = scenario.trust.ownLists[agent.id];
     const pinnedOnly = configuration.id === "trust-pinned-list";
-    // Provision the fictional offline agent with an expiring snapshot of its pinned parties'
-    // register entries. The pins and the registers supply different facts.
-    const pinnedRegistrations = pinnedOnly
-      ? scenario.trust.root?.delegates.flatMap(({ entries, answerTtlMs }) =>
-          entries.flatMap((entry) => {
-            const pin = ownList?.find(({ party }) => party === entry.party);
-            return pin?.expiresAt && !pin.block
-              ? [
-                  {
-                    ...entry,
-                    expiresAt: new Date(
-                      Math.min(Date.parse(pin.expiresAt), now().getTime() + answerTtlMs),
-                    ).toISOString(),
-                  },
-                ]
-              : [];
-          }),
-        )
-      : undefined;
     const gate: GateContext = {
       ...(accessPod
         ? {
@@ -2670,6 +2651,7 @@ async function runPath(
                   at,
                   trust,
                   cast.get(agent.id).identity.actor,
+                  gate.resolver,
                 ),
             },
           }
@@ -2735,7 +2717,7 @@ async function runPath(
         ownList,
         root: scenario.trust.root,
         ownListOnly: pinnedOnly,
-        pinnedRegistrations,
+        ...(pinnedOnly ? { pinRegistrationsAt: now().toISOString() } : {}),
         name,
         ...(scenario.trust.answeredRegisters?.[agent.id]
           ? { answeredRegisters: scenario.trust.answeredRegisters[agent.id] }

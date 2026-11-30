@@ -122,3 +122,62 @@ read-only. The trace, outline, and manifest paths are clean.
 - The TypeScript build and generated-file copy, package `pnpm run typecheck`,
   Biome at error level on the changed TypeScript files, and the RDF pipeline
   guard passed. All Vitest commands used one worker and a 2048 MiB Node heap.
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.275c) -->
+
+## Round 3
+
+All nine round-two findings reproduced on PR head `1e9c536ef`. Each finding
+had a regression that failed on the expected decision or trace assertion.
+
+| Finding | Regression and fix |
+| --- | --- |
+| High — Shared source adapter changes policy | `trust-source-block.test.ts` exposed a register grant after the original subject-scoped rule rejected the source. The adapter now preserves the caller’s original assessment and vetoes an accepted result only when the own list blocks that source. |
+| High — Actor key represents a blocked party | `trust-source-block-opaque.test.ts` exercised valid attestations with and without an opaque proof, both signed by an actor pinned to a blocked party. The gate checks the authenticated actor-to-party binding wherever the signature supplies attester authority. The block path identifies the matching party, and a refused proof leaves the request nonce available. |
+| High — Sender pins and unknown-sender holds | `capabilities.test.ts` exercised a blocked party with and without a current purpose pin, plus a peer relying on a blocked register. Inbound refuses each with the source resolution before making a new hold or handing the message to the core. A signed approval of an existing hold rechecks the sender’s block before adding a pin. |
+| High — Offline registration authority | `trust-pinned-mortgage.test.ts` showed that a cached role survived a block on its root or register and that the mortgage scenario could still rely on the blocked register. Provisioning excludes blocked routes and retains both authority identities per cached entry. Lookups recheck those identities on current registrations. |
+| High — Direct service authority | `single-use.test.ts` exercised an otherwise valid escrow release. The runtime records the authority block before requesting status or redemption. `meaning-reliance-alternatives.test.ts` exercised valid exact-exchange approvals from a blocked platform. The outbound acceptance and disclosure gates both stop when the platform’s authority is vetoed and attach the block path. |
+| Medium — Unrelated register suppresses a reply | `trust-source-block.test.ts` covers both fixture and admitted-answer routes. `capabilities.test.ts` exercises the verified-peer reply itself. A register block vetoes an accepted result only when that register supplied the first matching entry. An unlisted peer still receives `no-route`, with the excluded register visible in the path. |
+| Medium — Independently proved results are refused | `trust-source-block-opaque.test.ts` and `joint.test.ts` exercised an independently verified result signed by a blocked presenter. DER-18 requires the deriver’s authority for `attested` assurance. The gate therefore looks up the presenter as an authority for attested results and verifies the rule, issuer and subject bindings of proved results independently. Joint results still require verification of the roster attestations and contributions. Blocked input issuers still fail their source checks. |
+| Medium — False lender signature failure | `trust-index-proofs.test.ts` detected a lender signature-failure caption for an intact lender statement. The index block now has its own source refusal and trace path, with the lender’s verification result preserved. |
+| Low — Duplicate positive entries | `trust-source-block.test.ts` showed that a later scope widened the first own-list entry and that removing an earlier rejected register entry could expose a later grant. The resolver scans for a direct block, then preserves the first positive own-list entry and first matching register entry. |
+
+The resolver checks the scope and status of a cached answer to determine whether
+the blocked route would have supplied authority. The answered-register test
+checks the number of cache reads, the rejected outcome, and the block evidence
+used in the trace.
+
+### Trace verification
+
+`check-no-trace-change.mjs` passed with 295 manifest runs, zero disagreements, and
+five pre-existing blocked runs. The generator rewrote its index and five mortgage
+traces. All six matched the output of a separate `origin/main` build at
+`4191b9949` byte for byte with the same commit metadata. The trace, outline, and
+manifest paths are clean after the trace-only restore through a temporary Git
+index.
+
+### Verification
+
+- The TypeScript build and generated-file copy, package typecheck, Biome at
+  error level on the 16 changed TypeScript files, and RDF pipeline guard passed.
+- All seven engine data-contract tests and all 11 browser-platform tests passed.
+- The compiled resolver passed 768 comparisons across source lookups, recipient
+  lookups, and offline snapshots. The comparisons covered authority status,
+  task and claim scope, selection order, and linked evidence for retained entries.
+- The 108-file reference run covered every direct test importer, the conformance
+  matrix, scenario runs, and record corpus. It reported 1,199 passes, one existing
+  expected warm-cache trace failure, and 35 existing skips. Its sole failed
+  assertion was the signed-attestation regression, which loaded the pre-fix
+  transform already cached in that process.
+- The fresh final-code run passed all 20 files and 224 tests, including the
+  signed-attestation regression, the index trace, and the inbound and derivation
+  importers. It retained the existing expected warm-cache failure and 23 skips
+  tied to the optional proof coverage in that selection. Both reference runs
+  used the locally available aggregate bundle.
+- The gate-adapter setup test and the daemon memory tests passed. One daemon
+  cloud test passed and the other 37 stopped at setup with `listen EPERM` on
+  `127.0.0.1`. The main daemon suite initially could not resolve missing
+  workspace build artifacts. All 111 tests passed on retry with a temporary
+  Vitest config that resolves those missing exports to the workspace sources.
+
+All Vitest runs used one worker and a 2048 MiB Node heap.

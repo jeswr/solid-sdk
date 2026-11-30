@@ -4,6 +4,7 @@
 import { digestOf } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
 import type { GateContext } from "../gates/common.js";
+import type { PinnedKey } from "../mechanisms/trust.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
 import type { Resolution } from "../trust/resolver.js";
 import { queryPolicyOptions, SPARQ_ZK_QUERY } from "./adapters/sparq-zk-query.js";
@@ -163,6 +164,7 @@ export function proofPolicy(
 }
 export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
+  signer?: Pick<PinnedKey, "subject" | "role" | "party">;
   gate: GateContext;
   purpose: string;
   at: string;
@@ -201,22 +203,6 @@ export async function verifyOpaqueDerivation(input: {
   const proof = d.proof as JsonObject | undefined,
     joint = d.joint as JsonObject | undefined;
   const method = String(proof?.method ?? joint?.method ?? "");
-  const blockedAttester = gate.resolver?.resolveBlock(
-    String(s.issuer),
-    input.at,
-    `May the receiver rely on ${gate.name?.(String(s.issuer)) ?? s.issuer} to sign this derived statement?`,
-    { says: "The principal blocked this source." },
-  );
-  if (blockedAttester) {
-    event({
-      clause: "DER-13a",
-      ok: false,
-      reason: "source-not-authoritative",
-      text: "The receiver cannot rely on the blocked deriver's signature.",
-      resolution: blockedAttester,
-    });
-    return fail("source-not-authoritative");
-  }
   const holder = gate.attestedDerivers?.some(
     (a) => a.deriver === d.deriver && a.rule === rule.id && a.purposes.includes(purpose),
   );
@@ -271,6 +257,33 @@ export async function verifyOpaqueDerivation(input: {
       "The output and deriver must match the signed statement.",
     );
     return fail("derivation-not-verified");
+  }
+  // DER-18 gives the deriver source authority only when the assurance is attested.
+  if (d.assurance === "attested" && gate.resolver) {
+    const signer = input.signer;
+    const parties = new Set([
+      String(s.issuer),
+      signer?.subject,
+      signer?.role === "actor" ? signer.party : undefined,
+    ]);
+    for (const party of parties) {
+      if (!party) continue;
+      const resolution = gate.resolver.resolveBlock(
+        party,
+        input.at,
+        `May the receiver rely on ${gate.name?.(party) ?? party} to attest this derived statement?`,
+        { says: "The principal blocked this source." },
+      );
+      if (!resolution) continue;
+      event({
+        clause: "DER-18",
+        ok: false,
+        reason: "source-not-authoritative",
+        text: "The receiver cannot rely on the blocked deriver's signature.",
+        resolution,
+      });
+      return fail("source-not-authoritative");
+    }
   }
   if (d.assurance === "joint" && joint && fixed && protocol && jointEntry) {
     if (fixed.consumed || inFlight.has(fixed)) return fail("replay-conflict");

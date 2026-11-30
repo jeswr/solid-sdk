@@ -9,6 +9,9 @@ import { patch, runScenario } from "../src/engine/run.js";
 import { checkOrganisationApprovals } from "../src/gates/approvals.js";
 import { GateMemory } from "../src/gates/common.js";
 import { paymentBinding } from "../src/gates/payment.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { TrustResolver } from "../src/trust/resolver.js";
+import { controlsFixture, operation, principal, sender } from "./helpers/runtime-controls.js";
 
 const root = join(import.meta.dirname, "..");
 const run = async (id: string) => {
@@ -108,6 +111,151 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
   const events = (await runScenario(profile, denied, { compare: false }))[0]?.trace?.events ?? [];
   expect(events.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
 });
+
+it.each([
+  false,
+  true,
+])("refuses a blocked inbound party without a trust hold (purpose pin: %s)", async (pinned) => {
+  const { profile, scenario } = loadCase(root, "flat-share");
+  const party = "urn:fictional:alex";
+  scenario.trust.ownLists["blair-agent"] = [
+    ...(pinned
+      ? [
+          {
+            party,
+            tasks: ["urn:op:flat-share"],
+            purposes: ["urn:purpose:flat-share"],
+            expiresAt: "2026-12-31T00:00:00.000Z",
+          },
+        ]
+      : []),
+    { party, tasks: [], block: true },
+  ];
+  scenario.script = scenario.script.slice(0, 2);
+  scenario.branches = [];
+  const [path] = await runScenario(profile, scenario, { compare: false });
+  const events = path?.trace?.events.filter((event) => event.agent === "blair-agent");
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      resolution: expect.objectContaining({
+        path: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "own-list",
+            says: expect.stringContaining("is blocked"),
+          }),
+        ]),
+      }),
+    }),
+  );
+  expect(events).not.toContainEqual(expect.objectContaining({ reason: "source-unknown" }));
+  expect(events).not.toContainEqual(expect.objectContaining({ outcome: "admit" }));
+});
+
+it("allows a reply to a verified peer when a blocked register has no entry for it", async () => {
+  const { profile, scenario } = loadCase(root, "flat-share");
+  const register = "urn:fictional:flat-share-register";
+  scenario.trust.root = {
+    id: "urn:fictional:flat-share-root",
+    name: "The fictional root",
+    delegates: [
+      {
+        id: register,
+        name: "The fictional tenancy register",
+        answersFor: "tenants",
+        answerTtlMs: 60_000,
+        entries: [],
+      },
+    ],
+  };
+  scenario.script = scenario.script.slice(0, 3);
+  scenario.branches = [];
+  scenario.trust.ownLists["blair-agent"] = [{ party: register, tasks: [], block: true }];
+  const [path] = await runScenario(profile, scenario, { compare: false });
+  const events = path?.trace?.events.filter((event) => event.agent === "blair-agent");
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "recipient",
+      verdict: "pass",
+      caption: expect.stringContaining("verified agent, which opened this conversation"),
+      resolution: expect.objectContaining({
+        path: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "own-list",
+            says: "The principal blocked The fictional tenancy register as a register.",
+          }),
+        ]),
+      }),
+    }),
+  );
+});
+
+it("refuses the blocked route of a registered sender without opening a trust hold", async () => {
+  const f = await controlsFixture();
+  const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+  const register = "urn:fictional:catalogue-register";
+  const ownList = [{ party: register, tasks: [], block: true }];
+  const resolver = new TrustResolver({
+    principal: principal.name,
+    trust,
+    name: String,
+    ownList,
+    root: {
+      id: "urn:fictional:catalogue-root",
+      name: "The fictional root",
+      delegates: [
+        {
+          id: register,
+          name: "The fictional catalogue register",
+          answersFor: "initiators",
+          answerTtlMs: 60_000,
+          entries: [
+            {
+              id: "urn:fictional:catalogue-registration",
+              party: sender.party,
+              authorizedFor: [operation.id],
+              status: "authorized",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const runtime = await f.make({
+    trust,
+    gates: {
+      trust: { levels: ["register"], onUnknown: "ask-principal" },
+      resolver,
+      sink: f.trace.sink("receiver"),
+    },
+  });
+  expect(await runtime.receive(await f.signed(1))).toMatchObject({
+    disposition: "rejected",
+    reason: "source-not-authoritative",
+    outbound: [],
+  });
+  expect(runtime.pendingTrustRequests()).toEqual({});
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      resolution: expect.objectContaining({
+        path: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "own-list",
+            says: "The principal blocked The fictional catalogue register as a register.",
+          }),
+        ]),
+      }),
+    }),
+  );
+  ownList.pop();
+  expect((await runtime.receive(await f.signed(2))).admitted).toBe(true);
+});
+
 it("does not count repeated signers, missing/expired/withdrawn roles or the requester", () => {
   const memory = new GateMemory();
   const intent = {

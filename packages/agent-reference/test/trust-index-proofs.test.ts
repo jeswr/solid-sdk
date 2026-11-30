@@ -187,4 +187,7 @@ it("refuses an intact receipt from a blocked index and records its source lookup
       }),
     }),
   );
+  expect(events.map((event) => event.caption)).not.toContainEqual(
+    expect.stringContaining("does not verify against its issuer's pinned key"),
+  );
 });

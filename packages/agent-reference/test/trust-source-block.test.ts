@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.275)
 import { expect, it, vi } from "vitest";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { type RegisterEntry, TrustResolver } from "../src/trust/resolver.js";
+import { assessSourceAuthority, type RegisterEntry, TrustResolver } from "../src/trust/resolver.js";
 
 const owner = "urn:test:owner";
 const source = "urn:test:source";
@@ -34,6 +34,93 @@ const lookup = {
   claimType: "loan.status",
   at: "2026-11-20T12:00:00Z",
 };
+
+it("preserves a service's subject-scoped authority policy even with a positive register entry", async () => {
+  const trust = await TrustStore.load({
+    version: 1,
+    owner,
+    keys: [],
+    sourceAuthority: [
+      {
+        id: "urn:test:local-rule",
+        version: "1",
+        source,
+        claimTypes,
+        subjects: ["urn:test:client"],
+      },
+    ],
+  });
+  const resolver = new TrustResolver({ ...options, trust });
+  for (const subject of [undefined, "urn:test:client", source]) {
+    const input = { ...lookup, subject };
+    expect(assessSourceAuthority(input, trust, resolver).assessment).toEqual(
+      trust.assessSource(input),
+    );
+  }
+  expect(resolver.resolveSource({ ...lookup, subject: source }).outcome).toBe("accepted");
+});
+
+it.each([
+  "root",
+  "register",
+  "answered register",
+])("keeps unlisted parties at no-route after a %s is blocked", (route) => {
+  const resolver = new TrustResolver({
+    ...options,
+    ownList: [{ ...block, party: route === "root" ? options.root.id : register.id }],
+    answeredRegisters: route === "answered register" ? [register.id] : [],
+  });
+  resolver.bindAnswers(() => [{ register: register.id, entry, signedAt: lookup.at }]);
+  const stranger = "urn:test:verified-peer";
+  for (const result of [
+    resolver.resolveSource({ ...lookup, source: stranger }),
+    resolver.resolveRecipient({
+      party: stranger,
+      task: block.tasks[0]!,
+      taskLabel: "loan",
+      at: lookup.at,
+    }),
+  ]) {
+    expect(result.outcome).toBe("no-route");
+    expect(result.path.some((step) => step.says.includes("principal blocked"))).toBe(true);
+  }
+});
+
+it("keeps a rejected first register entry when a later route is positive", () => {
+  const rejected = { ...entry, status: "suspended" as const };
+  const root = {
+    ...options.root,
+    delegates: [
+      { ...register, entries: [rejected] },
+      { ...register, id: "urn:test:other-register" },
+    ],
+  };
+  const resolver = new TrustResolver({
+    ...options,
+    root,
+    ownList: [{ ...block, party: register.id }],
+  });
+  expect(resolver.resolveSource(lookup).outcome).toBe("not-accepted");
+});
+
+it("uses the first positive own-list entry even if a later one allows the task", () => {
+  const resolver = new TrustResolver({
+    ...options,
+    root: undefined,
+    ownList: [
+      { party: source, tasks: ["urn:test:other-task"] },
+      { party: source, tasks: block.tasks },
+    ],
+  });
+  expect(
+    resolver.resolveRecipient({
+      party: source,
+      task: block.tasks[0]!,
+      taskLabel: "loan",
+      at: lookup.at,
+    }).outcome,
+  ).toBe("no-route");
+});
 
 it.each(claimTypes)("applies a party-wide block despite register authority for %s", (claimType) => {
   const resolver = new TrustResolver({ ...options, ownList: [block] });
@@ -148,8 +235,10 @@ it.each([
       ]),
     );
     expect(resolver.traceBasis(resolution)).toEqual({ owner, entry: entryBlock });
+    expect(resolution.rule).toBeUndefined();
   }
-  expect(readAnswers).not.toHaveBeenCalled();
+  // Answered registers need a coverage check to distinguish a matching route from no route.
+  expect(readAnswers).toHaveBeenCalledTimes(blockedRoute === "answered register" ? 2 : 0);
 });
 
 it.each([

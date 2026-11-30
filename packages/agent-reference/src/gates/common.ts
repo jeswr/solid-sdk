@@ -294,7 +294,7 @@ export interface GateContext {
       principal: string | undefined,
       peer: string | undefined,
       at: string,
-    ) => boolean;
+    ) => boolean | Resolution;
   };
   readonly qualityCertificate?: {
     readonly policy: import("../suites/reliance-certificate.js").QualityCertificatePolicy;

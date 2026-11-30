@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { queryFor, ruleSchema } from "../src/derive/rules.js";
-import { type ProofSystem, verifierRegistry } from "../src/derive/verifiers.js";
+import { type ProofBinds, type ProofSystem, verifierRegistry } from "../src/derive/verifiers.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -15,12 +15,18 @@ import { TrustResolver } from "../src/trust/resolver.js";
 const at = "2026-11-20T12:00:00Z";
 const owner = "urn:proof:receiver";
 const holder = "urn:proof:holder";
+const representedParty = "urn:proof:represented-party";
 const issuer = "urn:proof:input-issuer";
 const subject = "urn:proof:subject";
 const purpose = "urn:proof:purpose";
 const kind = "identity.verified";
 
-async function proofCheck(blocked?: string) {
+async function proofCheck(
+  blocked?: string,
+  assurance: "attested" | "proved" = "attested",
+  actor = false,
+  withProof = true,
+) {
   const holderKey = await testKey("sst-ans.275b/opaque-holder");
   const trust = await TrustStore.load({
     version: 1,
@@ -30,8 +36,9 @@ async function proofCheck(blocked?: string) {
         kid: holderKey.kid,
         alg: holderKey.alg,
         publicJwk: holderKey.publicJwk,
-        role: "issuer",
+        role: actor ? "actor" : "issuer",
         subject: holder,
+        ...(actor ? { party: representedParty } : {}),
       },
     ],
     sourceAuthority: [
@@ -40,6 +47,13 @@ async function proofCheck(blocked?: string) {
         version: "1",
         source: issuer,
         claimTypes: [kind],
+        subjects: [subject],
+      },
+      {
+        id: "urn:proof:deriver-authority",
+        version: "1",
+        source: holder,
+        claimTypes: ["test.eligibility"],
         subjects: [subject],
       },
     ],
@@ -56,20 +70,22 @@ async function proofCheck(blocked?: string) {
     params: { input: kind, values: [true] },
     output: "test.eligibility",
     inputsFrom: [issuer],
-    assurances: ["attested"],
+    assurances: [assurance],
   });
   const ruleDigest = digestOf(rule);
   const key = { test: "input issuer key" };
+  const binds: ProofBinds[] =
+    assurance === "proved" ? ["rule", "issuers", "subject"] : ["rule", "issuers"];
   const verify = vi.fn<ProofSystem["verify"]>().mockResolvedValue({
     ok: true,
     released: true,
-    binds: ["rule", "issuers"],
+    binds,
     issuerKeys: [key],
   });
   const system: ProofSystem = {
     method: "test-proof",
     kind: "test-double",
-    binds: ["rule", "issuers"],
+    binds,
     verify,
     issue: vi.fn(),
     issuerKeygen: vi.fn(),
@@ -82,7 +98,7 @@ async function proofCheck(blocked?: string) {
     subject,
     purpose,
     nonce,
-    assurances: ["attested" as const],
+    assurances: [assurance],
     query: queryFor(rule),
     policy: {},
     consumed: false,
@@ -100,6 +116,10 @@ async function proofCheck(blocked?: string) {
       resolver,
       rules: [rule],
       attestedDerivers: [{ deriver: holder, rule: rule.id, purposes: [purpose] }],
+      acceptedProofs:
+        assurance === "proved"
+          ? [{ rule: rule.id, method: system.method, assurance, binds, purposes: [purpose] }]
+          : [],
       proofIssuerKeys: [{ issuer, key, claimTypes: [kind] }],
       derivedRequests: { [nonce]: request },
       sink: { agent: owner, emit: (e) => events.push(e) },
@@ -121,11 +141,25 @@ async function proofCheck(blocked?: string) {
         rule: rule.id,
         ruleDigest,
         deriver: holder,
-        assurance: "attested",
+        assurance,
         at,
         outputDigest: digestOf(true),
-        proofBinds: ["rule", "issuers"],
-        proof: { method: system.method, presentation: {}, nonce },
+        ...(withProof
+          ? { proofBinds: binds, proof: { method: system.method, presentation: {}, nonce } }
+          : {
+              params: rule.params,
+              basis: ["recorded-by-authority"],
+              inputs: [
+                {
+                  id: "urn:proof:input",
+                  digest: digestOf(true),
+                  issuer,
+                  claimType: kind,
+                  method: "recorded-by-authority",
+                  asOf: at,
+                },
+              ],
+            }),
       },
     }),
   };
@@ -167,10 +201,40 @@ it("refuses a blocked rule-and-purpose attester before relying on the proof", as
   expect(result.verify).not.toHaveBeenCalled();
 });
 
-it("records the opaque input issuer's block path on the source event", async () => {
-  const result = await proofCheck(issuer);
+it.each([
+  "attested",
+  "proved",
+] as const)("records a %s input issuer's block path on the source event", async (assurance) => {
+  const result = await proofCheck(issuer, assurance);
   expect(result.accepted).toBe(false);
   expect(result.verify).toHaveBeenCalledOnce();
   expect(result.events).toContainEqual(blockedSource(issuer));
   expect(result.request.consumed).toBe(false);
+});
+
+it("vetoes an authenticated actor attester when its pinned party is blocked", async () => {
+  expect((await proofCheck(undefined, "attested", true)).accepted).toBe(true);
+  const result = await proofCheck(representedParty, "attested", true);
+  expect(result.accepted).toBe(false);
+  expect(result.events).toContainEqual(blockedSource(representedParty));
+  expect(result.request.consumed).toBe(false);
+  expect(result.verify).not.toHaveBeenCalled();
+});
+
+it("vetoes a signed attestation without a proof when the actor's pinned party is blocked", async () => {
+  expect((await proofCheck(undefined, "attested", true, false)).accepted).toBe(true);
+  const result = await proofCheck(representedParty, "attested", true, false);
+  expect(result.accepted).toBe(false);
+  expect(result.events).toContainEqual(blockedSource(representedParty));
+});
+
+it.each([
+  holder,
+  representedParty,
+])("admits a proof with independent rule, issuer and subject bindings despite a block on %s", async (blocked) => {
+  expect((await proofCheck(undefined, "proved", true)).accepted).toBe(true);
+  const result = await proofCheck(blocked, "proved", true);
+  expect(result.accepted).toBe(true);
+  expect(result.request.consumed).toBe(true);
+  expect(result.verify).toHaveBeenCalledOnce();
 });

@@ -23,6 +23,7 @@ import type { HandlerContext } from "../src/runtime/operations.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FileStateStore } from "../src/store/state.js";
 import type { TraceEventInput } from "../src/trace/types.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import { ToyJointProtocol } from "./doubles/joint.js";
 
 async function jointFixture(n = 3, count = 5) {
@@ -65,7 +66,7 @@ async function jointFixture(n = 3, count = 5) {
   const outcome = await protocol.finish({ session: made.session, contributions, partials });
   return { protocol, parties, keys, made, all, contributions, partials, outcome };
 }
-async function gateFixture() {
+async function gateFixture(blockPresenter = false) {
   const f = await jointFixture(),
     rule = ruleSchema.parse({
       id: "urn:rule:joint",
@@ -106,6 +107,16 @@ async function gateFixture() {
     memory = new GateMemory();
   const gate: GateContext = {
     ...verifierRegistry([f.protocol]),
+    ...(blockPresenter
+      ? {
+          resolver: new TrustResolver({
+            principal: "Receiver",
+            trust,
+            ownList: [{ party: "urn:computer", tasks: [], block: true }],
+            name: String,
+          }),
+        }
+      : {}),
     rules: [rule],
     acceptedJoint: [
       {
@@ -175,6 +186,17 @@ it("accepts a joint record only after every roster signature, contribution and o
   const f = await gateFixture();
   expect((await f.admit()).admitted).toBe(1);
   expect(f.events.some((e) => e.rule?.id === "DER-14" && e.verdict === "pass")).toBe(true);
+});
+
+it("verifies every joint attestation when the outer signer is a blocked presenter", async () => {
+  const f = await gateFixture(true);
+  expect((await f.admit()).admitted).toBe(1);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14" }),
+      verdict: "pass",
+    }),
+  );
 });
 it.each([
   "missing",

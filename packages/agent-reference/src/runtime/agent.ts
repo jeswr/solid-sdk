@@ -232,7 +232,7 @@ import type {
 import { domainValue } from "../store/state.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
-import { assessSourceAuthority } from "../trust/resolver.js";
+import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import { snapshotApprovalRelease } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
@@ -3272,26 +3272,26 @@ export class AgentRuntime {
     );
   }
 
-  private acceptRegisteredSender(
+  private registeredSender(
     message: AnyMessage,
     party: Iri,
     kid: string,
     at: string,
-  ): boolean {
+  ): Resolution | undefined {
     const gates = this.options.gates;
     if (
       !gates?.trust?.levels.includes("register") ||
       !gates.resolver ||
       this.trust.resolver("actor")(kid)?.party !== party
     )
-      return false;
+      return undefined;
     const conversation = this.state.conversations[message.conversation];
     const operation =
       message.kind === "propose" || message.kind === "invoke" || message.kind === "deliver"
         ? message.body.operation.id
         : conversation && this.operationOf(conversation);
-    if (!operation) return false;
-    const resolution = gates.resolver.resolveRecipient({
+    if (!operation) return undefined;
+    return gates.resolver.resolveRecipient({
       party,
       task: operation,
       taskLabel: gates.taskLabel?.(operation) ?? operation,
@@ -3299,12 +3299,33 @@ export class AgentRuntime {
       incoming: true,
       at,
     });
-    if (resolution.outcome !== "accepted") return false;
-    this.inbound.verdictEvent("source", "pass", resolution.answer, {
-      ...resolutionTrace(resolution, gates, resolution.rule?.id),
-      reason: "source-accepted",
+  }
+
+  private senderBlock(message: AnyMessage, at: string, boundParty?: Iri): Resolution | undefined {
+    const gate = this.options.gates;
+    if (!gate?.trust || !gate.resolver) return undefined;
+    for (const party of new Set([message.from.onBehalfOf, message.from.actor, boundParty])) {
+      if (!party) continue;
+      const block = gate.resolver.resolveBlock(
+        party,
+        at,
+        `May ${gate.name?.(party) ?? party} send this message?`,
+      );
+      if (block) return block;
+    }
+    return undefined;
+  }
+
+  private refuseBlockedSender(resolution: Resolution): StepResult {
+    const reason = "source-not-authoritative";
+    this.inbound.verdictEvent("source", "fail", "The sender's authority is blocked.", {
+      reason,
+      ...resolutionTrace(resolution, this.options.gates ?? {}),
     });
-    return true;
+    this.inbound.decisionEvent("refuse", "The held or received message is refused.", reason);
+    this.record({ type: "rejection", reason, resolution, at: this.now() });
+    this.persist();
+    return this.result("rejected", { reason, outbound: [] });
   }
   pendingTrustRequests() {
     return copyData(this.state.trustHolds);
@@ -3360,6 +3381,12 @@ export class AgentRuntime {
       }
       if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
         return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
+      const block = this.senderBlock(
+        hold.message,
+        this.now(),
+        this.trust.resolver("actor")(hold.kid)?.party,
+      );
+      if (block) return this.refuseBlockedSender(block);
       this.state.trustPins.push({
         kid: hold.kid,
         party: hold.party,
@@ -6110,6 +6137,11 @@ export class AgentRuntime {
     }
     this.current = { id: msg.id, ...(checked.signedBy ? { kid: checked.signedBy.kid } : {}) };
     this.pruneSeen(now);
+    const senderBlock = checked.signedBy && this.senderBlock(msg, at, checked.signedBy.party);
+    if (senderBlock) {
+      admission.passIntegrity(checked);
+      return this.refuseBlockedSender(senderBlock);
+    }
     if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
@@ -6140,19 +6172,28 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     admission.passIntegrity(checked);
-    if (this.options.gates?.trust && checked.signedBy) {
+    const gate = this.options.gates;
+    if (gate?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
         (msg.body as JsonObject).purpose ??
         (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
         this.purposeOf(msg.conversation);
-      const scoped =
-        this.hasTrustPin(
-          party,
-          typeof purpose === "string" ? purpose : undefined,
-          checked.signedBy.kid,
-        ) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
-      if (!scoped) {
+      const pinned = this.hasTrustPin(
+        party,
+        typeof purpose === "string" ? purpose : undefined,
+        checked.signedBy.kid,
+      );
+      const registration = pinned
+        ? undefined
+        : this.registeredSender(msg, party, checked.signedBy.kid, at);
+      if (registration?.outcome === "blocked") return this.refuseBlockedSender(registration);
+      if (registration?.outcome === "accepted") {
+        this.inbound.verdictEvent("source", "pass", registration.answer, {
+          ...resolutionTrace(registration, gate, registration.rule?.id),
+          reason: "source-accepted",
+        });
+      } else if (!pinned) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(
             "source",
@@ -6209,7 +6250,7 @@ export class AgentRuntime {
           "The runtime holds the message without showing it to the core.",
           "source-unknown",
         );
-        this.options.gates.sink?.emit({
+        gate.sink?.emit({
           part: "principal",
           kind: "ask-principal",
           reason: "source-unknown",
@@ -9017,12 +9058,20 @@ export class AgentRuntime {
   }
 
   private async redeemForEffect(plan: EffectPlan): Promise<boolean> {
-    const policy = this.options.gates?.singleUse;
+    const gate = this.options.gates;
+    const policy = gate?.singleUse;
     const rules = policy?.actions.filter((r) => r.action === plan.intent.action) ?? [];
     if (!rules.length) return true;
-    const fail = (reason: string) => {
-      for (const verdict of this.outbound.rejectEffect(plan.intent, reason)) this.record(verdict);
-      this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
+    const fail = (reason: string, resolution?: Resolution) => {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, reason, resolution))
+        this.record(verdict);
+      this.record({
+        type: "single-use-effect-refusal",
+        effect: plan.key,
+        reason,
+        ...(resolution ? { resolution } : {}),
+        at: this.now(),
+      });
       return false;
     };
     const key = this.keysByAlg.get("EdDSA");
@@ -9033,6 +9082,12 @@ export class AgentRuntime {
         return fail("terms-digest-mismatch");
       const service = policy.registers[rule.register];
       if (!service || service.identity !== rule.register) return fail("lookup-failed");
+      const block = gate?.resolver?.resolveBlock(
+        rule.register,
+        this.now(),
+        `May the agent rely on ${gate.name?.(rule.register) ?? rule.register} for single-use status?`,
+      );
+      if (block) return fail("source-not-authoritative", block);
       for (const operation of ["status", rule.operation] as const) {
         const request = {
           type: "SingleUseRequest",

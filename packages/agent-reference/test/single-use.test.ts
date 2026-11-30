@@ -215,6 +215,33 @@ it("an issuer can withdraw a reserved item through the register gate without era
   });
 });
 
+it("vetoes reliance on a blocked escrow register before status or redemption is requested", async () => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+  scenario.branches = [];
+  const register = required(scenario.parties.find(({ id }) => id === "escrow")).identity;
+  const [control] = await runScenario(profile, scenario, { compare: false });
+  expect(
+    control?.trace?.events.filter((event) => event.agent === "escrow" && event.outcome === "admit"),
+  ).toHaveLength(2);
+  scenario.trust.ownLists["owner-agent"]!.push({ party: register, tasks: [], block: true });
+  const [path] = await runScenario(profile, scenario, { compare: false });
+  const events = path?.trace?.events;
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      agent: "owner-agent",
+      check: "evidence",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      resolution: expect.objectContaining({
+        path: expect.arrayContaining([
+          expect.objectContaining({ kind: "own-list", says: expect.stringContaining("blocked") }),
+        ]),
+      }),
+    }),
+  );
+  expect(events).not.toContainEqual(expect.objectContaining({ agent: "escrow" }));
+});
+
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("missing test fixture");
   return value;
