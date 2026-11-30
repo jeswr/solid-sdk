@@ -16,7 +16,15 @@ const NAV: { id: View; label: string; icon: "chat" | "shield" | "activity" | "ke
   { id: "accounts", label: "Accounts", icon: "key" },
 ];
 
-export function App({ session, demoHref }: { session: Session; demoHref?: string }) {
+export function App({
+  session,
+  demoHref,
+  restoring,
+}: {
+  session: Session;
+  demoHref?: string;
+  restoring?: boolean;
+}) {
   const engine = session.engine;
   const state = useSyncExternalStore(
     (fn) => engine.subscribe(fn),
@@ -142,7 +150,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
       <main className="main">
         {starting && (
           <p className="column muted" role="status">
-            Starting the agent
+            {restoring ? "Restoring your session" : "Starting the agent"}
           </p>
         )}
         {state.startupError && (

@@ -44,6 +44,42 @@ function hold(name: string) {
   expect(button(`${name} (press and hold)`).textContent).toBe("Keep holding…");
 }
 
+it("shows the restoring status until the saved state is ready", async () => {
+  const scrollTo = window.HTMLElement.prototype.scrollTo;
+  window.HTMLElement.prototype.scrollTo = vi.fn();
+  let publish: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    publish = resolve;
+  });
+  let state: Partial<EngineState> = {
+    chats: [{ id: "saved", title: "Saved chat", messages: [] }],
+    activeChat: "saved",
+    activity: [],
+    rules: [],
+    readOnly: true,
+  };
+  const session = {
+    engine: { getState: () => state, subscribe: vi.fn(), ready },
+  } as unknown as Session;
+
+  try {
+    await act(async () => root.render(createElement(App, { session, restoring: true })));
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Restoring your session");
+    expect(button("Stop Errand").disabled).toBe(true);
+    await act(async () => {
+      state = { ...state, stopped: true, readOnly: false };
+      publish();
+    });
+    expect(container.textContent).not.toContain("Restoring your session");
+    expect(container.querySelector('.stopped-banner[role="status"]')?.textContent).toContain(
+      "until you resume",
+    );
+    expect(button("Stop Errand").disabled).toBe(false);
+  } finally {
+    window.HTMLElement.prototype.scrollTo = scrollTo;
+  }
+});
+
 it("opens the Accounts preview without a setup sheet blocking navigation", async () => {
   window.history.replaceState(null, "", "/?preview=accounts");
   const scrollTo = window.HTMLElement.prototype.scrollTo;

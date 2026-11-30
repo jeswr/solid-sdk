@@ -42,5 +42,8 @@ export function startApp(createWorker: () => Worker) {
 
   const element = document.getElementById("root");
   if (!element) throw new Error("Missing root element");
-  createRoot(element).render(<App session={session} demoHref={demoHref} />);
+  const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  createRoot(element).render(
+    <App session={session} demoHref={demoHref} restoring={navigation?.type === "reload"} />,
+  );
 }
