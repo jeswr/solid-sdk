@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 
 import {
   accessRequests,
@@ -2216,6 +2217,16 @@ export class OutboundGate {
   ): boolean {
     const gate = this.deps.gate;
     const resolver = gate.resolver;
+    // CORE-K-3: the principal's block is read first, also when no task is known and the
+    // recipient would otherwise pass on its introduced key alone.
+    const block = party ? resolver?.resolveBlock({ party, at: this.deps.now() }) : undefined;
+    if (party && block) {
+      this.verdict(verdicts, subject, "recipient", "fail", `${this.name(party)}: ${block.answer}`, {
+        reason: "not-authorised",
+        ...resolutionTrace(block, gate),
+      });
+      return false;
+    }
     const needsRegistration =
       !!party && !!this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose);
     if (needsRegistration && (!gate.trust?.levels.includes("register") || !resolver || !task)) {

@@ -213,6 +213,18 @@ export class TrustResolver {
   }
 
   /**
+   * CORE-K-3: the principal's block of `party` for a check that names no task (the outbound
+   * gate's introduced-key path). Undefined when no own-list entry blocks the party.
+   */
+  resolveBlock(input: { party: Iri; at: string }): Resolution | undefined {
+    return this.blockedBy(
+      input.party,
+      `Is ${this.opts.name(input.party)} a party I can send this message to?`,
+      input.at,
+    );
+  }
+
+  /**
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
    */

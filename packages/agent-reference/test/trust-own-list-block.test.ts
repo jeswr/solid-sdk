@@ -7,11 +7,21 @@
  * the own-list step, so no register is consulted for a blocked party.
  */
 import { describe, expect, it } from "vitest";
+import type { AnyMessage } from "../src/core/types.js";
+import { scenarioAcceptsRecipient } from "../src/engine/compare.js";
+import type { Scenario } from "../src/engine/schema.js";
+import { GateMemory } from "../src/gates/common.js";
+import { OutboundGate } from "../src/gates/outbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { CONFIG_PUBLIC } from "../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
+import { mandateOf } from "../src/scenarios/common.js";
 import { presentFederation } from "../src/standins/federation.js";
 import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
+import type { TraceEvent } from "../src/trace/types.js";
 import {
   type OwnListEntry,
   type RegisterEntry,
@@ -282,5 +292,113 @@ describe("an own-list block with the reputation suite", () => {
       });
       expect(resolution.path.some((s) => s.kind === "register" || s.kind === "root")).toBe(false);
     }
+  });
+});
+
+describe("an own-list block in the outbound gate when no task is known", () => {
+  const conversation = "urn:fictional:conversation";
+  function release(ownList: readonly OwnListEntry[]) {
+    const recorder = new TraceRecorder();
+    const gate = new OutboundGate({
+      identity: { actor: "urn:fictional:sam-agent", party: "urn:fictional:sam" },
+      now: () => at,
+      mandate: () =>
+        mandateOf(
+          "public",
+          [],
+        )({
+          owner: "urn:fictional:sam",
+          actor: "urn:fictional:sam-agent",
+          validFrom: at,
+          validUntil: "2027-01-01T00:00:00Z",
+        }),
+      gate: {
+        sink: recorder.sink("sam"),
+        vocabulary: { "input.query": { type: "code" as const, values: ["catalogue"] } },
+        identifiers: [op, conversation, "urn:fictional:message"],
+        resolver: new TrustResolver(options({ ownList, root: undefined })),
+      },
+      memory: new GateMemory(),
+      isReplyTo: () => false,
+      offerTerms: () => undefined,
+    });
+    const message = {
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_PUBLIC,
+      id: "urn:fictional:message",
+      conversation,
+      kind: "invoke",
+      from: {},
+      to: { actor: "urn:fictional:lender-agent", party: lender },
+      createdAt: at,
+      expiresAt: "2026-11-13T10:00:00Z",
+      body: {
+        operation: { id: op, version: "0.1" },
+        basis: { kind: "public" },
+        input: { query: "catalogue" },
+      },
+    } as AnyMessage;
+    // No `operation`: the recipient check has no task to ask the resolver about.
+    const result = gate.checkMessage(message, {});
+    return { result, checks: recorder.events().filter((e) => e.check === "recipient") };
+  }
+
+  it("passes an unblocked recipient on its introduced key (control)", () => {
+    const { result, checks } = release([]);
+    expect(result.outcome).toBe("go");
+    expect(checks.map((e) => e.verdict)).toEqual(["pass"]);
+  });
+
+  it("stops a blocked recipient and records the block with its own-list path", () => {
+    for (const ownList of [[block], [{ party: lender, tasks: [op] }, block]]) {
+      const { result, checks } = release(ownList);
+      expect(result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+      expect(checks).toHaveLength(1);
+      expect(checks[0]).toMatchObject({
+        verdict: "fail",
+        reason: "not-authorised",
+        caption: expect.stringMatching(/: Blocked\.$/),
+        resolution: {
+          answer: "Blocked.",
+          path: [
+            { at: "Sam's own list", kind: "own-list", says: "A fictional lender is blocked." },
+          ],
+        },
+      });
+    }
+  });
+});
+
+describe("the comparison oracle honours an own-list block", () => {
+  const agent = "sams-agent";
+  const scenarioWith = (ownList: readonly OwnListEntry[]) =>
+    ({ trust: { ownLists: { [agent]: ownList }, root } }) as unknown as Scenario;
+  const registerCheck = { rule: { id: registerEntry.id } } as unknown as TraceEvent;
+  const noRule = {} as unknown as TraceEvent;
+  const accepts = (ownList: readonly OwnListEntry[], check: TraceEvent) =>
+    scenarioAcceptsRecipient(scenarioWith(ownList), agent, lender, op, at, check);
+
+  it("accepts through the own list or the register without a block (control)", () => {
+    expect(accepts([{ party: lender, tasks: [op] }], noRule)).toBe(true);
+    expect(accepts([], registerCheck)).toBe(true);
+    expect(accepts([{ party: lender, tasks: ["urn:fictional:op:other"] }], registerCheck)).toBe(
+      true,
+    );
+  });
+
+  it("refuses a blocked recipient whatever entry comes first", () => {
+    expect(accepts([block], noRule)).toBe(false);
+    expect(accepts([block], registerCheck)).toBe(false);
+    expect(accepts([{ party: lender, tasks: [op] }, block], noRule)).toBe(false);
+    expect(accepts([{ party: lender, tasks: [op] }, block], registerCheck)).toBe(false);
+    expect(
+      accepts(
+        [
+          { party: lender, tasks: ["urn:fictional:op:other"] },
+          { ...block, tasks: [] },
+        ],
+        registerCheck,
+      ),
+    ).toBe(false);
   });
 });

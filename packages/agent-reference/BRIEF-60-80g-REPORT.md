@@ -40,7 +40,7 @@ the same wording as a recipient block.
   registrations. The old source block, which applied only when `ownListOnly` was set, is
   removed.
 - `src/suites/trust-federation.ts`: both overrides call `blockedBy` before the chain answer.
-- The gates already treat `blocked` as a failure (anything other than `accepted` fails), so
+- On the resolver path the gates already treat `blocked` as a failure (anything other than `accepted` fails), so
   gate code needed no change.
 - `conformance/01-core.json` CORE-K-3: the new test file and `src/suites/trust-federation.ts`
   are added, and the note is updated. The status stays `partly` because no committed trace
@@ -89,16 +89,56 @@ Traces: `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, the
 traces, outlines and manifest rows." No scenario declares an own-list block, so no trace
 changed.
 
-## Remaining limits and recommended follow-ups
+## Coordinator follow-up: the two remaining limits are closed
 
-- The outbound gate (`src/gates/outbound.ts`, `recipient()`) passes a recipient without asking
-  the resolver when there is no task (`!resolver || !task`, "reached through the key pinned
-  when introduced"). If a resolver exists but no task is known, an own-list block of that party
-  is not read on this path. Recommend a bead that makes the gate ask `blockedBy` (or the
-  resolver) before this shortcut.
-- The engine's comparison oracle (`src/engine/compare.ts`, `scenarioAcceptsRecipient`) still
-  reads only the first own-list entry for a recipient. No scenario declares a block, so it
-  agrees with the engine today. Recommend aligning it with "any blocking entry" when a
-  scenario with a block is added.
+The coordinator asked for both limits listed in the first pass to be fixed in this branch.
+
+1. **Outbound gate, no-task path.** In `src/gates/outbound.ts`, `recipient()` passed a
+   recipient on its introduced key when no task was known, without reading the own list. A
+   probe with a blocked recipient and no `operation` returned `go`, with a recipient `pass`
+   ("reached through the key pinned when the two were introduced").
+   - Change: a new public `TrustResolver.resolveBlock({ party, at })` returns the same
+     `blocked` resolution as `blockedBy`. `recipient()` calls it first, before the
+     registration and no-task shortcuts. A blocked party gets a recipient `fail` with reason
+     `not-authorised` and the resolution's one-step own-list path. This is the same verdict
+     the resolver path gives a block.
+2. **Comparison oracle.** `scenarioAcceptsRecipient` in `src/engine/compare.ts` read only the
+   first own-list entry, so a block listed after an accepting entry, or after an entry for
+   another task when a register accepts the party, returned `true`.
+   - Change: the oracle refuses the recipient if any own-list entry blocks it, the same rule
+     the engine now uses. The function is exported (documented as a test seam), so the oracle
+     test can call it.
+
+Tests: four new tests in `test/trust-own-list-block.test.ts`, which now has 17 tests.
+
+- Gate control: an unblocked recipient with no task gets `go`.
+- Gate block: a blocked recipient with no task gets `stop` / `not-authorised`, and the
+  recorded path is only the own-list step. This holds whether the block is the only entry or
+  is listed after an accepting entry.
+- Oracle control: the recipient is accepted through the own list or the register.
+- Oracle block: the recipient is refused whatever entry comes first.
+
+Fail-first and mutation results:
+
+- Before the oracle fix, the oracle block test failed (`true`, expected `false`).
+- With the gate check disabled (`block && false`), the gate block test failed.
+- Restoring the oracle's old first-entry check, or removing it entirely, failed the oracle
+  block test.
+- All files were restored afterwards, and `cmp` confirmed it.
+
+Runs:
+
+- New file, trust tests, register-freshness, conformance-matrix, labels, oracle,
+  oracle-snapshot and anonymous: 15 files, 62 tests passed.
+- `engine.test.ts -t "data contracts"`: 7 passed.
+- Compare-dependent files (after-refusal, branch-comparison, mortgage-suite-scenarios,
+  transport-bindings): 4 files, 192 tests passed.
+- Typecheck passes. Biome has no new findings.
+- `check-no-trace-change.mjs` passed again ("Both scenario runs preserve the traces, outlines
+  and manifest rows.").
+- CORE-K-3 matrix row: `src/gates/outbound.ts` added to the cited code.
+
+## Remaining limits
+
 - No published scenario or trace demonstrates CORE-K-3. Under this brief, new scenarios belong
   to the matrix evidence thread.

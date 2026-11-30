@@ -963,6 +963,7 @@
       "code": [
         "src/trust/resolver.ts",
         "src/suites/trust-federation.ts",
+        "src/gates/outbound.ts",
         "src/gates/common.ts",
         "src/mechanisms/trust.ts"
       ],
@@ -973,7 +974,7 @@
       ],
       "traces": [],
       "reasons": [],
-      "note": "Unit tests show an own-list block prevailing over source rules, registers, signed register answers, retained registrations and a presented federation chain in every mode, but no committed trace demonstrates it."
+      "note": "Unit tests show an own-list block prevailing over source rules, registers, signed register answers, retained registrations, a presented federation chain and the outbound gate's no-task path in every mode, but no committed trace demonstrates it."
     },
     {
       "id": "CORE-K-4",

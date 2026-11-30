@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 import { bitstringStatusListEntry } from "@jeswr/solid-vc";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
@@ -666,7 +667,8 @@ function replyRecipientEstablished(
   );
 }
 
-function scenarioAcceptsRecipient(
+/** Exported for the CORE-K-3 oracle tests only. */
+export function scenarioAcceptsRecipient(
   scenario: Scenario,
   agent: string,
   recipient: string,
@@ -674,8 +676,10 @@ function scenarioAcceptsRecipient(
   createdAt: unknown,
   check: TraceEvent,
 ): boolean {
-  const own = scenario.trust.ownLists[agent]?.find((entry) => entry.party === recipient);
-  if (own?.block) return false;
+  const ownList = scenario.trust.ownLists[agent] ?? [];
+  // CORE-K-3, as the engine reads it: any blocking entry for the party prevails.
+  if (ownList.some((entry) => entry.party === recipient && entry.block === true)) return false;
+  const own = ownList.find((entry) => entry.party === recipient);
   if (
     own?.tasks.includes(operation) &&
     (!own.expiresAt ||
