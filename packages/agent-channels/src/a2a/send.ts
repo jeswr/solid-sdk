@@ -56,7 +56,16 @@ const TASK_STATES: readonly unknown[] = [
   "TASK_STATE_REJECTED",
   "TASK_STATE_AUTH_REQUIRED",
 ];
-const PART_KEYS: readonly string[] = ["text", "file", "data", "mediaType", "filename", "metadata"];
+const PART_KEYS: readonly string[] = [
+  "text",
+  "raw",
+  "url",
+  "file",
+  "data",
+  "mediaType",
+  "filename",
+  "metadata",
+];
 const optional = (value: unknown, check: (value: unknown) => boolean) =>
   value === undefined || check(value);
 const isString = (value: unknown) => typeof value === "string";
@@ -68,18 +77,21 @@ const isObject = (value: unknown) => {
   }
 };
 /**
- * One part, in the flattened shape this package and the reference binding write: exactly one
- * variant (`text` string, `file` with a string `uri` or `bytes`, or `data` object) plus the
- * optional `mediaType`, `filename` and `metadata`. Any other member refuses.
+ * One part: exactly one variant, either an A2A 1.0 Part variant (`text`, `raw` or `url`
+ * string, or `data` object) or the nested `file` shape (a string `uri` or `bytes`) that this
+ * package and the reference binding write, plus the optional `mediaType`, `filename` and
+ * `metadata`. Any other member refuses.
  */
 function validPart(value: unknown): boolean {
   const part = record(value);
-  const variants = ["text", "file", "data"].filter((key) => part[key] !== undefined);
+  const variants = ["text", "raw", "url", "file", "data"].filter((key) => part[key] !== undefined);
   const file = part.file === undefined ? {} : record(part.file);
   return (
     Object.keys(part).every((key) => PART_KEYS.includes(key)) &&
     variants.length === 1 &&
     optional(part.text, isString) &&
+    optional(part.raw, isString) &&
+    optional(part.url, isString) &&
     optional(part.data, isObject) &&
     (part.file === undefined ||
       (Object.keys(file).every((key) => ["uri", "bytes", "mediaType", "name"].includes(key)) &&

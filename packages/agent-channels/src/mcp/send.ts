@@ -123,16 +123,20 @@ const CONTENT: Readonly<Record<string, (block: Record<string, unknown>) => boole
   audio: (block) => isString(block.data) && isString(block.mimeType),
   resource: (block) => {
     const resource = record(block.resource);
-    return isString(resource.uri);
+    return isString(resource.uri) && isString(resource.text) !== isString(resource.blob);
   },
   resource_link: (block) => isString(block.uri) && isString(block.name),
 };
 function validContent(item: unknown): boolean {
   try {
     const block = record(item);
-    const type = String(block.type);
-    // An unknown or inherited type name is not a supported content block.
-    return Object.hasOwn(CONTENT, type) && (CONTENT[type] as (b: typeof block) => boolean)(block);
+    const type = block.type;
+    // A non-string, unknown or inherited type name is not a supported content block.
+    return (
+      typeof type === "string" &&
+      Object.hasOwn(CONTENT, type) &&
+      (CONTENT[type] as (b: typeof block) => boolean)(block)
+    );
   } catch {
     return false;
   }
