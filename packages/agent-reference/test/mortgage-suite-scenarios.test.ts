@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -104,7 +105,8 @@ it.each([
     if (!trace) throw new Error(`Missing live trace: ${id}/${path}`);
     const file = `${id}${path === "main" ? "" : `--${path}`}--baseline.json`;
     compareOutline(file, trace);
-    if (path !== "main") checkRefusal(trace, "deriver-not-accepted");
+    if (path !== "main")
+      expect(checkRefusal(trace, "deriver-not-accepted").agent).toBe("north-agent");
     if (id === "mortgage-income-answer" && path === "main") {
       expect(trace.configuration.layers["data-access"]).toBe("by-query");
       expect(lenderEvidence(trace.events)).toEqual([
@@ -152,7 +154,7 @@ it.each(deposits)("%s matches its outline on two verified reads and any live run
   );
   compareOutline(first.trace, trace);
   if (id === "mortgage-deposit-missing-attestation") {
-    checkRefusal(trace, "derivation-not-verified");
+    expect(checkRefusal(trace, "derivation-not-verified").agent).toBe("north-compute-agent");
     expect(trace.events).toContainEqual(
       expect.objectContaining({
         agent: "north-compute-agent",
