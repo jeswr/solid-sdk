@@ -11208,6 +11208,15 @@
               "subject": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
+              },
+              "coConsents": {
+                "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)",
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
               }
             },
             "required": [

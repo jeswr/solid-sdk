@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -8,7 +9,7 @@
 import { z } from "zod";
 import { digestBytes, digestOf } from "../core/canonical.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
-import type { Json, JsonObject, ReasonCode } from "../core/types.js";
+import { type Json, type JsonObject, REASON_CODES, type ReasonCode } from "../core/types.js";
 import {
   contributesRuleInput,
   currentRuleInput,
@@ -104,6 +105,7 @@ type Protocol = z.infer<typeof subjectQueryProtocolSchema>;
 const subjectRefusal = { ok: false, reason: "rule-not-accepted" } as const;
 const legacyGrantsKey = "subject-query-grants";
 const maxPopulationReleases = 256;
+export const MAX_QUERY_CO_CONSENTS = 16;
 export const DATASET_QUERY_OPERATION = "urn:op:dataset-query";
 export const DATASET_QUERY_TYP = "awp-dataset-query+jws";
 const consentKey = (digest: string) => `query-consent-payload:${digest}`;
@@ -118,6 +120,7 @@ export const datasetRequestSchema = z.strictObject({
   grant: z.string(),
   purpose: id,
   subject: id.optional(),
+  coConsents: z.array(z.string()).max(MAX_QUERY_CO_CONSENTS).optional(),
   protocol: z.json(),
 });
 export const datasetRowSchema = z.strictObject({
@@ -155,6 +158,14 @@ interface HolderRegistry {
   legacySubjects?: string[];
   unknownLegacyPopulations?: boolean;
   unknownLegacyWithdrawals?: boolean;
+}
+interface VerifiedConsent {
+  consent: SubjectQueryConsent;
+  digest: string;
+}
+interface EvaluatedDerivation {
+  ruleDigest: string;
+  chain: { derivation: EvaluatedDerivation }[];
 }
 
 /** One instance per holder party, backed by the holder's durable state store. */
@@ -290,6 +301,34 @@ function spentConsent(state: RuntimeState, consent: SubjectQueryConsent, key: st
   return legacy?.digest === digestOf(consent) ? legacy.count : 0;
 }
 
+function unavailableConsent(
+  { consent, digest }: VerifiedConsent,
+  registry: HolderRegistry,
+  now: string,
+): ReasonCode | undefined {
+  if (registry.unknownLegacyWithdrawals || registry.withdrawn.includes(digest))
+    return "status-withdrawn";
+  if (!instantBefore(now, consent.validUntil)) return "expired";
+}
+
+function coConsentUnavailable(
+  consents: readonly VerifiedConsent[],
+  state: RuntimeState,
+  registry: HolderRegistry,
+  now: string,
+): ReasonCode | undefined {
+  for (const entry of consents) {
+    const unavailable = unavailableConsent(entry, registry, now);
+    if (unavailable) return unavailable;
+    if (spentConsent(state, entry.consent, consentKey(entry.digest)) >= entry.consent.maxAnswers)
+      return "limit-exceeded";
+  }
+}
+
+function evaluatedRuleDigests({ ruleDigest, chain }: EvaluatedDerivation): string[] {
+  return [ruleDigest, ...chain.flatMap(({ derivation }) => evaluatedRuleDigests(derivation))];
+}
+
 function queryRuleInputs(rule: z.infer<typeof ruleSchema>): string[] {
   const { params } = rule;
   return "conditions" in params && params.conditions
@@ -301,8 +340,35 @@ function queryRuleInputs(rule: z.infer<typeof ruleSchema>): string[] {
 export function releaseAllowed(
   releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
   candidate: ReleaseCandidate,
+  coConsentingPeople?: ReadonlySet<string>,
 ): boolean {
-  const known = new Set([...releases.subjects, ...(releases.legacySubjects ?? [])]);
+  return releaseBasis(releases, candidate, coConsentingPeople) !== undefined;
+}
+
+function releaseBasis(
+  releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
+  candidate: ReleaseCandidate,
+  coConsentingPeople?: ReadonlySet<string>,
+): "candidate" | "co-consents" | undefined {
+  if (releaseGroupsAllowed(releases, candidate)) return "candidate";
+  if (
+    "subject" in candidate &&
+    coConsentingPeople?.size &&
+    releaseGroupsAllowed(releases, candidate, coConsentingPeople)
+  )
+    return "co-consents";
+}
+
+function releaseGroupsAllowed(
+  releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
+  candidate: ReleaseCandidate,
+  coConsentingPeople?: ReadonlySet<string>,
+): boolean {
+  const known = new Set([
+    ...releases.subjects,
+    ...(releases.legacySubjects ?? []),
+    ...(coConsentingPeople ?? []),
+  ]);
   const populations = releases.populations.slice();
   if ("subject" in candidate) known.add(candidate.subject);
   else populations.push(candidate);
@@ -412,15 +478,41 @@ export class LocalDatasetHolder {
     consent: SubjectQueryConsent,
     registry = this.options.holderState.load(),
   ): ReasonCode | undefined {
-    if (registry.unknownLegacyWithdrawals || registry.withdrawn.includes(digestOf(consent)))
-      return "status-withdrawn";
     const now = this.options.now();
-    if (!instantBefore(now, grant.validUntil) || !instantBefore(now, consent.validUntil))
-      return "expired";
+    return (
+      unavailableConsent({ consent, digest: digestOf(consent) }, registry, now) ??
+      (instantBefore(now, grant.validUntil) ? undefined : "expired")
+    );
   }
 
   private verifyConsent(jws: string) {
     return this.gate.verify(jws, TYP.subjectQueryConsent, subjectQueryConsentSchema, "party");
+  }
+
+  private async verifyCoConsents(
+    tokens: readonly string[],
+    grant: SubjectQueryGrant,
+  ): Promise<{ verified: VerifiedConsent[] } | { reason: ReasonCode }> {
+    const subjects = new Set<string>();
+    const verified: VerifiedConsent[] = [];
+    for (const token of tokens) {
+      const { payload: consent, signer, error } = await this.verifyConsent(token);
+      if (!consent)
+        return { reason: REASON_CODES.find((reason) => reason === error) ?? "malformed" };
+      if (
+        signer?.subject !== consent.subject ||
+        consent.subject === grant.subject ||
+        consent.holder !== grant.issuer ||
+        consent.reader.party !== grant.reader.party
+      )
+        return { reason: "not-authorised" };
+      if (subjects.has(consent.subject)) return { reason: "malformed" };
+      if (consent.purpose !== grant.purpose) return { reason: "purpose-not-permitted" };
+      if (!acceptsConsentTerms(consent)) return { reason: "terms-not-acceptable" };
+      subjects.add(consent.subject);
+      verified.push({ consent, digest: digestOf(consent) });
+    }
+    return { verified };
   }
 
   private async checkConsent(grant: SubjectQueryGrant) {
@@ -557,7 +649,7 @@ export class LocalDatasetHolder {
       return result;
     }
 
-    if (r.subject !== undefined) {
+    if (r.subject !== undefined || r.coConsents !== undefined) {
       requestGate.fail("not-authorised");
       return refuse();
     }
@@ -641,6 +733,13 @@ export class LocalDatasetHolder {
     release("data-terms");
     if (g.type === "QueryGrant" && !this.acceptsProtocol(protocol))
       return required(release("data-terms", "purpose-not-permitted"));
+    let coConsents: VerifiedConsent[] = [];
+    if (g.type === "SubjectQueryGrant" && r.coConsents?.length) {
+      const checked = await this.verifyCoConsents(r.coConsents, g);
+      if ("reason" in checked) return required(release("data-terms", checked.reason));
+      coConsents = checked.verified;
+    }
+    const coConsentingPeople = new Set(coConsents.map(({ consent }) => consent.subject));
     const holderState = this.options.holderState;
     const state = holderState.store.load();
     const registry = holderState.load(state);
@@ -650,6 +749,12 @@ export class LocalDatasetHolder {
     const grantDigest = digestOf(g);
     const requestDigest = digestOf(r);
     const capKey = consent && consentKey(digestOf(consent));
+    const checkCoConsents = (state: RuntimeState, registry: HolderRegistry) => {
+      if (!coConsents.length) return;
+      const reason = coConsentUnavailable(coConsents, state, registry, this.options.now());
+      if (reason)
+        return release(reason === "limit-exceeded" ? "limits-approval" : "data-terms", reason);
+    };
     if (g.type === "SubjectQueryGrant" && consent && capKey) {
       const unavailable = this.unavailable(g, consent, registry);
       if (unavailable) return required(release("data-terms", unavailable));
@@ -663,6 +768,8 @@ export class LocalDatasetHolder {
         (registry.legacySubjects && !releases.populations.length)
       )
         return required(release("disclosure", "prohibited"));
+      const refused = checkCoConsents(state, registry);
+      if (refused) return refused;
     } else if (releases.populations.length >= maxPopulationReleases) {
       return required(release("limits-approval", "limit-exceeded"));
     }
@@ -756,11 +863,23 @@ export class LocalDatasetHolder {
         g.type === "SubjectQueryGrant"
           ? { subject }
           : { minimumPeople: g.minimumPeople, contributors: covering.map((people) => [...people]) };
-      if (!releaseAllowed({ ...releases, legacySubjects: registry.legacySubjects }, candidate))
-        return required(release("disclosure", "rule-not-accepted"));
-      if (g.type === "QueryGrant" && covering.some((people) => people.size < g.minimumPeople))
-        return required(release("disclosure", "prohibited"));
-      release("disclosure");
+      const checkDisclosure = () => {
+        if (
+          !releaseAllowed(
+            { ...releases, legacySubjects: registry.legacySubjects },
+            candidate,
+            coConsentingPeople,
+          )
+        )
+          return release("disclosure", "rule-not-accepted");
+        if (g.type === "QueryGrant" && covering.some((people) => people.size < g.minimumPeople))
+          return release("disclosure", "prohibited");
+        release("disclosure");
+      };
+      if (!coConsents.length) {
+        const refused = checkDisclosure();
+        if (refused) return refused;
+      }
       const memory = new GateMemory(),
         task = `urn:query:${requestDigest.slice(8)}`;
       const permissions = [
@@ -847,7 +966,14 @@ export class LocalDatasetHolder {
       if (!evaluated.ok) return required(release("evidence", evaluated.reason));
       // One source-private snapshot commitment, never per-person rows or identifiers.
       const statement = evaluated.statement,
-        derivation = statement.derivation as JsonObject;
+        derivation = statement.derivation as JsonObject & EvaluatedDerivation;
+      if (coConsents.length) {
+        const rules = evaluatedRuleDigests(derivation);
+        if (coConsents.some(({ consent }) => !rules.every((rule) => consent.rules.includes(rule))))
+          return required(release("data-terms", "purpose-not-permitted"));
+        const refused = checkDisclosure();
+        if (refused) return refused;
+      }
       statement.id = `urn:query-answer:${digestOf({
         grant: stored.grantDigest,
         request: requestDigest,
@@ -877,13 +1003,12 @@ export class LocalDatasetHolder {
       const latest = holderState.store.load();
       const latestRegistry = holderState.load(latest);
       const latestReleases = releasesFor(latestRegistry, g.reader.party);
-      if (
-        !releaseAllowed(
-          { ...latestReleases, legacySubjects: latestRegistry.legacySubjects },
-          candidate,
-        )
-      )
-        return required(release("disclosure", "rule-not-accepted"));
+      const basis = releaseBasis(
+        { ...latestReleases, legacySubjects: latestRegistry.legacySubjects },
+        candidate,
+        coConsentingPeople,
+      );
+      if (!basis) return required(release("disclosure", "rule-not-accepted"));
       if (g.type === "SubjectQueryGrant" && consent && capKey) {
         const unavailable = this.unavailable(g, consent, latestRegistry);
         if (unavailable) return required(release("data-terms", unavailable));
@@ -894,12 +1019,22 @@ export class LocalDatasetHolder {
           return required(release("data-terms", "purpose-not-permitted"));
         if (spent >= consent.maxAnswers || committed.count >= g.relatedQueryCap)
           return required(release("limits-approval", "limit-exceeded"));
+        const refused = checkCoConsents(latest, latestRegistry);
+        if (refused) return refused;
         committed.count++;
         committed.sequence = Math.max(count, committed.sequence ?? 0);
         committed.requests[r.id] = requestDigest;
         latest.domain[key] = committed as unknown as Json;
         latest.domain[capKey] = { count: spent + 1 };
         if (!latestReleases.subjects.includes(subject)) latestReleases.subjects.push(subject);
+        if (basis === "co-consents") {
+          for (const { consent, digest } of coConsents) {
+            if (!latestReleases.subjects.includes(consent.subject))
+              latestReleases.subjects.push(consent.subject);
+            const capKey = consentKey(digest);
+            latest.domain[capKey] = { count: spentConsent(latest, consent, capKey) + 1 };
+          }
+        }
         this.gate.record("query-counted", {
           grant: g.id,
           count: committed.count,

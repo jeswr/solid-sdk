@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -130,8 +131,9 @@ request-admission failures for either kind.
   outlast the consent or allow more answers than it. Answers are counted against the
   consent, so two grants under one consent share one cap. The holder MUST key consent
   caps and withdrawals by the digest of the verified consent payload and restore them
-  before accepting queries. Only a released subject-scoped answer spends the consent
-  and grant caps.
+  before accepting queries. The holder MUST spend the consent and grant caps only when
+  it releases a subject-scoped answer, and MUST spend a co-consent's cap only when it
+  relies on that co-consent to release the answer under DA-16.
 - **DA-15. Terms of the answer.** The answer carries the terms stated in the consent, or
   stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
   outside the consent's own purpose or sharing beyond the reader. The source's signature
@@ -149,6 +151,20 @@ request-admission failures for either kind.
   if, once that release is recorded, any group would have at least one and fewer than its
   minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
   evaluates several rules, each rule's contributors count as a separate answer.
+
+  A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+  the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+  no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+  it names the same holder, reader and purpose and includes the digest of every rule
+  the answer evaluates. It MUST refuse the request if any of these checks fails. If the
+  group check would otherwise refuse the answer, the holder MAY repeat the check treating
+  the co-consenting people as people it has already answered about for that reader. If
+  it releases an answer on that basis, it MUST durably record each co-consenting person
+  as a person it has answered about for that reader and spend one answer from each
+  co-consent's cap in the same atomic step as the release check and record. The holder
+  MUST recheck withdrawals, expiry and caps in that step. If the group check already
+  allows the release, the holder MUST leave the co-consents' caps and release history
+  untouched by their presentation.
 
   The holder MUST make this check and the record of the release in one atomic step. It
   MUST NOT remove a release record, including after a grant expires, a cap is spent or a

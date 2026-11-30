@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -16,6 +17,7 @@ import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
 import {
   datasetRowSchema,
+  MAX_QUERY_CO_CONSENTS,
   protocolSchema,
   queryGrantSchema,
   subjectQueryConsentSchema,
@@ -436,6 +438,11 @@ const step = z.discriminatedUnion("type", [
     purpose: iri,
     protocol: z.union([protocolSchema, subjectQueryProtocolSchema]),
     subject: iri.optional(),
+    coConsents: z
+      .array(slug)
+      .max(MAX_QUERY_CO_CONSENTS)
+      .optional()
+      .meta({ "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)" }),
   }),
   z.strictObject({
     ...base,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -930,28 +931,280 @@ async function sumFixture(
     });
     return service.query(await f.request({ grant, protocol }));
   }
-  async function subject(i: number) {
-    const consent = await f.consent(
-      { id: `urn:sum-consent:${i}`, subject: person(i), rules: [digestOf(sum)] },
-      required(f.subjects[i]),
+  function sumConsent(i: number, patch: Record<string, unknown> = {}, signer = i) {
+    return f.consent(
+      { id: `urn:sum-consent:${i}`, subject: person(i), rules: [digestOf(sum)], ...patch },
+      required(f.subjects[signer]),
     );
-    const grant = await f.service.issueSubjectGrant(
+  }
+  async function subject(i: number, coConsents?: string[], service = f.service) {
+    const grant = await service.issueSubjectGrant(
       await f.declaration({
         id: `urn:sum-subject:${i}`,
         subject: person(i),
         protocol: [subjectProtocol],
-        consent,
+        consent: await sumConsent(i),
+        dataset: service.options.dataset,
       }),
     );
-    return f.query({ grant, protocol: subjectProtocol, subject: person(i) });
+    return f.query({ grant, protocol: subjectProtocol, subject: person(i), coConsents }, service);
   }
-  return { ...f, population, populationProtocol, subject };
+  return { ...f, population, populationProtocol, subject, sumConsent };
 }
 
 function expectSum(answer: Awaited<ReturnType<LocalDatasetHolder["query"]>>, value: number) {
   if (!answer.ok) throw new Error(`expected sum ${value}, got ${answer.reason}`);
   expect(payload(answer.jws).value).toBe(value);
 }
+
+function consentSpend(service: LocalDatasetHolder, jws: string) {
+  return service.options.holderState.store.load().domain[
+    `query-consent-payload:${digestOf(payload(jws))}`
+  ];
+}
+
+it("releases Sam with Alex's co-consent and durably counts both people and caps", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "query-co-consent-"));
+  const path = join(dir, "state.nq");
+  const store = new FileStateStore(path);
+  try {
+    const f = await sumFixture(
+      [
+        [0, 1],
+        [0, 1, 2],
+      ],
+      { store },
+    );
+    const sam = await f.sumConsent(0);
+    const alex = await f.sumConsent(1);
+    expectSum(await f.population(0), 30);
+    expect(await f.subject(0)).toEqual(ruleNotAccepted);
+    expectSum(await f.subject(0, [alex]), 10);
+
+    const expectCommitted = (service: LocalDatasetHolder) => {
+      const releases = service.options.holderState.load().readers["urn:reader"];
+      expect(releases?.subjects).toEqual([person(0), person(1)]);
+      expect(consentSpend(service, sam)).toEqual({ count: 1 });
+      expect(consentSpend(service, alex)).toEqual({ count: 1 });
+    };
+    expectCommitted(f.service);
+    expect(await f.population(1)).toEqual(ruleNotAccepted);
+    store.close();
+    const reopened = new FileStateStore(path);
+    try {
+      const resumed = new LocalDatasetHolder({
+        ...f.options,
+        holderState: freshHolderState(reopened),
+      });
+      expectCommitted(resumed);
+      expect(await f.subject(1, undefined, resumed)).toEqual(ruleNotAccepted);
+      expect(await f.population(1, 2, resumed)).toEqual(ruleNotAccepted);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["reader", { reader: { party: "urn:another-reader" } }, 1, "not-authorised"],
+  ["purpose", { purpose: "urn:another-purpose" }, 1, "purpose-not-permitted"],
+  ["rules", { rules: [digestOf("unrelated rule")] }, 1, "purpose-not-permitted"],
+  ["holder", { holder: "urn:another-holder" }, 1, "not-authorised"],
+  ["expired", { validUntil: "2026-11-12T00:00:00Z" }, 1, "expired"],
+  ["signature", {}, 0, "not-authorised"],
+  ["unknown payload field", { unexpected: true }, 1, "malformed"],
+] as const)("masks and logs a co-consent with invalid %s", async (_label, patch, signer, reason) => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const events: TraceEventInput[] = [];
+  const service = new LocalDatasetHolder({ ...f.options, sink: (event) => events.push(event) });
+  expect(await f.subject(0, [await f.sumConsent(1, patch, signer)], service)).toEqual(
+    ruleNotAccepted,
+  );
+  expect(events).toEqual([
+    expect.objectContaining({
+      part: "inbound-gate",
+      kind: "decision",
+      check: "authority",
+      reason: "rule-not-accepted",
+      outcome: "refuse",
+    }),
+  ]);
+  expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "query-release-check", verdict: "fail", reason }),
+  );
+});
+
+it("refuses a co-consent with a corrupted signature", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const [header, body, signature] = (await f.sumConsent(1)).split(".");
+  const bad = `${header}.${body}.${signature?.startsWith("A") ? "B" : "A"}${signature?.slice(1)}`;
+  expect(await f.subject(0, [bad])).toEqual(ruleNotAccepted);
+  expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "query-release-check",
+      verdict: "fail",
+      reason: "bad-signature",
+    }),
+  );
+});
+
+it("rejects the subject, repeated people, and oversized co-consent arrays", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const alex = await f.sumConsent(1);
+  for (const coConsents of [
+    [await f.sumConsent(0), alex],
+    [alex, alex],
+    [alex, await f.sumConsent(1, { id: "urn:another-alex-consent" })],
+    Array<string>(17).fill("x"),
+  ]) {
+    expect(await f.subject(0, coConsents)).toEqual(ruleNotAccepted);
+    expect(consentSpend(f.service, alex)).toBeUndefined();
+  }
+  expectSum(await f.subject(0, [alex]), 10);
+});
+
+it("checks all co-consents even when they are unneeded, and leaves valid ones unspent", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const wrongReader = await f.sumConsent(1, { reader: { party: "urn:another-reader" } });
+  expect(await f.subject(0, [wrongReader])).toEqual(ruleNotAccepted);
+  const alex = await f.sumConsent(1);
+  expectSum(await f.subject(0, [alex]), 10);
+  expect(f.options.holderState.load().readers["urn:reader"]?.subjects).toEqual([person(0)]);
+  expect(consentSpend(f.service, alex)).toBeUndefined();
+  expectSum(await f.subject(1), 20);
+});
+
+it("refuses withdrawn or capped co-consents even when they are unneeded", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const withdrawn = await f.sumConsent(1, { id: "urn:withdrawn" });
+  const capped = await f.sumConsent(1);
+  await f.service.withdrawConsent(withdrawn);
+  expectSum(await f.subject(1), 20);
+  for (const [coConsent, reason] of [
+    [withdrawn, "status-withdrawn"],
+    [capped, "limit-exceeded"],
+  ] as const) {
+    expect(await f.subject(0, [coConsent])).toEqual(ruleNotAccepted);
+    expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "query-release-check", verdict: "fail", reason }),
+    );
+  }
+  expect(consentSpend(f.service, capped)).toEqual({ count: 1 });
+});
+
+it("requires both other consents to release one member of a three-person group at minimum three", async () => {
+  const f = await sumFixture([[0, 1, 2]]);
+  expectSum(await f.population(0, 3), 60);
+  const alex = await f.sumConsent(1);
+  const kim = await f.sumConsent(2);
+  expect(await f.subject(0, [alex])).toEqual(ruleNotAccepted);
+  expect(consentSpend(f.service, alex)).toBeUndefined();
+  expectSum(await f.subject(0, [alex, kim]), 10);
+  expect(f.options.holderState.load().readers["urn:reader"]?.subjects).toEqual([
+    person(0),
+    person(1),
+    person(2),
+  ]);
+  expect(consentSpend(f.service, alex)).toEqual({ count: 1 });
+  expect(consentSpend(f.service, kim)).toEqual({ count: 1 });
+});
+
+it("refuses a subject release if Alex withdraws their co-consent during signing", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const sam = await f.sumConsent(0);
+  const alex = await f.sumConsent(1);
+  await duringAnswerSigning(
+    (answer) => answer.subject === person(0),
+    () => f.service.withdrawConsent(alex),
+    async () => expect(await f.subject(0, [alex])).toEqual(ruleNotAccepted),
+  );
+  expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "query-release-check",
+      verdict: "fail",
+      reason: "status-withdrawn",
+    }),
+  );
+  expect(f.options.holderState.load().readers["urn:reader"]?.subjects).toEqual([]);
+  expect(consentSpend(f.service, sam)).toBeUndefined();
+  expect(consentSpend(f.service, alex)).toBeUndefined();
+});
+
+it("rechecks a co-consent cap spent by another answer during signing", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const alex = await f.sumConsent(1);
+  const otherSamConsent = await f.sumConsent(0, { id: "urn:other-sam-consent" });
+  await duringAnswerSigning(
+    (answer) => answer.subject === person(0),
+    async () => expectSum(await f.subject(1, [otherSamConsent]), 20),
+    async () => expect(await f.subject(0, [alex])).toEqual(ruleNotAccepted),
+  );
+  expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "query-release-check",
+      verdict: "fail",
+      reason: "limit-exceeded",
+    }),
+  );
+  expect(consentSpend(f.service, alex)).toEqual({ count: 1 });
+  expect(consentSpend(f.service, await f.sumConsent(0))).toBeUndefined();
+});
+
+it("leaves a co-consent unspent if another release makes it unnecessary during signing", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const alex = await f.sumConsent(1, { id: "urn:other-alex-consent" });
+  const otherSamConsent = await f.sumConsent(0, { id: "urn:other-sam-consent" });
+  await duringAnswerSigning(
+    (answer) => answer.subject === person(0),
+    async () => expectSum(await f.subject(1, [otherSamConsent]), 20),
+    async () => expectSum(await f.subject(0, [alex]), 10),
+  );
+  expect(consentSpend(f.service, alex)).toBeUndefined();
+});
+
+it("requires the digests of the root and every dependency rule in a co-consent", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.population(0), 30);
+  const sum = required(f.populationProtocol(0).rules[0]);
+  const ratio = {
+    id: "urn:co-consent-ratio",
+    output: "research.ratio",
+    template: "ratio",
+    inputsFrom: sum.inputsFrom,
+    assurances: sum.assurances,
+    params: { numerator: sum.output, denominator: sum.output },
+  };
+  const protocol = { rule: ratio.id, rules: [sum, ratio] };
+  const rules = protocol.rules.map(digestOf);
+  const grant = await f.service.issueSubjectGrant(
+    await f.declaration({ protocol: [protocol], consent: await f.sumConsent(0, { rules }) }),
+  );
+  const withoutDependency = await f.sumConsent(1, { rules: [digestOf(ratio)] });
+  expect(await f.query({ grant, protocol, coConsents: [withoutDependency] })).toEqual(
+    ruleNotAccepted,
+  );
+  const withExtraRule = await f.sumConsent(1, { rules: [...rules, digestOf("another rule")] });
+  expectSum(await f.query({ grant, protocol, coConsents: [withExtraRule] }), 1);
+});
+
+it("refuses co-consents on a population query", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const protocol = f.populationProtocol(0);
+  const grant = await f.grant({ protocol: [protocol], minimumPeople: 2 });
+  expect(await f.service.query(await f.request({ grant, protocol, coConsents: [] }))).toEqual(
+    ruleNotAccepted,
+  );
+  expectSum(await f.service.query(await f.request({ grant, protocol })), 30);
+});
 
 it("refuses a subject sum after releasing the full and nested population totals", async () => {
   const f = await sumFixture([
@@ -1703,6 +1956,62 @@ async function duringAnswerSigning(
     mock.mockRestore();
   }
 }
+
+it("reads co-consent references from scenario JSON-LD and passes them to the holder", async () => {
+  const root = join(import.meta.dirname, "..");
+  const { profile, scenario } = loadCase(root, "mortgage-income-answer");
+  const query = required(scenario.script.find((step) => step.type === "dataset-query"));
+  const coConsents = ["sam-payroll-consent"];
+  const raw = JSON.parse(readFileSync(join(root, "scenarios/mortgage-income-answer.json"), "utf8"));
+  const dir = mkdtempSync(join(tmpdir(), "query-co-consent-fixture-"));
+  try {
+    const path = join(dir, "mortgage-income-answer.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ ...raw, script: [{ ...query, coConsents }], branches: [] }),
+    );
+    const { dataset } = await readCaseGraph(path);
+    const [list] = dataset.getQuads(
+      null,
+      "https://w3id.org/jeswr/awp/scenario#coConsents",
+      null,
+      null,
+    );
+    const [reference] = dataset.getQuads(
+      required(list).object,
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#first",
+      null,
+      null,
+    );
+    expect(reference?.object.value).toBe(coConsents[0]);
+    const authored = loadScenario(path);
+    expect(authored.script).toEqual([{ ...query, coConsents }]);
+    const run = required(
+      (
+        await runScenario(
+          profile,
+          {
+            ...authored,
+            expect: [],
+            stress: ["authority"],
+            result: { outcome: "refuse", check: "authority", reason: "rule-not-accepted" },
+          },
+          { compare: false },
+        )
+      )[0],
+    );
+    // The holder rejects Sam's own consent when the runner forwards it as a co-consent.
+    expect(required(run.trace).events.filter((event) => event.agent === "paywell")).toEqual([
+      expect.objectContaining({
+        outcome: "refuse",
+        check: "authority",
+        reason: "rule-not-accepted",
+      }),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function required<T>(value: T | undefined | null): T {
   if (value === undefined || value === null)

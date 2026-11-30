@@ -605,3 +605,190 @@ each run.
 | Drop the post-signing check | All three signing races, including both orders of the subject and population release |
 | Count people already covered by a subject answer | A below-minimum group fully covered by subject answers was refused, and the nested-cohort regressions failed |
 | Use the smallest minimum | The mixed-minimum regression released a group below the earlier grant's minimum |
+
+## Co-consent (60-29e)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e) -->
+
+The holder verifies up to 16 signed co-consents for distinct people. The group check
+first considers the subject answer on its own. If that check refuses the answer, the
+holder can release it when treating the co-consenting people as already answered
+clears the group check. Before saving, the holder checks the latest release history,
+withdrawals, expiries and caps. In the same save as the subject release, it records
+the people whose co-consents it relied on and charges their verified payload digests.
+Subject refusals stay masked on the wire, with the reason kept in the holder ledger.
+
+The scenario runner resolves co-consent slugs to signed statements. The authoring
+schema and pinned JSON-LD context accept the ordered list. DA-14 and DA-16 cite the
+signed-query tests for verification, group coverage, cap spending, and signing races.
+
+### Specification changes
+
+**DA-14 before**
+
+> - **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
+>   the subject's agent under a mandate that allows it, with a key the holder already
+>   holds for that subject. It names the subject, the holder, the reader, the purpose, the
+>   rules by digest, the terms the answer must carry, the most answers allowed and an
+>   expiry. The holder MUST verify it when it signs the grant and again at each query, and
+>   MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
+>   the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
+>   outlast the consent or allow more answers than it. Answers are counted against the
+>   consent, so two grants under one consent share one cap. The holder MUST key consent
+>   caps and withdrawals by the digest of the verified consent payload and restore them
+>   before accepting queries. Only a released subject-scoped answer spends the consent
+>   and grant caps.
+
+**DA-14 after**
+
+> - **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
+>   the subject's agent under a mandate that allows it, with a key the holder already
+>   holds for that subject. It names the subject, the holder, the reader, the purpose, the
+>   rules by digest, the terms the answer must carry, the most answers allowed and an
+>   expiry. The holder MUST verify it when it signs the grant and again at each query, and
+>   MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
+>   the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
+>   outlast the consent or allow more answers than it. Answers are counted against the
+>   consent, so two grants under one consent share one cap. The holder MUST key consent
+>   caps and withdrawals by the digest of the verified consent payload and restore them
+>   before accepting queries. The holder MUST spend the consent and grant caps only when
+>   it releases a subject-scoped answer, and MUST spend a co-consent's cap only when it
+>   relies on that co-consent to release the answer under DA-16.
+
+**DA-16 before**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. For each reader, across all the holder's datasets,
+>   a *group* is a largest set of people such that every population answer released to
+>   that reader counted either all of them as contributors or none of them, and at least
+>   one counted them. A group's minimum is the largest minimum of the answers that counted
+>   it. Its countable members are those about whom the holder has released no subject-scoped
+>   answer to that reader.
+>
+>   The holder MUST NOT release a population answer or a subject-scoped answer to a reader
+>   if, once that release is recorded, any group would have at least one and fewer than its
+>   minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
+>   evaluates several rules, each rule's contributors count as a separate answer.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST refuse subject-scoped answers to a reader until it has population release
+>   history for that reader. If an earlier population release may still be missing from
+>   that history, the holder MUST continue to refuse subject-scoped answers.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses exact isolation of small
+>   groups. A large maximum or a total close to zero can still narrow the range of possible
+>   values. A refusal after an earlier answer can signal a small change in membership, and
+>   whether a subject query is refused can reveal that the subject belongs to a cohort
+>   close to its minimum. The holder accepts these disclosures. The refusal carries no
+>   aggregate value. A family of threshold rules can map a distribution even when the
+>   contributors stay the same. The holder controls this through the rules it approves.
+>   Split registries and release history lost during an upgrade defeat the history check.
+>
+>   Because release history persists, a cohort whose membership changes by a small number
+>   can stay unanswerable for that reader until the change reaches the minimum.
+
+**DA-16 after**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. For each reader, across all the holder's datasets,
+>   a *group* is a largest set of people such that every population answer released to
+>   that reader counted either all of them as contributors or none of them, and at least
+>   one counted them. A group's minimum is the largest minimum of the answers that counted
+>   it. Its countable members are those about whom the holder has released no subject-scoped
+>   answer to that reader.
+>
+>   The holder MUST NOT release a population answer or a subject-scoped answer to a reader
+>   if, once that release is recorded, any group would have at least one and fewer than its
+>   minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
+>   evaluates several rules, each rule's contributors count as a separate answer.
+>
+>   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+>   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+>   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+>   it names the same holder, reader and purpose and includes the digest of every rule
+>   the answer evaluates. It MUST refuse the request if any of these checks fails. If the
+>   group check would otherwise refuse the answer, the holder MAY repeat the check treating
+>   the co-consenting people as people it has already answered about for that reader. If
+>   it releases an answer on that basis, it MUST durably record each co-consenting person
+>   as a person it has answered about for that reader and spend one answer from each
+>   co-consent's cap in the same atomic step as the release check and record. The holder
+>   MUST recheck withdrawals, expiry and caps in that step. If the group check already
+>   allows the release, the holder MUST leave the co-consents' caps and release history
+>   untouched by their presentation.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST refuse subject-scoped answers to a reader until it has population release
+>   history for that reader. If an earlier population release may still be missing from
+>   that history, the holder MUST continue to refuse subject-scoped answers.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses exact isolation of small
+>   groups. A large maximum or a total close to zero can still narrow the range of possible
+>   values. A refusal after an earlier answer can signal a small change in membership, and
+>   whether a subject query is refused can reveal that the subject belongs to a cohort
+>   close to its minimum. The holder accepts these disclosures. The refusal carries no
+>   aggregate value. A family of threshold rules can map a distribution even when the
+>   contributors stay the same. The holder controls this through the rules it approves.
+>   Split registries and release history lost during an upgrade defeat the history check.
+>
+>   Because release history persists, a cohort whose membership changes by a small number
+>   can stay unanswerable for that reader until the change reaches the minimum.
+
+### Barrier mutations
+
+Each mutation ran the signed dataset-query suite once. The source was restored after
+each run.
+
+| Mutated behavior | Regression that failed |
+|---|---|
+| Skip verification and trust the decoded co-consent payloads | The wrong-reader, wrong-purpose, wrong-holder, pinned-signer and corrupted-signature cases failed. |
+| Skip recording the co-consenting people | The two- and three-person group tests failed their release-history assertions. |
+| Skip spending the co-consents' caps | The two- and three-person group tests failed their cap assertions. |
+| Rely on co-consents even when the group check already passes | Both tests for unneeded co-consents failed, including the case where a concurrent release makes one unnecessary. |
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Reference compile with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, `pnpm run -s typecheck`, schema export and embedded-asset drift checks | Passed |
+| Biome at error level on changed source and JSON | Passed. The exported schema keeps the generator's formatting. |
+| Agent layer guard, RDF pipeline guard and `git diff --check` | Passed. The RDF pipeline retains 215 existing findings. |
+| Unedited trace guard | Passed. Both replays preserved traces, outlines and manifest rows with 298 runs, zero disagreements and five existing blocked paths. |
+| Signed dataset queries, group-rule property test, mortgage scenarios, conformance, labels, fixture JSON-LD, derivation, branch comparison, origin-hosted proofs, engine, embedded assets and browser scenarios | 325 passed across 12 Vitest files. Each file ran separately with one worker and a 2 GB Node heap. |

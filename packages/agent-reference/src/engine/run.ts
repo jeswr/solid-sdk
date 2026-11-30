@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -3606,6 +3607,9 @@ async function runPath(
           purpose: step.purpose,
           protocol: step.protocol,
           ...(step.subject === undefined ? {} : { subject: step.subject }),
+          ...(step.coConsents === undefined
+            ? {}
+            : { coConsents: step.coConsents.map((id) => required(subjectConsents.get(id))) }),
         });
         const params = {
           holder: step.holder,
