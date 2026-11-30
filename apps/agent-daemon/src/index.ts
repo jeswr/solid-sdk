@@ -24,6 +24,9 @@ export {
   blockParty,
   initGate,
   pinPeer,
+  removeTrustRegister,
+  removeTrustRoot,
+  unblockParty,
 } from "./gate-setup.js";
 export { type ModelCallCounters, type TaskContext, TaskRecorder } from "./instrumentation.js";
 export { installLaunchd, launchdPlist } from "./launchd.js";

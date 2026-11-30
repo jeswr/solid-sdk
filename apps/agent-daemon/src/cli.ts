@@ -26,7 +26,16 @@ import {
   readSavedGateEvidence,
   validAnchorSignature,
 } from "./gate.js";
-import { addTrustRegister, addTrustRoot, blockParty, initGate, pinPeer } from "./gate-setup.js";
+import {
+  addTrustRegister,
+  addTrustRoot,
+  blockParty,
+  initGate,
+  pinPeer,
+  removeTrustRegister,
+  removeTrustRoot,
+  unblockParty,
+} from "./gate-setup.js";
 import { installLaunchd } from "./launchd.js";
 import { type createLocalState, createProcessLease } from "./local.js";
 import { scrubLog } from "./logging.js";
@@ -126,7 +135,7 @@ const usage =
   "Usage: awp run | once | halt | resume | status | accounts | login <profile> | stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv] | audit <artifact> [--at <instant>] | audit --ledger <events.jsonl> | install-launchd | gate";
 const statsUsage = "Usage: awp stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv]";
 const gateUsage =
-  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | root <root.json> | register <register.json> | block <party-iri> | mandate <mandate.jws> | status";
+  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | root <root.json> | register <register.json> | block <party-iri> | unblock <party-iri> | unroot <root-iri> | unregister <register-iri> | mandate <mandate.jws> | status";
 const compositionRequired = "awp requires a trusted composition module (Node --import)";
 
 async function readJsonFile(path: string): Promise<unknown> {
@@ -191,14 +200,22 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
         io.print(added ? "Trust register accepted" : "cancelled");
         return 0;
       }
-      if (operation === "block" && value && args.length === 2) {
-        const blocked = await blockParty({
-          directory,
-          party: value,
-          confirm,
-          print: (line) => io.print(line),
-        });
-        io.print(blocked ? "Party blocked" : "cancelled");
+      const print = (line: string) => io.print(line);
+      const changes: Record<string, [(id: string) => Promise<boolean>, string]> = {
+        block: [(party) => blockParty({ directory, party, confirm, print }), "Party blocked"],
+        unblock: [(party) => unblockParty({ directory, party, confirm, print }), "Block lifted"],
+        unroot: [
+          (root) => removeTrustRoot({ directory, root, confirm, print }),
+          "Trust root withdrawn",
+        ],
+        unregister: [
+          (register) => removeTrustRegister({ directory, register, confirm, print }),
+          "Trust register withdrawn",
+        ],
+      };
+      const change = operation && Object.hasOwn(changes, operation) && changes[operation];
+      if (change && value && args.length === 2) {
+        io.print((await change[0](value)) ? change[1] : "cancelled");
         return 0;
       }
       if (operation === "mandate" && value && args.length === 2) {

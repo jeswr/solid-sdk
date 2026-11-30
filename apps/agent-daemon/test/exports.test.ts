@@ -56,12 +56,15 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "openGate",
           "pinPeer",
           "pollInterval",
+          "removeTrustRegister",
+          "removeTrustRoot",
           "runCli",
           "runCloud",
           "runConfiguredCli",
           "runConfiguredCloud",
           "scrubLog",
           "summarizeGateDecision",
+          "unblockParty",
         ]
       : ["createMemoryPod", "createMemoryState", "createTestGate", "createTestMemory"],
   );
