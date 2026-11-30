@@ -291,25 +291,42 @@ describe("headless shopping", { timeout: 300_000 }, () => {
     ).toBe(true);
   });
 
-  it("shows the gate's chat text when a pending ask has no rule text", async () => {
+  it("uses the recorded check rule as a fallback and shows chat alone for a ruleless ask", async () => {
     const { host } = await session();
     await host.tools.buyProduct(socks);
+    let stripCheckRule = false;
     const events = TraceRecorder.prototype.events;
     const spy = vi.spyOn(TraceRecorder.prototype, "events").mockImplementation(function (
       this: TraceRecorder,
     ) {
       return events.call(this).map((event) => {
-        if (event.kind !== "ask-principal") return event;
+        if (
+          event.kind !== "ask-principal" &&
+          (!stripCheckRule || event.check !== "limits-approval")
+        )
+          return event;
         const { rule: _rule, ...question } = event;
         return question;
       });
     });
     try {
       const [ask] = host.pending();
-      const question = (await host.trace()).events.find(({ kind }) => kind === "ask-principal");
+      const trace = (await host.trace()).events;
+      const question = trace.find(({ kind }) => kind === "ask-principal");
+      const check = trace.find(
+        (event) =>
+          event.check === "limits-approval" &&
+          event.verdict === "ask-principal" &&
+          event.actionDigest === question?.actionDigest,
+      );
       expect(question?.chat?.text).toBeDefined();
-      expect(ask).toMatchObject({ chatText: question?.chat?.text });
-      expect(ask).not.toHaveProperty("ruleText");
+      expect(check?.rule?.text).toBeDefined();
+      expect(ask).toMatchObject({ chatText: question?.chat?.text, ruleText: check?.rule?.text });
+
+      stripCheckRule = true;
+      const [rulelessAsk] = host.pending();
+      expect(rulelessAsk).toMatchObject({ chatText: question?.chat?.text });
+      expect(rulelessAsk).not.toHaveProperty("ruleText");
     } finally {
       spy.mockRestore();
     }

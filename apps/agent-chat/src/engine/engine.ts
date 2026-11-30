@@ -1110,9 +1110,7 @@ function traceChecks(events: readonly TraceEvent[], entry: ActivityEntry): Activ
           e.step === decision.step &&
           (entry.filter === "shared" || e.seq <= decision.seq),
       );
-  const paymentOnly =
-    decision.actionScope?.action === "pay" &&
-    (decision.outcome === "go" || decision.outcome === "ask-principal");
+  const paymentOnly = decision.actionScope?.action === "pay" && decision.outcome === "go";
   const checksFor = (gate: TraceEvent | undefined) => {
     if (gate?.gateRun === undefined) return [];
     return errand.flatMap(({ seq, kind, step, part, gateRun, check, verdict, reason, caption }) =>
