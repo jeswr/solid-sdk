@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
+import "@jeswr/agent-reference/strict-csp";
 import { startApp } from "./bootstrap.js";
 import { serveEngineHost } from "./engine/worker/serve.js";
 

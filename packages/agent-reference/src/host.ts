@@ -103,3 +103,5 @@ export { TraceRecorder, type TraceSink } from "./trace/recorder.js";
 export type * from "./trace/types.js";
 export { TrustResolver, type TrustResolverOptions } from "./trust/resolver.js";
 export { carriageBytes } from "./wire/carriage.js";
+
+export { useStrictCspValidation } from "./csp.js";
