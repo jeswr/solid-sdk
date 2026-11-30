@@ -175,11 +175,72 @@ comparison still passes. Prompt binding does not alter gate events.
 ## Remaining limits and recommended follow-ups
 
 - Engine API to refuse or expire one pending approval by digest (item 3).
-- Request text in a group-writable folder can still be swapped between the adapter's check
-  and the principal's read. The answer signs the digest, conversation and payment binding,
-  never the text. A sticky-bit folder (`3770`) stops other group members from unlinking the
-  gate's files. Recommend documenting it, or signing the presented text into the approval.
+- Request text in a group-writable folder could be swapped (fixed in review round 1:
+  requests are now gate-signed and verified by the approve command; see below).
 - `interrupted` after a consumed answer means that the release may have been recorded but
   not sent. Delivery is not retried (unchanged; see Brief 60-15's remaining work).
 - The review's `carriage.ts` relative-import finding is already resolved on this checkout.
   It imports `@jeswr/guarded-fetch/node`, which is declared in `package.json`.
+
+## Review round 1
+
+Reviews: `reviews/60-80a-gpt-review-1.md` and `reviews/60-80a-claude-review-1.md`. Both
+returned FAIL. Each fix below has a test. The new and changed tests were first run
+against the round-1 sources (`71c7c184`): 20 of 42 failed. After the fixes, 43 of 43 pass
+(one more test was added afterwards).
+
+| Finding | Status | Change and test |
+| --- | --- | --- |
+| GPT high: the approve command trusted replaceable request text | Fixed | See "Signed requests" below. Tests: `approve-cli.test.ts`, "a replaced or unsigned request is never displayed or answered", covering replaced text with the genuine fields, a request signed by another key, and a swapped payload with the original signature. Also "listing shows only gate-signed requests …", "the pinned gate key must be a valid public key record", and `approval-flow.test.ts` "requests are signed by the gate …". |
+| GPT medium and Claude medium: a proposal was attributed to any presented request in its conversation | Fixed | Each proposal is bound to the digest its own step held: `step.pendingApproval` first, then pending-after minus pending-before. After a release, the same rule applies to what the released step held. Waiting statuses are linked by digest (`link`), and only proposals linked to a digest are updated when it is answered. Tests: "each proposal is bound to the action its own step held, even in one conversation" (three proposals, one conversation), and "a prompt-less hold is presented later …". |
+| GPT medium and Claude medium: answer cleanup could drop answers, strand releases, resubmit every tick, or wedge polling | Fixed | Answers are claimed atomically (renamed to a private `.<digest>.<uuid>.claimed` name in the folder) before being read. The answer's SHA-256 is recorded under `<state>/answers/` before submission, so the same answer is never submitted twice. The outcome is saved before any folder cleanup. Every removal is best-effort per entry and reports a notice. An unreadable answer entry is claimed and removed, so the principal's CLI is not blocked. Tests: "cleanup failures are reported per entry and never lose a release" (both entries turned into non-empty directories during submission; the second approval still proceeds), "an answer is claimed before reading …", "an answer is never submitted twice …", "malformed and symlinked approvals entries are handled …". |
+| Sticky folder advice (3770) | Resolved: do not use a sticky folder | Claiming and cleanup need rename and unlink rights over the principal's answer files. The README now says not to set the sticky bit and explains why that is safe: requests are gate-signed, answers are principal-signed, and each side checks the other's signature. |
+| GPT medium: restart could leave a proposal stopped, or misreport a release | Fixed | Before running an operation, `propose` saves `unknown/interrupted` together with the pending-before set. After the step, it saves the proposal-to-action link before publishing anything. On restart, a status that still carries the pending-before set is attributed to what its step held. A waiting status whose request left the engine is settled from the committed ledger, by digest. A permit decision after the owner approval gives `go`. An approval with `decision: deny` gives `approval-denied`. A non-permit decision gives the gate's reason. No approval record gives `approval-not-pending`. Anything else gives `unknown/approval-outcome-unknown`. The consumption markers were removed. Tests: "a restart after the engine held an action but before the status was saved", and "after a restart, waiting statuses are settled from the committed record by digest" (four cases). |
+| GPT medium: a refusal after an approve answer reported `go` | Fixed | After consumption, `go` requires an `authorisation-decision` record with `outcome: permit` for the exact digest, recorded after the owner approval in this submission. Refusal messages are still dispatched. Test: "an approve answer that the engine then refuses never reports go". I confirmed the evidence on the real engine with a probe: a permit `authorisation-decision` for the held digest follows the `approval` record. |
+| GPT medium and Claude low: approval I/O could escape the validated folder | Fixed on Linux, documented elsewhere | `approvalsDirectory` opens the folder with `O_DIRECTORY\|O_NOFOLLOW`, checks the mode on the open handle, and returns `/proc/self/fd/N`. All later I/O resolves through that handle, which works as an openat-style directory handle. Where `/proc` is unavailable, it returns the canonical path, and the README says that this case is not protected. Test: "a validated folder keeps naming the same directory when it or a parent is swapped". |
+| GPT medium and Claude low: ledger status could accept a prefix the engine rejects, and `recoverable` could be wrong | Fixed | The new pure function `assessLedger` verifies the physical prefix through the saved-checkpoint row. `recoverable` requires a saved head, a verified prefix and every tail row past the checkpoint, which matches `recoverUncommittedSuffix`'s interleave refusal. Test: `setup.test.ts` physically moves a tail block in front of the checkpoint and expects `ledger.ok: false` and `recoverable: false`; restoring the file gives `recoverable: true` again. |
+| GPT low: the MCP limit test did not prove the limit applies before a newline | Fixed | The excess byte now arrives in two chunks with no newline. The test asserts rejection while the input is still open. |
+| Claude low: stale presented copies were never retired | Fixed | `reconcile` retires the request, the presented copy and the prompt file of every digest that is neither pending nor awaited. A re-held action with a new prompt or a changed payment binding is signed anew. Tests: "a re-held action gets a fresh request, never a stale copy", plus the retirement checks in the restart test. |
+| Claude low: an unreadable answer blocked the principal | Fixed | See the answer cleanup row. |
+| Claude low: notices were de-duplicated forever | Fixed | `serve` prints a notice when it first appears, and again whenever it recurs after a poll without it. |
+| Claude low: README overstated the guarantees | Fixed | The README now states exactly what the handle protects and on which systems, and that refused or unusable answers are removed with a notice. |
+| Claude low: `approval-prompt-missing` is a stop the engine does not share | Mitigated; needs an engine follow-up | The status stays linked to the digest. If the gate later prompts for the same held action, the status follows to `ask-principal` and then to the release outcome (test above). The engine still keeps holding an action that never gets a prompt. Recommended tracker bead: an `AgentRuntime` host call that refuses one pending approval by digest with a recorded reason. The adapter would call it for `approval-prompt-missing`. I did not file the bead and did not edit `packages/agent-reference`. |
+
+### Signed requests
+
+The coordinator suggested a design, and I implemented it as suggested:
+
+- `init` writes the principal's pinned copy of the gate's public key to
+  `$OWNER/<name>/gate.public.json`, next to the principal key.
+- The adapter signs each presented request (id/digest, actor, issuer, conversation, prompt
+  text and the full payment binding) as a compact JWS with `typ`
+  `awp-gate-approval-request+jws`, using the gate key.
+- `answerable-approve` requires `--gate-key`. It checks the record's thumbprint and rejects
+  private JWKs. It verifies each request with the engine's `verifyCompact` (pinned key only,
+  fixed `typ` and algorithm, bounded JSON) before displaying or signing it.
+
+The signing key is the gate's actor key, kept domain-separated by the dedicated `typ`. The
+engine's statement verifiers check `typ`, so a request signature cannot pass as a protocol
+message, and the reverse also holds. This keeps provisioning unchanged and needs no
+second private key on disk. A dedicated request key would add key management without
+adding a guarantee.
+
+### Remaining limits
+
+- The `answers/` digest records are never pruned. Each is one small file per submitted
+  answer.
+- Outside Linux, the folder is pinned only by its canonical path (documented).
+- A release after a restart is reported as `go` with `messages: []` and
+  `delivery: unresolved`, because the adapter cannot know whether the engine's messages
+  left. Delivery is still not retried.
+- Engine follow-up: refuse a single pending approval by digest (above).
+
+### Verification (round 1)
+
+| Command | Result |
+| --- | --- |
+| `pnpm -w exec vitest run --root packages/agent-gate-adapter --maxWorkers=2` against round-1 `src/` (rebuilt) with the new tests | 20 failed, 22 passed |
+| `pnpm -w exec vitest run --root packages/agent-gate-adapter --maxWorkers=2` | 4 files, 43 tests passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json` | Passed |
+| `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |
