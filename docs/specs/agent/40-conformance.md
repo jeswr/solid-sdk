@@ -24,7 +24,7 @@ A trace is one JSON document.
 
 | Field | Meaning |
 |---|---|
-| `schema` | `"agent-trace/0.1"` |
+| `schema` | `"agent-trace/0.1"`, or `"agent-trace/0.2"` for the compact form (1.1) |
 | `scenario` | `id`, `title`, and `steps`: a map from step number to a short title |
 | `configuration` | `id`, and `layers`: a map from each of the eleven layer identifiers to the suite in force |
 | `agents` | The agents and services that take part: `id`, `name`, `actsFor`, `role` |
@@ -73,6 +73,44 @@ optionally the `raw` value and its `digest`.
 - **CF-5.** A trace whose `generated.core` is `fixture` was written by hand or by a
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
+
+### 1.1 The compact form, `agent-trace/0.2`
+
+A long run repeats large values, above all the payment document that each check of a payment
+was run against. The compact form writes each such value once.
+
+A compact trace has `schema` `"agent-trace/0.2"` and may have `records`: a map from a key to
+a value. A key is `sha-256:` and the SHA-256 digest, in lowercase hex, of the UTF-8 bytes
+produced by the engine's existing `canonicalJson` serializer. This includes its handling
+of a non-null `toJSON` data member, which preserves the object's JSON member order.
+
+| Place | Inline member | Reference member |
+|---|---|---|
+| An event | `settlement` | `settlementRef` |
+| A `packet` | `jsonld`, `context`, `rdf` and `attachments`, together | `documentRef` |
+| A part of a `packet` | `raw` | `rawRef` |
+
+- **CF-13.** A reference MUST appear only in the three places above, and its value MUST be a
+  key of `records`. A member with one of these names anywhere else is data.
+- **CF-14.** Before it uses any event, a reader MUST check that every key is the digest of
+  its value, that every reference has a record, that every record is referenced, and that no
+  place holds both the inline member and the reference. If a check fails, the reader MUST
+  refuse the whole trace. A reader of trace text MUST also reject duplicate JSON member names.
+- **CF-15.** Expanding a compact trace replaces each reference with its record and gives an
+  `agent-trace/0.1` trace. A compact trace is evidence of exactly what its expansion is
+  evidence of. CF-1 to CF-9 apply to the expansion. Compacting and expanding MUST preserve
+  the original JSON serialization, including member order.
+- **CF-16.** A writer MUST produce a compact trace only by replacing values in a complete
+  trace. It MUST NOT leave out an event or a value. So that CF-4 holds, it replaces every
+  eligible value in the three places whose canonical JSON is 256 bytes or longer, and
+  writes `records` in key order. When a key already has a record, a writer MUST leave
+  the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.
+  The packet document group remains inline if its members are separated by other members.
+- **CF-17.** A reader that takes a trace from an untrusted source MUST work out the expanded
+  size before it expands, and MUST refuse a trace over its limit.
+
+A reference shows that an event and a record belong together. Like the rest of a trace, it
+does not show who wrote the file.
 
 ## 2. Scenarios and outlines
 
