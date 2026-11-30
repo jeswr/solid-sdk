@@ -176,6 +176,11 @@ treats them.
   derivation is assured (DER-7).
 - **CORE-M-10.** A message sent by an agent MUST say that it was sent by an automated agent,
   and for whom, in the signed header and in any copy meant for a person to read.
+- **CORE-M-11.** A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in
+  `inReplyTo` and identify the outstanding request and its basis in the body. The message and
+  request MUST belong to the same conversation as the delivery. An answered request can receive
+  a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
+  challenge. Binding structured deliveries is tracked in sst-ans.119.
 
 ## 5. The checks
 

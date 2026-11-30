@@ -109,7 +109,8 @@ function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
   expect(JSON.stringify(trace)).not.toMatch(/"d"\s*:/);
 }
 
-describe("headless shopping", { timeout: 120_000 }, () => {
+// The engine flows here took up to 90 s on a slow shared CI runner; see vitest.config.ts.
+describe("headless shopping", { timeout: 300_000 }, () => {
   it("searches, explains the rules and pays for socks within a signed store limit", async () => {
     const { host } = await session();
     expect((await host.tools.searchProducts("shoes")).map(({ id }) => id)).toContain(socks);
@@ -156,7 +157,7 @@ describe("headless shopping", { timeout: 120_000 }, () => {
   });
 
   it("settles one exact approved order without re-entering a runtime", {
-    timeout: 90_000,
+    timeout: 300_000,
   }, async () => {
     const { host, principal } = await session();
     await host.tools.searchProducts("clothing");
@@ -366,7 +367,7 @@ describe("headless shopping", { timeout: 120_000 }, () => {
     expect(await host.tools.explainRules()).toEqual([]);
   });
 
-  it("adds spend per store and starts a new budget in December", { timeout: 90_000 }, async () => {
+  it("adds spend per store and starts a new budget in December", { timeout: 300_000 }, async () => {
     const { host, principal, advance } = await session();
     await limit(host, 2400);
     await limit(host, 10_000, "store:peak");

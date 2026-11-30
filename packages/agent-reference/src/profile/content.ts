@@ -19,6 +19,8 @@ export type ContentVocabulary = Readonly<Record<string, ContentType>>;
 /** Trusted domain configuration, installed with a handler rather than supplied by a proposal. */
 export interface ContentProfile {
   readonly vocabulary: ContentVocabulary;
+  /** Permits a prose answer of up to this many UTF-8 bytes. */
+  readonly proseReply?: { readonly maxBytes: number };
   readonly purposes?: Readonly<Record<string, readonly string[]>>;
   readonly identifiers?: readonly string[];
   readonly reliance?: import("../gates/common.js").RelianceProfile;

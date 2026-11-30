@@ -173,6 +173,23 @@ results; principal instructions may include structured task data in `instruct(te
 A protected compound term needs an installed signature verifier, strict schema and
 vocabulary for its claims; a signature alone does not type prose or grant authority.
 
+### Prose replies
+
+To opt an operation in, set `contentProfile.proseReply.maxBytes` on its handler.
+Pass `sendMessage(conversation, { kind: "reply", inReplyTo, digest, text, intent })` the
+admitted step's `messageId` and `messageDigest` as `inReplyTo` and `digest`. The intent must name
+the conversation, peer party and operation. Set `intent.parameters.inReplyTo` to the same
+message ID and `intent.parameters.contentDigest` to `digestContent(text)`.
+
+The runtime builds and signs the delivery and its `text/plain` content part. A reply
+completes a plain invocation. Under an agreement it fulfils only the outstanding request.
+The conversation's idle limit governs when a reply can be proposed, and a replacement
+challenge may impose a shorter deadline. When the disclosure check asks the principal,
+approval binds the whole held document. Approval must arrive within the held document's
+validity window. A proposal that needs action-level approval returns `approval-required`
+without creating an approval request. Combined action and document approval is tracked in
+sst-ans.116.
+
 <!-- AUTHORED-BY Codex GPT-6 -->
 
 Brief 11 adds closed derived-data templates in `src/derive/rules.ts`: `sum`, `count`,

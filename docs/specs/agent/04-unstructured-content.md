@@ -42,6 +42,10 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
 - **UNS-1. It may travel.** A message MAY carry unstructured content as a content part with a
   media type and a digest. The message proof covers the digest, so integrity and authorship
   are established exactly as for claims.
+
+  A content part an agent wrote itself needs no separate signed statement: the message proof
+  and the authorship mark establish who wrote it. A relayed part still needs its author's
+  statement.
 - **UNS-2. It is data.** The inbound gate MUST label unstructured content as such before the
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
   (CORE-IN-16).
@@ -107,6 +111,12 @@ prose says. So the check works on what the prose *could* say.
   any of these, however it is worded.
 - **UNS-13. Say what it is.** Free text sent by an agent MUST be marked as written by a
   model, and the message MUST say for whom the agent acts.
+- **UNS-13a. A prose answer.** An agent MAY answer a request with free text alone only where
+  the operation's profile says a prose answer is acceptable. The answer is a `deliver` whose
+  text travels as a content part with media type `text/plain`. Its `inReplyTo` names the request
+  and its body names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
+  unstructured content from the sender (UNS-2) and MUST NOT treat it as a structured result
+  or a commitment (UNS-12).
 
 ## 4a. What the agent tells its own principal
 
