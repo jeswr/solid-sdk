@@ -105,3 +105,24 @@ pnpm --filter @jeswr/app-agent-chat test
 PW_CHROMIUM=/path/to/chrome pnpm --filter @jeswr/app-agent-chat test:e2e
 pnpm --filter @jeswr/app-agent-chat build:artifact
 ```
+
+## Production browser checks
+
+From `apps/agent-chat`, with workspace dependencies built and Playwright Chromium installed,
+run the smoke suite and timing script separately. Set `PW_CHROMIUM` if using a preinstalled browser.
+Both commands build and serve the Pages and standalone variants locally.
+
+```bash
+pnpm run test:smoke
+pnpm run time:browser /tmp/errand-timing.json
+```
+
+The pull request smoke job checks worker startup under CSP, a held approval with a virtual
+passkey, reload, Stop from a second tab and trace export. The standalone smoke test also
+checks the Explorer handover.
+
+The local timing script drives the five demo flows with simulated Face ID, first with an
+empty chat history and again after seeding several saved checkout conversations through the
+UI. Its JSON contains browser Long Task entries during each flow and restore, plus latency
+from navigation until the restored composer becomes enabled. It also verifies the restored
+outcome for each flow, including pending approval sheets. The console prints a summary.
