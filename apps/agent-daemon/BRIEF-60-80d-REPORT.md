@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 2) -->
 
 # Brief 60-80d report: A2A and MCP send carriage (sst-ans.30; TR-1, TR-4, TR-8)
 
@@ -209,3 +210,15 @@ rerunning: 9 channel tests, and 5 daemon tests including all 4 end-to-end tests,
 | Daemon composes neither send half | low (Claude) | README states why: send subpaths are executor-only and the executor is composed in the trusted preload; the e2e test is the reference composition | docs only |
 | MCP SSE reply dropped | low (Claude) | not changed: the reference server requires the SSE Accept value; documented as a limit | none |
 | `gate.ts` overlaps lane B | low (Claude) | no further `gate.ts` edits in this round | none |
+
+## Review round 2
+
+Review: `reviews/60-80d-gpt-review-2.md` (FAIL, two mediums; everything else resolved).
+
+| Finding | Severity | Fix | Test (fails before) |
+| --- | --- | --- | --- |
+| MCP resource check could go stale: later requests reread `accessToken` from a mutable grant | medium | `transmit` reads `access`, `accessToken` and `resource` once into a frozen snapshot before `assertGrant` and `authorize`; discovery, `tools/list` and `tools/call` and the reply intake's `resource` use only the snapshot | the provider rotates token and resource on the same grant object during discovery: all three requests still carry the original token and nothing reaches the other server; a getter-based grant is read once. The daemon intake fixture now issues the token for `https://tools.example/mcp`, not the loopback endpoint, and a result naming the endpoint is refused `not-authorised` (substituting `sent.endpoint` in the intake fails the test) |
+| Malformed carrier results recorded as sent | medium | Without an admitted reply, delivery needs a structurally valid result: A2A exactly one message (`messageId`, a known role, a `parts` array) or one task (`id`, `status.state`, valid optional `status.message`); MCP `resultType: "complete"`, a `content` array of typed items and `isError` absent or exactly `false`. An admitted reply is still sufficient on its own | the empty-success fixtures now use valid results; new tables assert `{}`, partial, mistyped, doubled and string-`isError` results are uncertain and the valid shapes are accepted |
+
+Fail-first: with the round-1 channel source restored in place, the three new channel tests
+fail; with the intake's resource replaced by `sent.endpoint`, the daemon resource test fails.

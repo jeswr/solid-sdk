@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 2)
 // Reply intake for the A2A and MCP send carriage (TR-4, TR-8), over loopback HTTP only.
 
 import type { CarriageResponse, SentMessage } from "@jeswr/agent-channels";
@@ -294,9 +295,14 @@ function sentTo(w: World, endpoint: string, id = w.sent.message.id): SentMessage
   return { id, conversation: CONVERSATION, recipient: peer.actor, endpoint };
 }
 
-/** The MCP send half reports the resource its grant was issued for: the tool server here. */
+/**
+ * The resource the fictional channel token is issued for (RFC 8707). It deliberately differs
+ * from the loopback endpoint, so an intake that checked the endpoint instead would fail.
+ */
+const RESOURCE = "https://tools.example/mcp";
+/** The MCP send half reports the resource its grant was issued for. */
 function mcpSent(w: World, endpoint: string, id = w.sent.message.id): SentMessage {
-  return { ...sentTo(w, endpoint, id), resource: endpoint };
+  return { ...sentTo(w, endpoint, id), resource: RESOURCE };
 }
 
 /** A signed reply variant crafted by the peer's own key. */
@@ -543,10 +549,10 @@ describe("MCP send carriage replies", () => {
     const endpoint = `${base}/mcp`;
     const server = new FictionalAuthorizationServer(
       "https://issuer.example",
-      endpoint,
+      RESOURCE,
       await newIssuer(),
     );
-    mcp = { server, token: await server.token(server.authorize({ resource: endpoint })) };
+    mcp = { server, token: await server.token(server.authorize({ resource: RESOURCE })) };
     const token = mcp.token;
     const call = () =>
       post(
@@ -556,7 +562,7 @@ describe("MCP send carriage replies", () => {
           w.sent.message.id,
           "/mcp",
           token,
-          endpoint,
+          RESOURCE,
           carriageBytes({ format: "awp-jws-compact/0.1", jws: w.sent.compactJws }),
         ),
       );
@@ -581,10 +587,25 @@ describe("MCP send carriage replies", () => {
 
   it("admits a result naming the token's own resource and refuses one naming another server", async () => {
     const own = await mcpWorld();
-    own.answer((reply, id) => mcpResponse(carriageBytes(reply.wire), id, own.endpoint));
+    expect(own.endpoint).not.toBe(RESOURCE);
+    own.answer((reply, id) => mcpResponse(carriageBytes(reply.wire), id, RESOURCE));
     await expect(
       createCarriageReplies(own.w.gate).mcp(await own.call(), mcpSent(own.w, own.endpoint)),
     ).resolves.toEqual({ admitted: true });
+
+    // A result naming the endpoint, not the resource the grant was issued for, is refused.
+    const byEndpoint = await mcpWorld();
+    byEndpoint.answer((reply, id) =>
+      mcpResponse(carriageBytes(reply.wire), id, byEndpoint.endpoint),
+    );
+    const named = recording(byEndpoint.w.gate);
+    await expect(
+      createCarriageReplies(named.gate).mcp(
+        await byEndpoint.call(),
+        mcpSent(byEndpoint.w, byEndpoint.endpoint),
+      ),
+    ).resolves.toEqual({ admitted: false });
+    expect(named.verdicts).toMatchObject([{ outcome: "refused", reason: "not-authorised" }]);
 
     // Without the grant's resource there is nothing to check the result against: not a reply.
     const unbound = await mcpWorld();

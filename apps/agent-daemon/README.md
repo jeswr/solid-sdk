@@ -320,8 +320,10 @@ the send grant was issued for (`sent.resource`); without one, the response is no
 reply. A response without a signed copy, such as a peer gate's unsigned receipt, is never
 treated as a reply and never reaches the gate. Only an admitted reply counts as a reply.
 The executor records the send as accepted when a reply is admitted or when a 2xx body is
-the JSON-RPC result for the sent ID (and, for MCP, not `isError`), and as uncertain
-otherwise, including a 2xx JSON-RPC error.
+a structurally valid JSON-RPC result for the sent ID (an A2A message or task
+acknowledgement, or a completed MCP tool result with a `content` array and `isError`
+absent or `false`), and as uncertain otherwise, including a 2xx JSON-RPC error or an
+empty or partial result.
 
 The reference bindings make no idempotency guarantee, so neither send half offers
 lookup or idempotent resend: an unresolved attempt stays uncertain for the operator,
