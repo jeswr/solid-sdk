@@ -517,6 +517,8 @@ export function createGate(
   admittedReceipts = new Set<string>(),
   outbound?: Awaited<ReturnType<typeof createOutboundGate>>,
   durable = false,
+  /** When set, a fact is recalled only while its admission's retained basis still holds. */
+  basisHolds?: (basis: AdmissionBasis | undefined) => boolean,
 ) {
   let pending: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -802,10 +804,13 @@ export function createGate(
       }),
     facts() {
       if (closed) throw new Error("Inbound gate is closed");
+      // The retained ledger is read on every recall: a pruned basis stops live recall too.
+      const bases = basisHolds && admissionBases(ledger.entries());
       return rt
         .admittedFacts({
           includeSuperseded: true,
-          isAdmittedReceipt: (receipt) => admittedReceipts.has(receipt),
+          isAdmittedReceipt: (receipt) =>
+            admittedReceipts.has(receipt) && (!bases || !!basisHolds?.(bases.get(receipt))),
         })
         .map(({ admittingDelivery: _delivery, ...fact }) => fact);
     },
@@ -1023,6 +1028,7 @@ async function openStoredGate(
       admittedReceipts,
       outboundGate,
       true,
+      (basis) => lookups.stillAdmits(basis),
     );
     const trust = trustSummary(lookups.config);
     return { ...gate, status: async () => ({ ...(await gate.status()), trust }) };
@@ -1077,8 +1083,7 @@ function registerRuntime(
       const records = scope.records.filter(
         (lookup) => lookup.outcome !== "accepted" || verifiedWith(lookup.kid),
       );
-      if (scope.accepted && verifiedWith(scope.accepted.kid))
-        lookups.confirm(scope.accepted.party, scope.accepted.kid);
+      if (scope.accepted && verifiedWith(scope.accepted.kid)) lookups.confirm(scope);
       let basis: AdmissionBasis | undefined;
       if (inboundDecision(result).outcome === "admitted") {
         // The envelope's verified sender and declared party meet the own list before the daemon

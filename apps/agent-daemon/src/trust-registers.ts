@@ -46,9 +46,9 @@ export const DEFAULT_LOOKUP_LIMITS = Object.freeze({
   /** Register fetches per window, for all parties. */
   perWindow: 60,
   /**
-   * Refresh fetches per window for one party, charged only for a key the runtime has already
-   * verified for that party. A miss for a key never verified is unauthenticated: it counts
-   * against the window's total only, never against the party it claims.
+   * Register fetches per window for one party, counting only fetches whose message the runtime
+   * then verified with the key they returned. A fetch for a message not (yet) verified counts
+   * against the window's total only, so traffic that merely claims a party never spends it.
    */
   perParty: 6,
   /** Block records per window. */
@@ -251,6 +251,8 @@ export interface ReceiveScope {
   refusal?: { readonly seam: "unknown-key" | "lookup-failed"; readonly decision: LookupReason };
   /** Digests of the compact messages the key seam saw in this receive. */
   readonly envelopes: Set<string>;
+  /** The parties this receive's register fetches were about, one entry per fetch. */
+  readonly fetches: string[];
 }
 
 export const TRUST_LOOKUP_EVENT = "trust-lookup";
@@ -320,8 +322,9 @@ function declaredPurpose(payload: Record<string, unknown> | undefined): string |
 }
 
 /**
- * A sliding-window budget, for all parties and for one party, checked before any fetch. A
- * fetch with no party to charge (unauthenticated) counts against the window's total only.
+ * A sliding-window budget, checked before any fetch: room in the window's total and in the
+ * party's own count. `take` spends the total only; `charge` adds to a party's count, which the
+ * gate does only once the runtime has verified a message with the key a fetch returned.
  */
 class LookupBudget {
   readonly #all: number[] = [];
@@ -330,22 +333,24 @@ class LookupBudget {
   constructor(limits: Pick<LookupLimits, "windowMs" | "perWindow" | "perParty">) {
     this.#limits = limits;
   }
-  take(party: string | undefined, now: number): boolean {
+  #expire(now: number) {
     const since = now - this.#limits.windowMs;
     while (this.#all.length && (this.#all[0] as number) <= since) this.#all.shift();
     for (const [key, times] of this.#parties) {
       while (times.length && (times[0] as number) <= since) times.shift();
       if (!times.length) this.#parties.delete(key);
     }
-    const mine = party === undefined ? undefined : (this.#parties.get(party) ?? []);
+  }
+  take(party: string, now: number): boolean {
+    this.#expire(now);
     if (this.#all.length >= this.#limits.perWindow) return false;
-    if (mine && mine.length >= this.#limits.perParty) return false;
+    if ((this.#parties.get(party)?.length ?? 0) >= this.#limits.perParty) return false;
     this.#all.push(now);
-    if (party !== undefined && mine) {
-      mine.push(now);
-      this.#parties.set(party, mine);
-    }
     return true;
+  }
+  charge(party: string, now: number): void {
+    this.#expire(now);
+    this.#parties.set(party, [...(this.#parties.get(party) ?? []), now]);
   }
 }
 
@@ -364,8 +369,6 @@ export class RegisterLookups {
   // ES private state: the reference runtime walks its gate context for known identifiers,
   // so nothing here is enumerable (and the resolver back-reference cannot form a cycle).
   readonly #answers = new Map<string, CachedAnswer>();
-  /** Party and key pairs the runtime has verified a message with, after a register answer. */
-  readonly #verified = new Set<string>();
   readonly #scope = new AsyncLocalStorage<ReceiveScope>();
   readonly #resolver: TrustResolver;
   readonly #budget: LookupBudget;
@@ -417,7 +420,7 @@ export class RegisterLookups {
 
   /** Run one runtime receive in its own scope and return what its checks recorded. */
   async receive<T>(work: () => Promise<T>): Promise<{ result: T; scope: ReceiveScope }> {
-    const scope: ReceiveScope = { records: [], envelopes: new Set() };
+    const scope: ReceiveScope = { records: [], envelopes: new Set(), fetches: [] };
     const result = await this.#scope.run(scope, work);
     return { result, scope };
   }
@@ -483,6 +486,18 @@ export class RegisterLookups {
         (key.party === undefined ? undefined : digestBytes(key.party)) === basis.pinnedParty
       );
     }
+    // A register vouched for an unpinned actor. Once the operator pins it (under any key), a
+    // fresh delivery would never be looked up, so the saved one is not reused either.
+    const { owner, keys } = this.options.trust.data;
+    if (
+      keys.some(
+        (key) =>
+          key.subject !== owner &&
+          (digestBytes(key.subject) === basis.actor ||
+            (key.party !== undefined && digestBytes(key.party) === basis.actor)),
+      )
+    )
+      return false;
     const register = this.options.config.registers.find(({ id }) => id === basis.register);
     if (!register) return false;
     const root = this.options.config.roots.find(({ id }) => id === register.root);
@@ -498,7 +513,8 @@ export class RegisterLookups {
    * is the one record over exactly those bytes; a credential verified inside the message never
    * stands in for it. A signed admission whose envelope attribution cannot be established that
    * way (a signed document, whose seam sees only a kid, or more than one candidate) is refused
-   * while the operator has any block configured, and otherwise records no basis.
+   * while the operator has any block configured. Without blocks, a signed document whose one
+   * sender-attributed verification used that sender's pinned key records its pin basis.
    */
   admission(
     records: readonly Record<string, unknown>[],
@@ -527,16 +543,38 @@ export class RegisterLookups {
       actor === undefined ||
       verification.attributedTo !== actor
     ) {
-      if (!this.options.config.blocked.length) return {};
       // Nothing signed was verified: the message is unsigned, as before.
       if (!verifications.some((r) => r.outcome === "valid")) return {};
       const attributed = verifications.filter(
         (r) => r.outcome === "valid" && actor !== undefined && r.attributedTo === actor,
       );
       const material = attributed.length === 1 ? attributed[0]?.verificationMaterial : undefined;
+      if (this.options.config.blocked.length)
+        return {
+          block: this.blockFor(actor, declared) ?? OWN_LIST,
+          kid: typeof material === "string" ? material : "",
+        };
+      // No block can apply. A signed document (the seam saw no compact envelope) whose only
+      // verification attributed to its sender used a pinned key of that sender keeps the pin
+      // basis, so its admission survives a restart while trust is unchanged.
+      if (
+        scope.envelopes.size > 0 ||
+        typeof material !== "string" ||
+        actor === undefined ||
+        message.receipt === undefined
+      )
+        return {};
+      const key = this.options.trust.resolver("actor")(material);
+      if (!key || key.subject !== actor) return {};
       return {
-        block: this.blockFor(actor, declared) ?? OWN_LIST,
-        kid: typeof material === "string" ? material : "",
+        basis: {
+          admission: message.receipt,
+          basis: "pin",
+          kid: material,
+          actor: digestBytes(actor),
+          ...(declared !== undefined && { declaredParty: digestBytes(declared) }),
+          ...(key.party !== undefined && { pinnedParty: digestBytes(key.party) }),
+        },
       };
     }
     const pinned = this.options.trust.resolver("actor")(kid);
@@ -573,18 +611,15 @@ export class RegisterLookups {
   }
 
   /**
-   * The runtime verified a message with a key a register answer carried: later refreshes for
-   * this party and key are charged to the party, not to the unauthenticated total.
+   * The runtime verified this receive's message with the key its register lookup accepted: only
+   * now are the receive's fetches about that party charged to the party's own count.
    */
-  confirm(party: string, kid: string): void {
-    const key = JSON.stringify([party, kid]);
-    this.#verified.delete(key);
-    this.#verified.add(key);
-    while (this.#verified.size > MAX_CACHED_ANSWERS) {
-      const oldest = this.#verified.values().next().value;
-      if (oldest === undefined) break;
-      this.#verified.delete(oldest);
-    }
+  confirm(scope: Pick<ReceiveScope, "accepted" | "fetches">): void {
+    const party = scope.accepted?.party;
+    if (party === undefined) return;
+    const at = this.options.now().getTime();
+    for (const fetched of scope.fetches)
+      if (fetched === party) this.#budget.charge(digestBytes(party), at);
   }
 
   /** A content-free record of a block found after the runtime verified the sender. */
@@ -842,8 +877,9 @@ export class RegisterLookups {
   /**
    * One register's answer about a party: cached signed statements (a chain or a failed fetch
    * per party and key, a "no entry" answer per party), or a fetch. A current chain for this key
-   * comes first, so another key's miss or failed fetch never hides it. A fetch for a key the
-   * runtime has verified for this party is charged to the party; any other is unauthenticated.
+   * comes first, so another key's failed fetch never hides it; a "no entry" answer removes the
+   * party's chains from this register. A fetch spends the window's total; the party's own
+   * count grows only once the runtime verifies the message (`confirm`).
    */
   private async answer(
     register: TrustRegister,
@@ -864,10 +900,8 @@ export class RegisterLookups {
     }
     // Only a fetch is charged, after the cache: current cached evidence goes on to the runtime's
     // signature check whatever traffic claims the same party.
-    const charged = this.#verified.has(JSON.stringify([party, kid]))
-      ? digestBytes(party)
-      : undefined;
-    if (!this.#budget.take(charged, now)) return undefined;
+    if (!this.#budget.take(digestBytes(party), now)) return undefined;
+    this.current()?.fetches.push(party);
     let answer: CachedAnswer["answer"];
     try {
       answer = await this.fetch(register, party, purpose, deadline);
@@ -879,8 +913,14 @@ export class RegisterLookups {
     // expiry); others for a short negative window.
     const positive = Array.isArray(answer);
     // A transport failure belongs to the key that missed; only a "no entry" answer is the
-    // register's word about the party.
+    // register's word about the party, and it withdraws every chain cached from this register
+    // for the party and purpose.
     const cacheKey = answer === null ? negativeKey : positiveKey;
+    if (answer === null) {
+      const chains = `${negativeKey.slice(0, -1)},`;
+      for (const key of [...this.#answers.keys()])
+        if (key.startsWith(chains)) this.#answers.delete(key);
+    }
     const ttl = positive ? answerLimit(register) * 1000 : NEGATIVE_TTL_MS;
     this.#answers.set(cacheKey, { answer, fetchedAt, until: fetchedAt + ttl });
     while (this.#answers.size > MAX_CACHED_ANSWERS) {
