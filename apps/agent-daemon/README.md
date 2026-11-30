@@ -270,9 +270,11 @@ deliver body or the intent. The gate builds them:
   before the reference runtime is called. The answered operation's content profile
   must set `proseReply`; its `maxBytes` is enforced by the runtime.
 - the approval preview carries the text up to three times (gate summary, signed
-  payload, human text). Before anything is signed, the gate refuses text whose
-  characters the preview rejects (line separators, invisible or layout characters) as
-  `malformed`, and text whose worst-case preview would exceed the proposal record's
+  payload, human text). Before anything is signed, the gate refuses as `malformed` any
+  raw text, checked before JSON escaping, that the strictest human-text carriage would
+  reject (control characters such as NUL or CR, line separators, invisible or layout
+  characters, any preview heading such as `What the recipient sees:`; executor
+  `assertPreviewableText`), and text whose worst-case preview would exceed the proposal record's
   16,384-character limit, with 4,096 characters kept for everything else, as
   `bounds-exceeded`. A refused draft leaves the request answerable by a corrected one.
 - the intent names the draft's operation, target and purpose, the host's reference
@@ -485,6 +487,8 @@ document again against the staged bytes and destination before it writes. Outcom
 - `failed`: `approval-unavailable` (the store failed), `approval-refused` (memory
   refused the document, which is never offered for that proposal again),
   `approval-replayed` (only approvals already consumed were found),
+  `approval-history-full` (the record has consumed 64 approvals and accepts no
+  replacement),
   `memory-write-failed` (the write failed or was interrupted), `stopped` (the stop
   fence refused the write), `state-write-failed` (a local record could not be
   written) or `unexpected-target` (memory reported another target).
@@ -494,7 +498,12 @@ document again against the staged bytes and destination before it writes. Outcom
 
 A verified denial of a proposal's exact terms wins in every state, including after an
 earlier attempt consumed an approval; the denial and every consumed approval are kept
-in the record. An approval is consumed before memory is written, so it can never
+in the record. Settlement looks for a denial again after recording the consumed
+approval, right before the stop fence and the memory write. A denial this process has
+seen is latched: the record is never promoted, and writing `denied` is retried first,
+even if that write failed and the denial has since disappeared. The latch lives in the
+process; across a restart only a durable `denied` record or a still-visible denial
+holds. The consumed-approval history is never truncated. An approval is consumed before memory is written, so it can never
 settle a second proposal. An interrupted promotion retries the approval it consumed
 while that approval is still verified; `approveRemember` is idempotent, so a target
 already created or promoted is completed (evidence written, pending copy removed)
@@ -502,7 +511,12 @@ rather than written twice. Once that approval has expired or gone, only a fresh,
 unconsumed approval of the same terms can complete it. The daemon settles on every
 maintenance pass (startup and every 30 seconds) under the process lease, skips while
 the agent is stopped, and passes `proceed`, which re-reads the executor status right
-before each memory write. Memory outcomes never fence outbound effects: failed and
+before each memory write. Two windows remain: `approveRemember` reads, validates and
+writes the fact with no hook for a fence between its read and its first pod write, and
+`executor.status()` reads the mandate after it checks controls, so a Halt or a denial
+that lands inside either call is not seen until the next record. A promotion that
+finished on the pod after its approval expired, and whose local `approved` record was
+not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
 
 ## Stop and resume

@@ -275,3 +275,32 @@ vitest process at a time, `--maxWorkers=2`):
 | `pnpm -w exec vitest run --root packages/agent-executor --maxWorkers=2` | 13 files, 619 passed; coverage thresholds met. |
 | `pnpm -w exec vitest run --root packages/agent-audit --maxWorkers=2` (executor dependent) | 11 files, 205 passed. |
 | `pnpm -w exec vitest run --root apps/agent-daemon --maxWorkers=2` | 22 files, 433 passed, 0 failed, 0 skipped. |
+
+## Review round 2
+
+Review: `reviews/60-80f-gpt-review-2.md` (FAIL). The coordinator first merged the outbound
+branch (5792db2b) and replaced a test import of the executor-only send subpath with a pinned
+16,384 (98650096). Each fix below has a test that fails on the code before it.
+
+| Item | Fix | Test (fails before the fix?) | Commit |
+| --- | --- | --- | --- |
+| 1. Pre-sign preview check missed raw characters and human-text headings (medium) | New executor export `assertPreviewableText(text)`: `previewText` on the raw text before JSON escaping (control characters such as NUL and CR, line separators, invisible and layout characters, lone surrogates), plus every preview heading (`What the recipient sees:`, the signed-message heading, the gate heading). The gate does not know the carriage when it signs, so it runs this check before signing, which rejects anything the strictest human-text carriage would reject. | Executor `preview.test.ts`: 8 rejections and 1 acceptance. Daemon: NUL, CR, human-text heading, signed-message heading (yes, 4). No receipt is written and a corrected draft still answers. | 8de47245 |
+| 2. A failed `denied` write could forget the denial (medium) | Observed denials are latched by proposal in the settle instance before the write. A latched record is never looked up or promoted again; its `denied` write is retried first. | Denied write fails (a non-empty directory takes the record's name), the record comes back, the denial is deleted: next pass reports `denied`, nothing written (yes) | 6ecf9951 |
+| 3. A denial arriving during the lookup or validation | After writing `settling`, settlement calls `findVerified` again and writes `denied` if a denial now exists, then checks the stop fence, then calls `approveRemember`. | Denial signed while the first lookup runs: `denied`, fence never asked, memory never called (yes) | 6ecf9951 |
+| 4. A Halt during `status()` or inside `approveRemember` | The fence is checked last, right before `approveRemember`. `approveRemember` has no hook between its read and its first pod write, and adding one means changing agent-memory, so the remaining window is documented in the README: a Halt or denial inside that call, or inside `status()`'s mandate read, is seen at the next record. | (documented) | this commit |
+| 5. Pod target and evidence exist but the local record was not committed and the approval expired | Not detected: the daemon only has `approveRemember` (no memory read). After a fresh approval the idempotent path finishes it; without one the owner is asked again. Documented in the README. | (documented) | this commit |
+| 6. 64-entry history dropped old consumptions (low) | The history is never truncated. Once a record has consumed 64 approvals it accepts no replacement (`approval-history-full`), and a denial can still be recorded (65th entry). | Record with 64 consumed approvals plus a fresh approval: `approval-history-full`, nothing written; then a denial is recorded (yes) | 6ecf9951 |
+
+The denial latch lives in the process. After a restart, only a durable `denied` record or a
+denial that is still visible blocks promotion.
+
+Verification (`PATH=/opt/node24/bin:$PATH`, `NODE_OPTIONS=--max-old-space-size=3072`, one
+vitest process at a time, `--maxWorkers=2`):
+
+| Command | Result |
+| --- | --- |
+| `tsc` for `packages/agent-executor` and `apps/agent-daemon` (both tsconfigs each) | Passed (executor dist rebuilt). |
+| `pnpm exec biome check apps/agent-daemon packages/agent-executor` | Passed, 81 files. |
+| `node scripts/check-agent-layers.mjs` | Agent layer guard passed. |
+| `pnpm -w exec vitest run --root packages/agent-executor --maxWorkers=2` | 13 files, 628 passed; coverage thresholds met. |
+| `pnpm -w exec vitest run --root apps/agent-daemon --maxWorkers=2` | 22 files, 454 passed, 0 failed, 0 skipped. |
