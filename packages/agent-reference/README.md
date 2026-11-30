@@ -441,7 +441,9 @@ it. The peer cannot check it. `verifyLedgerRange` shows that the entries after t
 are sealed under that digest, or under one that an activation entry in the range brings into
 force. It does not show that the anchor's statement was ever activated, and it does not
 verify the signature inside an activation entry. The forum verifies every disclosed
-activation using a key it has pinned for the subject. If the terminal receipt carries a
+activation using an actor key it has pinned for the subject's actor and party, so a
+subject that signs statements with a separate gate key must have that key pinned too. If
+the terminal receipt carries a
 statement digest, the forum requires it to match the last entry's. If the anchor receipt
 has no digest, entries without a statement pass until the first activation in the range.
 See AC-10 to AC-16 in `docs/specs/agent/19-accountability.md`.

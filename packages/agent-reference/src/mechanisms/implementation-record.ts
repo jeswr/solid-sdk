@@ -42,12 +42,18 @@ export async function verifiedImplementationRecord(
   } catch {
     return false;
   }
-  const checked = await verifyCompact(jws, {
-    typ: TYP.implementation,
-    limits,
-    allowedAlgs: [alg],
-    resolve: (requested) => (requested === kid ? key : undefined),
-  });
+  let checked: Awaited<ReturnType<typeof verifyCompact>>;
+  try {
+    checked = await verifyCompact(jws, {
+      typ: TYP.implementation,
+      limits,
+      allowedAlgs: [alg],
+      resolve: (requested) => (requested === kid ? key : undefined),
+    });
+  } catch {
+    // Hostile input must fail the check, never abort the caller.
+    return false;
+  }
   if (checked.outcome !== "valid" || digestOf(checked.payload) !== digest) return false;
   const statement = checked.payload as { id?: unknown; issuer?: unknown; key?: unknown } | null;
   return statement?.id === id && statement.issuer === actor && statement.key === kid;

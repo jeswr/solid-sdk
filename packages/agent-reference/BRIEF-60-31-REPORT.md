@@ -219,3 +219,26 @@ The following quotations reproduce the additions and replacement text as landed.
 > statement digest, the forum requires it to match the last entry's. If the anchor receipt
 > has no digest, entries without a statement pass until the first activation in the range.
 > See AC-10 to AC-16 in `docs/specs/agent/19-accountability.md`.
+
+## Review fix (lead)
+
+The GPT security review of #731 (`reviews/731-witness-review.md`, FAIL) found:
+
+- **Medium, fixed.** A malformed activation JWS whose header `typ` cannot be turned into a
+  string made `verifyCompact` throw while building its error text, so the forum rejected the
+  call with an exception instead of returning `evidence-invalid`. `verifyCompact` no longer
+  stringifies a non-string `typ` or `alg`, and `verifiedImplementationRecord` turns any
+  verifier exception into `false`. The new `hostile-typ` case fails without both changes.
+- **Medium, documented.** A runtime that signs statements with a dedicated `gateKey` needs
+  that key pinned at the forum. AC-14 and the README now say so; the forum does not trust the
+  inline key, because the submitter supplies it.
+- **Low, fixed.** AC-14 now says what a verified activation shows (a pinned key signed that
+  digest, identifier and issuer) and what it does not (which component wrote the entry, or
+  that the statement is accurate). AC-15 now says a range shows changes of statement, not
+  every activation, because a withheld activation that repeats the statement in force looks
+  like any other withheld entry.
+- **Tests added.** Activations signed by a key pinned for the same actor but another party,
+  or the same party but another actor; a well-formed inline key whose thumbprint does not
+  match the key ID; and a terminal receipt naming a statement when the last entry names none.
+  The trust store already refuses one subject pinned with two roles, so an issuer-role pin
+  for the subject cannot be set up.

@@ -56,7 +56,11 @@ type Activation =
   | "wrong-issuer"
   | "malformed-jwk"
   | "peer-key"
-  | "unpinned-key";
+  | "unpinned-key"
+  | "hostile-typ"
+  | "wrong-thumbprint"
+  | "other-party-pin"
+  | "other-actor-pin";
 
 function legacyRow(from: LedgerHead, record: LedgerEntry["record"]): LedgerEntry {
   const payload = { seq: from.seq + 1, at: AT, prev: from.hash, record };
@@ -65,10 +69,13 @@ function legacyRow(from: LedgerHead, record: LedgerEntry["record"]): LedgerEntry
 
 async function fixture(
   attack: Attack,
-  options: { activation?: Activation; terminalStatement?: "last" | "other" } = {},
+  options: { activation?: Activation; terminalStatement?: "last" | "other" | "unbacked" } = {},
 ) {
   const keys = await Promise.all(["forum", "a", "b", "issuer"].map((id) => testKey(`forum/${id}`)));
   const statementKey = await testKey("forum/b-statement");
+  // Pins that each differ from the subject's statement pin in one field only.
+  const otherPartyKey = await testKey("forum/b-other-party");
+  const otherActorKey = await testKey("forum/b-other-actor");
   const trust = await TrustStore.load({
     version: 1,
     owner: "urn:forum",
@@ -90,6 +97,17 @@ async function fixture(
         subject: "urn:actor:2",
         party: "urn:party:2",
       },
+      ...[
+        [otherPartyKey, "actor", "urn:actor:2", "urn:party:1"],
+        [otherActorKey, "actor", "urn:actor:1", "urn:party:2"],
+      ].map(([k, role, subject, party]) => ({
+        kid: (k as typeof statementKey).kid,
+        alg: (k as typeof statementKey).alg,
+        publicJwk: (k as typeof statementKey).publicJwk,
+        role: role as "actor" | "issuer",
+        subject: subject as string,
+        party: party as string,
+      })),
     ],
   });
   const forum = new LocalForum({
@@ -197,7 +215,20 @@ async function fixture(
           ? required(keys[peer])
           : mode === "unpinned-key"
             ? await testKey("forum/unknown")
-            : statementKey;
+            : mode === "other-party-pin"
+              ? otherPartyKey
+              : mode === "other-actor-pin"
+                ? otherActorKey
+                : statementKey;
+      // A header whose typ cannot be turned into a string must fail, not throw.
+      const hostileJws = () =>
+        [
+          Buffer.from(
+            JSON.stringify({ alg: key.alg, kid: key.kid, typ: { toString: 1, valueOf: 1 } }),
+          ).toString("base64url"),
+          Buffer.from(JSON.stringify({})).toString("base64url"),
+          "AA",
+        ].join(".");
       const payload = {
         id: "urn:implementation:updated",
         issuer: `urn:actor:${mode === "wrong-issuer" ? peer : actor}`,
@@ -210,18 +241,25 @@ async function fixture(
           id: payload.id,
           digest: activeStatement,
           kid: key.kid,
-          publicJwk: mode === "malformed-jwk" ? { crv: "Ed25519" } : key.publicJwk,
+          publicJwk:
+            mode === "malformed-jwk"
+              ? { crv: "Ed25519" }
+              : mode === "wrong-thumbprint"
+                ? required(keys[peer]).publicJwk
+                : key.publicJwk,
           ...(mode === "missing-jws"
             ? {}
-            : {
-                jws: await signStatement(
-                  mode === "bad-signature"
-                    ? { ...key, privateKey: required(keys[peer]).privateKey }
-                    : key,
-                  TYP.implementation,
-                  mode === "wrong-digest" ? { ...payload, extra: true } : payload,
-                ),
-              }),
+            : mode === "hostile-typ"
+              ? { jws: hostileJws() }
+              : {
+                  jws: await signStatement(
+                    mode === "bad-signature"
+                      ? { ...key, privateKey: required(keys[peer]).privateKey }
+                      : key,
+                    TYP.implementation,
+                    mode === "wrong-digest" ? { ...payload, extra: true } : payload,
+                  ),
+                }),
         },
         AT,
         activeStatement,
@@ -291,11 +329,13 @@ async function fixture(
     const { seq, hash } = legacyRows.at(-1) ?? ledger.head();
     const end = { seq, hash };
     const terminalStatement =
-      victim && options.terminalStatement === "other"
-        ? statement
-        : victim && options.terminalStatement === "last"
-          ? activeStatement
-          : undefined;
+      victim && options.terminalStatement === "unbacked"
+        ? digestOf("statement no entry carries")
+        : victim && options.terminalStatement === "other"
+          ? statement
+          : victim && options.terminalStatement === "last"
+            ? activeStatement
+            : undefined;
     const terminal = {
       ...end,
       receipt: await signStatement(required(keys[peer]), "awp-record-anchor+jws", {
@@ -548,6 +588,10 @@ it.each([
   "malformed-jwk",
   "peer-key",
   "unpinned-key",
+  "hostile-typ",
+  "wrong-thumbprint",
+  "other-party-pin",
+  "other-actor-pin",
 ] as const)("AC-14 refuses a forum activation with %s", async (activation) => {
   expect(await (await fixture("v2-anchor", { activation })).run()).toMatchObject({
     reason: "evidence-invalid",
@@ -567,6 +611,13 @@ it("AC-16 rejects a terminal statement that differs from the last entry", async 
   ).toMatchObject({
     reason: "record-unavailable",
     point: { problem: "terminal implementation statement mismatch", sequence: 9 },
+  });
+});
+
+it("AC-16 rejects a terminal statement when the last entry names none", async () => {
+  expect(await (await fixture("none", { terminalStatement: "unbacked" })).run()).toMatchObject({
+    reason: "record-unavailable",
+    point: { problem: "terminal implementation statement mismatch" },
   });
 });
 

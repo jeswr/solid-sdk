@@ -139,13 +139,20 @@ is accepted only while nothing is in force.
   entry it relies on: that the signature is valid under the subject's statement key, that
   the signed content has the digest the entry names, and that its issuer is the subject. A
   verifier that has not done so MUST describe the statement as named by the subject, not as
-  signed. The reference forum verifies every disclosed activation entry using a key it has
-  pinned for the subject.
+  signed. The reference forum verifies every disclosed activation entry using an actor key it
+  has pinned for the subject's actor and party. A subject that signs its statements with a
+  separate key (for example a dedicated gate key) MUST have that key pinned at the forum as
+  well, or its ranges that contain activation entries fail. A verified activation shows that
+  a key pinned for the subject signed a statement with that digest, identifier and issuer. It
+  does not show which component wrote the entry, or that the signed statement describes what
+  the agent actually ran.
 - **AC-15. Activation entries are shown.** A subject that shows a range MUST show every
   activation entry in it in full, and MAY withhold the content of other entries that the
-  case does not concern, leaving their seals. A range therefore reveals when the subject
-  changed what it runs between the two points. An activation entry whose content is
-  withheld does not bring a statement into force.
+  case does not concern, leaving their seals. A range therefore shows each point between the
+  two receipts at which the statement in force changed. An activation entry whose content is
+  withheld does not bring a statement into force. A verifier cannot tell a withheld
+  activation that repeats the statement already in force from any other withheld entry, so
+  a range shows changes of statement, not every activation.
 - **AC-16. The terminal receipt.** The statement in force at the end of a range is the one
   the last entry names. A statement digest in a terminal receipt adds nothing to it. If a
   terminal receipt carries one, the verifier MUST check that it equals the digest the last
