@@ -40,6 +40,13 @@ export interface CheckedPayment {
 export interface PaymentApprovalBinding {
   termsDigest: string;
   orderDigest: string;
+  taskBudget?: PaymentTaskBudget;
+}
+export interface PaymentTaskBudget {
+  task: string;
+  maxSteps: number;
+  maxActions: number;
+  actionWindowMs: number;
 }
 export interface SettlementSuite {
   id: string;

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect } from "vitest";
+import type { PilotLimits } from "../../src/core/limits.js";
 import type { GateContext } from "../../src/gates/common.js";
 import { signPrincipalInstruction } from "../../src/mechanisms/statements.js";
 import { TrustStore } from "../../src/mechanisms/trust.js";
@@ -31,6 +32,7 @@ export async function paymentFixture(
   extra: Partial<GateContext> = {},
   uncertain = false,
   recipients: string[] = [],
+  limits?: Partial<PilotLimits>,
 ) {
   let time = new Date("2026-11-13T09:00:00.000Z");
   const now = () => time;
@@ -201,7 +203,15 @@ export async function paymentFixture(
   };
   // Each restart loads the same independently provisioned anchors.
   const make = async (
-    { address, mandateJws = p.mandateJws }: { address?: string; mandateJws?: string } = {
+    {
+      address,
+      mandateJws = p.mandateJws,
+      limits: currentLimits = limits,
+    }: {
+      address?: string;
+      mandateJws?: string;
+      limits?: Partial<PilotLimits>;
+    } = {
       address: descriptionUrl,
     },
   ) => {
@@ -221,6 +231,7 @@ export async function paymentFixture(
       ledger,
       now,
       gates,
+      limits: currentLimits,
       effects: [
         {
           id: "urn:adapter:bank",
@@ -291,7 +302,11 @@ export async function paymentFixture(
     reuse?: string,
     reference?: string,
     name = "payee",
-    { unverified = false, offeror = name }: { unverified?: boolean; offeror?: string } = {},
+    {
+      unverified = false,
+      offeror = name,
+      validUntil = "2026-12-31T09:00:00.000Z",
+    }: { unverified?: boolean; offeror?: string; validUntil?: string } = {},
   ) => {
     let held = agreements.get(reuse ?? key);
     if (unverified) held = { digest: "unverified-terms", invoice: "urn:invoice" };
@@ -347,7 +362,7 @@ export async function paymentFixture(
                   reference: reference ?? required(held).invoice,
                   agreement: required(held).digest,
                   instalment: 1,
-                  validUntil: "2026-12-31T09:00:00.000Z",
+                  validUntil,
                 }
               : {},
         },
@@ -361,7 +376,7 @@ export async function paymentFixture(
                 reference: reference ?? required(held).invoice,
                 agreement: required(held).digest,
                 instalment: 1,
-                validUntil: "2026-12-31T09:00:00.000Z",
+                validUntil,
               }
             : {},
       },

@@ -363,11 +363,15 @@ tool, changing who can read something, making a payment, accepting an offer.
   sent, including items derived from data received from others, and MUST attach to the
   outgoing message terms at least as strict as those the sender is itself bound by.
 - **CORE-OUT-6.** An agent MUST enforce limits on spend, on the rate of actions and on the
-  number of steps in one task. Loops of asking for more MUST be bounded.
+  number of steps in one task. Loops of asking for more MUST be bounded. If the mandate
+  allows a task-budget exception for a payment, the signed approval MUST cover the task and
+  the current step limit, action limit and action-window duration.
 - **CORE-OUT-7.** When an action needs the principal's approval, the request shown to the
   principal MUST be produced by the checking code from the action and the rule that requires
   approval. It MUST NOT be text written by the core. The approval MUST be bound to the exact
-  action by digest, MUST expire, and MUST be usable once.
+  action by digest, MUST expire, and MUST be usable once. A payment approval request that
+  includes a task-budget exception MUST state that the exception covers this exact payment
+  once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
   presented. The agent then asks the principal to approve in that form, as an ordinary
   request for approval.

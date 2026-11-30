@@ -147,6 +147,7 @@ import {
 } from "../mechanisms/selective.js";
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
 import {
+  paymentTaskBudgetSchema,
   principalInstructionSchema,
   type RepresentationStatement,
   representationSchema,
@@ -196,6 +197,7 @@ import {
 import { PILOT_PROFILE } from "../profile/vocabulary.js";
 import { SettlementError } from "../settlement/adapter.js";
 import { readCarried } from "../settlement/carried.js";
+import type { PaymentApprovalBinding, PaymentTaskBudget } from "../settlement/types.js";
 import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import {
   checkpointedImplementation,
@@ -1064,12 +1066,9 @@ export class AgentRuntime {
         : {}),
       settlement: this.options.settlement,
       paymentApprovalMatches: (facts, intent) => {
-        const approval = this.state.approvals[actionDigest(intent)];
-        const binding = approval?.payment;
+        const binding = this.usableOwnerApproval(intent)?.payment;
         return (
-          (!this.retrying || !this.approvalBeforeStop(approval?.issuedAt)) &&
-          binding?.termsDigest === facts.agreement &&
-          binding?.orderDigest === paymentDigest(facts)
+          binding?.termsDigest === facts.agreement && binding?.orderDigest === paymentDigest(facts)
         );
       },
       paymentRecord: (facts, intent) => {
@@ -1212,13 +1211,7 @@ export class AgentRuntime {
               at: this.now(),
             }) === "pass"
           );
-        const approval = this.state.approvals[actionDigest(intent)];
-        return (
-          approval?.decision === "approve" &&
-          Date.parse(approval.validUntil) > Date.parse(this.now()) &&
-          (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
-          (this.reauthorising || !this.state.usedApprovals[approval.id])
-        );
+        return this.usableOwnerApproval(intent) !== undefined;
       },
       demandedApproval: (intent) => {
         if (!intent.recipient) return undefined;
@@ -2166,9 +2159,7 @@ export class AgentRuntime {
     });
   }
 
-  paymentApprovalBinding(
-    digest: string,
-  ): import("../settlement/types.js").PaymentApprovalBinding | undefined {
+  paymentApprovalBinding(digest: string): PaymentApprovalBinding | undefined {
     const pending = this.state.pending[digest];
     if (pending?.intent.action !== "pay") return undefined;
     const facts = PaymentFacts.fromIntent(
@@ -2177,7 +2168,12 @@ export class AgentRuntime {
       this.now(),
     );
     if (!facts.agreement) return undefined;
-    return { termsDigest: facts.agreement, orderDigest: paymentDigest(facts) };
+    const taskBudget = pending.releaseBinding?.paymentBudget;
+    return {
+      termsDigest: facts.agreement,
+      orderDigest: paymentDigest(facts),
+      ...(taskBudget ? { taskBudget: { ...taskBudget } } : {}),
+    };
   }
 
   heldPaymentAgreement(digest: string): PaymentAgreementNode | undefined {
@@ -5711,11 +5707,17 @@ export class AgentRuntime {
       if (decision.outcome === "approval-required") {
         return {
           messages: [],
-          pending: this.park(conv.id, intent, {
-            type: "propose",
-            operation: plan.operation,
-            terms: plan.terms,
-          }),
+          pending: this.park(
+            conv.id,
+            intent,
+            {
+              type: "propose",
+              operation: plan.operation,
+              terms: plan.terms,
+            },
+            false,
+            decision.paymentBudget,
+          ),
         };
       }
       if (decision.outcome !== "permit") {
@@ -5771,6 +5773,7 @@ export class AgentRuntime {
               ...(plan.purpose ? { purpose: plan.purpose } : {}),
             },
             false,
+            decision.paymentBudget,
           ),
         };
       }
@@ -5865,10 +5868,16 @@ export class AgentRuntime {
         const decision = this.authorise(intent, false, evidence, undefined, conv.id);
         this.refuseControlledAction(decision, conv.id);
         if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
-          const pending = this.park(conv.id, intent, {
-            type: "message",
-            plan: { kind: "invoke", body, intent, evidence },
-          });
+          const pending = this.park(
+            conv.id,
+            intent,
+            {
+              type: "message",
+              plan: { kind: "invoke", body, intent, evidence },
+            },
+            false,
+            decision.paymentBudget,
+          );
           this.persist();
           return this.result("pending-approval", {
             conversation: conv.id,
@@ -7578,6 +7587,7 @@ export class AgentRuntime {
           intent,
           { type: "reply", inReplyTo: msg.id, reply, ...(operation ? { operation } : {}) },
           true,
+          decision.paymentBudget,
         );
         return { disposition: "pending-approval", outbound: [], pending };
       }
@@ -8084,7 +8094,13 @@ export class AgentRuntime {
         );
       }
       if (decision.outcome === "approval-required") {
-        this.park(conversationId, m.intent, { type: "message", plan: m });
+        this.park(
+          conversationId,
+          m.intent,
+          { type: "message", plan: m },
+          false,
+          decision.paymentBudget,
+        );
         return [];
       }
       if (decision.outcome !== "permit") {
@@ -8154,18 +8170,18 @@ export class AgentRuntime {
     owner: Iri = intent.conversation,
     phase: "proposal" | "approval" | "retry" = "proposal",
     actionApprovalUnavailable?: string,
-  ): AuthorisationDecision {
+  ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
     const at = this.now();
-    const approvals = new Map<string, { id: Iri; decision: "approve" | "deny" }>();
+    const approvals = new Map<string, (typeof this.state.approvals)[string]>();
     for (const [digest, a] of Object.entries(this.state.approvals)) {
       if (
         Date.parse(a.validUntil) > Date.parse(at) &&
         (phase !== "retry" || !this.approvalBeforeStop(a.issuedAt)) &&
         (quiet || !this.state.usedApprovals[a.id])
       )
-        approvals.set(digest, { id: a.id, decision: a.decision });
+        approvals.set(digest, a);
     }
     let decision: AuthorisationDecision =
       withdrawal?.reason === "expiry"
@@ -8188,20 +8204,32 @@ export class AgentRuntime {
     if (!withdrawal && (intent.operation === WITHDRAW_ACCESS || intent.target === WITHDRAW_ACCESS))
       decision = { ...decision, outcome: "deny", reason: "not-authorised" };
     let effective = decision;
+    let paymentBudget: PaymentTaskBudget | undefined;
     if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
     this.reauthorising = quiet;
     this.retrying = phase === "retry";
     try {
-      effective = this.outbound.release(
+      const overBudget =
+        (phase === "retry" || !quiet) &&
+        this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped);
+      const release = this.outbound.release(
         intent,
         decision,
         [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])],
-        (phase === "retry" || !quiet) &&
-          this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped),
+        overBudget && intent.action === "pay"
+          ? {
+              task: budgetTaskIri(this.options.gates?.taskId ?? owner),
+              maxSteps: this.limits.maxStepsPerTask,
+              maxActions: this.limits.maxActionsPerTaskWindow,
+              actionWindowMs: this.limits.actionWindowMs,
+            }
+          : overBudget,
         quiet ? undefined : approvals.get(actionDigest(intent)),
         phase !== "retry",
         actionApprovalUnavailable,
-      ).decision;
+      );
+      effective = release.decision;
+      if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
     } finally {
       this.reauthorising = false;
       this.retrying = false;
@@ -8215,7 +8243,7 @@ export class AgentRuntime {
         .filter((d) => typeof d === "string"),
     });
     this.decisions.push(effective);
-    return effective;
+    return paymentBudget ? { ...effective, paymentBudget } : effective;
   }
 
   /**
@@ -9175,7 +9203,7 @@ export class AgentRuntime {
     this.recordReleaseContent = recordContent;
     this.outbound.holdEmailContext(emailContext);
     const expiry = plan.params.reason === "expiry";
-    let decision: AuthorisationDecision;
+    let decision: ReturnType<AgentRuntime["authorise"]>;
     try {
       decision = this.authorise(
         plan.intent,
@@ -9196,7 +9224,13 @@ export class AgentRuntime {
     if (expiryGrant && (decision.outcome !== "permit" || !adapter)) return [];
     if (decision.outcome === "ask-more") return [];
     if (decision.outcome === "approval-required") {
-      this.park(ownerId, plan.intent, { type: "effect", plan, basis });
+      this.park(
+        ownerId,
+        plan.intent,
+        { type: "effect", plan, basis },
+        false,
+        decision.paymentBudget,
+      );
       return [];
     }
     const at = this.now();
@@ -10138,21 +10172,24 @@ export class AgentRuntime {
     intent: ActionIntent,
     continuation: Continuation,
     changePhase = false,
+    paymentBudget?: PaymentTaskBudget,
   ) {
     const digest = actionDigest(intent);
+    const releaseBinding = snapshotApprovalRelease(
+      intent,
+      continuation,
+      this.state.conversations[ownerId]?.openProposal,
+      this.state.conversations[ownerId]?.openProposal
+        ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
+        : undefined,
+    );
+    if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     this.state.pending[digest] = {
       actionDigest: digest,
       intent: copyData(intent),
       conversation: ownerId,
       continuation: copyData(continuation) as unknown as Json,
-      releaseBinding: snapshotApprovalRelease(
-        intent,
-        continuation,
-        this.state.conversations[ownerId]?.openProposal,
-        this.state.conversations[ownerId]?.openProposal
-          ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
-          : undefined,
-      ),
+      releaseBinding,
       createdAt: this.now(),
     };
     if (continuation.type === "effect")
@@ -10271,6 +10308,18 @@ export class AgentRuntime {
         this.resuming = false;
       }
     });
+  }
+
+  private usableOwnerApproval(intent: ActionIntent) {
+    const approval = this.state.approvals[actionDigest(intent)];
+    if (
+      approval?.decision === "approve" &&
+      Date.parse(approval.validUntil) > Date.parse(this.now()) &&
+      (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
+      (this.reauthorising || !this.state.usedApprovals[approval.id])
+    )
+      return approval;
+    return undefined;
   }
 
   private approvalBeforeStop(issuedAt?: string): boolean {
@@ -10486,6 +10535,15 @@ export class AgentRuntime {
         return this.result("rejected", {
           reason: "approval-denied",
           detail: "Payment approval must cover the agreed terms and exact order.",
+          outbound: [],
+        });
+      if (
+        a.decision === "approve" &&
+        digestOf(a.payment.taskBudget ?? null) !== digestOf(expected.taskBudget ?? null)
+      )
+        return this.result("rejected", {
+          reason: "approval-denied",
+          detail: "Payment approval must match the task budget scope shown in the request.",
           outbound: [],
         });
     }
@@ -12483,4 +12541,14 @@ function registerAnswers(
     });
   }
   return out;
+}
+
+/**
+ * The task a signed budget exception names. A configured task ID that is not an IRI (the
+ * daemon uses plain ids) is mapped to a stable derived URN, so the exception stays signable.
+ */
+function budgetTaskIri(task: string): string {
+  return paymentTaskBudgetSchema.shape.task.safeParse(task).success
+    ? task
+    : derivedUrn("task", task);
 }

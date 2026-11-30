@@ -2,6 +2,16 @@
 import { expect, it } from "vitest";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
+it.each([
+  "relative-task",
+  "task-0123abcd",
+  "urn:task#first#second",
+])("starts with a configured task ID that is not an IRI (%j)", async (taskId) => {
+  const f = await controlsFixture();
+  // Plain task ids (the daemon's task-<hex>) stay valid; a budget exception names a derived URN.
+  await expect(f.make({ gates: { taskId } })).resolves.toBeDefined();
+});
+
 it("persists the step budget and gives another task a fresh budget", async () => {
   const f = await controlsFixture();
   const limits = { maxStepsPerTask: 2, maxActionsPerTaskWindow: 10 };

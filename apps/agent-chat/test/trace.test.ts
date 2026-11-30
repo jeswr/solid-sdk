@@ -237,6 +237,8 @@ it("exports all five flows within budget and displays the engine's payment gate 
       "P3",
       "P4",
       "P5",
+      "P7",
+      "P8",
       "P6",
       "mandate",
       "recipient",
@@ -244,8 +246,10 @@ it("exports all five flows within budget and displays the engine's payment gate 
       "data-terms",
       "limits-approval",
     ]);
-    expect(expected.slice(4, 6)).toMatchObject([
+    expect(expected.slice(4, 8)).toMatchObject([
       { check: "P5", verdict: "pass", reason: "limit-exceeded" },
+      { check: "P7", verdict: "pass", reason: "evidence-complete" },
+      { check: "P8", verdict: "pass", reason: "within-limits" },
       { check: "P6", verdict: "ask-principal", reason: "approval-required" },
     ]);
     const activity = engine.getState().activity.find(({ digest }) => digest === jacket);

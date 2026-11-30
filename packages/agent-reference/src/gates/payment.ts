@@ -191,6 +191,7 @@ export function verifiedPaymentPayee(
 
 export function checkPayment(facts: PaymentFacts, record: PaymentRecord): PaymentResult {
   const verdicts: PaymentVerdict[] = [];
+  let pendingAsk: PaymentVerdict | undefined;
   const test = (
     check: PaymentVerdict["check"],
     ok: boolean,
@@ -199,12 +200,15 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     ask = false,
     passReason?: string,
   ): boolean => {
-    verdicts.push({
+    const verdict: PaymentVerdict = {
       check,
       ok,
       fact,
       ...(ok ? (passReason ? { reason: passReason } : {}) : { reason, ...(ask ? { ask } : {}) }),
-    });
+    };
+    // A replay or invalid order must stop before an approval request is exposed.
+    if (!ok && ask) pendingAsk = verdict;
+    else verdicts.push(verdict);
     return ok;
   };
   const finish = (): PaymentResult => {
@@ -278,21 +282,25 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
       mandate.reason ?? "not-authorised",
       mandate.ask,
       mandate.requiresApproval ? "limit-exceeded" : undefined,
-    )
+    ) &&
+    !pendingAsk
   )
     return finish();
-  const approval = record.approval();
-  if (
-    !test(
-      "P6",
-      approval === "approved" || approval === "unneeded",
-      "Approval covers the terms digest and this exact payment order where required.",
-      approval === "denied" ? "approval-denied" : "approval-required",
-      approval === "required",
-      mandate.requiresApproval && approval === "approved" ? "approval-given" : undefined,
+  if (!pendingAsk) {
+    const approval = record.approval();
+    if (
+      !test(
+        "P6",
+        approval === "approved" || approval === "unneeded",
+        "Approval covers the terms digest and this exact payment order where required.",
+        approval === "denied" ? "approval-denied" : "approval-required",
+        approval === "required",
+        mandate.requiresApproval && approval === "approved" ? "approval-given" : undefined,
+      ) &&
+      !pendingAsk
     )
-  )
-    return finish();
+      return finish();
+  }
   if (
     !test(
       "P7",
@@ -326,6 +334,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     )
   )
     return finish();
+  if (pendingAsk) verdicts.push(pendingAsk);
   return finish();
 }
 /** Called after the five ordinary inbound checks. Only the recorded provider can attest settlement. */
