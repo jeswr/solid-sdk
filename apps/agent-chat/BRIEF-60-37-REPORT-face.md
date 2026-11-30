@@ -96,3 +96,36 @@ check, after the signature and preceding guards.
   checks. It met all coverage thresholds with 95.7% line coverage and 86.45% branch coverage.
   Verification used temporary local copies of the nine symlinked dependency builds for
   TypeScript and bundle resolution. The original symlinks were restored.
+
+## Review round 2
+
+At `src/engine/host/host.ts:932` on the review base, the fallback submitted a failed
+preflight before checking whether it answered the current face-check ask. A clock
+correction between the two calls allowed an owner-signed denial to close the ask while
+Errand reported a refusal. The host now checks for approval of the current action digest
+and conversation before fallback submission. Both submission paths use the engine
+result to handle refusals, expiry and delivery.
+
+At `packages/agent-reference/test/approval-preflight.test.ts:213` on the review base,
+the injected configuration hold carried a wire for a different conversation. Adding
+a submission assertion failed because the engine admitted the message under the wire's
+conversation. The test now creates the hold through ordinary ingress by sending a
+weaker configuration after a stronger one, then reopens the runtime. It checks that
+preflight leaves the hold untouched and that submitting the same signed approval admits
+the original message in the held conversation, clears the hold and consumes the approval ID.
+
+The new case in `test/face-check-order.test.ts` failed before the fix because the fallback
+submitted the denial and cleared the ask. It now checks that the ask stays pending and
+that the same signed denial still works through the ordinary answer endpoint.
+
+- The prescribed engine compile and typecheck passed. All 167 targeted package tests passed
+  across seven files, including approval preflight, configuration step-down and settlement
+  ingress. The trace check preserved both scenarios' traces, outlines and manifest rows.
+  The agent layer guard and Biome at error level passed.
+- Errand passed lint with seven existing warnings, typecheck, and all 86 tests in the four
+  focused suites.
+- The single full coverage run (`NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1`)
+  passed all 261 tests across 15 files, including the Pages worker and single-file artifact
+  checks. It met all coverage thresholds with 95.67% line coverage and 86.44% branch coverage.
+  Verification used temporary local copies of the nine symlinked dependency builds for
+  TypeScript and bundle resolution. The original symlinks were restored.

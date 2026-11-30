@@ -1,10 +1,22 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
-import { base64url } from "jose";
+import { base64url, decodeJwt } from "jose";
 import { expect, it, vi } from "vitest";
-import { digestOf, generateSigningKey, type OwnerApproval, signApproval } from "../src/host.js";
-import { CONFIGURATION_STEP_DOWN } from "../src/profile/configurations.js";
+import {
+  digestOf,
+  generateSigningKey,
+  mandateOf,
+  type OwnerApproval,
+  signApproval,
+  signMandate,
+} from "../src/host.js";
+import {
+  CONFIG_ED25519,
+  CONFIG_ENTRY_EMAIL,
+  CONFIGURATION_STEP_DOWN,
+} from "../src/profile/configurations.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import { paymentFixture } from "./helpers/payment.js";
-import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
 it("checks an owner approval against the pending action without recording or consuming it", async () => {
   const f = await controlsFixture(true, false);
@@ -195,42 +207,47 @@ it.each([
   "terminal conversation",
   "other conversation",
   "inbound history",
-])("preflights a configuration hold with %s", async (condition) => {
+])("preflights a configuration hold (%s)", async (condition) => {
   const f = await controlsFixture();
-  const runtime = await f.make();
-  const conversation = required((await f.start(runtime)).conversation);
-  const saved = f.store.load();
-  const conv = required(saved.conversations[conversation]);
-  const intent = {
-    action: "use" as const,
-    target: CONFIGURATION_STEP_DOWN,
-    operation: CONFIGURATION_STEP_DOWN,
-    conversation,
-    parameters: { party: f.peer.identity.party },
-  };
-  const actionDigest = digestOf(intent);
-  const message = f.message(1);
-  saved.configurationHolds = {
-    [actionDigest]: {
-      intent,
-      wire: await f.signed(1),
-      messageId: message.id,
-      expiresAt: message.expiresAt,
-    },
-  };
-  if (condition === "terminal conversation")
-    saved.conversations[conversation] = { ...conv, phase: "refused" };
-  if (condition === "inbound history")
+  const mandate = mandateOf(
+    "preflight",
+    [{ type: "permission", action: "use", target: operation.id }],
+    [{ type: "permission", action: "use", target: CONFIGURATION_STEP_DOWN }],
+  )({
+    owner: principal.party,
+    actor: principal.actor,
+    validFrom: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 2 * 3_600_000).toISOString(),
+  });
+  const mandateJws = await signMandate(f.receiver.ownerKey, mandate);
+  const make = () => f.make({ accepted: [CONFIG_ED25519, CONFIG_ENTRY_EMAIL], mandateJws });
+  const runtime = await make();
+  const opening = f.message(0);
+  expect(await runtime.receive(await f.signed(0))).toMatchObject({ admitted: true });
+  const message = { ...f.message(1), configuration: CONFIG_ENTRY_EMAIL };
+  const { conversation } = message;
+  const held = await runtime.receive(await craftSigned(f.peer, message));
+  expect(held).toMatchObject({ disposition: "pending-approval", conversation, outbound: [] });
+  const { actionDigest } = required(held.pendingApproval);
+  expect(runtime.conversation(conversation)).toBeUndefined();
+  runtime.close();
+  if (condition === "terminal conversation" || condition === "inbound history") {
+    const saved = f.store.load();
+    const conv = required(saved.conversations[opening.conversation]);
     saved.conversations[conversation] = {
       ...conv,
-      history: [
-        ...conv.history,
-        { direction: "in", id: message.id, kind: "invoke", phaseAfter: conv.phase },
-      ],
+      id: conversation,
+      configuration: message.configuration,
+      phase: condition === "terminal conversation" ? "refused" : conv.phase,
+      history:
+        condition === "terminal conversation"
+          ? []
+          : [{ direction: "in", id: message.id, kind: "invoke", phaseAfter: conv.phase }],
     };
-  f.store.save(saved);
+    f.store.save(saved);
+  }
   if (condition === "expired") f.advance(Date.parse(message.expiresAt) - f.now().getTime());
-  const restored = await f.make();
+  const restored = await make();
   const approval = await f.cast.approval(
     principal.name,
     actionDigest,
@@ -244,7 +261,15 @@ it.each([
   );
   expect(f.ledger.head()).toEqual(ledger);
   expect(f.store.snapshot()).toBe(state);
-  if (condition !== "live") {
+  if (condition === "live") {
+    expect(await restored.submitApproval(approval)).toMatchObject({
+      admitted: true,
+      conversation,
+      messageId: message.id,
+    });
+    expect(restored.pendingApprovals()).toEqual([]);
+    expect(f.store.load().usedApprovals[decodeJwt<OwnerApproval>(approval).id]).toBe(true);
+  } else {
     expect(await restored.submitApproval(approval)).toMatchObject({
       disposition: "rejected",
       reason: "approval-denied",

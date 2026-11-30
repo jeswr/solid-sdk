@@ -69,6 +69,43 @@ it.each([
   }
 });
 
+it("keeps a signed denial out of the face-check submission path after a clock correction", async () => {
+  const { host, sign, advance } = await session();
+  const check = AgentRuntime.prototype.preflightApproval;
+  const preflight = vi.spyOn(AgentRuntime.prototype, "preflightApproval");
+  const submit = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+  try {
+    expect(await host.tools.applyForDecision("org:north")).toEqual({ status: "face-check" });
+    const ask = faceCheck(host);
+    const denial = await sign(host.approvalDraft(ask, "deny"), "awp-approval+jws");
+    preflight.mockImplementationOnce(async function (this: AgentRuntime, jws) {
+      advance(-1_000);
+      try {
+        return await check.call(this, jws);
+      } finally {
+        advance(1_000);
+      }
+    });
+
+    expect(await host.admitFaceCheck(denial)).toEqual({
+      status: "blocked",
+      reason: "approval-denied",
+    });
+    await expect(preflight.mock.results[0]?.value).resolves.toEqual({
+      ok: false,
+      reason: "approval-denied",
+    });
+    expect.soft(submit).not.toHaveBeenCalled();
+    expect(host.pending()).toEqual([ask]);
+    expect(await host.answer(ask, denial)).toMatchObject({ signedDecision: "deny" });
+    expect(host.pending()).toEqual([]);
+  } finally {
+    submit.mockRestore();
+    preflight.mockRestore();
+    await host.close();
+  }
+});
+
 it.each([
   true,
   false,
