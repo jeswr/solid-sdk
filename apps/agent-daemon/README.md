@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
+<!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
 
 # @jeswr/app-agent-daemon
 
@@ -222,8 +223,10 @@ scope; no acceptance outlives it.
   cannot be tied to one record that way: **while any block is configured, every signed
   document is refused `source-not-authoritative`** (recorded as `blocked` by the own list),
   and so is any signed admission with no single envelope verification. With no block
-  configured, a signed document whose one sender-attributed verification used that sender's
-  pinned key records its pin basis, so it survives a restart. Refusals here come
+  configured, a signed document records its pin basis when its own verification is the
+  sole valid one attributed to the sender and used the sender's pinned key. Compact
+  credentials from other actors do not affect that basis. Ambiguous or unpinned sender
+  attribution leaves no basis. Refusals here come
   before the daemon imports the delivery or counts its facts, though the reference runtime
   has already processed the message internally.
 - **Saved admissions:** after each admission the gate records its basis (`trust-admission`,
@@ -262,9 +265,10 @@ scope; no acceptance outlives it.
   per party and key, so another key's failed fetch never hides a current chain. Only
   fetches are budgeted, after the cache. Every fetch spends the window's total (default 60
   a minute) and needs room in the party's own count (default 6, `registerLimits`), but the
-  party's count grows only once the runtime has verified the message with the key the fetch
-  returned: traffic that merely claims a party, even naming one of its known keys, never
-  spends it. Over budget, nothing is fetched or recorded and the message refuses
+  party's count grows only for the fetch matching the register and key thumbprint that
+  verified the message. Earlier registers that returned no entry spend only the window
+  total, as does traffic that merely claims a party, even naming one of its known keys.
+  Over budget, nothing is fetched or recorded and the message refuses
   `lookup-failed`; a sender whose current chain is cached goes on to the runtime's
   signature check whatever other traffic claims its identity.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before

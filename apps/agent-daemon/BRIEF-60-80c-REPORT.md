@@ -4,8 +4,8 @@
 Scope: TF-3 to TF-7 and CORE-IN-4/6 for the daemon inbound gate. Package `apps/agent-daemon`
 (security-critical). No engine (`packages/agent-reference`) change was made.
 
-The sections up to "Follow-ups recommended" describe round 0. Review round 1 (at the end)
-changed the design: where they differ, the round 1 section is current.
+The sections up to "Follow-ups recommended" describe round 0. Later review rounds supersede
+earlier descriptions where the design changed.
 
 ## Gap as confirmed on this checkout
 
@@ -250,3 +250,23 @@ Review: `reviews/60-80c-gpt-review-4.md` (FAIL). Coordinator items 1 to 5, each 
 Commands: `tsc` (src and tests) pass; `biome check apps/agent-daemon` clean (53 files);
 `test/trust-registers.test.ts` 62 passed (6 failed and 56 passed with the round 3 sources
 swapped in); full daemon suite (`--maxWorkers=2`) 21 files, 417 tests passed.
+
+## Review round 5
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+| Finding | Change | Regression test |
+| --- | --- | --- |
+| Signed-document pin basis suppressed by a compact credential from another actor | Track the document's pinned thumbprint at its key seam. With no blocks, record a pin basis when the document verification is the sole valid sender attribution and matches the sender's pin. Ambiguous or unpinned attribution leaves no basis. | "records a pinned document sender's basis alongside another actor's compact credential" |
+| A party was charged for every register consulted in a receive that verified | Match the accepted key to the fetch by party, register and thumbprint. Every fetch still counts toward the window total. | "charges the party only for the register that supplied its verified key" |
+
+Both regressions failed against round 4 (62 passes, 2 failures). All 64 trust-register
+tests pass with the fixes. The signed-document integration test also checks that a fact
+from an independently pinned credential issuer is available live and after reopening
+the gate.
+
+- Daemon typecheck and Biome passed (53 files checked by Biome).
+- The full daemon run reported 377 passes and 42 failures across 21 files. The unchanged
+  round 4 baseline reproduced all 42 failures with 375 passes. The sandbox denied
+  loopback listeners and child-process launches, which affected the cloud and CSS tests,
+  the D-2 demo, and the packaged CLI, production-dependency and plist checks.

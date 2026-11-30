@@ -82,6 +82,7 @@ can add peers. `awp gate status` displays pins, ledger integrity, counts and
 interrupted digests without message content or signing material.
 
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80c) -->
+<!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
 Trust registers (`src/trust-registers.ts`): `awp gate root`, `register`, `block` and their
 removals (`unroot`, `unregister`, `unblock`) write the private `trust-registers.json` only
 after out-of-band confirmation of a review that still matches under the lock. Keep every
@@ -99,16 +100,20 @@ lookups only when the runtime verified with that key. After each admitting recei
 envelope's verified sender (the one verification over the compact bytes the seam saw, never a
 credential's) and declared party against the own list; while any block exists, refuse a signed
 admission without that single envelope verification, which includes every signed document;
-with no block, keep a pin basis for a signed document attributed to one pinned sender key.
+with no block, keep a pin basis when the document's own verification is the sole valid
+one attributed to its sender and uses that sender's pinned key. Compact credentials from
+other actors leave the document basis independent, and ambiguous or unpinned attribution
+leaves no basis.
 Record the admission basis (`trust-admission`) under the receive's admission receipt; reuse a
 saved admission, or recall its facts, only while the basis for its own receipt is retained in
 the ledger and still holds (pin thumbprint and identities, or register IRI, scope and root keys
 with the actor still unpinned), never without one.
 Register answers authenticate senders only; never grant source authority from them, because the
 effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits: charge
-a party's count only after the runtime verified the message with the fetched key; a failed
-fetch belongs to the key that missed; a "no entry" answer drops that register's chains for the
-party and purpose. All lookup state stays in ES private
+a party's count only for the fetch matching the register and key thumbprint that verified
+the message. Every fetch spends the window total. A failed fetch belongs to the key that
+missed. A "no entry" answer drops that register's chains for the party and purpose.
+All lookup state stays in ES private
 fields: the reference runtime walks the gate context for known identifiers.
 
 Maintain 30-second authority reconciliation independent of ingest and 60-second

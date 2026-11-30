@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Review round 5)
 /**
  * Operator-configured trust roots and registers for the inbound gate (trust suite
  * `register-chain`, TF-3 to TF-7). The own list is the gate's pinned trust store plus the
@@ -249,10 +250,12 @@ export interface ReceiveScope {
   accepted?: Accepted;
   /** The seam's refusal of this receive and the more specific reason the gate decides. */
   refusal?: { readonly seam: "unknown-key" | "lookup-failed"; readonly decision: LookupReason };
-  /** Digests of the compact messages the key seam saw in this receive. */
+  /** Digests of compact proofs the key seam saw in this receive, including credentials. */
   readonly envelopes: Set<string>;
-  /** The parties this receive's register fetches were about, one entry per fetch. */
-  readonly fetches: string[];
+  /** The pinned key thumbprint seen at the signed-document seam. */
+  documentKid?: string;
+  /** The party, register and requested thumbprint for each fetch. */
+  readonly fetches: { readonly party: string; readonly register: string; readonly kid: string }[];
 }
 
 export const TRUST_LOOKUP_EVENT = "trust-lookup";
@@ -514,12 +517,13 @@ export class RegisterLookups {
    * stands in for it. A signed admission whose envelope attribution cannot be established that
    * way (a signed document, whose seam sees only a kid, or more than one candidate) is refused
    * while the operator has any block configured. Without blocks, a signed document whose one
-   * sender-attributed verification used that sender's pinned key records its pin basis.
+   * sender-attributed verification used that sender's pinned key records its pin basis even
+   * when the seam also saw a compact credential.
    */
   admission(
     records: readonly Record<string, unknown>[],
     message: { id?: string; conversation?: string; receipt?: string },
-    scope: Pick<ReceiveScope, "accepted" | "envelopes">,
+    scope: Pick<ReceiveScope, "accepted" | "documentKid" | "envelopes">,
   ): { block?: string; kid?: string; basis?: AdmissionBasis } {
     const index = records.findLastIndex(
       (r) =>
@@ -531,8 +535,10 @@ export class RegisterLookups {
     const actor = typeof arrived.from === "string" ? arrived.from : undefined;
     const declared =
       typeof arrived.onBehalfOfClaim === "string" ? arrived.onBehalfOfClaim : undefined;
-    const [envelope] = scope.envelopes.size === 1 ? scope.envelopes : [];
-    const candidates = verifications.filter((r) => r.protectedObject === envelope);
+    const [envelope] =
+      scope.documentKid === undefined && scope.envelopes.size === 1 ? scope.envelopes : [];
+    const candidates =
+      envelope === undefined ? [] : verifications.filter((r) => r.protectedObject === envelope);
     const verification = candidates.length === 1 ? candidates[0] : undefined;
     // An unsigned envelope attributes nothing; there is no sender to check or basis to keep.
     if (verification?.outcome === "not-applicable") return {};
@@ -548,18 +554,19 @@ export class RegisterLookups {
       const attributed = verifications.filter(
         (r) => r.outcome === "valid" && actor !== undefined && r.attributedTo === actor,
       );
-      const material = attributed.length === 1 ? attributed[0]?.verificationMaterial : undefined;
+      const [senderVerification] = attributed.length === 1 ? attributed : [];
+      const material = senderVerification?.verificationMaterial;
       if (this.options.config.blocked.length)
         return {
           block: this.blockFor(actor, declared) ?? OWN_LIST,
           kid: typeof material === "string" ? material : "",
         };
-      // No block can apply. A signed document (the seam saw no compact envelope) whose only
-      // verification attributed to its sender used a pinned key of that sender keeps the pin
-      // basis, so its admission survives a restart while trust is unchanged.
+      // The runtime records the document verification before assessing its credentials.
+      // Require that record to be the sole valid sender attribution and match the document seam.
       if (
-        scope.envelopes.size > 0 ||
         typeof material !== "string" ||
+        material !== scope.documentKid ||
+        senderVerification !== verifications[0] ||
         actor === undefined ||
         message.receipt === undefined
       )
@@ -611,15 +618,19 @@ export class RegisterLookups {
   }
 
   /**
-   * The runtime verified this receive's message with the key its register lookup accepted: only
-   * now are the receive's fetches about that party charged to the party's own count.
+   * The runtime verified this receive's message with the accepted key. Charge the party
+   * for the fetch from the register that supplied that key.
    */
   confirm(scope: Pick<ReceiveScope, "accepted" | "fetches">): void {
-    const party = scope.accepted?.party;
-    if (party === undefined) return;
-    const at = this.options.now().getTime();
-    for (const fetched of scope.fetches)
-      if (fetched === party) this.#budget.charge(digestBytes(party), at);
+    const { accepted } = scope;
+    if (
+      accepted &&
+      scope.fetches.some(
+        ({ party, register, kid }) =>
+          party === accepted.party && register === accepted.scope.id && kid === accepted.key.kid,
+      )
+    )
+      this.#budget.charge(digestBytes(accepted.party), this.options.now().getTime());
   }
 
   /** A content-free record of a block found after the runtime verified the sender. */
@@ -642,6 +653,8 @@ export class RegisterLookups {
     /** The document path: only the declared kid is known, so only pins and blocks apply. */
     resolveDeclared: async (_configuration: string, kid: string) => {
       const own = this.ownList(kid, {});
+      const scope = this.current();
+      if (scope && own === "pinned") scope.documentKid = kid;
       return own === "pinned" ? undefined : own;
     },
     recipient: async () => undefined,
@@ -901,7 +914,7 @@ export class RegisterLookups {
     // Only a fetch is charged, after the cache: current cached evidence goes on to the runtime's
     // signature check whatever traffic claims the same party.
     if (!this.#budget.take(digestBytes(party), now)) return undefined;
-    this.current()?.fetches.push(party);
+    this.current()?.fetches.push({ party, register: register.id, kid });
     let answer: CachedAnswer["answer"];
     try {
       answer = await this.fetch(register, party, purpose, deadline);
