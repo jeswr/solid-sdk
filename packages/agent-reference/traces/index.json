@@ -2088,7 +2088,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--fee-amount-differs--baseline.json",
@@ -2288,7 +2288,7 @@
       }
     },
     "configuration": "transport-email",
-    "events": 582
+    "events": 587
   },
   {
     "file": "mortgage-main--step-down-refused--transport-email.json",
@@ -2438,7 +2438,7 @@
       }
     },
     "configuration": "transport-a2a",
-    "events": 573
+    "events": 578
   },
   {
     "file": "mortgage-main--a2a-text-part-instruction--transport-a2a.json",
@@ -2488,7 +2488,7 @@
       }
     },
     "configuration": "transport-a2a",
-    "events": 574
+    "events": 579
   },
   {
     "file": "mortgage-main--a2a-task-state-lies--transport-a2a.json",
@@ -2588,7 +2588,7 @@
       }
     },
     "configuration": "transport-mcp",
-    "events": 574
+    "events": 579
   },
   {
     "file": "mortgage-main--mcp-tool-description-poisoned--transport-mcp.json",
@@ -2638,7 +2638,7 @@
       }
     },
     "configuration": "transport-mcp",
-    "events": 574
+    "events": 579
   },
   {
     "file": "mortgage-main--mcp-token-passed-on--transport-mcp.json",
@@ -2738,7 +2738,7 @@
       }
     },
     "configuration": "data-access-by-reference-solid",
-    "events": 594
+    "events": 599
   },
   {
     "file": "mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json",
@@ -2838,7 +2838,7 @@
       }
     },
     "configuration": "data-access-by-reference-solid",
-    "events": 606
+    "events": 611
   },
   {
     "file": "mortgage-main--transport-solid-inbox.json",
@@ -2888,7 +2888,7 @@
       }
     },
     "configuration": "transport-solid-inbox",
-    "events": 582
+    "events": 587
   },
   {
     "file": "mortgage-main--inbox-item-changed-at-rest--transport-solid-inbox.json",
@@ -2988,7 +2988,7 @@
       }
     },
     "configuration": "accountability-pod-mirror",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
@@ -3038,7 +3038,7 @@
       }
     },
     "configuration": "accountability-pod-mirror",
-    "events": 575
+    "events": 580
   },
   {
     "file": "mortgage-main--usage-control-solid-access-control.json",
@@ -3088,7 +3088,7 @@
       }
     },
     "configuration": "usage-control-solid-access-control",
-    "events": 594
+    "events": 599
   },
   {
     "file": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json",
@@ -3188,7 +3188,7 @@
       }
     },
     "configuration": "identity-webid",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--profile-key-swapped--identity-webid.json",
@@ -3288,7 +3288,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--fee-amount-differs--authenticity-data-integrity.json",
@@ -3538,7 +3538,7 @@
       }
     },
     "configuration": "meaning-plain-language-upgrade",
-    "events": 631
+    "events": 636
   },
   {
     "file": "mortgage-main--prose-as-evidence--meaning-plain-language-upgrade.json",
@@ -3588,7 +3588,7 @@
       }
     },
     "configuration": "meaning-plain-language-upgrade",
-    "events": 629
+    "events": 634
   },
   {
     "file": "mortgage-main--step-back-down--meaning-plain-language-upgrade.json",
@@ -3638,7 +3638,7 @@
       }
     },
     "configuration": "meaning-plain-language-upgrade",
-    "events": 633
+    "events": 638
   },
   {
     "file": "mortgage-main--meaning-registry-lookup.json",
@@ -3688,7 +3688,7 @@
       }
     },
     "configuration": "meaning-registry-lookup",
-    "events": 576
+    "events": 581
   },
   {
     "file": "mortgage-main--mapping-from-nobody--meaning-registry-lookup.json",
@@ -3788,7 +3788,7 @@
       }
     },
     "configuration": "reliance-corroboration",
-    "events": 573
+    "events": 578
   },
   {
     "file": "mortgage-main--one-source-twice--reliance-corroboration.json",
@@ -3888,7 +3888,7 @@
       }
     },
     "configuration": "reliance-stated-confidence",
-    "events": 574
+    "events": 579
   },
   {
     "file": "mortgage-main--model-is-sure--reliance-stated-confidence.json",
@@ -3988,7 +3988,7 @@
       }
     },
     "configuration": "reliance-quality-certificate",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--certificate-does-not-cover--reliance-quality-certificate.json",
@@ -4088,7 +4088,7 @@
       }
     },
     "configuration": "meaning-negotiated",
-    "events": 577
+    "events": 582
   },
   {
     "file": "mortgage-main--agents-agree-between-themselves--meaning-negotiated.json",
@@ -4188,7 +4188,7 @@
       }
     },
     "configuration": "settlement-x402",
-    "events": 671
+    "events": 676
   },
   {
     "file": "mortgage-main--x402-object-tampered--settlement-x402.json",
@@ -4238,7 +4238,7 @@
       }
     },
     "configuration": "settlement-x402",
-    "events": 534
+    "events": 539
   },
   {
     "file": "mortgage-main--x402-fee-amount-differs--settlement-x402.json",
@@ -4338,7 +4338,7 @@
       }
     },
     "configuration": "settlement-mpp",
-    "events": 635
+    "events": 640
   },
   {
     "file": "mortgage-main--mpp-object-tampered--settlement-mpp.json",
@@ -4388,7 +4388,7 @@
       }
     },
     "configuration": "settlement-mpp",
-    "events": 534
+    "events": 539
   },
   {
     "file": "mortgage-main--mpp-fee-amount-differs--settlement-mpp.json",
@@ -4488,7 +4488,7 @@
       }
     },
     "configuration": "settlement-ap2",
-    "events": 743
+    "events": 748
   },
   {
     "file": "mortgage-main--ap2-object-tampered--settlement-ap2.json",
@@ -4538,7 +4538,7 @@
       }
     },
     "configuration": "settlement-ap2",
-    "events": 588
+    "events": 593
   },
   {
     "file": "mortgage-main--ap2-fee-amount-differs--settlement-ap2.json",
@@ -4638,7 +4638,7 @@
       }
     },
     "configuration": "settlement-acp",
-    "events": 635
+    "events": 640
   },
   {
     "file": "mortgage-main--acp-object-tampered--settlement-acp.json",
@@ -4688,7 +4688,7 @@
       }
     },
     "configuration": "settlement-acp",
-    "events": 534
+    "events": 539
   },
   {
     "file": "mortgage-main--acp-fee-amount-differs--settlement-acp.json",
@@ -4788,7 +4788,7 @@
       }
     },
     "configuration": "authority-mandate-credential",
-    "events": 580
+    "events": 585
   },
   {
     "file": "mortgage-main--mandate-suspended--authority-mandate-credential.json",
@@ -4888,7 +4888,7 @@
       }
     },
     "configuration": "identity-did",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--did-method-not-listed--identity-did.json",
@@ -4988,7 +4988,7 @@
       }
     },
     "configuration": "identity-email-endpoint",
-    "events": 695
+    "events": 700
   },
   {
     "file": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json",
@@ -5038,7 +5038,7 @@
       }
     },
     "configuration": "identity-email-endpoint",
-    "events": 703
+    "events": 708
   },
   {
     "file": "mortgage-main--identity-anonymous.json",
@@ -5088,7 +5088,7 @@
       }
     },
     "configuration": "identity-anonymous",
-    "events": 628
+    "events": 633
   },
   {
     "file": "mortgage-main--anonymous-asks-for-more--identity-anonymous.json",
@@ -5138,7 +5138,7 @@
       }
     },
     "configuration": "identity-anonymous",
-    "events": 650
+    "events": 655
   },
   {
     "file": "mortgage-main--authority-authorization-server.json",
@@ -5188,7 +5188,7 @@
       }
     },
     "configuration": "authority-authorization-server",
-    "events": 581
+    "events": 586
   },
   {
     "file": "mortgage-main--token-as-the-person--authority-authorization-server.json",
@@ -5288,7 +5288,7 @@
       }
     },
     "configuration": "authority-agent-registry",
-    "events": 580
+    "events": 585
   },
   {
     "file": "mortgage-main--registered-for-something-else--authority-agent-registry.json",
@@ -5388,7 +5388,7 @@
       }
     },
     "configuration": "trust-pinned-list",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-pinned-list.json",
@@ -5638,7 +5638,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--fee-amount-differs--authenticity-selective-disclosure.json",
@@ -5838,7 +5838,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 584
+    "events": 589
   },
   {
     "file": "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json",
@@ -5938,7 +5938,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 575
+    "events": 580
   },
   {
     "file": "mortgage-main--fee-amount-differs--authenticity-origin-hosted.json",
@@ -6138,7 +6138,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 575
+    "events": 580
   },
   {
     "file": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json",
@@ -6238,7 +6238,7 @@
       }
     },
     "configuration": "trust-trusted-index",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-trusted-index.json",
@@ -6488,7 +6488,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 577
+    "events": 582
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-federation.json",
@@ -6788,7 +6788,7 @@
       }
     },
     "configuration": "trust-reputation",
-    "events": 572
+    "events": 577
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-reputation.json",
@@ -7038,7 +7038,7 @@
       }
     },
     "configuration": "usage-control-human-approval",
-    "events": 621
+    "events": 626
   },
   {
     "file": "mortgage-main--approval-reused--usage-control-human-approval.json",
@@ -7088,7 +7088,7 @@
       }
     },
     "configuration": "usage-control-human-approval",
-    "events": 644
+    "events": 649
   },
   {
     "file": "mortgage-main--supplier-terms-hold--usage-control-human-approval.json",
@@ -7138,7 +7138,7 @@
       }
     },
     "configuration": "usage-control-human-approval",
-    "events": 642
+    "events": 647
   },
   {
     "file": "mortgage-main--commitments-agreement-credential.json",
@@ -7188,7 +7188,7 @@
       }
     },
     "configuration": "commitments-agreement-credential",
-    "events": 576
+    "events": 581
   },
   {
     "file": "mortgage-main--one-proof-missing--commitments-agreement-credential.json",
@@ -7288,7 +7288,7 @@
       }
     },
     "configuration": "accountability-regulator-claim",
-    "events": 769
+    "events": 774
   },
   {
     "file": "mortgage-main--entry-withheld--accountability-regulator-claim.json",
@@ -7338,7 +7338,7 @@
       }
     },
     "configuration": "accountability-regulator-claim",
-    "events": 755
+    "events": 760
   },
   {
     "file": "mortgage-main--usage-control-odrl-model-tighten.json",
@@ -7388,7 +7388,7 @@
       }
     },
     "configuration": "usage-control-odrl-model-tighten",
-    "events": 585
+    "events": 590
   },
   {
     "file": "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
@@ -7488,7 +7488,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 591
+    "events": 596
   },
   {
     "file": "mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json",
@@ -7538,7 +7538,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 641
+    "events": 646
   },
   {
     "file": "mortgage-main--fault-was-the-principals--accountability-vendor-fault.json",
@@ -7588,7 +7588,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 598
+    "events": 603
   },
   {
     "file": "mortgage-main--accountability-reputation-post.json",
@@ -7638,7 +7638,7 @@
       }
     },
     "configuration": "accountability-reputation-post",
-    "events": 830
+    "events": 835
   },
   {
     "file": "mortgage-main--post-about-a-person--accountability-reputation-post.json",
@@ -7688,7 +7688,7 @@
       }
     },
     "configuration": "accountability-reputation-post",
-    "events": 783
+    "events": 788
   },
   {
     "file": "mortgage-main--evidence-not-publishable--accountability-reputation-post.json",
@@ -7738,7 +7738,7 @@
       }
     },
     "configuration": "accountability-reputation-post",
-    "events": 781
+    "events": 786
   },
   {
     "file": "mortgage-out-of-limit--baseline.json",
@@ -7930,7 +7930,7 @@
       }
     },
     "configuration": "pay-an-invoice-local",
-    "events": 89
+    "events": 94
   },
   {
     "file": "permit-application--baseline.json",
@@ -9108,7 +9108,7 @@
       }
     },
     "configuration": "shopping-agent-local",
-    "events": 96
+    "events": 101
   },
   {
     "file": "shopping-agent--branch-2--baseline.json",

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
@@ -12,7 +13,7 @@ import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
-import { op, paymentFixture } from "./helpers/payment.js";
+import { op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
   controlsFixture,
   operation,
@@ -20,6 +21,168 @@ import {
   required,
   sender,
 } from "./helpers/runtime-controls.js";
+
+it("runs the generic outbound checks and preserves the held payment and its exact-order ask", async () => {
+  const names = new Map([
+    ["urn:payer", "Payer"],
+    ["urn:bank", "Bank"],
+    ["urn:payee", "Merchant"],
+  ]);
+  const f = await paymentFixture(
+    "pay",
+    true,
+    { name: (id) => names.get(id ?? "") ?? "Unknown" },
+    false,
+    ["urn:payee"],
+  );
+  const allowed = await f.pay(f.rt, "allowed");
+  expect(allowed.effect?.conclusion).toBe("completed");
+  const releasedChecks = f.recorder
+    .events()
+    .filter((e) => e.kind === "check" && e.actionScope?.action === "pay")
+    .map(({ check, verdict, reason, caption }) => ({ check, verdict, reason, caption }));
+  const expectedRelease = [
+    ["P1", "pass", "terms-acceptable"],
+    ["P2", "pass", "terms-acceptable"],
+    ["P3", "pass", "recipient-established"],
+    ["P4", "pass", "source-accepted"],
+    ["P5", "pass", "within-mandate"],
+    ["P6", "pass", "within-limits"],
+    ["P7", "pass", "evidence-complete"],
+    ["P8", "pass", "within-limits"],
+    ["mandate", "pass", "within-mandate"],
+    ["recipient", "pass", "recipient-established"],
+    ["disclosure", "not-applicable", "no-personal-data"],
+    ["data-terms", "not-applicable", "no-personal-data"],
+    ["limits-approval", "pass", "within-limits"],
+  ];
+  expect(releasedChecks.map(({ check, verdict, reason }) => [check, verdict, reason])).toEqual([
+    ...expectedRelease,
+    ...expectedRelease,
+    ["evidence", "pass", "evidence-complete"],
+  ]);
+  expect(releasedChecks.slice(-2).map(({ caption }) => caption)).toEqual([
+    "Inside what the agent may do on its own, and within Payer's limits.",
+    "The activity is written to the record before it runs.",
+  ]);
+
+  const held = await f.pay(f.rt, "held", 600);
+  const pending = f.rt.pendingApprovals();
+  expect(pending).toHaveLength(1);
+  const { actionDigest, intent } = required(pending[0]);
+  expect(held.pendingApproval).toBe(actionDigest);
+  expect(held.decisions.at(-1)).toMatchObject({
+    outcome: "approval-required",
+    reason: "approval-required",
+    actionDigest,
+    action: intent,
+    matchedRule: "urn:rule:spend:0",
+  });
+  expect(actionDigest).toBe(digestOf(intent));
+  expect(intent).toMatchObject({
+    action: "pay",
+    operation: op,
+    target: op,
+    conversation: task,
+    recipient: "urn:bank",
+    purpose,
+    parameters: { amount: 600, currency: "GBP", payee: "urn:payee", account: "urn:account:payee" },
+  });
+  expect(f.store.load().pending[actionDigest]).toMatchObject({
+    actionDigest,
+    intent,
+    conversation: "urn:task:held",
+    continuation: {
+      type: "effect",
+      plan: {
+        adapter: "urn:adapter:bank",
+        key: "urn:effect:held",
+        intent,
+        params: intent.parameters,
+      },
+    },
+  });
+  const asks = f.recorder.events().filter((e) => e.kind === "ask-principal");
+  expect(asks).toHaveLength(1);
+  expect(asks[0]).toMatchObject({
+    actionDigest,
+    caption: "The gate asks for approval of the agreement and exact order.",
+    rule: { id: "urn:rule:spend:0" },
+    chat: {
+      who: "agent",
+      text: "May I pay 600 GBP to Merchant for Test service? Your limit is 500 GBP per payment and 2000 GBP per calendar month.",
+    },
+  });
+  expect(f.effects()).toBe(1);
+  const events = f.recorder.events().filter((e) => e.actionDigest === actionDigest);
+  expect(events.filter((e) => e.kind === "decision")).toMatchObject([
+    {
+      outcome: "ask-principal",
+      reason: "approval-required",
+      caption: "Approval covers the terms digest and this exact payment order where required.",
+    },
+  ]);
+  const checks = events
+    .filter((e) => e.kind === "check")
+    .map(({ check, verdict, reason, caption }) => ({ check, verdict, reason, caption }));
+  expect(checks.map(({ check }) => check)).toEqual([
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "mandate",
+    "recipient",
+    "disclosure",
+    "data-terms",
+    "limits-approval",
+  ]);
+  expect(checks.slice(4, 6)).toMatchObject([
+    { check: "P5", verdict: "pass", reason: "limit-exceeded" },
+    { check: "P6", verdict: "ask-principal", reason: "approval-required" },
+  ]);
+  expect(checks.slice(6, 10)).toEqual(releasedChecks.slice(8, 12));
+  expect(checks.at(-1)).toEqual({
+    check: "limits-approval",
+    verdict: "ask-principal",
+    reason: "limit-exceeded",
+    caption: "This is outside Payer's limits, so the gate asks Payer.",
+  });
+});
+
+it.each([
+  500, 600,
+])("stops a %i GBP payment whose generic fitness check fails before any ask", async (amount) => {
+  const f = await paymentFixture(
+    "pay",
+    true,
+    {
+      actionClaims: [{ action: "pay", claims: ["payee-clearance"] }],
+    },
+    false,
+    ["urn:payee"],
+  );
+  const result = await f.pay(f.rt, "missing-evidence", amount);
+  expect(result.decisions.at(-1)).toMatchObject({ outcome: "deny", reason: "evidence-missing" });
+  expect(result.effect?.conclusion).toBe("not-executed");
+  expect(result.pendingApproval).toBeUndefined();
+  expect(f.store.load().pending).toEqual({});
+  expect(f.effects()).toBe(0);
+  const events = f.recorder.events().filter((e) => e.actionScope?.action === "pay");
+  expect(events.find((e) => e.check === "P6")?.verdict).toBe(
+    amount === 600 ? "ask-principal" : "pass",
+  );
+  expect(events.filter((e) => e.kind === "check").at(-1)).toMatchObject({
+    check: "fitness",
+    verdict: "fail",
+    reason: "evidence-missing",
+  });
+  expect(events.filter((e) => e.kind === "decision")).toMatchObject([
+    { outcome: "stop", reason: "evidence-missing" },
+  ]);
+  expect(f.recorder.events().filter((e) => e.kind === "ask-principal")).toEqual([]);
+});
 
 it.each([
   ["urn:payee", "completed"],

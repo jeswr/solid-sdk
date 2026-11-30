@@ -224,8 +224,20 @@ it("exports all five flows within budget and displays the engine's payment gate 
         event.part === "outbound-gate" &&
         event.actionDigest === jacket,
     );
-    expect(expected.map(({ check }) => check)).toEqual(["P1", "P2", "P3", "P4", "P5", "P6"]);
-    expect(expected.slice(-2)).toMatchObject([
+    expect(expected.map(({ check }) => check)).toEqual([
+      "P1",
+      "P2",
+      "P3",
+      "P4",
+      "P5",
+      "P6",
+      "mandate",
+      "recipient",
+      "disclosure",
+      "data-terms",
+      "limits-approval",
+    ]);
+    expect(expected.slice(4, 6)).toMatchObject([
       { check: "P5", verdict: "pass", reason: "limit-exceeded" },
       { check: "P6", verdict: "ask-principal", reason: "approval-required" },
     ]);
