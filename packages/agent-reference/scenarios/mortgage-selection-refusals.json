@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Claude Opus 5.5 (Brief 60-38)",
+  "x-authored-by": "Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-selection-refusals",
   "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
@@ -29,7 +29,9 @@
       "runs": "agent",
       "actsFor": "sam",
       "traceId": "sams-agent",
-      "handlers": ["consumer"],
+      "handlers": [
+        "consumer"
+      ],
       "operator": "https://agents.hostco.example/#org"
     },
     {
@@ -41,7 +43,9 @@
       "runs": "agent",
       "actsFor": "north",
       "traceId": "lender",
-      "handlers": ["lender"],
+      "handlers": [
+        "lender"
+      ],
       "operator": "https://northbank.example/#org"
     },
     {
@@ -60,7 +64,12 @@
     }
   ],
   "trust": {
-    "introductions": [["sam-agent", "north-agent"]],
+    "introductions": [
+      [
+        "sam-agent",
+        "north-agent"
+      ]
+    ],
     "ownLists": {},
     "sources": {
       "sam-agent": [
@@ -68,8 +77,12 @@
           "id": "https://w3id.org/jeswr/awp#rule/sam/own-bank-balances",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["deposit.*"],
-          "subjects": ["https://sam.example/#me"],
+          "claimTypes": [
+            "deposit.*"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ],
           "validUntil": "2027-01-01T00:00:00Z",
           "framework": "Sam's own list: Sam's own bank"
         },
@@ -77,8 +90,12 @@
           "id": "https://w3id.org/jeswr/awp#rule/sam/payroll-income",
           "version": "1",
           "source": "https://paywell.example/#org",
-          "claimTypes": ["income.*"],
-          "subjects": ["https://sam.example/#me"],
+          "claimTypes": [
+            "income.*"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ],
           "validUntil": "2027-01-01T00:00:00Z",
           "framework": "Sam's own list: Sam's employer's payroll"
         }
@@ -88,7 +105,9 @@
           "id": "https://w3id.org/jeswr/awp#rule/nb/paywell-income",
           "version": "1",
           "source": "https://paywell.example/#org",
-          "claimTypes": ["income.*"],
+          "claimTypes": [
+            "income.*"
+          ],
           "subjects": "any",
           "validUntil": "2027-01-01T00:00:00Z",
           "framework": "North Bank source policy"
@@ -97,7 +116,9 @@
           "id": "https://w3id.org/jeswr/awp#rule/nb/harbourbank-deposits",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["deposit.*"],
+          "claimTypes": [
+            "deposit.*"
+          ],
           "subjects": "any",
           "validUntil": "2027-01-01T00:00:00Z",
           "framework": "North Bank source policy"
@@ -121,7 +142,9 @@
                 "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
                 "https://w3id.org/jeswr/awp#op/valuation-order"
               ],
-              "claimTypes": ["mortgage.decision-in-principle"],
+              "claimTypes": [
+                "mortgage.decision-in-principle"
+              ],
               "status": "authorized",
               "id": "https://w3id.org/jeswr/awp#fixture/sector-register/north-bank#2026-11-13"
             }
@@ -262,7 +285,9 @@
                 {
                   "leftOperand": "purpose",
                   "operator": "isAnyOf",
-                  "rightOperand": ["https://w3id.org/dpv#Marketing"]
+                  "rightOperand": [
+                    "https://w3id.org/dpv#Marketing"
+                  ]
                 }
               ]
             }
@@ -358,7 +383,9 @@
                 {
                   "leftOperand": "purpose",
                   "operator": "isAnyOf",
-                  "rightOperand": ["https://w3id.org/dpv#Marketing"]
+                  "rightOperand": [
+                    "https://w3id.org/dpv#Marketing"
+                  ]
                 }
               ]
             }
@@ -385,12 +412,17 @@
             {
               "leftOperand": "purpose",
               "operator": "isAnyOf",
-              "rightOperand": ["https://w3id.org/jeswr/awp#purpose/mortgage-application"]
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
             },
             {
               "leftOperand": "recipient",
               "operator": "isAnyOf",
-              "rightOperand": ["https://northbank.example/#org", "https://valleybank.example/#org"]
+              "rightOperand": [
+                "https://northbank.example/#org",
+                "https://valleybank.example/#org"
+              ]
             }
           ]
         }
@@ -405,12 +437,17 @@
             {
               "leftOperand": "purpose",
               "operator": "isAnyOf",
-              "rightOperand": ["https://w3id.org/jeswr/awp#purpose/credit-assessment"]
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
             },
             {
               "leftOperand": "recipient",
               "operator": "isAnyOf",
-              "rightOperand": ["https://northbank.example/#org", "https://valleybank.example/#org"]
+              "rightOperand": [
+                "https://northbank.example/#org",
+                "https://valleybank.example/#org"
+              ]
             }
           ]
         },
@@ -423,12 +460,16 @@
             {
               "leftOperand": "purpose",
               "operator": "isAnyOf",
-              "rightOperand": ["https://w3id.org/jeswr/awp#purpose/mortgage-application"]
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
             },
             {
               "leftOperand": "recipient",
               "operator": "isAnyOf",
-              "rightOperand": ["https://northbank.example/#org"]
+              "rightOperand": [
+                "https://northbank.example/#org"
+              ]
             }
           ]
         }
@@ -451,7 +492,9 @@
             {
               "leftOperand": "purpose",
               "operator": "isAnyOf",
-              "rightOperand": ["https://w3id.org/jeswr/awp#purpose/credit-assessment"]
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
             }
           ]
         },
@@ -464,12 +507,16 @@
             {
               "leftOperand": "purpose",
               "operator": "isAnyOf",
-              "rightOperand": ["https://w3id.org/jeswr/awp#purpose/credit-assessment"]
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
             },
             {
               "leftOperand": "recipient",
               "operator": "isAnyOf",
-              "rightOperand": ["https://underwriter.example/#org"]
+              "rightOperand": [
+                "https://underwriter.example/#org"
+              ]
             }
           ]
         },
@@ -482,7 +529,9 @@
             {
               "leftOperand": "purpose",
               "operator": "isAnyOf",
-              "rightOperand": ["https://w3id.org/jeswr/awp#purpose/mortgage-application"]
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
             }
           ]
         }
@@ -572,7 +621,9 @@
             "sam-agent": [
               {
                 "party": "https://northbank.example/#org",
-                "tasks": ["https://w3id.org/jeswr/awp#op/mortgage-prequalification"],
+                "tasks": [
+                  "https://w3id.org/jeswr/awp#op/mortgage-prequalification"
+                ],
                 "block": true,
                 "note": "Sam's own list: Sam does not want to deal with this lender"
               }
@@ -634,6 +685,25 @@
         "outcome": "refuse",
         "check": "integrity",
         "reason": "bad-signature"
+      },
+      "outline": []
+    },
+    {
+      "id": "altered-footer-only",
+      "what": "The signed application is intact, but the link in its readable email footer was changed.",
+      "onlyUnder": "transport-email",
+      "judgedAgent": "north-agent",
+      "change": {
+        "carriage": {
+          "fault": "email-footer-altered",
+          "at": "application-arrives"
+        },
+        "stopAfter": "application-arrives"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "human-parity-mismatch"
       },
       "outline": []
     }
@@ -1057,20 +1127,34 @@
         {
           "agent": "https://northbank.example/agents/assessment#agent",
           "label": "assessment agent",
-          "purposes": ["https://w3id.org/jeswr/awp#purpose/credit-assessment"],
-          "actions": ["read"]
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
+          "actions": [
+            "read"
+          ]
         },
         {
           "agent": "https://northbank.example/agents/marketing#agent",
           "label": "marketing agent",
-          "purposes": ["https://w3id.org/jeswr/awp#purpose/marketing"],
-          "actions": ["read", "use"]
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/marketing"
+          ],
+          "actions": [
+            "read",
+            "use"
+          ]
         },
         {
           "agent": "https://northbank.example/agents/intake#agent",
           "label": "intake agent",
-          "purposes": ["https://w3id.org/jeswr/awp#purpose/credit-assessment"],
-          "actions": ["read", "distribute"]
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
+          "actions": [
+            "read",
+            "distribute"
+          ]
         }
       ]
     }
@@ -1079,11 +1163,18 @@
     "consumer": {
       "template": "mortgage-consumer",
       "params": {
-        "wallet": ["income", "deposit"],
+        "wallet": [
+          "income",
+          "deposit"
+        ],
         "policy": {
-          "requireProhibited": ["https://w3id.org/dpv#Marketing"],
+          "requireProhibited": [
+            "https://w3id.org/dpv#Marketing"
+          ],
           "maxRetentionDays": 3650,
-          "allowedOnward": ["https://underwriter.example/#org"]
+          "allowedOnward": [
+            "https://underwriter.example/#org"
+          ]
         }
       }
     },
@@ -1121,14 +1212,23 @@
       "world": {
         "parties": {
           "sam-agent": {
-            "configurations": ["transport-email", "baseline"]
+            "configurations": [
+              "transport-email",
+              "baseline"
+            ]
           },
           "north-agent": {
-            "configurations": ["transport-email", "baseline"]
+            "configurations": [
+              "transport-email",
+              "baseline"
+            ]
           }
         },
         "carriage": {
-          "parties": ["sam-agent", "north-agent"]
+          "parties": [
+            "sam-agent",
+            "north-agent"
+          ]
         },
         "standIns": [
           {

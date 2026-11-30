@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 # Commitments
@@ -75,13 +76,15 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - An agent MUST NOT send an `accept` for a commitment its mandate marks as needing approval
   until the principal has approved the terms by digest. The approval request shows the terms
   themselves, in words the gate builds from them.
-- Before acceptance, the offeror may withdraw its offer with a signed `refuse` whose `ref` is
-  its `propose` and whose body names the offer's terms digest. The offeree admits it only
-  from the offeror, while the offer is open (not accepted, countered or past its time), and
-  with the matching digest. Anything else is refused with `protocol-violation`. A later
-  `accept` of the withdrawn offer is refused with `conversation-closed`. An agent that sent its
-  `accept` before the withdrawal arrived refuses the withdrawal with `protocol-violation`.
-  Each side records the withdrawal and any refusal.
+- The offeror may withdraw its open offer with a signed `refuse` whose `ref` names its
+  `propose` and whose body carries the matching terms digest. The offeree MUST refuse an
+  invalid withdrawal with `protocol-violation`, including one from anyone other than the
+  offeror, with a different digest, or naming a superseded or expired offer. An acceptance
+  takes effect only if the offeror has yet to withdraw the offer. The offeror refuses an
+  acceptance of a withdrawn offer with `conversation-closed`. If the offeree already sent
+  an acceptance when the withdrawal arrives, it MUST void the agreement, remove its duties
+  and pending plans, and stop performance. Its `agreement-voided` record MUST account for
+  effects it already attempted or completed. Both sides record the withdrawal.
 - A change after agreement is a new `propose` that names the agreement it replaces, and
   takes effect only on a new `accept`.
 - Every later message under the agreement names it by digest.

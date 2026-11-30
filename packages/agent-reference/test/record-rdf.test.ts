@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
@@ -112,6 +113,16 @@ const records = [
     duties: [{ kind: "delete", items: ["urn:item"] }],
     at,
   })),
+  {
+    type: "agreement-voided",
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    withdrawal: "urn:withdrawal",
+    effects: [{ activity: "urn:activity", key: "urn:key", attempts: 1, outcome: "completed" }],
+    duties: [{ id: "urn:duty", status: "discharged" }],
+    released: ["urn:acceptance", "urn:delivery"],
+    at,
+  },
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
   {

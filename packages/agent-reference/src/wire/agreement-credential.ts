@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 /** Native Data Integrity proof sets carried as original signed evidence in the RDF message. */
 import {
@@ -11,7 +12,7 @@ import {
 } from "@jeswr/solid-vc";
 import { importJWK } from "jose";
 import { z } from "zod";
-import { canonicalJson, digestOf } from "../core/canonical.js";
+import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import type { MandateStatusLists } from "../mechanisms/mandate-status.js";
@@ -80,6 +81,10 @@ export class AgreementCredentialProtocol {
     readonly status: MandateStatusLists,
     readonly omitAcceptorProof = false,
   ) {}
+  forget(digest: string): void {
+    this.agreements.delete(digest);
+  }
+
   current(digest: string): boolean {
     const until = this.agreements.get(digest);
     return (
@@ -159,6 +164,7 @@ export class AgreementCredentialProtocol {
   private async read(
     message: MessageNode,
     trust: TrustStore,
+    at: string,
   ): Promise<VerifiableCredential | undefined> {
     const m = message.live;
     const evidence = (m.evidence ?? []).filter(
@@ -167,7 +173,11 @@ export class AgreementCredentialProtocol {
     if (evidence.length !== 1) return undefined;
     const checked = await verifyCompact(evidence[0]!.value, {
       typ: TYP,
-      resolve: trust.resolver("actor", ["EdDSA"]),
+      resolve: trust.resolver(
+        "actor",
+        ["EdDSA"],
+        trust.receiptTime(digestBytes(evidence[0]!.value), at),
+      ),
       allowedAlgs: ["EdDSA"],
       limits: DEFAULT_LIMITS,
     });
@@ -178,7 +188,7 @@ export class AgreementCredentialProtocol {
       !parsed.success ||
       parsed.data.issuer !== m.from.actor ||
       checked.outcome !== "valid" ||
-      trust.resolver("actor")(checked.kid)?.subject !== m.from.actor
+      checked.pinned.subject !== m.from.actor
     )
       return undefined;
     // Read the same admitted RDF payload, not an unverified compact-token projection.
@@ -195,6 +205,8 @@ export class AgreementCredentialProtocol {
     offer: MessageNode,
     trust: TrustStore,
     at: string,
+    original: VerifiableCredential,
+    messageAt = at,
   ): Promise<CredentialCheck> {
     const m = offer.live,
       terms = this.terms(offer);
@@ -236,11 +248,20 @@ export class AgreementCredentialProtocol {
     const { proof: _proof, ...unsigned } = vc;
     const quads = credentialToRdf(unsigned);
     const signers = new Set<string>();
+    const offerProofs = (Array.isArray(original.proof) ? original.proof : [original.proof]).map(
+      digestOf,
+    );
+    const offerEvidence = m.evidence?.find(
+      (e) => e.format === FORMAT && e.role === "authorisation",
+    );
+    const offerAt = offerEvidence ? trust.receiptTime(digestBytes(offerEvidence.value), at) : at;
     for (let i = 0; i < proofs.length; i++) {
       const proof = proofs[i] as DataIntegrityProof;
-      const pinned = trust.resolver("actor", ["EdDSA"])(
-        proof.verificationMethod.replace(/^urn:awp:key:/, ""),
-      );
+      const pinned = trust.resolver(
+        "actor",
+        ["EdDSA"],
+        offerProofs.includes(digestOf(proof)) ? offerAt : messageAt,
+      )(proof.verificationMethod.replace(/^urn:awp:key:/, ""));
       const expected = parties.find(
         (party) => party.actor === pinned?.subject && party.party === pinned?.party,
       );
@@ -288,9 +309,13 @@ export class AgreementCredentialProtocol {
         return (m.evidence ?? []).some((item) => item.format === FORMAT)
           ? { state: "invalid", reason: "evidence-invalid" }
           : { state: "not-applicable" };
-      const vc = await this.read(message, trust);
+      const vc = await this.read(message, trust, at);
       if (!vc) return { state: "invalid", reason: "evidence-invalid" };
-      const result = await this.verify(vc, offer, trust, at);
+      const originalCredential = m.kind === "accept" ? await this.read(offer, trust, at) : vc;
+      if (!originalCredential) return { state: "invalid", reason: "evidence-invalid" };
+      const envelope = m.evidence?.find((e) => e.format === FORMAT && e.role === "authorisation");
+      const messageAt = envelope ? trust.receiptTime(digestBytes(envelope.value), at) : at;
+      const result = await this.verify(vc, offer, trust, at, originalCredential, messageAt);
       if (m.kind === "accept") {
         const original = offer.live;
         if (
@@ -318,18 +343,21 @@ export class AgreementCredentialProtocol {
     at: string,
   ): Promise<{ evidence: EvidenceItem; complete: boolean } | undefined> {
     if (!this.terms(offer)) return undefined;
-    const vc = await this.read(offer, trust);
+    const vc = await this.read(offer, trust, at);
     if (!vc) throw new AgreementCredentialError("evidence-invalid");
-    const checked = await this.verify(vc, offer, trust, at);
+    const checked = await this.verify(vc, offer, trust, at, vc);
     if (checked.state !== "offer")
       throw new AgreementCredentialError(checked.reason ?? "evidence-invalid");
     const m = offer.live;
-    if (m.kind !== "propose" || trust.resolver("actor")(key.kid)?.subject !== m.to?.actor)
+    if (
+      m.kind !== "propose" ||
+      trust.resolver("actor", undefined, at)(key.kid)?.subject !== m.to?.actor
+    )
       throw new TypeError("The acceptor key does not match the offer");
     const signed = this.omitAcceptorProof
       ? vc
       : await countersign(vc, await this.key(key), { options: { created: new Date(at) } });
-    const complete = (await this.verify(signed, offer, trust, at)).state === "agreement";
+    const complete = (await this.verify(signed, offer, trust, at, vc)).state === "agreement";
     if (complete) this.agreements.set(m.body.termsDigest, signed.validUntil!);
     return { evidence: await this.evidence(signed, key, m.to!.actor!), complete };
   }

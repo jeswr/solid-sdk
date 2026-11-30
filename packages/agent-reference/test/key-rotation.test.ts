@@ -1,19 +1,23 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * ID-4, ID-5 and CORE-K-3: a party's key changes by a second pinned entry whose `validFrom`
  * is the old entry's `validUntil` (start inclusive, end exclusive). A message is judged at
  * receipt, so the old key verifies no message received from the change on. A statement is
- * judged at its signed issuance instant. A key reported lost is blocked and verifies nothing
- * new, whatever its dates say. Everything here is fictional.
+ * judged at our first receipt of its exact bytes. A key reported lost verifies nothing.
+ * Everything here is fictional.
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { signStatement, TYP, verifyStatement } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
+import { MessageNode } from "../src/model/message-nodes.js";
 import { craftSigned } from "../src/scenarios/common.js";
+import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { verifyRecordedMessage } from "../src/wire/recorded-message.js";
 import { controlsFixture, required, sender } from "./helpers/runtime-controls.js";
 
@@ -147,55 +151,59 @@ describe("past signatures (ID-5)", () => {
       sourceAuthority: [],
       ...(lost ? { blockedKeys: [{ kid: oldKey.kid, from: CHANGE }] } : {}),
     });
-    const check = (key: typeof oldKey, issuedAt: string, at: string) =>
-      signStatement(key, TYP.statement, { issuedAt, claimType: "fictional.entry" }).then((jws) =>
-        verifyStatement(jws, {
-          trust,
-          typ: TYP.statement,
-          role: "issuer",
-          schema,
-          limits: DEFAULT_LIMITS,
-          verifier: "urn:agent:receiver",
-          at,
-        }),
-      );
+    const receipts = new Map<string, string>();
+    const check = async (key: typeof oldKey, issuedAt: string, at: string, recordedAt?: string) => {
+      const jws = await signStatement(key, TYP.statement, {
+        issuedAt,
+        claimType: "fictional.entry",
+      });
+      if (recordedAt) receipts.set(digestBytes(jws), recordedAt);
+      return verifyStatement(jws, {
+        trust: trust.withReceipts((digest) => receipts.get(digest)),
+        typ: TYP.statement,
+        role: "issuer",
+        schema,
+        limits: DEFAULT_LIMITS,
+        verifier: "urn:agent:receiver",
+        at,
+      });
+    };
     return { oldKey, newKey, check };
   }
 
-  it("admits an old-key statement only when its signed issuance falls inside the old window", async () => {
+  it("uses the local receipt and refuses freshly received backdated or forward-dated statements", async () => {
     const s = await issuerStore();
+    const earlier = "2026-11-13T11:00:00.000Z";
     const later = "2026-11-20T09:00:00.000Z";
-    expect((await s.check(s.oldKey, "2026-11-13T11:00:00.000Z", later)).verification.outcome).toBe(
-      "valid",
-    );
-    // Issued exactly at the change, or after it: the old key was no longer valid.
-    for (const issuedAt of [CHANGE, "2026-11-14T09:00:00.000Z"]) {
-      const result = await s.check(s.oldKey, issuedAt, later);
-      expect(result.verification.outcome).toBe("unknown-key");
-      expect(result.error).toBe("unknown-key");
-      expect(result.payload).toBeUndefined();
-    }
-    // The new key signs from the change instant on, and not before.
+    expect((await s.check(s.oldKey, earlier, later)).error).toBe("unknown-key");
+    expect((await s.check(s.oldKey, earlier, later, earlier)).verification.outcome).toBe("valid");
+    expect((await s.check(s.oldKey, CHANGE, CHANGE)).error).toBe("unknown-key");
+    expect((await s.check(s.newKey, later, earlier)).error).toBe("unknown-key");
     expect((await s.check(s.newKey, CHANGE, later)).verification.outcome).toBe("valid");
-    expect((await s.check(s.newKey, "2026-11-13T11:00:00.000Z", later)).verification.outcome).toBe(
-      "unknown-key",
-    );
+    const lost = await issuerStore(true);
+    expect((await lost.check(lost.oldKey, earlier, later, earlier)).error).toBe("unknown-key");
   });
 
-  it("verifies a recorded message at the instant it was created", async () => {
+  it("uses the local record for historical messages and blocks the own-key fallback", async () => {
     const r = await rotated();
-    const trust = await TrustStore.load(r.store);
-    r.at("2026-11-13T11:00:00.000Z");
+    const receipt = "2026-11-13T11:00:00.000Z";
+    r.at(receipt);
     const before = await craftSigned(r.oldSigner, r.describe(1));
-    r.at("2026-11-14T09:00:00.000Z");
-    const after = await craftSigned(r.oldSigner, r.describe(2));
-    expect((await verifyRecordedMessage(before.jws, trust))?.pinned.kid).toBe(r.oldKid);
-    expect(await verifyRecordedMessage(after.jws, trust)).toBeUndefined();
+    const receivedAt = (digest: string) =>
+      digest === digestBytes(before.jws) ? receipt : undefined;
+    const trust = await TrustStore.load(r.store);
+    expect(await verifyRecordedMessage(before.jws, trust, CHANGE)).toBeUndefined();
+    expect(
+      (await verifyRecordedMessage(before.jws, trust.withReceipts(receivedAt), CHANGE))?.pinned.kid,
+    ).toBe(r.oldKid);
+    const own = required(r.store.keys.find(({ kid }) => kid === r.oldKid));
     const lost = await TrustStore.load({
       ...r.store,
+      keys: r.store.keys.filter(({ kid }) => kid !== r.oldKid),
       blockedKeys: [{ kid: r.oldKid, from: CHANGE }],
     });
-    expect(await verifyRecordedMessage(before.jws, lost)).toBeUndefined();
+    expect(await verifyRecordedMessage(before.jws, lost, receipt, () => own)).toBeUndefined();
+    expect(await verifyRecordedMessage(before.jws, trust, CHANGE, () => own)).toBeUndefined();
   });
 });
 
@@ -273,4 +281,103 @@ describe("a lost key is blocked (CORE-K-3)", () => {
     expect(result.verification.outcome).toBe("unknown-key");
     expect(result.payload).toBeUndefined();
   });
+});
+
+it.each([
+  "compact",
+  "document",
+] as const)("applies local pins and blocks to the fetched %s key", async (format) => {
+  const r = await rotated();
+  const fetched = required(r.store.keys.find(({ kid }) => kid === r.oldKid));
+  const { validFrom: _from, validUntil: _until, ...key } = fetched;
+  const resolve = async () => ({ ok: true as const, key });
+  const gates = { webId: { resolve, resolveDeclared: resolve, recipient: async () => undefined } };
+  const wire = (id: number) =>
+    format === "compact"
+      ? craftSigned(r.oldSigner, r.describe(id))
+      : writeMessagePacket(MessageNode.toNode(r.describe(id)), {
+          suite: "jws",
+          key: r.oldSigner.actorKey,
+          verificationMethod: `urn:awp:key:${r.oldKid}`,
+          created: r.f.now().toISOString(),
+        });
+  const runtime = await r.f.make({ trust: await TrustStore.load(r.store), gates });
+  try {
+    expect(await runtime.receive(await wire(11))).toMatchObject({ disposition: "accepted" });
+    r.at(CHANGE);
+    expect(await runtime.receive(await wire(12))).toMatchObject({ reason: "unknown-key" });
+  } finally {
+    runtime.close();
+  }
+  const lost = await TrustStore.load({
+    ...r.store,
+    keys: r.store.keys.filter(({ kid }) => kid !== r.oldKid),
+    blockedKeys: [{ kid: r.oldKid, from: CHANGE }],
+  });
+  const blocked = await r.f.make({ trust: lost, gates });
+  try {
+    expect(await blocked.receive(await wire(13))).toMatchObject({ reason: "unknown-key" });
+  } finally {
+    blocked.close();
+  }
+});
+
+it("routes to current pinned actor keys and excludes blocked endpoints", async () => {
+  const r = await rotated();
+  const keys = r.store.keys.map((key) =>
+    key.kid === r.oldKid
+      ? { ...key, endpoints: ["https://old.example/agent"] }
+      : key.kid === r.newKid
+        ? { ...key, endpoints: ["https://new.example/agent"] }
+        : key,
+  );
+  const trust = await TrustStore.load({ ...r.store, keys });
+  const runtime = await r.f.make({ trust });
+  try {
+    expect(runtime.outboundVerifier().endpointsFor(sender.actor)).toEqual([
+      "https://old.example/agent",
+    ]);
+    r.at(CHANGE);
+    expect(runtime.outboundVerifier().endpointsFor(sender.actor)).toEqual([
+      "https://new.example/agent",
+    ]);
+  } finally {
+    runtime.close();
+  }
+  const blockedTrust = await TrustStore.load({
+    ...r.store,
+    keys,
+    blockedKeys: [{ kid: r.newKid, from: END }],
+  });
+  const blocked = await r.f.make({ trust: blockedTrust });
+  try {
+    expect(blocked.outboundVerifier().endpointsFor(sender.actor)).toEqual([]);
+    expect(blocked.isPinnedActor(sender.actor)).toBe(false);
+  } finally {
+    blocked.close();
+  }
+});
+
+it("retains first receipt of the same message across a reload", async () => {
+  const r = await rotated();
+  r.at("2026-11-13T11:59:00.000Z");
+  const before = await craftSigned(r.oldSigner, r.describe(21));
+  const trust = await TrustStore.load(r.store);
+  const first = await r.f.make({ trust });
+  try {
+    expect(await first.receive(before)).toMatchObject({ disposition: "accepted" });
+  } finally {
+    first.close();
+  }
+  r.at(CHANGE);
+  const second = await r.f.make({ trust });
+  try {
+    expect(await second.receive(before)).toMatchObject({ disposition: "duplicate" });
+    expect(await second.receive(await craftSigned(r.oldSigner, r.describe(22)))).toMatchObject({
+      disposition: "rejected",
+      reason: "unknown-key",
+    });
+  } finally {
+    second.close();
+  }
 });

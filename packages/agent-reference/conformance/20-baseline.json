@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
   "schema": "agent-conformance/0.1",
   "document": "20-baseline.md",
   "requirements": [
@@ -170,6 +170,7 @@
       "tests": ["test/transport-bindings.test.ts", "test/behaviour-scenarios.test.ts"],
       "traces": [
         "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+        "mortgage-selection-refusals--altered-footer-only--transport-email.json",
         "mortgage-main--email-readable-copy-differs--transport-email.json"
       ],
       "reasons": ["bad-signature"],

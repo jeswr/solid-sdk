@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -246,6 +247,8 @@ storeModel("RecordedMessage", {
   conversation: iri("conversation"),
   digest: text("digest"),
   jws: exact("recordJws", "recordJwsDigest"),
+  recordedAt: instant("recordedAt", true),
+  envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
 });
 storeModel(

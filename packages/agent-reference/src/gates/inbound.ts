@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -404,6 +405,7 @@ export class InboundGate {
 
   /** When discovery is throttled, only an exact proof under a known key gets to continue. */
   async provesSender(wire: unknown, key: PinnedKey): Promise<boolean> {
+    if (!this.deps.trust.allowsKeyAt(key.kid, this.deps.now())) return false;
     const resolve = (id: string) => (id.replace(/^urn:awp:key:/, "") === key.kid ? key : undefined);
     const limits = this.deps.limits;
     if (isMessagePacket(wire)) {
@@ -524,13 +526,11 @@ export class InboundGate {
           extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
         };
       const fetched = webId?.ok ? webId.key : undefined;
+      const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), at);
+      const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
       const resolve = (id: string) => {
         const kid = id.replace(/^urn:awp:key:/, "");
-        // CORE-K-3: a blocked key beats a resolved identity document. ID-4: a pinned key is
-        // judged at receipt, so a retired key verifies no message received after the change.
-        if (fetched)
-          return kid === fetched.kid && !this.deps.trust.keyBlocked(kid) ? fetched : undefined;
-        return this.deps.trust.resolver("actor", undefined, at)(kid);
+        return !fetched || kid === fetched.kid ? actorKey(kid) : undefined;
       };
       const checked = await verifyMessagePacket(wire, {
         suite,
@@ -611,11 +611,10 @@ export class InboundGate {
           extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
         };
       const webIdKey = webId?.ok ? webId.key : undefined;
+      const keyAt = this.deps.trust.receiptTime(digestBytes(w.jws), at);
+      const actorKey = this.deps.trust.actorResolver(keyAt, () => webIdKey);
       const v = await verifyCompact(w.jws, {
-        resolve: webIdKey
-          ? (kid) =>
-              kid === webIdKey.kid && !this.deps.trust.keyBlocked(kid) ? webIdKey : undefined
-          : this.deps.trust.resolver("actor", undefined, at),
+        resolve: (kid) => (!webIdKey || kid === webIdKey.kid ? actorKey(kid) : undefined),
         typ: TYP.message,
         allowedAlgs: ["EdDSA", "ES256"],
         limits,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
@@ -161,13 +162,24 @@ const storeSchema = z
   })
   .strict();
 
+function insideKeyWindow(key: PinnedKey, at: string): boolean {
+  return (
+    (key.validFrom === undefined || instantAtOrBefore(key.validFrom, at)) &&
+    (key.validUntil === undefined || instantBefore(at, key.validUntil))
+  );
+}
+
 export class TrustStore {
   private readonly byKid = new Map<string, PinnedKey>();
   private readonly recordScopes = new Map<string, z.infer<typeof recordDelegation>>();
   private readonly blockedKids: ReadonlySet<string>;
+  private readonly windowed: boolean;
 
   private constructor(readonly data: TrustStoreData) {
     for (const key of data.keys) this.byKid.set(key.kid, key);
+    this.windowed = data.keys.some(
+      (key) => key.validFrom !== undefined || key.validUntil !== undefined,
+    );
     this.blockedKids = new Set((data.blockedKeys ?? []).map((b) => b.kid));
   }
 
@@ -175,7 +187,7 @@ export class TrustStore {
    * Validate and load. Refuses: a key whose thumbprint does not match its JWK, a private
    * key component, a kid pinned twice, or the same subject pinned in two roles.
    */
-  static async load(value: unknown): Promise<TrustStore> {
+  static async load(value: unknown, at = new Date().toISOString()): Promise<TrustStore> {
     const data = storeSchema.parse(value) as TrustStoreData;
     const seen = new Set<string>();
     const roleOf = new Map<string, KeyRole>();
@@ -197,7 +209,9 @@ export class TrustStore {
       seen.add(record.key.kid);
       if (!(await checkPinnedRecord(record.key))) throw new Error("record key thumbprint mismatch");
       const checked = await verifyCompact(record.delegation, {
-        resolve: (kid) => trust.resolver("party")(kid) ?? trust.resolver("issuer")(kid),
+        resolve: (kid) =>
+          trust.resolver("party", undefined, at)(kid) ??
+          trust.resolver("issuer", undefined, at)(kid),
         typ: "awp-record-key+jws",
         allowedAlgs: ["EdDSA", "ES256"],
         limits: DEFAULT_LIMITS,
@@ -219,6 +233,35 @@ export class TrustStore {
     return trust;
   }
 
+  /** Associate a runtime's own receipt evidence with its private view of the trust store. */
+  withReceipts(receivedAt: (digest: string) => string | undefined): TrustStore {
+    const view = new TrustStore(this.data);
+    for (const [kid, key] of this.byKid) view.byKid.set(kid, key);
+    for (const [kid, scope] of this.recordScopes) view.recordScopes.set(kid, scope);
+    view.receivedAt = receivedAt;
+    return view;
+  }
+
+  private receivedAt?: (digest: string) => string | undefined;
+
+  receiptTime(digest: string, now: string): string {
+    return (this.windowed ? this.receivedAt?.(digest) : undefined) ?? now;
+  }
+
+  allowsKeyAt(kid: string, at: string): boolean {
+    return !this.keyBlocked(kid) && (!this.byKid.has(kid) || this.keyValidAt(kid, at));
+  }
+
+  /** A local pin is authoritative, including when it cannot currently resolve. */
+  actorResolver(at: string, fallback?: (kid: string) => PinnedKey | undefined) {
+    const pinned = this.resolver("actor", undefined, at);
+    return (kid: string) => {
+      if (this.byKid.has(kid) || this.keyBlocked(kid)) return pinned(kid);
+      const key = fallback?.(kid);
+      return key?.kid === kid && insideKeyWindow(key, at) ? key : undefined;
+    };
+  }
+
   static empty(owner: Iri): TrustStore {
     return new TrustStore({ version: 1, owner, keys: [], sourceAuthority: [] });
   }
@@ -237,14 +280,12 @@ export class TrustStore {
     return (kid) => {
       const key = any(kid);
       if (!key || (key.validFrom === undefined && key.validUntil === undefined)) return key;
-      return at !== undefined && this.keyValidAt(kid, at) ? key : undefined;
+      return at !== undefined && insideKeyWindow(key, at) ? key : undefined;
     };
   }
 
   /**
-   * ID-5: resolve a key whatever its window, so a past signature can be judged at the instant
-   * it was signed. The caller MUST then check `keyValidAt` at that signed instant. A blocked
-   * key still never resolves.
+   * Resolve a pin before applying its validity window. A blocked key never resolves.
    */
   resolverAnyTime(role: KeyRole, algs?: readonly KeyAlg[]): (kid: string) => PinnedKey | undefined {
     return (kid) => {
@@ -261,16 +302,13 @@ export class TrustStore {
   }
 
   /**
-   * ID-4: whether a key may verify a signature made at `at`: pinned, not blocked, and inside
+   * ID-4: whether a pinned key may verify at the local receipt time `at`: unblocked and inside
    * its stated window (start inclusive, end exclusive). A key with no window has no stated
    * lifetime and is valid at any instant.
    */
   keyValidAt(kid: string, at: string): boolean {
     const key = this.byKid.get(kid);
-    if (!key || this.blockedKids.has(kid)) return false;
-    if (key.validFrom !== undefined && !instantAtOrBefore(key.validFrom, at)) return false;
-    if (key.validUntil !== undefined && !instantBefore(at, key.validUntil)) return false;
-    return true;
+    return key !== undefined && !this.keyBlocked(kid) && insideKeyWindow(key, at);
   }
 
   recordKeyAllowed(kid: string, claimType: string | undefined, at: string): boolean {
@@ -286,12 +324,13 @@ export class TrustStore {
     );
   }
 
-  keysFor(subject: Iri, role: KeyRole): PinnedKey[] {
-    return this.data.keys.filter((k) => k.subject === subject && k.role === role);
+  keysFor(subject: Iri, role: KeyRole, at = new Date().toISOString()): PinnedKey[] {
+    const resolve = this.resolver(role, undefined, at);
+    return this.data.keys.filter((key) => key.subject === subject && resolve(key.kid));
   }
 
-  actorEndpoints(actor: Iri): readonly string[] {
-    return this.keysFor(actor, "actor").flatMap((k) => k.endpoints ?? []);
+  actorEndpoints(actor: Iri, at = new Date().toISOString()): readonly string[] {
+    return this.keysFor(actor, "actor", at).flatMap((k) => k.endpoints ?? []);
   }
 
   /** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -1179,7 +1180,7 @@ export const scenarioSchema = z.strictObject({
       target: z.enum(["wire", "body", "message"]),
       path: strings,
       value: json,
-      resign: z.boolean().default(false),
+      resign: z.union([z.boolean(), slug]).default(false),
     }),
   ),
   branches: z.array(

@@ -186,3 +186,50 @@ New:
   - also run for the trust and state changes: wire, trust-pinned-mortgage, did, webid, authenticity-origin-proofs, transport-bindings, agreement-credential, admitted-facts, assessment, capabilities-b-adversarial, content, dataset-query, durable-capabilities, email, general-duties, implementation-statement, joint, loadable-stores, no-step-down, payment-mandate-reload, person-reliance, principal-stop, proofs, prose-reply, runtime-graph-ingress, sender-rate, single-use, state-rdf, trust-rdf.
 - `test/state-file-format.test.ts` runs out of memory in one worker at test 22 of 43, both on this branch and on main with the working tree stashed. It is pre-existing and unrelated; the failing test passes on its own.
 - `apps/agent-chat`: `pnpm run typecheck` exit 0; `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1`: 14 files, 253 tests passed.
+
+## Review fix (60-38b)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
+
+- **Withdrawal (CM-7, CORE-M-12).** Withdrawal wins when the messages cross. The offeror
+  rejects the acceptance with `conversation-closed`. The offeree admits the authenticated,
+  digest-bound notice, clears the agreement, duties and pending releases, and records attempted
+  effects in `agreement-voided`. The tests deliver the messages in both orders. Signing and
+  the record mirror must succeed before the offer closes locally. Invalid withdrawals are
+  refused with `protocol-violation`, including after expiration or closure.
+- **Key windows (ID-4, ID-5, sst-ans.171).** Historical verification uses the first local
+  receipt of exact bytes in the ledger or saved record. Fresh items use the verifier's clock.
+  Local actor pins and blocks govern compact and native fetched-key verification, and
+  recorded proofs enforce blocks even when an own key is available. Outbound recipient and
+  endpoint checks use current pins. Agreement credentials, payment proofs and record-key
+  delegations resolve keys with a time. The Turtle trust store preserves windows and blocks.
+- **Principal isolation (CORE-K-4).** Actor and party binding is checked on reopen. An
+  unmarked nonempty snapshot needs a locally signed outgoing envelope or a verified,
+  locally signed implementation description in its checkpointed ledger. The description
+  binds both actor and party. Tests include a forged signature and a persisted Errand
+  checkpoint with real activity and the pre-PR state layout.
+- **Published evidence.** Re-recorded only `mortgage-offer-withdrawn` and
+  `mortgage-selection-refusals` with linked runs. The stranger branch uses a third party's
+  signature, the wrong-message case has its own branch, and the footer-only control gives
+  `human-parity-mismatch`. The manifest has 306 runnable paths, 5 blocked and no disagreement.
+  Explorer was reimported from the engine output. CORE-K-3 is `partly` because complete
+  coverage of all key paths is still open. CORE-K-4 and BL-11 remain `met`.
+
+### Verification
+
+- Compiled with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
+  Package typecheck, lint, RDF pipeline, schema and fixture checks, and the agent-layer guard
+  passed. The reference generator produced five traces. Those writes were restored before
+  recording the two changed scenarios. The trace-preservation guard passed with 306 runs.
+- Focused Vitest files passed individually at 2 GB, including withdrawal, key rotation and
+  recorded proofs, principal isolation, behaviour scenarios, agreements and agreement
+  credentials, payment mandate reload, trust and state RDF, record RDF, implementation
+  statements, graph ingress, closing notices, capabilities, WebID, DID, sender rate, prose
+  replies, conformance, labels and fixture checks. Scenario runs passed with one expected
+  failure. All 16 temporary barrier mutations caused the targeted checks to fail. The
+  source was restored and the focused checks passed again.
+- Explorer imported 306 traces and passed 96 tests. Errand passed typecheck and all 254
+  tests, including the pre-PR checkpoint regression.
+- The state-file format suite passed 42 cases when split. Its 3,000-reference case
+  exhausted the 2 GB heap both in the combined run and in isolation. The optional state
+  corpus run was interrupted to prioritize the requested checks.

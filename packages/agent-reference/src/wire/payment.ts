@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 /** The only boundary at which foreign RDF settlement objects are parsed. */
@@ -89,7 +90,7 @@ export async function paymentTrace(facts: PaymentFacts): Promise<SettlementTrace
   };
 }
 
-import { canonicalJson, digestOf } from "../core/canonical.js";
+import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
 import { instantBefore, isIsoInstant, validateMessage } from "../core/schema.js";
 import type { ActionIntent, Agreement } from "../core/types.js";
@@ -116,7 +117,7 @@ export async function verifyPaymentProofs(
   if (!agreement?.offerProof || !agreement.acceptanceProof) return false;
   const [offered, accepted] = await Promise.all(
     [agreement.offerProof, agreement.acceptanceProof].map((proof) =>
-      verifyRecordedMessage(proof, trust),
+      verifyRecordedMessage(proof, trust, now),
     ),
   );
   if (
@@ -205,7 +206,11 @@ export async function verifyPaymentProofs(
   );
   if (!mandateProof || !intentRecord) return false;
   const checked = await verifyCompact(mandateProof.value, {
-    resolve: trust.resolver("party"),
+    resolve: trust.resolver(
+      "party",
+      undefined,
+      trust.receiptTime(digestBytes(mandateProof.value), now),
+    ),
     typ: TYP.mandate,
     allowedAlgs: ["EdDSA", "ES256"],
     limits: DEFAULT_LIMITS,
@@ -256,7 +261,7 @@ export async function verifyPaymentProofs(
   );
   if (!proof) return false;
   const result = await verifyCompact(proof.value, {
-    resolve: trust.resolver("party"),
+    resolve: trust.resolver("party", undefined, trust.receiptTime(digestBytes(proof.value), now)),
     typ: TYP.approval,
     allowedAlgs: ["EdDSA", "ES256"],
     limits: DEFAULT_LIMITS,

@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /** Original full-document proofs carried inside payment contracts and record disclosures. */
 
+import { digestBytes } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import { TYP } from "../mechanisms/statements.js";
@@ -29,13 +31,10 @@ export function encodeMessageProof(packet: MessagePacket): string {
 export async function verifyRecordedMessage(
   proof: string,
   trust: TrustStore,
+  at: string,
   ownKey?: (kid: string) => PinnedKey | undefined,
 ) {
-  // ID-5: a recorded message is judged at the instant it says it was created, checked below.
-  const resolveActor = (kid: string) => trust.resolverAnyTime("actor")(kid) ?? ownKey?.(kid);
-  const inWindow = (kid: string, createdAt: unknown) =>
-    !trust.resolverAnyTime("actor")(kid) ||
-    (typeof createdAt === "string" && trust.keyValidAt(kid, createdAt));
+  const resolveActor = trust.actorResolver(trust.receiptTime(digestBytes(proof), at), ownKey);
   if (proof.startsWith(PREFIX)) {
     try {
       if (proof.length > CAP) return undefined;
@@ -56,7 +55,7 @@ export async function verifyRecordedMessage(
       const pinned = checked.ok && checked.kid ? resolve(checked.kid) : undefined;
       if (!checked.ok || !pinned) return undefined;
       const message = new MessageNode(checked.root, checked.dataset).live;
-      return inWindow(pinned.kid, message.createdAt) ? { message, pinned } : undefined;
+      return { message, pinned };
     } catch {
       return undefined;
     }
@@ -69,7 +68,7 @@ export async function verifyRecordedMessage(
   });
   if (checked.outcome !== "valid") return undefined;
   const parsed = validateMessage(checked.payload);
-  return parsed.ok && inWindow(checked.pinned.kid, parsed.message.createdAt)
+  return parsed.ok
     ? { message: MessageNode.toNode(parsed.message).live, pinned: checked.pinned }
     : undefined;
 }

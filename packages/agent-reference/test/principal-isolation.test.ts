@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * CORE-K-4: one runtime serves one principal. Two runtimes for two principals share one process
@@ -70,7 +71,7 @@ async function fixture() {
   for (const who of [provider, ash, bea])
     saved.set(who.name, { store: new MemoryStateStore(), ledger: new MemoryLedger() });
   const open = async (
-    who: Who,
+    who: Omit<Who, "party"> & { party?: Who["party"] },
     over: { mandateOf?: Who; store?: MemoryStateStore; ledger?: MemoryLedger } = {},
   ) => {
     const p = cast.get(who.name);
@@ -209,8 +210,60 @@ it("refuses to open a saved state or ledger written for another principal", asyn
   await expect(
     f.open(bea, { store: new MemoryStateStore(), ledger: ashSaved.ledger }),
   ).rejects.toThrow(/saved ledger belongs to another principal/);
+  const otherParty = { ...ash, party: bea.party };
+  await expect(
+    f.open(otherParty, { store: ashSaved.store, ledger: ashSaved.ledger }),
+  ).rejects.toThrow(/saved state belongs to another principal/);
+  await expect(
+    f.open(otherParty, { store: new MemoryStateStore(), ledger: ashSaved.ledger }),
+  ).rejects.toThrow(/saved ledger belongs to another principal/);
+  const legacy = ashSaved.store.load();
+  delete legacy.domain._principal;
+  delete legacy.ledgerAuditHead;
+  for (const who of [ash, bea])
+    await expect(
+      f.open(who, { store: MemoryStateStore.from(legacy), ledger: new MemoryLedger() }),
+    ).rejects.toThrow(/saved state has no proof of its principal/);
+  const actorOnly = await f.open({ name: ash.name, actor: ash.actor });
+  actorOnly.close();
+  expect(ashSaved.store.load().domain._principal).toEqual({ actor: ash.actor, party: ash.party });
   // The same principal reopens its own state and ledger.
   const again = await f.open(ash);
   expect(again.mandateStatus().loaded).toBe(true);
   again.close();
+});
+
+it("requires a valid local signature to adopt a paired legacy snapshot", async () => {
+  const f = await fixture();
+  const first = await f.open(ash);
+  first.close();
+  const saved = required(f.saved.get(ash.name));
+  const activation = required(
+    saved.ledger.entries().find(({ record }) => record.type === "implementation-statement"),
+  );
+  const state = saved.store.load();
+  delete state.domain._principal;
+  const forged = new MemoryLedger();
+  const jws = String(activation.record.jws);
+  const [header, payload, signature] = jws.split(".");
+  const changed = signature?.startsWith("A") ? "B" : "A";
+  forged.append(
+    {
+      ...activation.record,
+      jws: `${header}.${payload}.${changed}${signature?.slice(1)}`,
+    },
+    activation.at,
+    activation.statement,
+  );
+  state.ledgerAuditHead = forged.head();
+  const reloaded = MemoryLedger.from(forged.entries(), { expectedHead: forged.head() });
+  await expect(
+    f.open(ash, { store: MemoryStateStore.from(state), ledger: reloaded }),
+  ).rejects.toThrow(/saved state has no proof of its principal/);
+  state.ledgerAuditHead = saved.ledger.head();
+  const legitimate = MemoryLedger.from(saved.ledger.entries(), {
+    expectedHead: state.ledgerAuditHead,
+  });
+  const adopted = await f.open(ash, { store: MemoryStateStore.from(state), ledger: legitimate });
+  adopted.close();
 });

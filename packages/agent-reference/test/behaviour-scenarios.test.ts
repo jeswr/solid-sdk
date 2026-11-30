@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * Brief 60-38: the published scenarios for CM-7 (offer withdrawal), CORE-K-3 (a block beats a
@@ -49,12 +50,21 @@ const TABLE: Record<string, readonly Row[]> = {
       },
     },
     {
-      path: "withdrawal-after-accept",
+      path: "withdrawal-names-wrong-message",
       decides: {
         agent: "sams-agent",
         part: "inbound-gate",
         outcome: "refuse",
         reason: "protocol-violation",
+      },
+    },
+    {
+      path: "withdrawal-after-accept",
+      decides: {
+        agent: "lender",
+        part: "inbound-gate",
+        outcome: "refuse",
+        reason: "conversation-closed",
       },
     },
   ],
@@ -93,6 +103,17 @@ const TABLE: Record<string, readonly Row[]> = {
         reason: "bad-signature",
       },
     },
+    {
+      path: "altered-footer-only",
+      configuration: "transport-email",
+      decides: {
+        agent: "lender",
+        part: "inbound-gate",
+        outcome: "refuse",
+        check: "integrity",
+        reason: "human-parity-mismatch",
+      },
+    },
   ],
 };
 
@@ -129,6 +150,11 @@ describe.each(Object.entries(TABLE))("%s", (id, rows) => {
           reason,
           ...(check ? { check } : {}),
         });
+        if (row.path === "withdrawal-by-stranger")
+          expect(
+            events.findLast((e) => e.kind === "message-in" && e.packet?.kind === "refuse")?.packet
+              ?.from,
+          ).toBe("The unrelated lender’s agent");
         // Only the judged agent refuses, and only once.
         expect(blocking).toHaveLength(1);
         const seq = deciding?.seq ?? 0;

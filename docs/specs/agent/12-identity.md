@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 # Identity
@@ -24,9 +25,10 @@ acts for, and the operator that runs it. A suite says how each is named.
   trusts in doing so.
 - **ID-3. Control.** What shows that a party controls a name, and what control does not show.
 - **ID-4. Change.** How keys are rotated, how long a key may live, and how a lost or stolen
-  key is replaced. Keys MUST have a stated lifetime.
-- **ID-5. Past signatures.** Which key applied at the time a past message was signed. Today's
-  key for a name is not evidence about last year's.
+  key is replaced. Keys MUST have a stated lifetime. A blocked key MUST fail verification.
+- **ID-5. Past signatures.** Which key was valid when the verifier first received or recorded
+  the exact item. The verifier uses its own record of that instant and uses the current time
+  for a new item.
 - **ID-6. Linkability.** Whether the same name is seen by every party the holder deals with,
   and whether per-relationship names are possible.
 - **ID-7. Who must be named.** Whether a requester must be named at all.
@@ -59,13 +61,15 @@ baseline configuration, the register answer that says "North Bank is an authoriz
 also carries North Bank's key, so one lookup serves both purposes.
 
 Keys are rotated by publishing a new register entry or a new signed entry for the
-principal's list. The old entry's end and the new entry's start are the same instant; a start
-is inclusive and an end exclusive. A message is judged when it is received, so the old key
-verifies no message received from the change on. A statement signed with the old key is
-accepted only when its signed issuance instant falls inside the old key's window, and the
-fitness check still judges its age. A lost or stolen key is replaced the same way, with a
-block entry for the old key from the time of loss. A blocked key verifies nothing that is not
-already admitted, whatever its dates say.
+principal's list. The old entry's end and the new entry's start are the same instant. The
+start is inclusive and the end exclusive (ID-4). The verifier judges a key against the
+first receipt or recording of the exact item in its own ledger or local record. It uses
+the current time for a new item (ID-5). A signer's `issuedAt` or `createdAt` cannot
+backdate a receipt or make a key valid before the start of its window. Fitness and age
+checks still apply. The principal records lost or stolen keys in its block list. A
+blocked key MUST fail every verification, including verification of previously admitted
+items and verification with keys fetched from identity documents. A local pin's window
+and block take precedence when the same key is fetched through WebID or DID.
 
 ### `webid`
 

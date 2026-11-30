@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -175,4 +176,44 @@ it("refuses duplicate kids, conflicting roles and private fields in the Turtle p
   expect(bytes).not.toBe(text);
   writeFileSync(turtle, bytes);
   await expect(readTrustFile(root)).rejects.toThrow(/malformed/);
+});
+
+it("persists key windows and a block through the Turtle trust file", async () => {
+  root = mkdtempSync(join(tmpdir(), "awp-trust-rotation-"));
+  const original = await trust();
+  const at = "2026-11-13T12:00:00.000Z";
+  const keys = original.keys.map((key) =>
+    key.role === "actor" ? { ...key, validFrom: "2026-11-01T00:00:00+00:00", validUntil: at } : key,
+  );
+  const actor = keys.find(({ role }) => role === "actor");
+  if (!actor) throw new Error("Missing fixture actor key");
+  const input = { ...original, keys, blockedKeys: [{ kid: actor.kid, from: at, note: "lost" }] };
+  await writeTrustFile(root, input);
+  const stored = await TrustStore.load(await readTrustFile(root));
+  expect(stored.data).toEqual(input);
+  expect(stored.resolver("actor", undefined, "2026-11-12T00:00:00Z")(actor.kid)).toBeUndefined();
+});
+
+it("uses local load time to check the identity signing a record-key delegation", async () => {
+  const original = await trust();
+  const recordKid = original.recordKeys?.[0]?.key.kid;
+  const ownerKey = original.keys.find(({ role }) => role === "party");
+  if (!recordKid || !ownerKey) throw new Error("Missing key delegation fixture");
+  const receipt = "2026-11-12T00:00:00Z";
+  const retirement = "2026-11-13T00:00:00Z";
+  const input = {
+    ...original,
+    keys: original.keys.map((key) => (key === ownerKey ? { ...key, validUntil: retirement } : key)),
+  };
+  expect(
+    (await TrustStore.load(input, receipt)).resolver("issuer", undefined, receipt)(recordKid),
+  ).toBeDefined();
+  expect(
+    (await TrustStore.load(input, retirement)).resolver("issuer", undefined, retirement)(recordKid),
+  ).toBeUndefined();
+  const lost = await TrustStore.load(
+    { ...input, blockedKeys: [{ kid: ownerKey.kid, from: retirement }] },
+    receipt,
+  );
+  expect(lost.resolver("issuer", undefined, receipt)(recordKid)).toBeUndefined();
 });

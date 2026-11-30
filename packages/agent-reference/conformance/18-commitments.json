@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
   "schema": "agent-conformance/0.1",
   "document": "18-commitments.md",
   "requirements": [
@@ -81,10 +81,11 @@
         "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
         "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
         "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
         "home-purchase--baseline.json"
       ],
       "reasons": ["conversation-closed", "protocol-violation"],
-      "note": "Bilateral offer withdrawal is implemented and traced, and end and replace have two-party tests, but a new propose naming the agreement it replaces is not implemented and no vocabulary term states a cooling-off right in the terms."
+      "note": "Both send orders of a crossing acceptance and withdrawal leave neither party with an agreement. The offeree records any effects already attempted. End and replace have two-party tests. Replacing an agreement by propose and a term specifying cooling-off rights remain open."
     },
     {
       "id": "CM-8",

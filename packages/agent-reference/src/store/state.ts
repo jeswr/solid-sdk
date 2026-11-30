@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -232,6 +233,9 @@ export interface RuntimeState {
       conversation: string;
       digest: string;
       jws: string;
+      /** Local recording time and digest of the original envelope bytes. */
+      recordedAt?: string;
+      envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
     }

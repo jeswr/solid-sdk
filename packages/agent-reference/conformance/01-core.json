@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -232,10 +232,10 @@
       ],
       "traces": [
         "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
-        "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json"
+        "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json"
       ],
       "reasons": ["protocol-violation"],
-      "note": "The conversation core rejects, as protocol-violation and without changing the conversation, a closing notice whose ref names neither a message the recipient sent nor the sender's own open offer, and the withdrawal branches trace that refusal."
+      "note": "Closing notices must reference an outbound message. Only a signed refuse with a matching terms digest can name the offeror’s own offer under CM-7. The stranger and wrong-message branches trace the protocol-violation refusal."
     },
     {
       "id": "CORE-C-1",
@@ -966,7 +966,7 @@
     },
     {
       "id": "CORE-K-3",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/trust/resolver.ts",
         "src/gates/common.ts",
@@ -984,7 +984,7 @@
         "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
       ],
       "reasons": ["not-authorised"],
-      "note": "Sam's own block on a lender the register authorises stops the send at the recipient check with not-authorised, and a key blocked after loss verifies no new message or statement whatever its dates say."
+      "note": "Sam’s own block stops a send to a lender the register authorises. Tests cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Evidence for all key paths is incomplete."
     },
     {
       "id": "CORE-K-4",
@@ -998,7 +998,7 @@
       "tests": ["test/principal-isolation.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and a runtime refuses saved state or a ledger written for another principal."
+      "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and the runtime refuses actor and party mismatches in saved state and signed ledger descriptions, and refuses legacy state without ownership evidence."
     },
     {
       "id": "CORE-K-5",

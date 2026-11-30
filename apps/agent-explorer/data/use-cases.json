@@ -1769,7 +1769,7 @@
     },
     {
      "path": "withdrawal-by-stranger",
-     "label": "North Bank's agent signs a withdrawal that names Sam's application, an offer North Bank did not make. It is a sender that sent a wrong value.",
+     "label": "A third party signs a withdrawal that names North Bank's offer and the matching terms digest.",
      "status": "runs",
      "configuration": "baseline",
      "scenario": "mortgage-offer-withdrawn--withdrawal-by-stranger",
@@ -1778,11 +1778,20 @@
     },
     {
      "path": "withdrawal-after-accept",
-     "label": "Sam's acceptance has already left when North Bank's withdrawal arrives; the acceptance stands and the withdrawal is refused.",
+     "label": "Sam's acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
      "status": "runs",
      "configuration": "baseline",
      "scenario": "mortgage-offer-withdrawn--withdrawal-after-accept",
      "traceFile": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+     "mortgage": "mortgage-offer-withdrawn"
+    },
+    {
+     "path": "withdrawal-names-wrong-message",
+     "label": "North Bank signs a withdrawal that names its description instead of its offer.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-offer-withdrawn--withdrawal-names-wrong-message",
+     "traceFile": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
      "mortgage": "mortgage-offer-withdrawn"
     },
     {
@@ -1828,6 +1837,15 @@
      "configuration": "transport-email",
      "scenario": "mortgage-selection-refusals--bad-signature-altered-footer",
      "traceFile": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+     "mortgage": "mortgage-selection-refusals"
+    },
+    {
+     "path": "altered-footer-only",
+     "label": "The signed application is intact, but the link in its readable email footer was changed. (transport-email)",
+     "status": "runs",
+     "configuration": "transport-email",
+     "scenario": "mortgage-selection-refusals--altered-footer-only",
+     "traceFile": "mortgage-selection-refusals--altered-footer-only--transport-email.json",
      "mortgage": "mortgage-selection-refusals"
     }
    ],

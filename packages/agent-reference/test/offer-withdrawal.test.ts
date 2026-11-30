@@ -1,11 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * CM-7: an offeror withdraws its own open offer with a signed `refuse` that names the offer
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
- * an open offer, with the right digest; an accept that crosses it is refused, and an accept
- * that was sent first stands.
+ * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { type ConversationState, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
@@ -192,27 +192,141 @@ it("admits the offeror's withdrawal of its open offer, records it, and refuses a
   }
 });
 
-it("keeps an accept sent before the withdrawal arrived, and refuses the withdrawal", async () => {
+it.each([
+  "accept",
+  "withdrawal",
+] as const)("voids a crossing agreement when %s is sent first", async (first) => {
   const f = await fixture();
   try {
-    const accept = await f.approveAccept();
-    expect(f.b.conversation(f.conversation)?.phase).toBe("agreed");
-    const withdrawal = required((await f.a.withdrawOffer(f.conversation)).outbound[0]);
-    const before = snapshot(f.b.conversation(f.conversation));
-    expect(await f.b.receive(withdrawal.wire)).toMatchObject({
+    const withdraw = async () => required((await f.a.withdrawOffer(f.conversation)).outbound[0]);
+    const [accept, withdrawal] =
+      first === "accept"
+        ? [await f.approveAccept(), await withdraw()]
+        : await (async () => {
+            const withdrawal = await withdraw();
+            return [await f.approveAccept(), withdrawal] as const;
+          })();
+    const agreement = required(f.b.conversation(f.conversation)?.agreement);
+    const offereeStore = required(f.stores.get(offeree.name));
+    expect(offereeStore.store.load().agreements[agreement]).toBeDefined();
+    const attempted = {
+      key: "urn:test:attempted",
+      activity: "urn:test:activity",
+      adapter: "test",
+      attempts: 1,
+      status: "concluded" as const,
+      conclusion: "completed" as const,
+      conversation: f.conversation,
+      basis: agreement,
+      params: {},
+      intentDigest: "test",
+      receiptSent: true,
+      startedAt: f.now().toISOString(),
+    };
+    f.b.close();
+    const state = offereeStore.store.load();
+    state.effects[attempted.key] = attempted;
+    state.effects["urn:test:planned"] = {
+      ...attempted,
+      key: "urn:test:planned",
+      attempts: 0,
+      status: "planned",
+      conclusion: undefined,
+    };
+    state.pending["test-pending"] = {
+      actionDigest: "test-pending",
+      conversation: f.conversation,
+      createdAt: f.now().toISOString(),
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: f.conversation,
+        parameters: {},
+      },
+      continuation: { type: "release-message" },
+    };
+    state.duties.work["urn:test:duty"] = {
+      id: "urn:test:duty",
+      source: agreement,
+      kind: "delete",
+      items: [],
+      due: f.now().toISOString(),
+      status: "pending",
+    };
+    offereeStore.store.save(JSON.parse(JSON.stringify(state)));
+    const b = await f.open(offeree);
+    try {
+      expect(b.pendingApprovals()).toHaveLength(1);
+      const deliverAccept = () => f.a.receive(accept.wire);
+      const deliverWithdrawal = () => b.receive(withdrawal.wire);
+      const checkAccept = async () =>
+        expect(await deliverAccept()).toMatchObject({
+          disposition: "rejected",
+          reason: "conversation-closed",
+        });
+      const checkWithdrawal = async () =>
+        expect(await deliverWithdrawal()).toMatchObject({
+          disposition: "accepted",
+          phase: "refused",
+        });
+      if (first === "accept") {
+        await checkWithdrawal();
+        await checkAccept();
+      } else {
+        await checkAccept();
+        await checkWithdrawal();
+      }
+      for (const runtime of [f.a, b]) {
+        expect(runtime.conversation(f.conversation)?.phase).toBe("refused");
+        expect(runtime.conversation(f.conversation)?.agreement).toBeUndefined();
+      }
+      for (const { store } of f.stores.values()) expect(store.load().agreements).toEqual({});
+      expect(offereeStore.store.load().duties.work).toEqual({});
+      expect(b.pendingApprovals()).toEqual([]);
+      expect(offereeStore.store.load().effects).toEqual({ [attempted.key]: attempted });
+      expect(records(offereeStore.ledger, "agreement-voided")).toMatchObject([
+        {
+          record: {
+            agreement,
+            withdrawal: withdrawal.id,
+            effects: [{ key: attempted.key, outcome: "completed" }],
+          },
+        },
+      ]);
+      expect((await b.recover()).outbound).toEqual([]);
+    } finally {
+      b.close();
+    }
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("keeps an offer open and retryable when the withdrawal record cannot be flushed", async () => {
+  const f = await fixture();
+  const outbound = (f.a as unknown as { outbound: { ensureRecord(key: string): Promise<boolean> } })
+    .outbound;
+  const ensureRecord = vi
+    .spyOn(outbound, "ensureRecord")
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  try {
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
       disposition: "rejected",
-      reason: "protocol-violation",
+      reason: "record-unavailable",
+      outbound: [],
     });
-    expect(snapshot(f.b.conversation(f.conversation))).toEqual(before);
-    const ledger = required(f.stores.get(offeree.name)).ledger;
-    // Both are recorded: the accept that left, and the refused withdrawal.
-    expect(
-      ledger.entries().some((e) => e.record.type === "message-out" && e.record.id === accept.id),
-    ).toBe(true);
-    expect(
-      ledger.entries().some((e) => e.record.type === "message-in" && e.record.id === withdrawal.id),
-    ).toBe(true);
-    expect(records(ledger, "offer-withdrawn")).toHaveLength(0);
+    expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+  } finally {
+    ensureRecord.mockRestore();
+  }
+  try {
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "local",
+      phase: "refused",
+    });
   } finally {
     f.a.close();
     f.b.close();
@@ -273,13 +387,20 @@ it("refuses a withdrawal from a party that did not make the offer, or with anoth
   }
 });
 
-it("refuses a withdrawal of an offer past its own time", async () => {
-  const f = await fixture({ price: 450, currency: "GBP", validUntil: "2026-11-13T10:00:00.000Z" });
+it.each([
+  "offer",
+  "conversation",
+] as const)("refuses an invalid withdrawal after the %s expires", async (expired) => {
+  const f = await fixture({
+    price: 450,
+    currency: "GBP",
+    ...(expired === "offer" && { validUntil: "2026-11-13T10:00:00.000Z" }),
+  });
   try {
-    f.advance(2 * 3_600_000);
+    f.advance(expired === "offer" ? 2 * 3_600_000 : DEFAULT_LIMITS.conversationTtlMs + 1);
     expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
       disposition: "rejected",
-      reason: "protocol-violation",
+      reason: expired === "offer" ? "protocol-violation" : "conversation-closed",
       outbound: [],
     });
     const late: Message<"refuse"> = {
@@ -365,9 +486,13 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
     updatedAt: "2026-11-13T09:00:00.000Z",
     history: [{ direction: "in", kind: "propose", id: offer.id, phaseAfter: "negotiating" }],
   };
-  const withdrawal = (body: Record<string, unknown>, direction: "in" | "out" = "in") =>
+  const withdrawal = (
+    body: Record<string, unknown>,
+    direction: "in" | "out" = "in",
+    from = state,
+  ) =>
     transition(
-      state,
+      from,
       {
         type: "message",
         direction,
@@ -387,6 +512,11 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
   for (const result of [
     withdrawal({ termsDigest: "sha-256:other" }),
     withdrawal({ termsDigest: offer.termsDigest, ref: "urn:another" }),
+    withdrawal({ termsDigest: offer.termsDigest }, "in", {
+      ...state,
+      phase: "refused",
+      openProposal: undefined,
+    }),
     // Our side cannot withdraw the peer's offer.
     withdrawal({ termsDigest: offer.termsDigest }, "out"),
     transition(

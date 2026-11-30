@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6
@@ -4185,7 +4186,8 @@ async function runPath(
             if (!injection.resign)
               throw new Error("body injection requires explicit hostile re-signing");
             const config = configurationById(hostileMessage.configuration);
-            const key = cast.get(item.from).actorKey;
+            const signer = injection.resign === true ? item.from : injection.resign;
+            const key = cast.get(signer).actorKey;
             wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), {
               suite:
                 config?.integrity.status === "selected" &&

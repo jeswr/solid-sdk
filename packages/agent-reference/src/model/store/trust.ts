@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import { DataFactory, type Store } from "n3";
@@ -44,6 +45,8 @@ storeModel("PinnedKey", {
   party: identifier("party", true),
   endpoints: list("endpoint", true),
   note: string("note", true),
+  validFrom: instant("effectiveFrom"),
+  validUntil: instant("effectiveUntil"),
   ...keyFields,
 });
 storeModel("SourceAuthorityRule", {
@@ -66,6 +69,11 @@ storeModel("TrustController", {
   identity: identifier("identity"),
   controller: identifier(SEC + "controller"),
 });
+storeModel("BlockedKey", {
+  kid: string("kid"),
+  from: { ...field("time", "effectiveFrom"), lexical: true },
+  note: string("note", true),
+});
 storeModel("TrustStore", {
   version: field("integer", "storeVersion"),
   owner: identifier("owner"),
@@ -73,6 +81,7 @@ storeModel("TrustStore", {
   sourceAuthority: link("nodes", "sourceAuthorityRule", "SourceAuthorityRule"),
   controllers: link("nodes", "trustController", "TrustController", true),
   recordKeys: link("nodes", "recordKeyDelegation", "RecordKeyDelegation", true),
+  blockedKeys: link("nodes", "blockedKey", "BlockedKey", true),
 });
 
 type Rule = TrustStoreData["sourceAuthority"][number];

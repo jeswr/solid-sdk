@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
   "schema": "agent-conformance/0.1",
   "document": "12-identity.md",
   "requirements": [
@@ -41,6 +41,7 @@
       ],
       "tests": [
         "test/key-rotation.test.ts",
+        "test/trust-rdf.test.ts",
         "test/capabilities.test.ts",
         "test/webid.test.ts",
         "test/did.test.ts"
@@ -65,7 +66,7 @@
       ],
       "traces": [],
       "reasons": ["unknown-key"],
-      "note": "Statements and recorded messages are verified with the key valid at their signed issuance or creation instant, as the tests show, but no published trace shows a retired key verifying a past statement."
+      "note": "Statements and recorded messages use the first local receipt or recording time. Fresh backdated items and blocked keys fail verification. No published trace exercises historical verification after rotation."
     },
     {
       "id": "ID-6",

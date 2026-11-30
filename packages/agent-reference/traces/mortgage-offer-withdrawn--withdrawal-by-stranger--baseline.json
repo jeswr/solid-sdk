@@ -3,8 +3,8 @@
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": {
-    "index": 2,
-    "what": "North Bank's agent signs a withdrawal that names Sam's application, an offer North Bank did not make. It is a sender that sent a wrong value."
+    "index": 3,
+    "what": "A third party signs a withdrawal that names North Bank’s offer and the matching terms digest."
   },
   "parties": [
     {
@@ -30,11 +30,19 @@
     {
       "id": "harbour",
       "name": "Sam’s fictional bank"
+    },
+    {
+      "id": "stranger",
+      "name": "An unrelated fictional lender"
+    },
+    {
+      "id": "stranger-agent",
+      "name": "The unrelated lender’s agent"
     }
   ],
   "scenario": {
     "id": "mortgage-offer-withdrawn--withdrawal-by-stranger",
-    "title": "North Bank withdraws its evidence request before Sam accepts it: North Bank's agent signs a withdrawal that names Sam's application, an offer North Bank did not make. It is a sender that sent a wrong value.",
+    "title": "North Bank withdraws its evidence request before Sam accepts it: A third party signs a withdrawal that names North Bank’s offer and the matching terms digest.",
     "steps": {
       "2": "Sam asks for a mortgage in principle.",
       "3": "Sam's agent looks North Bank up before contacting it.",
@@ -75,12 +83,18 @@
       "name": "The fictional lender’s agent",
       "actsFor": "north",
       "role": "agent"
+    },
+    {
+      "id": "stranger-agent",
+      "name": "The unrelated lender’s agent",
+      "actsFor": "stranger",
+      "role": "agent"
     }
   ],
   "generated": {
-    "commit": "3ea647f71129752da0179ea4aa653cc897624f26",
+    "commit": "5082a04e475713c0a8467018a965e0cc42ba365d",
     "core": "scripted",
-    "statement": "sha-256:0bf88767f2c78643d32a09b2cc159d2841c9be4a213b9a36f0ceaa8249e1703d"
+    "statement": "sha-256:79e977c288b6a7e08722c1ca3a95e9faaa2ec98697097feea4da13a52629382c"
   },
   "standIns": [
     {
@@ -338,7 +352,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3daa499aafa3b8221e1a5e4a5565f2796b760ee50045798479bff5e250d3b1a5"
+        "sha-256:ff2cb3355217624ff5733a0374404d4e428f94f3b4c7a824ff6696360e392b69"
       ]
     },
     {
@@ -663,7 +677,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:02dd1ea4a2364863e1be342c3e81b55190841c60906e83287ece4a17a83bdd29"
+        "sha-256:1f78230c7d5d3fbf143d3eebfe0e9ef7e9e657614b1aab414f6933087a5538d5"
       ]
     },
     {
@@ -875,7 +889,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0768c9f2d3ce748c8b51dc045a76e74564c73603dd93379a5330c12c237d8580"
+        "sha-256:04371e4f6b80452f6d9f002432f84cf45fbe3e6de94d44d293cb5736a4c6091b"
       ]
     },
     {
@@ -2020,7 +2034,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9dabe97b51b034b85cc013d418e7a2174bd3520327c8e91d4306d41eb8c0385e"
+        "sha-256:449f72f97df32be07859ea66a6f87fdd6edba12c484487f02158cfdda7fffba4"
       ]
     },
     {
@@ -2311,7 +2325,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c578f9880cf546571bfbc741442e31b872ebed676c404b7dcf944ac503609aec"
+        "sha-256:430c3d5432630a7d71a2881244f78833507e80d3fd3026904bc2bdb66b99e1fb"
       ]
     },
     {
@@ -2757,7 +2771,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dd082855e6ad25a5858dc2c87edb9854c0aae335f00ed49c91cddf7b6c6e0258"
+        "sha-256:66ad4c72548a46ae073fd3b4a999918f955173850cf98b97ebe080719258ddd7"
       ]
     },
     {
@@ -3040,7 +3054,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:32b3c8b891bdc3727130ef75b4b8b6b2b26dc2fc00c6ef828b624685edaa29fe"
+        "sha-256:f4badae39c5b747090069a7b8745e1f02a8a2d38835dad3ffc9ec0f62ca4e1a7"
       ]
     },
     {
@@ -3437,7 +3451,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:083c5755d4a1b0e49d76bb69a447b2b1fba768c69507dc0086ca38344d65f897"
+        "sha-256:ac842d8779e7d24907f5394159a0a9d4a298131185fd0a295445d3008fce67cc"
       ]
     },
     {
@@ -3674,7 +3688,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:c680b40112ec4ddb94bd6b7bf7706bbe58f1b8d42c422004382cf82442e8ba84"
+        "sha-256:a453cdc392ee994623bff540c9b4ae9318c428fb2de0dcb1a3278e1c191cd3b9"
       ]
     },
     {
@@ -4116,7 +4130,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e488d8523edc1daceb32ef54a39eb2a7eac5ce3d8c837981f623b949d637ad3c"
+        "sha-256:511892c1b0e09508cb2b4ad6911d56cdf7b2ca2cc479e6ffe2b86d3e021a2afd"
       ]
     },
     {
@@ -4421,7 +4435,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 3,
       "linked": [
-        "sha-256:eec5138aa604eec73505701dd73b15843160301fe91ff1c7e33f4e485f80dc12"
+        "sha-256:04064afff6764a4248d3f7abb1c1c51a46e3c83c93056790eeb04037fd7522c5"
       ]
     },
     {
@@ -4672,7 +4686,7 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a776a8c085c07d446cccec55d72ff88ae3ae9e50b5e4a23b3a5bae894b0f5273"
+        "sha-256:dd7f8a47029a3e88a77f7ccd95c459c6adc40f5f09f648adbbaf1e72d946d42c"
       ]
     },
     {
@@ -4790,12 +4804,12 @@
       "kind": "message-in",
       "messageId": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003",
       "packet": {
-        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003\",\"type\":[\"Message\",\"Refuse\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"refuse\",\"conversation\":\"urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:A_ZKUytOeyJ7BE_mcOlfuxdSQKy_DzfS3wPTJVypv_M\",\"type\":\"ParticipantRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"onBehalfOf\":\"https://northbank.example/#org\",\"operator\":\"https://northbank.example/#org\"},\"to\":{\"id\":\"urn:awp:n:mm04xVl1-4Tmnl3YGGIgfQ2Mp_TUAFbe2SVHANCgWrE\",\"type\":\"AudienceRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"party\":\"https://sam.example/#me\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:OacrA42Er9dJWOHuENiVJE53h4uMnpPdOJFQQz4w6X0\",\"type\":\"RefuseBody\",\"reason\":\"status-withdrawn\",\"ref\":\"urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0003\",\"termsDigest\":\"sha-256:7d22c76a982e1d15d289109fba96a5b3ca4e7a5b11b2c841cdeeba66ab6a2244\"},\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOk9hY3JBNDJFcjlkSldPSHVFTmlWSkU1M2g0dU1ucFBkT0pGUVF6NHc2WDAiLCJyZWFzb24iOiJzdGF0dXMtd2l0aGRyYXduIiwicmVmIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2Utb2ZmZXItd2l0aGRyYXduLXdpdGhkcmF3YWwtYnktc3RyYW5nZXI6c2FtLWFnZW50OjAwMDMiLCJ0ZXJtc0RpZ2VzdCI6InNoYS0yNTY6N2QyMmM3NmE5ODJlMWQxNWQyODkxMDlmYmE5NmE1YjNjYTRlN2E1YjExYjJjODQxY2RlZWJhNjZhYjZhMjI0NCIsInR5cGUiOiJSZWZ1c2VCb2R5In0sImNvbmZpZ3VyYXRpb24iOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb25maWcvc2lnbmVkLWVkMjU1MTkvMC4xIiwiY29udmVyc2F0aW9uIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2Utb2ZmZXItd2l0aGRyYXduLXdpdGhkcmF3YWwtYnktc3RyYW5nZXI6c2FtLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJleHBpcmVzQXQiOiIyMDI2LTExLTEzVDE1OjAwOjAwLjAwMFoiLCJmcm9tIjp7ImFjdG9yIjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS9hZ2VudHMvaW50YWtlI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46QV9aS1V5dE9leUo3QkVfbWNPbGZ1eGRTUUt5X0R6ZlMzd1BUSlZ5cHZfTSIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLW9mZmVyLXdpdGhkcmF3bi13aXRoZHJhd2FsLWJ5LXN0cmFuZ2VyOm5vcnRoLWFnZW50OjAwMDMiLCJraW5kIjoicmVmdXNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiYWN0b3IiOiJodHRwczovL2FnZW50cy5ob3N0Y28uZXhhbXBsZS9zYW0jYWdlbnQiLCJpZCI6InVybjphd3A6bjptbTA0eFZsMS00VG1ubDNZR0dJZ2ZRMk1wX1RVQUZiZTJTVkhBTkNnV3JFIiwicGFydHkiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJSZWZ1c2UiXX0.qTnZ8Ih_wohvsrcK3_acS_3QYAkPcMNRKx8SGVOFI9cOsPnE1aTGV7FOBgGn42wb4z7Ai4JutbYHPH1g72IxAA\"}}",
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003\",\"type\":[\"Message\",\"Refuse\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"refuse\",\"conversation\":\"urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:A_ZKUytOeyJ7BE_mcOlfuxdSQKy_DzfS3wPTJVypv_M\",\"type\":\"ParticipantRef\",\"actor\":\"https://otherbank.example/agents/intake#agent\",\"onBehalfOf\":\"https://otherbank.example/#org\"},\"to\":{\"id\":\"urn:awp:n:mm04xVl1-4Tmnl3YGGIgfQ2Mp_TUAFbe2SVHANCgWrE\",\"type\":\"AudienceRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"party\":\"https://sam.example/#me\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:OacrA42Er9dJWOHuENiVJE53h4uMnpPdOJFQQz4w6X0\",\"type\":\"RefuseBody\",\"reason\":\"status-withdrawn\",\"ref\":\"urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0002\",\"termsDigest\":\"sha-256:7d22c76a982e1d15d289109fba96a5b3ca4e7a5b11b2c841cdeeba66ab6a2244\"},\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Imh3WnlncVdpNlFxWnU3VnFlQlZWa202a0VkendqSDRNRGxrUm45ajFZb0kiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOk9hY3JBNDJFcjlkSldPSHVFTmlWSkU1M2g0dU1ucFBkT0pGUVF6NHc2WDAiLCJyZWFzb24iOiJzdGF0dXMtd2l0aGRyYXduIiwicmVmIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2Utb2ZmZXItd2l0aGRyYXduLXdpdGhkcmF3YWwtYnktc3RyYW5nZXI6bm9ydGgtYWdlbnQ6MDAwMiIsInRlcm1zRGlnZXN0Ijoic2hhLTI1Njo3ZDIyYzc2YTk4MmUxZDE1ZDI4OTEwOWZiYTk2YTViM2NhNGU3YTViMTFiMmM4NDFjZGVlYmE2NmFiNmEyMjQ0IiwidHlwZSI6IlJlZnVzZUJvZHkifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1vZmZlci13aXRoZHJhd24td2l0aGRyYXdhbC1ieS1zdHJhbmdlcjpzYW0tYWdlbnQ6MDAwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDA6MDAuMDAwWiIsImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiYWN0b3IiOiJodHRwczovL290aGVyYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjpBX1pLVXl0T2V5SjdCRV9tY09sZnV4ZFNRS3lfRHpmUzN3UFRKVnlwdl9NIiwib25CZWhhbGZPZiI6Imh0dHBzOi8vb3RoZXJiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLW9mZmVyLXdpdGhkcmF3bi13aXRoZHJhd2FsLWJ5LXN0cmFuZ2VyOm5vcnRoLWFnZW50OjAwMDMiLCJraW5kIjoicmVmdXNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiYWN0b3IiOiJodHRwczovL2FnZW50cy5ob3N0Y28uZXhhbXBsZS9zYW0jYWdlbnQiLCJpZCI6InVybjphd3A6bjptbTA0eFZsMS00VG1ubDNZR0dJZ2ZRMk1wX1RVQUZiZTJTVkhBTkNnV3JFIiwicGFydHkiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJSZWZ1c2UiXX0.T26s61wZCM1nWNrK-OmgIJPQRgZ2odetSS0eiVqhBY1IFiDJaotLxHeI4KuJo44nbr0fg1XAKfQVK_twUuNGCA\"}}",
         "context": "https://w3id.org/jeswr/awp/context/v1",
-        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003> a awp:Message, awp:Refuse;\n    awp:body <urn:awp:n:OacrA42Er9dJWOHuENiVJE53h4uMnpPdOJFQQz4w6X0>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:A_ZKUytOeyJ7BE_mcOlfuxdSQKy_DzfS3wPTJVypv_M>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/refuse>;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:mm04xVl1-4Tmnl3YGGIgfQ2Mp_TUAFbe2SVHANCgWrE>;\n    sec:proof _:awp0.\n<urn:awp:n:OacrA42Er9dJWOHuENiVJE53h4uMnpPdOJFQQz4w6X0> a awp:RefuseBody;\n    awp:reason <https://w3id.org/jeswr/awp#reason/status-withdrawn>;\n    awp:ref <urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0003>;\n    awp:termsDigest \"sha-256:7d22c76a982e1d15d289109fba96a5b3ca4e7a5b11b2c841cdeeba66ab6a2244\".\n<urn:awp:n:A_ZKUytOeyJ7BE_mcOlfuxdSQKy_DzfS3wPTJVypv_M> a awp:ParticipantRef;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://northbank.example/#org>;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:operator <https://northbank.example/#org>.\n<urn:awp:n:mm04xVl1-4Tmnl3YGGIgfQ2Mp_TUAFbe2SVHANCgWrE> a awp:AudienceRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    awp:party <https://sam.example/#me>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOk9hY3JBNDJFcjlkSldPSHVFTmlWSkU1M2g0dU1ucFBkT0pGUVF6NHc2WDAiLCJyZWFzb24iOiJzdGF0dXMtd2l0aGRyYXduIiwicmVmIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2Utb2ZmZXItd2l0aGRyYXduLXdpdGhkcmF3YWwtYnktc3RyYW5nZXI6c2FtLWFnZW50OjAwMDMiLCJ0ZXJtc0RpZ2VzdCI6InNoYS0yNTY6N2QyMmM3NmE5ODJlMWQxNWQyODkxMDlmYmE5NmE1YjNjYTRlN2E1YjExYjJjODQxY2RlZWJhNjZhYjZhMjI0NCIsInR5cGUiOiJSZWZ1c2VCb2R5In0sImNvbmZpZ3VyYXRpb24iOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb25maWcvc2lnbmVkLWVkMjU1MTkvMC4xIiwiY29udmVyc2F0aW9uIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2Utb2ZmZXItd2l0aGRyYXduLXdpdGhkcmF3YWwtYnktc3RyYW5nZXI6c2FtLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJleHBpcmVzQXQiOiIyMDI2LTExLTEzVDE1OjAwOjAwLjAwMFoiLCJmcm9tIjp7ImFjdG9yIjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS9hZ2VudHMvaW50YWtlI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46QV9aS1V5dE9leUo3QkVfbWNPbGZ1eGRTUUt5X0R6ZlMzd1BUSlZ5cHZfTSIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLW9mZmVyLXdpdGhkcmF3bi13aXRoZHJhd2FsLWJ5LXN0cmFuZ2VyOm5vcnRoLWFnZW50OjAwMDMiLCJraW5kIjoicmVmdXNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiYWN0b3IiOiJodHRwczovL2FnZW50cy5ob3N0Y28uZXhhbXBsZS9zYW0jYWdlbnQiLCJpZCI6InVybjphd3A6bjptbTA0eFZsMS00VG1ubDNZR0dJZ2ZRMk1wX1RVQUZiZTJTVkhBTkNnV3JFIiwicGFydHkiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJSZWZ1c2UiXX0.qTnZ8Ih_wohvsrcK3_acS_3QYAkPcMNRKx8SGVOFI9cOsPnE1aTGV7FOBgGn42wb4z7Ai4JutbYHPH1g72IxAA\"\n}\n",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003> a awp:Message, awp:Refuse;\n    awp:body <urn:awp:n:OacrA42Er9dJWOHuENiVJE53h4uMnpPdOJFQQz4w6X0>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:A_ZKUytOeyJ7BE_mcOlfuxdSQKy_DzfS3wPTJVypv_M>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/refuse>;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:mm04xVl1-4Tmnl3YGGIgfQ2Mp_TUAFbe2SVHANCgWrE>;\n    sec:proof _:awp0.\n<urn:awp:n:OacrA42Er9dJWOHuENiVJE53h4uMnpPdOJFQQz4w6X0> a awp:RefuseBody;\n    awp:reason <https://w3id.org/jeswr/awp#reason/status-withdrawn>;\n    awp:ref <urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0002>;\n    awp:termsDigest \"sha-256:7d22c76a982e1d15d289109fba96a5b3ca4e7a5b11b2c841cdeeba66ab6a2244\".\n<urn:awp:n:A_ZKUytOeyJ7BE_mcOlfuxdSQKy_DzfS3wPTJVypv_M> a awp:ParticipantRef;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://otherbank.example/#org>;\n    awp:actor <https://otherbank.example/agents/intake#agent>.\n<urn:awp:n:mm04xVl1-4Tmnl3YGGIgfQ2Mp_TUAFbe2SVHANCgWrE> a awp:AudienceRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    awp:party <https://sam.example/#me>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Imh3WnlncVdpNlFxWnU3VnFlQlZWa202a0VkendqSDRNRGxrUm45ajFZb0kiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOk9hY3JBNDJFcjlkSldPSHVFTmlWSkU1M2g0dU1ucFBkT0pGUVF6NHc2WDAiLCJyZWFzb24iOiJzdGF0dXMtd2l0aGRyYXduIiwicmVmIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2Utb2ZmZXItd2l0aGRyYXduLXdpdGhkcmF3YWwtYnktc3RyYW5nZXI6bm9ydGgtYWdlbnQ6MDAwMiIsInRlcm1zRGlnZXN0Ijoic2hhLTI1Njo3ZDIyYzc2YTk4MmUxZDE1ZDI4OTEwOWZiYTk2YTViM2NhNGU3YTViMTFiMmM4NDFjZGVlYmE2NmFiNmEyMjQ0IiwidHlwZSI6IlJlZnVzZUJvZHkifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1vZmZlci13aXRoZHJhd24td2l0aGRyYXdhbC1ieS1zdHJhbmdlcjpzYW0tYWdlbnQ6MDAwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDA6MDAuMDAwWiIsImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiYWN0b3IiOiJodHRwczovL290aGVyYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjpBX1pLVXl0T2V5SjdCRV9tY09sZnV4ZFNRS3lfRHpmUzN3UFRKVnlwdl9NIiwib25CZWhhbGZPZiI6Imh0dHBzOi8vb3RoZXJiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLW9mZmVyLXdpdGhkcmF3bi13aXRoZHJhd2FsLWJ5LXN0cmFuZ2VyOm5vcnRoLWFnZW50OjAwMDMiLCJraW5kIjoicmVmdXNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiYWN0b3IiOiJodHRwczovL2FnZW50cy5ob3N0Y28uZXhhbXBsZS9zYW0jYWdlbnQiLCJpZCI6InVybjphd3A6bjptbTA0eFZsMS00VG1ubDNZR0dJZ2ZRMk1wX1RVQUZiZTJTVkhBTkNnV3JFIiwicGFydHkiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJSZWZ1c2UiXX0.T26s61wZCM1nWNrK-OmgIJPQRgZ2odetSS0eiVqhBY1IFiDJaotLxHeI4KuJo44nbr0fg1XAKfQVK_twUuNGCA\"\n}\n",
         "attachments": [],
         "id": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003",
-        "from": "The fictional lender’s agent",
+        "from": "The unrelated lender’s agent",
         "to": "Sam’s agent",
         "kind": "refuse",
         "carriage": {
@@ -4805,7 +4819,7 @@
         "layers": {
           "header": {
             "present": true,
-            "summary": "From The fictional lender’s agent to Sam’s agent; refuse; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "summary": "From The unrelated lender’s agent to Sam’s agent; refuse; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
             "raw": {
               "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
               "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
@@ -4813,9 +4827,8 @@
               "conversation": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0001",
               "kind": "refuse",
               "from": {
-                "actor": "https://northbank.example/agents/intake#agent",
-                "onBehalfOf": "https://northbank.example/#org",
-                "operator": "https://northbank.example/#org"
+                "actor": "https://otherbank.example/agents/intake#agent",
+                "onBehalfOf": "https://otherbank.example/#org"
               },
               "to": {
                 "actor": "https://agents.hostco.example/sam#agent",
@@ -4824,12 +4837,12 @@
               "createdAt": "2026-11-13T09:00:00.000Z",
               "expiresAt": "2026-11-13T15:00:00.000Z",
               "proof": {
-                "kid": "ifAsMvFydwVNnIbzlBPc6pPmgujO5o-h2owLw_CzdqQ",
+                "kid": "hwZygqWi6QqZu7VqeBVVkm6kEdzwjH4MDlkRn9j1YoI",
                 "typ": "awp-jsonld+jws",
                 "alg": "EdDSA"
               }
             },
-            "digest": "sha-256:5731ee19f84b71e21665d9b7cc9ba0f95b42a6f035cbcedab4c6f9109213e3f3"
+            "digest": "sha-256:536c64ae9ac3182b8dc02dbe433ab9a8c6ee600cfab74b4aa7901664a16f5d58"
           },
           "authority": {
             "present": false,
@@ -4839,15 +4852,15 @@
             "present": true,
             "summary": "Closes the conversation (refuse): status-withdrawn. It also carries untrusted free text; the original is available separately as content.",
             "raw": {
-              "ref": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0003",
+              "ref": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0002",
               "reason": "status-withdrawn",
               "termsDigest": "sha-256:7d22c76a982e1d15d289109fba96a5b3ca4e7a5b11b2c841cdeeba66ab6a2244"
             },
-            "digest": "sha-256:15b10eb9489de4cea58cc92a482a45ddd42991b5c0371b6036e1d66e8e969399",
+            "digest": "sha-256:7c6238039f146612789819792475f6303817932d1aa8e76dc85b96fbee742e04",
             "untrusted": [
               {
                 "path": "ref",
-                "text": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:sam-agent:0003"
+                "text": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0002"
               },
               {
                 "path": "termsDigest",
@@ -4886,7 +4899,7 @@
           "suite": "fixed-vocabulary"
         }
       ],
-      "caption": "A refuse message from The fictional lender’s agent reaches the inbound gate.",
+      "caption": "A refuse message from The unrelated lender’s agent reaches the inbound gate.",
       "gateRun": 5
     },
     {
@@ -4914,7 +4927,7 @@
         "id": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
         "text": "The configuration requires a signature from a pinned key, this agent as audience, a valid time window and a message id not seen before."
       },
-      "caption": "The message is intact, signed with The fictional lender’s agent's pinned key (Ed DSA), addressed here, inside its time window and not seen before.",
+      "caption": "The message is intact, signed with The unrelated lender’s agent's pinned key (Ed DSA), addressed here, inside its time window and not seen before.",
       "gateRun": 5
     },
     {
@@ -4927,11 +4940,11 @@
       "outcome": "refuse",
       "messageId": "urn:awp:engine-mortgage-offer-withdrawn-withdrawal-by-stranger:north-agent:0003",
       "reason": "protocol-violation",
-      "caption": "The message is refused (protocol-violation: a withdrawal must name the sender's own open offer and its terms digest); the core never sees it.",
+      "caption": "The message is refused (protocol-violation: message from a different actor than the conversation peer); the core never sees it.",
       "gateRun": 5,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:bbf549af23a18e7de5d0ca7606bd9a6d1dab4e4f8bf4f2b609a15d7dee49ee54"
+        "sha-256:64f05099acd7f5e1d4d9fd538a4aa164c092f0ddd93c64ce5b237b609fd733ab"
       ]
     }
   ],

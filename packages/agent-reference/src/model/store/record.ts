@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -230,6 +231,18 @@ const formerlyUntypedPayloads = {
 } satisfies Readonly<Record<string, PayloadSpec>>;
 
 const payloads: Readonly<Record<string, PayloadSpec>> = {
+  "agreement-voided": {
+    className: "AgreementVoidedRecord",
+    fields: {
+      agreement: iri("agreement"),
+      conversation: iri("conversation"),
+      withdrawal: iri("withdrawal"),
+      effects: field("value", "voidedAgreementEffects"),
+      duties: field("value", "voidedAgreementDuties"),
+      released: list("voidedAgreementReleases"),
+      at,
+    },
+  },
   "gate-check": {
     className: "GateCheckRecord",
     fields: {
