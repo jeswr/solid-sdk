@@ -249,7 +249,8 @@ export class Engine {
     const chats = saved.chats.map((chat: Chat) => ({
       ...chat,
       messages: chat.messages.map((message) => {
-        if (message.type === "limit-chip") return { ...message, savedHistory: true };
+        if (message.type === "limit-chip" || message.type === "rule-change")
+          return { ...message, savedHistory: true };
         if (message.type === "approval") {
           const { savedHistory: _history, ...rest } = message;
           const summary =
@@ -317,10 +318,11 @@ export class Engine {
       const matches =
         decision &&
         entry.outcome === (decision === "approve" ? "go" : "stop") &&
-        (!entry.orderRef ||
-          (decision === "approve" &&
+        (entry.orderRef || entry.filter === "purchases"
+          ? decision === "approve" &&
             order?.agreement &&
-            approval.payment?.termsDigest === order.agreement));
+            approval.payment?.termsDigest === order.agreement
+          : true);
       if (!matches || !decision)
         return {
           ...entry,

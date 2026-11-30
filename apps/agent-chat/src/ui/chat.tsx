@@ -501,6 +501,15 @@ function Message({
         </div>
       );
     case "rule-change": {
+      if (m.savedHistory)
+        return (
+          <div className="msg indent">
+            <div className="rule-change">
+              <span>{m.summary}</span>
+              <span className="sub">{SAVED_HISTORY}</span>
+            </div>
+          </div>
+        );
       const live = m.change !== "revoked" && m.undoUntil && Date.parse(m.undoUntil) > Date.now();
       const active = state.rules.some((r) => r.store === m.rule.store);
       return (

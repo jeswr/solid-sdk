@@ -11,9 +11,15 @@ import {
 } from "@jeswr/agent-reference/host";
 import { afterEach, expect, it, vi } from "vitest";
 import type { EngineHost } from "../src/engine/host/host.js";
-import { DISCARDED, type EngineSnapshot } from "../src/engine/host/persist.js";
+import {
+  DISCARDED,
+  type EngineSnapshot,
+  LEDGER_SEAL_TYP,
+  sign,
+} from "../src/engine/host/persist.js";
 import { PROVIDER, SAM } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
+import { LEDGER_CHECKPOINT_INTERVAL } from "../src/engine/storage.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { START, trustStorage } from "./helpers/trust-storage.js";
 import { channelWorker } from "./helpers/worker.js";
@@ -37,18 +43,16 @@ async function limit(host: EngineHost) {
   );
 }
 
-/** Open once while a runtime gains enough history for the next checkpoint to write a boundary. */
+/** Add enough history for the next user step to write a boundary. */
 async function openWithHistory(f: Fixture, party: string | readonly string[], rows: number) {
-  const create = AgentRuntime.create.bind(AgentRuntime);
-  const spy = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
-    const runtime = await create(options);
+  const create = vi.spyOn(AgentRuntime, "create");
+  const host = await f.open();
+  for (const [options] of create.mock.calls)
     if ([party].flat().some((id) => id === options.identity.party))
       for (let i = 0; i < rows; i++) options.ledger?.append({ type: "test-history" }, START);
-    return runtime;
-  });
-  const host = await f.open();
+  create.mockRestore();
+  await host.tools.explainRules();
   await host.close();
-  spy.mockRestore();
 }
 
 function ledgerRows(f: Fixture, runtime: string): LedgerEntry[] {
@@ -129,24 +133,24 @@ function forgeBoundary(f: Fixture) {
     if (id !== SAM) Object.assign(runtime, { ledgerThrough: ledgerRows(f, id).length });
 }
 
-/** Edit the saved boundary's record, then rehash it and every later row so the chain verifies. */
-function editBoundary(f: Fixture, edit: (evidence: Record<string, unknown>) => void) {
-  const checkpoint = f.checkpoint().runtimes[SAM];
-  const from = checkpoint?.ledgerFrom;
-  const through = checkpoint?.ledgerThrough;
-  if (!from || !through) throw new Error("Missing ledger boundary");
-  let prev = (f.rows.get(rowKey(SAM, from)) as LedgerEntry).prev;
-  for (let seq = from; seq <= through; seq++) {
-    const row = structuredClone(f.rows.get(rowKey(SAM, seq)) as LedgerEntry);
-    if (seq === from) edit(row.record.errandEvidence as Record<string, unknown>);
-    const sealed = reseal(row, prev);
-    f.rows.set(rowKey(SAM, seq), sealed);
-    prev = sealed.hash;
-  }
-  editRuntime(f, SAM, (_checkpoint, state) => {
-    state.ledgerAuditHead = { seq: through, hash: prev };
-    state.paymentTotals = {};
-  });
+/** Replace only the boundary seal with one over differently hashed evidence. */
+async function editBoundarySeal(f: Fixture, edit: (evidence: Record<string, unknown>) => void) {
+  const snapshot = f.checkpoint();
+  const checkpoint = snapshot.runtimes[SAM];
+  const seq = checkpoint?.ledgerFrom;
+  if (!seq) throw new Error("Missing ledger boundary");
+  const boundary = structuredClone(f.rows.get(rowKey(SAM, seq)) as LedgerEntry);
+  edit(boundary.record.errandEvidence as Record<string, unknown>);
+  const { hash } = reseal(boundary, boundary.prev);
+  expect(hash).not.toBe(boundary.hash);
+  const ledgerSeal = await sign(
+    snapshot.principal,
+    new TextEncoder().encode(
+      JSON.stringify({ type: "ErrandLedgerCheckpoint", runtime: SAM, seq, hash }),
+    ),
+    LEDGER_SEAL_TYP,
+  );
+  Object.assign(checkpoint, { ledgerSeal });
 }
 
 it("opens a checkpoint with 5,000 historical rows without reading or walking those rows", async () => {
@@ -273,6 +277,107 @@ it("opens a checkpoint with 5,000 historical rows without reading or walking tho
   const damaged = await f.open();
   expect(damaged.notices).toContain(DISCARDED);
   await damaged.close();
+});
+
+it("keeps a Stop sealed into the shopper boundary and honours a later Resume", async () => {
+  const f = trustStorage();
+  const first = await f.open();
+  await limit(first);
+  const kid = first.deviceKid;
+  await first.close();
+  await openWithHistory(f, SAM, LEDGER_CHECKPOINT_INTERVAL - 1 - ledgerRows(f, SAM).length);
+  expect(f.checkpoint().runtimes[SAM]?.ledgerFrom).toBeUndefined();
+  const active = await f.open();
+  await active.stop();
+  await active.close();
+  const stop = ledgerRows(f, SAM).find(
+    ({ record }) => record.type === "principal-instruction" && record.action === "stop",
+  );
+  if (!stop) throw new Error("Missing Stop");
+  expect(f.checkpoint().runtimes[SAM]?.ledgerFrom).toBeGreaterThan(stop.seq);
+
+  const stoppedRows = structuredClone(f.rows);
+  const stopped = await f.open();
+  expect(stopped.stopped).toBe(true);
+  expect(stopped.deviceKid).toBe(kid);
+  await stopped.resume();
+  await stopped.close();
+  const running = await f.open();
+  expect(running.notices).toEqual([]);
+  expect(running.deviceKid).toBe(kid);
+  expect(running.stopped).toBe(false);
+  await running.close();
+
+  f.rows.clear();
+  for (const [key, row] of stoppedRows) f.rows.set(key, row);
+  f.control().stopped = false;
+  editRuntime(f, SAM, (_checkpoint, state) => {
+    Object.assign(state.principalControl ?? {}, { stopped: false });
+  });
+  const reads = f.countLedgerReads();
+  const restored = await f.open();
+  expect(restored.stopped).toBe(true);
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  expect(f.countLedgerReads() - reads).toBeLessThan(100);
+  await restored.close();
+});
+
+it.each([
+  "standing mandate",
+  "parked approval",
+])("reports a damaged payment journal before reserving under a %s", async (scenario) => {
+  const f = trustStorage();
+  const first = await f.open();
+  await first.setMandate(
+    first.mandateDraft({
+      kind: "monthly",
+      store: "store:stride",
+      limit: { minor: 5000, currency: "USD" },
+    }),
+  );
+  expect((await first.tools.buyProduct("p:socks")).status).toBe("settled");
+  await first.close();
+  await openWithHistory(f, PROVIDER, 1_100);
+  expect(f.checkpoint().runtimes[PROVIDER]?.ledgerFrom).toBeGreaterThan(1);
+  if (scenario === "parked approval") {
+    const host = await f.open();
+    await limit(host);
+    expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+    await host.close();
+  }
+  expect(f.rows.delete("engine-payment:1")).toBe(true);
+
+  const session = new Session(f.options);
+  const warning = "The saved payment history could not be verified. No payment was made.";
+  try {
+    await session.engine.ready;
+    const reserved = () =>
+      ledgerRows(f, SAM).filter(({ record }) => record.type === "payment-reserved");
+    expect(reserved()).toHaveLength(1);
+    if (scenario === "parked approval") {
+      const request = session.engine.getState().pending?.request;
+      if (!request) throw new Error("Missing parked approval");
+      await expect(
+        session.engine.respond(
+          request.id,
+          { kind: "approve" },
+          async (_bytes, _kind, challenge) => ({
+            status: "verified",
+            challenge,
+          }),
+        ),
+      ).rejects.toThrow(warning);
+      expect(session.engine.getState().pending?.request.id).toBe(request.id);
+    } else {
+      await session.choose("p:socks", "one pair, M", "Buy socks");
+      expect(session.engine.getState().storageNotice).toContain(warning);
+    }
+    expect(reserved()).toHaveLength(1);
+    expect(session.engine.getState().rules).toMatchObject([{ used: { minor: 1200 } }]);
+  } finally {
+    await session.engine.close();
+  }
 });
 
 function editSuffixRow(
@@ -422,7 +527,7 @@ it.each([
       for (const terms of Object.values(agreements)) terms.service = "Gold watch";
     },
   ],
-])("refuses a signed boundary whose %s were edited and rehashed", async (_name, edit) => {
+])("rejects a boundary seal for rehashed %s with the signed tip intact", async (_name, edit) => {
   const f = trustStorage();
   const host = await f.open();
   await limit(host);
@@ -437,7 +542,7 @@ it.each([
   const kid = genuine.deviceKid;
   await genuine.close();
 
-  editBoundary(f, edit);
+  await editBoundarySeal(f, edit);
   const restored = await f.open();
   expect(restored.notices).toContain(DISCARDED);
   expect(restored.deviceKid).not.toBe(kid);

@@ -55,6 +55,7 @@ import {
   type PausedPurchase,
   paymentTransfers,
   RECENT_RECEIPTS,
+  type RuntimeCursor,
   readSnapshot,
   SAVE_FAILED,
   type SettledPurchase,
@@ -66,6 +67,7 @@ import {
   storeKeysPayload,
   TRACE_LIMIT,
   type TraceCheckpoint,
+  UnsignedLedgerError,
 } from "./persist.js";
 import { selectVariant } from "./product-view.js";
 import { ruleViews } from "./rule-views.js";
@@ -95,6 +97,7 @@ import {
   MORTGAGE,
   newUrn,
   operation,
+  PaymentHistoryError,
   PRODUCTS,
   PROTECTION,
   PROTECTION_PLAN,
@@ -798,6 +801,14 @@ export class EngineHost {
         this.#buying = this.#matchesPurchase(ask);
         if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
           return rejected("assurance-insufficient");
+        if (
+          ask.kind === "approval" &&
+          ask.intent.action === "pay" &&
+          this.#answersAsk(ask, jws, "approve")
+        ) {
+          await this.#world.checkPaymentLedger();
+          await this.#guard();
+        }
         const before = this.#recorder.events().at(-1)?.seq ?? 0;
         const result =
           ask.kind === "trust"
@@ -887,6 +898,8 @@ export class EngineHost {
       },
       false,
       async (error) => {
+        // A journal preflight refuses before the approval reaches the engine.
+        if (error instanceof PaymentHistoryError) return undefined;
         if (ask.kind !== "approval" || !this.#answersAsk(ask, jws, "approve")) return undefined;
         const consumed = await this.#world.shopper.submitApproval(jws, { consumeOnly: true });
         if (consumed.disposition !== "local") return undefined;
@@ -1466,7 +1479,11 @@ export class EngineHost {
     }
   }
 
-  async #install(signer: PrincipalSigner, saved?: EngineSnapshot): Promise<void> {
+  async #install(
+    signer: PrincipalSigner,
+    saved?: EngineSnapshot,
+    checkShopperStop?: (cursor: RuntimeCursor) => Promise<void>,
+  ): Promise<void> {
     const kid = this.#principal?.kid;
     const storage = this.#storage;
     const cached = storage && merchantSessions.get(storage);
@@ -1479,6 +1496,7 @@ export class EngineHost {
         return cursor.archive(() => storage.load());
       },
       payments: storage?.loadPayments?.bind(storage),
+      checkShopperStop,
     });
     this.#active = world;
     this.#currentMandate = world.initialMandate;
@@ -1506,7 +1524,17 @@ export class EngineHost {
     try {
       snapshot = saved && readSnapshot(saved);
       this.#principal = await sessionPrincipal(snapshot?.principal);
-      await this.#install(this.#signer(this.#principal), snapshot);
+      await this.#install(this.#signer(this.#principal), snapshot, async (cursor) => {
+        const storage = this.#storage;
+        if (!saved || !storage) return;
+        const ledgerStopped = await cursor.restoreStop(() => storage.load());
+        stoppedOnReload ||= ledgerStopped;
+        if (
+          ledgerStopped !== saved.stopped ||
+          ledgerStopped !== savedEngineStop(saved.snapshot, SAM)
+        )
+          throw new Error("The saved stop does not match the authenticated ledger");
+      });
       this.#questionWords = snapshot?.questions ?? {};
       this.#principalRecords = [...(snapshot?.principalRecords ?? [])];
       this.#readPending([], this.#questionWords);
@@ -1517,7 +1545,7 @@ export class EngineHost {
       stoppedOnReload ||= this.#isStopped() || savedEngineStop(saved?.snapshot, SAM);
       this.#discard();
       if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
-      this.#notices.add(DISCARDED);
+      this.#notices.add(error instanceof UnsignedLedgerError ? error.message : DISCARDED);
       if (!this.#storage) throw error;
       const stopPending = saved.stops.length > 0;
       this.#generation = await this.#storage.clear(this.#generation, {
@@ -1560,7 +1588,25 @@ export class EngineHost {
       );
     }
     this.#stepEpoch = this.#epoch;
+    const cursors = [...this.#world.checkpoints.values()].map(({ cursor }) => cursor);
+    const heads = cursors.map(({ ledger }) => ledger.head().hash);
     await this.#recover();
+    // Keep idle restoration read-only. Fresh store keys and their startup records stay
+    // in memory until a user action or interrupted work needs another checkpoint.
+    if (
+      snapshot?.version === 3 &&
+      saved &&
+      !saved.interrupted &&
+      !saved.stops.length &&
+      !afterRollback &&
+      cursors.every(({ ledger }, index) => ledger.head().hash === heads[index])
+    ) {
+      await this.#recorder.drain();
+      if (!(await this.#atCurrentGeneration())) throw new GenerationConflict();
+      this.#published = this.#readPending([], this.#questionWords);
+      this.#ready = true;
+      return;
+    }
     await afterRollback?.();
     if (
       !(await this.#checkpoint(
@@ -1591,6 +1637,14 @@ export class EngineHost {
   async #recover(): Promise<void> {
     for (const runtime of this.#world.runtimes)
       await this.#deliver(runtime, await runtime.recover());
+  }
+
+  async #atCurrentGeneration(): Promise<boolean> {
+    if (!this.#storage) return true;
+    const current = this.#storage.loadGeneration
+      ? await this.#storage.loadGeneration()
+      : (await this.#storage.loadControl()).generation;
+    return current === this.#generation;
   }
 
   async #checkpoint(step: number, title: string): Promise<boolean> {
@@ -1748,10 +1802,7 @@ export class EngineHost {
         } satisfies EngineCheckpoint,
         this.#generation,
       );
-      const current = this.#storage.loadGeneration
-        ? await this.#storage.loadGeneration()
-        : (await this.#storage.loadControl()).generation;
-      if (current !== this.#generation) return false;
+      if (!(await this.#atCurrentGeneration())) return false;
       for (const { cursor } of checkpoints.values()) cursor.committed();
     }
     this.#stopped = stopped;
@@ -2438,6 +2489,7 @@ export class EngineHost {
       instalment: 1,
       validUntil,
     };
+    await this.#world.checkPaymentLedger();
     purchase.payment = newUrn();
     await this.#guard();
     const order = await shopper.startInvocation({
@@ -2467,29 +2519,17 @@ export class EngineHost {
     const purchase = this.#purchase;
     if (!purchase || !receipts.some(({ admitted, kind }) => admitted && kind === "deliver"))
       return undefined;
-    const product = purchase.product;
-    const store = storeById(product.store);
-    const fees = feesFor(store);
-    const receipt = {
-      orderRef: purchase.invoice,
-      store: store.name,
-      storeId: store.id,
-      items: [
-        {
-          name: purchase.variant ? `${product.name}, ${purchase.variant}` : product.name,
-          price: product.price,
-        },
-        ...(fees.minor ? [{ name: "Delivery", price: fees }] : []),
-      ],
-      total: { currency: product.price.currency, minor: product.price.minor + fees.minor },
-    };
+    const [verified] = await this.#world.verifyReceipts([
+      { orderRef: settled.orderRef, receiptJws: settled.receiptJws },
+    ]);
+    await this.#guard();
+    if (!verified) return undefined;
     this.#newReceipt = {
-      receipt,
-      receiptJws: settled.receiptJws,
+      ...verified,
       ...(consent ? { consent } : {}),
       chatId: purchase.chatId,
       at: this.#now().toISOString(),
     };
-    return receipt;
+    return verified.receipt;
   }
 }

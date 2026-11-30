@@ -79,8 +79,10 @@ import {
   ledgerCommitment,
   PAYMENT_TRANSFER,
   paymentTransfers,
+  type RuntimeCursor,
   runtimeCursor,
   type SettledPurchase,
+  UnsignedLedgerError,
   verifyStoreKeys,
 } from "./persist.js";
 import { displayableReceipt, sameReceipt } from "./receipt-match.js";
@@ -447,6 +449,12 @@ export function newUrn(): string {
   return `urn:uuid:${crypto.randomUUID()}`;
 }
 
+export class PaymentHistoryError extends Error {
+  constructor(cause: unknown) {
+    super("The saved payment history could not be verified. No payment was made.", { cause });
+  }
+}
+
 export async function createWorld(
   principal: PrincipalSigner,
   recorder: TraceRecorder,
@@ -456,6 +464,7 @@ export async function createWorld(
   history?: {
     ledger(runtime: string): Promise<readonly LedgerEntry[]>;
     payments?(): Promise<readonly unknown[]>;
+    checkShopperStop?(cursor: RuntimeCursor): Promise<void>;
   },
 ) {
   if (principal.publicKey.d !== undefined)
@@ -471,6 +480,11 @@ export async function createWorld(
   };
   if (saved && Object.keys(saved.runtimes).length !== cast.length)
     throw new Error("Incomplete runtime checkpoint");
+  if (
+    saved &&
+    cast.every(({ id }) => saved.runtimes[id] && saved.runtimes[id].ledgerHeadSeal === undefined)
+  )
+    throw new UnsignedLedgerError();
   const ledgerCommit =
     saved &&
     ledgerCommitment(
@@ -480,6 +494,15 @@ export async function createWorld(
         entries.at(-1) ?? LEDGER_GENESIS,
       ]),
     );
+  const cursorFor = (id: string) =>
+    runtimeCursor(saved?.runtimes[id], {
+      runtime: id,
+      principal: principalJwk,
+      ledgerCommit,
+      ...(id === SAM ? { receiptIssuer: PROVIDER } : {}),
+    });
+  const shopperCursor = saved && (await cursorFor(SAM));
+  if (shopperCursor) await history?.checkShopperStop?.(shopperCursor);
   const people = await Promise.all(
     cast.map(async (party) => {
       const checkpoint = saved?.runtimes[party.id];
@@ -492,12 +515,8 @@ export async function createWorld(
             : !checkpoint.actorKey || !!checkpoint.ownerKey !== (party.id !== SAM)))
       )
         throw new Error("Missing runtime or counterparty key");
-      const cursor = await runtimeCursor(checkpoint, {
-        runtime: party.id,
-        principal: principalJwk,
-        ledgerCommit,
-        ...(party.id === SAM ? { receiptIssuer: PROVIDER } : {}),
-      });
+      const cursor = (party.id === SAM && shopperCursor) || (await cursorFor(party.id));
+      if (checkpoint) cursor.restoreLedgerState(checkpoint.mandate);
       const cached = merchant ? merchantKeys.get(party.id) : undefined;
       const actorKey = checkpoint?.actorKey ?? cached?.actorKey ?? (await newKey());
       const ownerKey =
@@ -792,6 +811,13 @@ export async function createWorld(
     }
     paymentLedger = ledger;
     return ledger;
+  };
+  const checkPaymentLedger = async () => {
+    try {
+      await restorePaymentLedger();
+    } catch (cause) {
+      throw new PaymentHistoryError(cause);
+    }
   };
   const orders = new Map<string, Awaited<ReturnType<AgentRuntime["receivedPaymentOrder"]>>>();
   const receipts = new Map<string, Awaited<ReturnType<RdfOrderSuite["settle"]>>>();
@@ -1131,7 +1157,8 @@ export async function createWorld(
   async function settleOrder(message: string, conversation: string) {
     const { runtime, sourceKey } = party(PROVIDER);
     const order = await runtime.receivedPaymentOrder(message);
-    if (!sourceKey) throw new Error("The admitted payment cannot be addressed");
+    const orderRef = order.facts.invoice;
+    if (!sourceKey || !orderRef) throw new Error("The admitted payment cannot be addressed");
     orders.set(message, order);
     try {
       const result = await runtime.runTask({
@@ -1174,7 +1201,7 @@ export async function createWorld(
         },
         evidence: [proof],
       });
-      return { reply, receiptJws: proof.value };
+      return { reply, orderRef, receiptJws: proof.value };
     } finally {
       orders.delete(message);
       receipts.delete(message);
@@ -1382,6 +1409,7 @@ export async function createWorld(
   const shopperMandateJws = party(SAM).mandateJws;
   return {
     party,
+    checkPaymentLedger,
     settleOrder,
     prepareIndex,
     publishPage,

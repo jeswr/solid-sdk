@@ -1248,12 +1248,18 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       );
       await first.close();
 
+      const savedBeforeReload = f.savedRow()[1].snapshot;
       signing.mockClear();
       f.options.authorize.mockClear();
       const create = vi.spyOn(AgentRuntime, "create");
       try {
-        const restored = await f.open();
+        const restored = await EngineHost.open({
+          ...f.options,
+          storage: f.storage,
+          peers: f.peers(),
+        });
         expect(restored.notices).toEqual([]);
+        expect(f.savedRow()[1].snapshot).toBe(savedBeforeReload);
         expect(f.savedRow()[1].snapshot.runtimes[SAM]?.representation).toBe(changed);
         expect(
           create.mock.calls.find(([options]) => options.identity.actor === ERRAND)?.[0],
@@ -1896,7 +1902,38 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     expect(f.savedRow()[1].snapshot.principal.kid).not.toBe(saved.principal.kid);
   });
 
-  it("moves older inline ledger entries to rows while preserving spent amounts", async () => {
+  it("discards a genuinely unsigned inline snapshot and preserves its Stop", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await limit(host, 2000);
+    expect((await host.tools.buyProduct(socks)).status).toBe("settled");
+    await host.stop();
+    const kid = host.deviceKid;
+    await host.close();
+    const saved = (await f.storage.load()).snapshot as EngineSnapshot;
+    const [key] = f.savedRow();
+    for (const runtime of Object.values(saved.runtimes))
+      Reflect.deleteProperty(runtime, "ledgerHeadSeal");
+    f.rows().set(key, { snapshot: { ...saved, version: 2 } });
+    for (const [ledgerKey] of f.ledgerRows()) f.rows().delete(ledgerKey);
+
+    const restored = await f.open();
+    try {
+      expect(restored.stopped).toBe(true);
+      expect(restored.deviceKid).not.toBe(kid);
+      expect(restored.hasMandate).toBe(false);
+      expect(restored.notices).toContain(
+        "Your saved session had no signed ledger tips and was discarded.",
+      );
+      const records = required(await restored.exportRecords());
+      expect(records.records.map((jws) => decodeJwt(jws))).toMatchObject([{ action: "stop" }]);
+      await expect(restored.tools.searchProducts("shoes")).rejects.toThrow("stopped-by-principal");
+    } finally {
+      await restored.close();
+    }
+  });
+
+  it("moves signed inline ledger entries to rows while preserving spent amounts", async () => {
     const f = fixture();
     const host = await f.open();
     await limit(host, 2000);

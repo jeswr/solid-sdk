@@ -51,6 +51,12 @@ type SignLedger = (bytes: Uint8Array<ArrayBuffer>, typ: LedgerSignature) => Prom
 export const STORE_KEYS_TYP = "errand-store-keys+jws";
 const STORE_KEYS = "ErrandStoreKeys";
 
+export class UnsignedLedgerError extends Error {
+  constructor() {
+    super("Your saved session had no signed ledger tips and was discarded.");
+  }
+}
+
 type SignedKind = Exclude<PrincipalSignKind, "awp-representation+jws">;
 
 export type AuthorizationResult =
@@ -415,9 +421,7 @@ export async function runtimeCursor(
       ledger.entries().find(({ seq }) => seq === from),
       options,
     );
-  const cursor = new RuntimeCursor(state, ledger, options, restored, saved);
-  cursor.restoreLedgerState(restored, saved.mandate);
-  return cursor;
+  return new RuntimeCursor(state, ledger, options, restored, saved);
 }
 
 /** A payment receipt the engine recorded after verifying it, keyed by the receipt id. */
@@ -436,6 +440,17 @@ export interface RecordedTerms {
   readonly currency: string;
 }
 
+function lastAppliedStop(entries: readonly LedgerEntry[]): boolean | undefined {
+  const applied = entries.findLast(
+    ({ record }) =>
+      record.type === "principal-instruction" &&
+      record.producer !== "core" &&
+      record.outcome === "applied" &&
+      (record.action === "stop" || record.action === "resume"),
+  );
+  return applied && applied.record.action === "stop";
+}
+
 interface CheckpointEvidence {
   readonly totals: Record<string, number>;
   readonly revocations: RuntimeState["revokedMandates"];
@@ -445,6 +460,7 @@ interface CheckpointEvidence {
   readonly receiptProofs?: readonly string[];
   readonly receipts?: Record<string, RecordedReceipt>;
   readonly agreements?: Record<string, RecordedTerms>;
+  readonly stopped?: boolean;
   readonly paymentTip?: Pick<PaymentLedger["entries"][number], "sequence" | "digest">;
 }
 
@@ -595,6 +611,7 @@ export class RuntimeCursor {
   #revision: number;
   #base: LedgerHead & { readonly record?: LedgerEntry["record"] };
   #evidence?: CheckpointEvidence;
+  #archivedStop?: boolean;
   #seal?: string;
   #headSeal?: string;
   #ledgerCommit?: string;
@@ -661,6 +678,21 @@ export class RuntimeCursor {
     );
   }
 
+  #ledgerStopped(): boolean | undefined {
+    return (
+      lastAppliedStop(this.ledger.entriesSince(this.#base)) ??
+      (this.hasBoundary ? (this.#evidence?.stopped ?? this.#archivedStop) : false)
+    );
+  }
+
+  async restoreStop(load: () => Promise<StoredEngine>): Promise<boolean> {
+    const stopped = this.#ledgerStopped();
+    if (stopped !== undefined) return stopped;
+    // Older sealed boundaries did not carry principal control. Verify the archived prefix.
+    this.#archivedStop = lastAppliedStop(await this.archive(load)) ?? false;
+    return this.#archivedStop;
+  }
+
   /** Verified receipt evidence: provider proofs, recorded receipts and their agreed terms. */
   receiptEvidence(archive?: readonly LedgerEntry[]) {
     const { receiptProofs, receipts, agreements } = archive
@@ -673,7 +705,9 @@ export class RuntimeCursor {
     };
   }
 
-  restoreLedgerState(state: RuntimeState, signedMandate: string): void {
+  restoreLedgerState(signedMandate: string): void {
+    const state = this.#restored;
+    if (!state) return;
     const { totals, revocations, reservations } = this.#ledgerEvidence();
     const grant = this.mandateGrant;
     // Preserve the existing discard path for an inconsistent active revocation.
@@ -770,6 +804,7 @@ export class RuntimeCursor {
       ),
       ...(this.#options.receiptIssuer
         ? {
+            stopped: this.#ledgerStopped(),
             agreements,
             receipts: Object.fromEntries(
               Object.entries(boundaryEvidence.receipts ?? {}).filter(([, row]) =>

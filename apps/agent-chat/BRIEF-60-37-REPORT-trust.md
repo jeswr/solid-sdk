@@ -403,3 +403,113 @@ All commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
   All 284 tests in 16 files passed in 990.54 seconds. Coverage was 92.21% statements,
   87.24% branches, 96.65% functions and 95.73% lines.
 - `git diff --check` passed. The changes are uncommitted in `apps/agent-chat`.
+
+## Review round 3
+
+### sst-ans.94 — Reconcile Stop with the authenticated shopper ledger
+
+Still open at `e6460677`. The two saved flags alone controlled the mismatch check
+(`src/engine/host/host.ts:1513` at the base). Editing both to running preserved a valid
+ledger tip and reopened a genuinely stopped session as running.
+
+The writer reconciles the control row and the engine state with the shopper's last applied
+Stop or Resume after authenticating the shopper ledger. A disagreement uses the existing
+discard path and preserves a Stop from any of the three sources. New boundaries carry the
+last applied state under their existing seal. An older signed boundary that lacks that
+summary and has no applied instruction in its suffix needs a full authenticated archive
+read to recover the state. New boundaries keep that check bounded. See
+`src/engine/host/host.ts:1530`, `src/engine/host/world.ts:505` and
+`src/engine/host/persist.ts:688`.
+
+`test/host-reload-trust.test.ts:74` failed on the base. It preserves the signed ledger,
+edits both saved flags, and requires discard, a fresh signed Stop and refusal to run work.
+`test/host-incremental-load.test.ts:282` exercises Stop behind a boundary and checks
+that a later applied Resume takes precedence. It also bounds the read count when the
+saved flags disagree with the sealed Stop.
+
+### sst-ans.60 and sst-ans.88 — Cold reload and unsigned upgrade
+
+Still open for cold idle reload. Ephemeral key rotation in
+`src/engine/host/world.ts:935` at the base advanced the store ledgers. The unconditional
+recovery checkpoint at `src/engine/host/host.ts:1566` then changed the shared commitment
+and re-signed every runtime's tip.
+
+A verified idle v3 reload keeps the refreshed store keys in memory. The first user
+action that checkpoints the session commits any new store ledger rows. Startup still
+checkpoints interrupted work and applied Stop requests. See `src/engine/host/host.ts:1594`.
+`test/host-persist.test.ts:1218` opens the same IndexedDB rows through a distinct storage
+instance. It failed before the fix with 13 principal ledger-tip signatures and zero
+passkey requests. It now requires zero signatures, zero passkey requests, and an unchanged
+saved checkpoint. The parked-payment test at `test/host-reload-trust.test.ts:266` checks
+that the saved store mandate rotates when the user approves the resumed payment. The
+incremental-load fixture now writes its seeded rows through an engine step.
+
+The unsigned upgrade already discarded the snapshot and preserved Stop. The generic
+notice at base `src/engine/host/host.ts:1520` omitted the reason and the old inline migration
+fixture already carried device-signed tips. `src/engine/host/world.ts:482` now distinguishes
+a snapshot with no signed tips and the host displays the reason. The genuinely unsigned
+inline fixture at `test/host-persist.test.ts:1905` failed before the notice change. It
+requires a new key, one fresh signed Stop and no restored mandate. The signed inline fixture
+still covers migration of verified rows at `test/host-persist.test.ts:1936`.
+
+The rehashed-boundary cases at `test/host-incremental-load.test.ts:530` now replace only
+the boundary seal with a valid device signature for the differently hashed evidence.
+The real rows, chain and tip signatures stay intact. Both cases failed under a mutation
+that removed only boundary-seal verification and passed with that check restored.
+
+### sst-ans.61 — Verified receipts and saved display cards
+
+Still open. At base `src/engine/host/host.ts:2470`, the receipt display used the parked
+product and variant. The host now uses the order reference from the admitted payment and
+the same provider-proof and agreement checks used on reload
+(`src/engine/host/world.ts:1160`, `src/engine/host/host.ts:2522`).
+`test/host-reload-trust.test.ts:288` failed before the change. It swaps the saved $12 socks
+and their variant for a $20 shoe from the same store, then checks the signed socks terms
+in the immediate and reloaded receipts.
+
+At base `src/engine/engine.ts:318`, a signed approval could leave an orderless Activity
+row classified as a verified purchase. Restored purchase rows now require a matching
+verified receipt and approval. Recent purchases requires an order reference. Saved rule
+cards lack a binding to the signed mandate transition, so they display the saved-history
+label and have no confirmation icon or Undo button. Current limits still come from the
+verified mandate. See `src/engine/engine.ts:252` and `:318`,
+`src/ui/screens.tsx:581` and `src/ui/chat.tsx:503`. Both tests at
+`test/host-reload-trust.test.ts:433` and `:483` failed on the base.
+
+### sst-ans.88 — Check the payment journal before reserving
+
+Still open. Base `src/engine/host/world.ts:767` first replayed the journal inside the
+provider's settlement effect. A missing row failed after the shopper had reserved the
+payment, and the host returned a generic blocked purchase.
+
+The host now verifies the journal before the first reservation or the submission of a
+parked payment approval. It reports a saved-payment-history error and keeps any parked
+request open when verification fails before submission. Idle startup retains its bounded
+load and journal replay still happens on demand. See `src/engine/host/world.ts:815`
+and `src/engine/host/host.ts:809` and `:2492`. The two cases at
+`test/host-incremental-load.test.ts:329` delete a journal row after a genuine provider
+boundary. The standing-mandate case failed initially because the session showed no error.
+The parked-approval case failed with the preflight alone because the rollback handler
+consumed the approval and returned a generic result. Both now require the specific error,
+the original reservation count and the unchanged spend meter.
+
+### Cross-lane edits
+
+- `src/engine/host/host.ts` adds two payment preflight calls and uses verified terms for
+  the receipt returned by settlement.
+- `src/engine/{engine,types}.ts` and `src/ui/{chat,screens}.tsx` update saved Activity,
+  Recent purchases and saved chat rule cards.
+- `test/host-persist.test.ts` corrects the cold-reload and inline-upgrade fixtures.
+
+### Verification (round 3)
+
+All commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` exited 0. Biome checked 63 files with zero errors and seven existing
+  warnings, six in `src/styles.css` and one in `test/trace.test.ts`. The error-level
+  Biome check passed on all 10 changed TypeScript and TSX files.
+- `pnpm run typecheck` exited 0 with no diagnostics.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` ran once and exited 0.
+  All 292 tests in 16 files passed in 1,066.88 seconds. Coverage was 92.16% statements,
+  87.27% branches, 96.59% functions and 95.76% lines.
+- `git diff --check` passed. Changes are uncommitted in `apps/agent-chat`.

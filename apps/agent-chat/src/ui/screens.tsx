@@ -578,7 +578,7 @@ export function Glance({
   state: EngineState;
   onOpenActivity: (id: string) => void;
 }) {
-  const receipts = state.activity.filter((a) => a.filter === "purchases").slice(0, 3);
+  const receipts = state.activity.filter((a) => a.filter === "purchases" && a.orderRef).slice(0, 3);
   return (
     <aside className="glance" aria-label="At a glance">
       <section>

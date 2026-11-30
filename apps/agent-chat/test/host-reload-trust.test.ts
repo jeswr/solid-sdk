@@ -18,7 +18,7 @@ import { PAGE_PUBLISHER, PROVIDER, SAM } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { Conversation } from "../src/ui/chat.js";
-import { Activity } from "../src/ui/screens.js";
+import { Activity, Glance } from "../src/ui/screens.js";
 import { validateTrace } from "./helpers/host.js";
 import { START, trustStorage } from "./helpers/trust-storage.js";
 import { channelWorker } from "./helpers/worker.js";
@@ -68,6 +68,28 @@ it.each([
     await importJWK(records.publicKey, "ES256"),
   );
   expect(JSON.parse(new TextDecoder().decode(payload))).toMatchObject({ action: "stop" });
+  await restored.close();
+});
+
+it("keeps Stop when both saved flags disagree with the signed ledger", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  await host.stop();
+  const kid = host.deviceKid;
+  await host.close();
+
+  f.control().stopped = false;
+  shopperState(f, (state) => {
+    if (!state.principalControl?.stopped) throw new Error("Missing engine Stop");
+    Object.assign(state.principalControl, { stopped: false });
+  });
+  const restored = await f.open();
+  expect(restored.stopped).toBe(true);
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  await expect(restored.tools.searchProducts("shoes")).rejects.toThrow("stopped-by-principal");
+  expect(await signedRecords(restored)).toMatchObject([{ payload: { action: "stop" } }]);
   await restored.close();
 });
 
@@ -254,12 +276,44 @@ it("finishes a parked payment after reopening in a new worker with fresh merchan
 
   const restored = await EngineHost.open({ ...f.options, storage: { ...f.storage } });
   expect(restored.notices).toEqual([]);
-  expect(f.checkpoint().runtimes[store]?.mandate).not.toBe(before);
+  expect(f.checkpoint().runtimes[store]?.mandate).toBe(before);
   expect(restored.pending()).toEqual([ask]);
   expect(await restored.answerApproval(ask, "approve")).toMatchObject({
     purchase: { status: "settled", receipt: { total: { minor: 1200 } } },
   });
+  expect(f.checkpoint().runtimes[store]?.mandate).not.toBe(before);
   await restored.close();
+});
+
+it("builds a resumed receipt from the agreed terms after the saved product changes", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks", "one pair, M")).status).toBe("approval");
+  const [ask] = host.pending();
+  const parked = f.checkpoint().purchase;
+  if (!ask || !parked) throw new Error("Missing parked purchase");
+  await host.close();
+
+  Object.assign(parked, { productId: "p:roadrunner", variant: "size 8, grey" });
+  const restored = await EngineHost.open({ ...f.options, storage: { ...f.storage } });
+  expect(restored.pending()).toEqual([ask]);
+  const result = await restored.answerApproval(ask, "approve");
+  expect(result.purchase).toMatchObject({
+    status: "settled",
+    receipt: {
+      orderRef: parked.invoice,
+      store: "Stride & Co",
+      items: [{ name: "Trail socks, one pair, M", price: { minor: 1200, currency: "USD" } }],
+      total: { minor: 1200, currency: "USD" },
+    },
+  });
+  expect(restored.receipts()).toMatchObject([{ receipt: result.purchase?.receipt }]);
+  await restored.close();
+  const reopened = await f.open();
+  expect(reopened.receipts()).toMatchObject([{ receipt: result.purchase?.receipt }]);
+  expect(reopened.receipts()[0]?.savedHistory).toBeUndefined();
+  await reopened.close();
 });
 
 it("keeps only ephemeral signing keys for the fictional merchants", async () => {
@@ -371,6 +425,106 @@ it("binds saved Activity to the order the device approved and rebuilds its displ
       detail: formatMoney(approved.receipt.total),
       consentJws: approval.jws,
     });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("labels an approved Activity row with no order and leaves it out of Recent purchases", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Missing approval");
+  expect((await host.answerApproval(ask, "approve")).purchase?.status).toBe("settled");
+  const approval = (await signedRecords(host)).find(
+    ({ payload }) => payload.decision === "approve",
+  );
+  const kid = host.deviceKid;
+  await host.close();
+  if (!approval || !kid || !f.storage.saveChat) throw new Error("Missing signed approval");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Saved activity", messages: [] }],
+    activeChat: "chat",
+    activity: [
+      {
+        id: "without-order",
+        at: START,
+        outcome: "go",
+        filter: "purchases",
+        summary: "Bought a gold watch",
+        digest: ask.actionDigest,
+        consentJws: approval.jws,
+      },
+    ],
+  });
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    const edited = () =>
+      session.engine.getState().activity.find(({ id }) => id === "without-order");
+    expect(edited()).toMatchObject({ savedHistory: true });
+    expect(
+      renderToStaticMarkup(createElement(Activity, { state, session, onOpen() {} })),
+    ).toContain(SAVED_HISTORY);
+    const recent = renderToStaticMarkup(createElement(Glance, { state, onOpenActivity() {} }));
+    expect(recent).toContain("Trail socks");
+    expect(recent).not.toContain("gold watch");
+    expect(recent).not.toContain("Approved an action");
+    await session.engine.reviewActivity(["without-order"]);
+    expect(edited()).toMatchObject({ savedHistory: true });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("labels a saved rule-change card when its claimed revocation cannot be verified", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  const kid = host.deviceKid;
+  const [rule] = host.meters();
+  await host.close();
+  if (!kid || !rule || !f.storage.saveChat) throw new Error("Missing active rule");
+  await f.storage.saveChat(kid, {
+    chats: [
+      {
+        id: "chat",
+        title: "Saved rule change",
+        messages: [
+          {
+            type: "rule-change",
+            id: "edited-rule",
+            at: START,
+            rule: { ...rule, label: "Stride", summary: "Stride limit" },
+            summary: "Turned off: Stride limit",
+            change: "revoked",
+          },
+        ],
+      },
+    ],
+    activeChat: "chat",
+    activity: [],
+  });
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.rules).toMatchObject([{ limit: { minor: 2000 } }]);
+    expect(state.chats[0]?.messages[0]).toMatchObject({ savedHistory: true });
+    const html = renderToStaticMarkup(
+      createElement(Conversation, {
+        state,
+        session,
+        onWhy() {},
+        onOpenApproval() {},
+      }),
+    );
+    expect(html).toContain("Turned off: Stride limit");
+    expect(html).toContain(SAVED_HISTORY);
+    expect(html).not.toContain("rule-change revoked");
   } finally {
     await session.engine.close();
   }
@@ -528,7 +682,14 @@ it("labels an Activity row whose outcome differs from the signed decision it car
         summary: "Paid Stride & Co",
         authority: "You approved",
       },
-      { ...row, id: "declined", outcome: "stop", summary: "Declined Trail socks", authority: "" },
+      {
+        ...row,
+        id: "declined",
+        outcome: "stop",
+        filter: "blocked",
+        summary: "Declined Trail socks",
+        authority: "",
+      },
     ],
   });
   const session = new Session({ ...f.options });
