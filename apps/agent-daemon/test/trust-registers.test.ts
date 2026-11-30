@@ -25,7 +25,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readGateStatus, trustedVerdicts } from "../src/gate.js";
+import { createGate, readGateStatus, trustedVerdicts } from "../src/gate.js";
 import * as daemon from "../src/index.js";
 import { createTestGate } from "../src/testing.js";
 import {
@@ -1027,24 +1027,24 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
-  it("charges unverified keys to the window, verified refreshes to the party, never a cached sender", async () => {
+  it("charges the party only for fetches its verified messages used, never a cached sender", async () => {
     const o = options();
     await configure(o);
     const fixture = await createTestGate();
     await fixture.gate.close();
-    let listed = [peer.actorKey];
+    const [second, third] = await Promise.all(
+      [0, 1].map(async () => (await generateSigningKey()).key as SigningKey),
+    );
+    const listed = [peer.actorKey, second as SigningKey, third as SigningKey];
     const registerFetch = vi.fn<RegisterFetch>(async ({ party }) =>
       party === peer.identity.actor ? answer({ partyKeys: listed }) : null,
     );
     const gate = await daemon.openGate({
       ...o,
       registerFetch,
-      registerLimits: { windowMs: 60_000, perWindow: 4, perParty: 1 },
+      registerLimits: { windowMs: 60_000, perWindow: 5, perParty: 2 },
     });
-    const impostor = async () => ({
-      ...peer,
-      actorKey: (await generateSigningKey()).key as SigningKey,
-    });
+    const as = (actorKey: SigningKey) => ({ signer: { ...peer, actorKey } });
     const reason = async (shape: Shape) =>
       (await gate.check((await signedInput(o, shape)).input)).reason;
     const from = (n: number) => ({
@@ -1053,10 +1053,10 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     });
     try {
       await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
-      // Keys the runtime never verified for the party are unauthenticated: they spend the
-      // window's total, not the party's budget, which the genuine sender keeps.
+      // Keys that never verify spend the window's total, not the party's count.
       const claims = [];
-      for (let n = 0; n < 2; n++) claims.push(await reason({ signer: await impostor() }));
+      for (let n = 0; n < 2; n++)
+        claims.push(await reason(as((await generateSigningKey()).key as SigningKey)));
       expect(claims).toEqual(["lookup-failed", "lookup-failed"]);
       expect(registerFetch).toHaveBeenCalledTimes(3);
       // A forged message naming the cached key gets the key, fails the signature, and leaves no
@@ -1066,30 +1066,97 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
       // The genuine sender's current cached evidence still goes through.
       await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
       expect(registerFetch).toHaveBeenCalledTimes(3);
+      // A second verified key is the party's second fetch; a third key finds its count spent.
+      await expectAdmission(
+        o,
+        async () => gate.check((await signedInput(o, as(second as SigningKey))).input),
+        { kid: (second as SigningKey).kid },
+      );
+      expect(registerFetch).toHaveBeenCalledTimes(4);
+      expect(await reason(as(third as SigningKey))).toBe("lookup-failed");
+      expect(registerFetch).toHaveBeenCalledTimes(4);
       // The window's total across parties.
       expect([await reason(from(1)), await reason(from(2))]).toEqual([
         "source-unknown",
         "lookup-failed",
       ]);
-      expect(registerFetch).toHaveBeenCalledTimes(4);
+      expect(registerFetch).toHaveBeenCalledTimes(5);
       expect((await gate.status()).trustLookups.map(({ outcome }) => outcome)).toEqual([
         "accepted",
         "unresolved",
         "unresolved",
         "accepted",
+        "accepted",
         "no-route",
       ]);
-      // Past the operator's cap and the window: the verified key's refresh is the party's. Its
-      // register now lists another key, so the cached answer fails and the party's one refresh
-      // per window is spent; an unauthenticated lookup for another party still goes ahead.
+      clock = new Date(START.getTime() + 61_000);
+      expect(await reason(from(2))).toBe("source-unknown");
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("charges a refresh that an unverified message triggers to the window, not the party", async () => {
+    const o = options();
+    await configure(o);
+    const second = (await generateSigningKey()).key as SigningKey;
+    const registerFetch = vi.fn<RegisterFetch>(async () =>
+      answer({ partyKeys: [peer.actorKey, second] }),
+    );
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch,
+      registerLimits: { windowMs: 60_000, perWindow: 10, perParty: 1 },
+    });
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      clock = new Date(START.getTime() + 61_000);
+      await expectAdmission(
+        o,
+        async () =>
+          gate.check((await signedInput(o, { signer: { ...peer, actorKey: second } })).input),
+        { kid: second.kid },
+      );
+      // Both cached chains have passed the operator's cap. A forged message naming the first,
+      // already verified, key triggers its refresh but never verifies.
       clock = new Date(START.getTime() + 3_700_000);
-      listed = [keys.other];
-      expect(await reason({})).toBe("lookup-failed");
-      expect(registerFetch).toHaveBeenCalledTimes(5);
-      expect(await reason({})).toBe("lookup-failed");
-      expect(registerFetch).toHaveBeenCalledTimes(5);
-      expect(await reason(from(3))).toBe("source-unknown");
-      expect(registerFetch).toHaveBeenCalledTimes(6);
+      const forger = { ...peer, actorKey: { ...keys.attacker, kid: peer.actorKey.kid } };
+      expect((await gate.check((await signedInput(o, { signer: forger })).input)).reason).toBe(
+        "bad-signature",
+      );
+      expect(registerFetch).toHaveBeenCalledTimes(3);
+      // The party's one fetch in this window is still its own.
+      await expectAdmission(
+        o,
+        async () =>
+          gate.check((await signedInput(o, { signer: { ...peer, actorKey: second } })).input),
+        { kid: second.kid },
+      );
+      expect(registerFetch).toHaveBeenCalledTimes(4);
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("drops a party's cached chains once the register answers that it has no entry", async () => {
+    const o = options();
+    await configure(o);
+    let listed = true;
+    const registerFetch = vi.fn<RegisterFetch>(async () => (listed ? answer() : null));
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      listed = false;
+      const impostor = { ...peer, actorKey: (await generateSigningKey()).key as SigningKey };
+      expect((await gate.check((await signedInput(o, { signer: impostor })).input)).reason).toBe(
+        "source-unknown",
+      );
+      // The newer "no entry" answer withdraws the older chain for the genuine key as well.
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject({
+        outcome: "refused",
+        reason: "source-unknown",
+      });
+      expect(registerFetch).toHaveBeenCalledTimes(2);
     } finally {
       await gate.close();
     }
@@ -1365,6 +1432,71 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     } finally {
       await gate.close();
     }
+  });
+
+  it("does not reuse a register admission once the operator pins that actor under another key", async () => {
+    const o = options();
+    await configure(o);
+    const registerFetch = fetcher({ [REGISTER]: () => answer() });
+    const { input } = await signedInput(o);
+    let gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, () => gate.check(input));
+    } finally {
+      await gate.close();
+    }
+    gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+    } finally {
+      await gate.close();
+    }
+    const other = { kid: keys.other.kid, alg: "EdDSA" as const, publicJwk: keys.other.publicJwk };
+    await daemon.pinPeer({
+      directory: o.directory,
+      card: { ...peer.card, actorKey: other },
+      confirm: approve,
+    });
+    gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "refused", reason: "unknown-key" });
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("records a pin basis for a signed document when no block is configured", async () => {
+    const o = options();
+    await configure(o);
+    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    const message = messageOf(o);
+    const packet = await writeMessagePacket(MessageNode.toNode(message as never), {
+      suite: "jws",
+      key: peer.actorKey,
+      verificationMethod: `urn:awp:key:${peer.actorKey.kid}`,
+      created: message.createdAt,
+    });
+    const gate = await daemon.openGate(o);
+    try {
+      expect(
+        await gate.receiveCarriage(
+          { binding: "direct-http", delivery: carriageBytes(packet) },
+          signal(),
+        ),
+      ).toMatchObject({ outcome: "admitted" });
+    } finally {
+      await gate.close();
+    }
+    expect(engineRecords(o).filter((r) => r.type === "trust-admission")).toEqual([
+      expect.objectContaining({
+        basis: "pin",
+        kid: peer.actorKey.kid,
+        actor: digestBytes(peer.identity.actor),
+        pinnedParty: digestBytes(peer.identity.party),
+      }),
+    ]);
+    // After a restart with trust unchanged, the admission (and the facts it carries) still counts.
+    expect((await readGateStatus(o.directory)).verdicts).toMatchObject({ admitted: 1 });
   });
 
   it("reuses an answer no longer than the operator's maximum", async () => {
@@ -2025,6 +2157,41 @@ describe("the gate's trust resolver", () => {
     });
     // A verdict with no receipt has no basis of its own.
     expect(await verdicts.get("b")).toMatchObject({ outcome: "refused", reason: "unknown-key" });
+  });
+
+  it("stops recalling a live fact once its admission's basis is pruned", async () => {
+    const receipt = randomUUID();
+    let retained = [
+      {
+        record: {
+          type: TRUST_ADMISSION_EVENT,
+          admission: receipt,
+          basis: "pin",
+          kid: peer.actorKey.kid,
+          actor: digestBytes(peer.identity.actor),
+        },
+      },
+    ];
+    const runtime = {
+      admittedFacts: ({ isAdmittedReceipt }: { isAdmittedReceipt: (r: string) => boolean }) =>
+        isAdmittedReceipt(receipt)
+          ? [{ id: "urn:fact:fictional", admittingDelivery: receipt }]
+          : [],
+    };
+    const gate = createGate(
+      runtime as never,
+      { get: async () => undefined, put: async () => undefined, digests: async () => [] },
+      { entries: () => retained as never },
+      [],
+      now,
+      new Set([receipt]),
+      undefined,
+      false,
+      (basis) => basis !== undefined,
+    );
+    expect(gate.facts()).toEqual([{ id: "urn:fact:fictional" }]);
+    retained = [];
+    expect(gate.facts()).toEqual([]);
   });
 
   it("accepts a register-listed recipient only for the operations the operator listed", async () => {
