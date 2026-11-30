@@ -1,16 +1,24 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
-import { digestOf, type RuntimeState } from "@jeswr/agent-reference/host";
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-37)
+
+import { formatMoney } from "@jeswr/agent-consent";
+import {
+  AgentRuntime,
+  digestOf,
+  type LedgerEntry,
+  type RuntimeState,
+} from "@jeswr/agent-reference/host";
 import { compactVerify, decodeJwt, importJWK } from "jose";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { DISCARDED } from "../src/engine/host/persist.js";
-import { SAM } from "../src/engine/host/world.js";
+import { PAGE_PUBLISHER, PROVIDER, SAM } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { Conversation } from "../src/ui/chat.js";
-import { Activity } from "../src/ui/screens.js";
+import { Activity, Glance } from "../src/ui/screens.js";
 import { validateTrace } from "./helpers/host.js";
 import { START, trustStorage } from "./helpers/trust-storage.js";
 import { channelWorker } from "./helpers/worker.js";
@@ -60,6 +68,28 @@ it.each([
     await importJWK(records.publicKey, "ES256"),
   );
   expect(JSON.parse(new TextDecoder().decode(payload))).toMatchObject({ action: "stop" });
+  await restored.close();
+});
+
+it("keeps Stop when both saved flags disagree with the signed ledger", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  await host.stop();
+  const kid = host.deviceKid;
+  await host.close();
+
+  f.control().stopped = false;
+  shopperState(f, (state) => {
+    if (!state.principalControl?.stopped) throw new Error("Missing engine Stop");
+    Object.assign(state.principalControl, { stopped: false });
+  });
+  const restored = await f.open();
+  expect(restored.stopped).toBe(true);
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  await expect(restored.tools.searchProducts("shoes")).rejects.toThrow("stopped-by-principal");
+  expect(await signedRecords(restored)).toMatchObject([{ payload: { action: "stop" } }]);
   await restored.close();
 });
 
@@ -246,12 +276,44 @@ it("finishes a parked payment after reopening in a new worker with fresh merchan
 
   const restored = await EngineHost.open({ ...f.options, storage: { ...f.storage } });
   expect(restored.notices).toEqual([]);
-  expect(f.checkpoint().runtimes[store]?.mandate).not.toBe(before);
+  expect(f.checkpoint().runtimes[store]?.mandate).toBe(before);
   expect(restored.pending()).toEqual([ask]);
   expect(await restored.answerApproval(ask, "approve")).toMatchObject({
     purchase: { status: "settled", receipt: { total: { minor: 1200 } } },
   });
+  expect(f.checkpoint().runtimes[store]?.mandate).not.toBe(before);
   await restored.close();
+});
+
+it("builds a resumed receipt from the agreed terms after the saved product changes", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks", "one pair, M")).status).toBe("approval");
+  const [ask] = host.pending();
+  const parked = f.checkpoint().purchase;
+  if (!ask || !parked) throw new Error("Missing parked purchase");
+  await host.close();
+
+  Object.assign(parked, { productId: "p:roadrunner", variant: "size 8, grey" });
+  const restored = await EngineHost.open({ ...f.options, storage: { ...f.storage } });
+  expect(restored.pending()).toEqual([ask]);
+  const result = await restored.answerApproval(ask, "approve");
+  expect(result.purchase).toMatchObject({
+    status: "settled",
+    receipt: {
+      orderRef: parked.invoice,
+      store: "Stride & Co",
+      items: [{ name: "Trail socks, one pair, M", price: { minor: 1200, currency: "USD" } }],
+      total: { minor: 1200, currency: "USD" },
+    },
+  });
+  expect(restored.receipts()).toMatchObject([{ receipt: result.purchase?.receipt }]);
+  await restored.close();
+  const reopened = await f.open();
+  expect(reopened.receipts()).toMatchObject([{ receipt: result.purchase?.receipt }]);
+  expect(reopened.receipts()[0]?.savedHistory).toBeUndefined();
+  await reopened.close();
 });
 
 it("keeps only ephemeral signing keys for the fictional merchants", async () => {
@@ -259,10 +321,494 @@ it("keeps only ephemeral signing keys for the fictional merchants", async () => 
   const host = await f.open();
   await limit(host);
   await host.close();
-  for (const store of ["store:stride", "store:peak", "store:fleet"]) {
+  for (const store of ["store:stride", "store:peak", "store:fleet", PAGE_PUBLISHER]) {
     const checkpoint = f.checkpoint().runtimes[store];
     expect(checkpoint?.state).toBeTypeOf("string");
     expect(checkpoint?.actorKey).toBeUndefined();
     expect(checkpoint?.ownerKey).toBeUndefined();
   }
+});
+
+const SAVED_HISTORY = "Shown from saved history. Not re-checked on this device.";
+
+async function signedRecords(host: EngineHost) {
+  const records = (await host.exportRecords())?.records ?? [];
+  return records.map((jws) => ({ jws, payload: decodeJwt(jws) }));
+}
+
+it.each([
+  "damaged",
+  "missing",
+])("keeps a saved engine Stop with a %s ledger row", async (damage) => {
+  const f = trustStorage();
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const spy = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+    const runtime = await create(options);
+    if (options.identity.party === PROVIDER)
+      for (let i = 0; i < 1_100; i++) options.ledger?.append({ type: "test-history" }, START);
+    return runtime;
+  });
+  const host = await f.open();
+  spy.mockRestore();
+  await limit(host);
+  await host.stop();
+  const kid = host.deviceKid;
+  await host.close();
+  f.control().stopped = false;
+  const seq = f.checkpoint().runtimes[PROVIDER]?.ledgerFrom;
+  if (!seq) throw new Error("Missing ledger boundary");
+  const key = `engine-ledger:${JSON.stringify([PROVIDER, seq])}`;
+  if (damage === "missing") f.rows.delete(key);
+  else Object.assign(f.rows.get(key) as LedgerEntry, { prev: "damaged" });
+
+  const restored = await f.open();
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  expect(restored.stopped).toBe(true);
+  expect(f.control().stopped).toBe(true);
+  await expect(restored.tools.searchProducts("shoes")).rejects.toThrow("stopped-by-principal");
+  const records = await restored.exportRecords();
+  expect(records?.records).toHaveLength(1);
+  if (!records?.records[0]) throw new Error("Missing signed Stop");
+  const { payload } = await compactVerify(
+    records.records[0],
+    await importJWK(records.publicKey, "ES256"),
+  );
+  expect(JSON.parse(new TextDecoder().decode(payload))).toMatchObject({ action: "stop" });
+  await restored.close();
+});
+
+it("binds saved Activity to the order the device approved and rebuilds its display", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Missing approval");
+  expect((await host.answerApproval(ask, "approve")).purchase?.status).toBe("settled");
+  const approval = (await signedRecords(host)).find(
+    ({ payload }) => payload.decision === "approve",
+  );
+  const [approved] = host.receipts();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [, unrelated] = host.receipts();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!approved || !unrelated || !approval || !kid || !f.storage.saveChat)
+    throw new Error("Missing signed purchase records");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Purchases", messages: [] }],
+    activeChat: "chat",
+    activity: [approved, unrelated].map(({ receipt, receiptJws }, index) => ({
+      id: String(index),
+      at: START,
+      outcome: "go",
+      filter: "purchases",
+      summary: "Bought gold watch",
+      detail: "$900.00",
+      orderRef: receipt.orderRef,
+      digest: ask.actionDigest,
+      consentJws: approval.jws,
+      receiptJws,
+    })),
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const { activity } = session.engine.getState();
+    expect(activity.find(({ id }) => id === "1")).toMatchObject({ savedHistory: true });
+    const bound = activity.find(({ id }) => id === "0");
+    expect(bound?.savedHistory).toBeUndefined();
+    expect(bound).toMatchObject({
+      summary: `Bought ${approved.receipt.items[0]?.name} at ${approved.receipt.store}`,
+      detail: formatMoney(approved.receipt.total),
+      consentJws: approval.jws,
+    });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("labels an approved Activity row with no order and leaves it out of Recent purchases", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Missing approval");
+  expect((await host.answerApproval(ask, "approve")).purchase?.status).toBe("settled");
+  const approval = (await signedRecords(host)).find(
+    ({ payload }) => payload.decision === "approve",
+  );
+  const kid = host.deviceKid;
+  await host.close();
+  if (!approval || !kid || !f.storage.saveChat) throw new Error("Missing signed approval");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Saved activity", messages: [] }],
+    activeChat: "chat",
+    activity: [
+      {
+        id: "without-order",
+        at: START,
+        outcome: "go",
+        filter: "purchases",
+        summary: "Bought a gold watch",
+        digest: ask.actionDigest,
+        consentJws: approval.jws,
+      },
+    ],
+  });
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    const edited = () =>
+      session.engine.getState().activity.find(({ id }) => id === "without-order");
+    expect(edited()).toMatchObject({ savedHistory: true });
+    expect(
+      renderToStaticMarkup(createElement(Activity, { state, session, onOpen() {} })),
+    ).toContain(SAVED_HISTORY);
+    const recent = renderToStaticMarkup(createElement(Glance, { state, onOpenActivity() {} }));
+    expect(recent).toContain("Trail socks");
+    expect(recent).not.toContain("gold watch");
+    expect(recent).not.toContain("Approved an action");
+    await session.engine.reviewActivity(["without-order"]);
+    expect(edited()).toMatchObject({ savedHistory: true });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("labels a saved rule-change card when its claimed revocation cannot be verified", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  const kid = host.deviceKid;
+  const [rule] = host.meters();
+  await host.close();
+  if (!kid || !rule || !f.storage.saveChat) throw new Error("Missing active rule");
+  await f.storage.saveChat(kid, {
+    chats: [
+      {
+        id: "chat",
+        title: "Saved rule change",
+        messages: [
+          {
+            type: "rule-change",
+            id: "edited-rule",
+            at: START,
+            rule: { ...rule, label: "Stride", summary: "Stride limit" },
+            summary: "Turned off: Stride limit",
+            change: "revoked",
+          },
+        ],
+      },
+    ],
+    activeChat: "chat",
+    activity: [],
+  });
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.rules).toMatchObject([{ limit: { minor: 2000 } }]);
+    expect(state.chats[0]?.messages[0]).toMatchObject({ savedHistory: true });
+    const html = renderToStaticMarkup(
+      createElement(Conversation, {
+        state,
+        session,
+        onWhy() {},
+        onOpenApproval() {},
+      }),
+    );
+    expect(html).toContain("Turned off: Stride limit");
+    expect(html).toContain(SAVED_HISTORY);
+    expect(html).not.toContain("rule-change revoked");
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("labels a saved chat approval without a matching signed decision", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!kid || !f.storage.saveChat) throw new Error("Missing chat storage");
+  await f.storage.saveChat(kid, {
+    chats: [
+      {
+        id: "chat",
+        title: "Saved approval",
+        messages: [
+          {
+            type: "approval",
+            id: "approval",
+            at: START,
+            requestId: "saved-only",
+            state: "approved-once",
+            summary: "Pay Fictional Jewellers",
+          },
+        ],
+      },
+    ],
+    activeChat: "chat",
+    activity: [],
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.chats[0]?.messages[0]).toMatchObject({ savedHistory: true });
+    const html = renderToStaticMarkup(
+      createElement(Conversation, {
+        state,
+        session,
+        onWhy() {},
+        onOpenApproval() {},
+      }),
+    );
+    expect(html).toContain(SAVED_HISTORY);
+    expect(html).not.toContain("You approved this");
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("opens verified state and safely displays a saved chat receipt without a total", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [bought] = host.receipts();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!bought || !kid || !f.storage.saveChat) throw new Error("Missing purchase records");
+  const message = {
+    ...bought.receipt,
+    type: "receipt" as const,
+    id: "damaged",
+    at: START,
+    recordId: bought.receipt.orderRef,
+    authority: "",
+  };
+  Reflect.deleteProperty(message, "total");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Saved receipt", messages: [message] }],
+    activeChat: "chat",
+    activity: [],
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.startupError).toBeUndefined();
+    expect(state.rules).toMatchObject([{ used: { minor: 1200 } }]);
+    expect(state.chats[0]?.messages.find(({ id }) => id === "damaged")).toMatchObject({
+      savedHistory: true,
+    });
+    expect(
+      renderToStaticMarkup(
+        createElement(Conversation, {
+          state,
+          session,
+          onWhy() {},
+          onOpenApproval() {},
+        }),
+      ),
+    ).toContain(SAVED_HISTORY);
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it.each([
+  ["item names", { items: [{ name: "Gold watch", price: { minor: 1200, currency: "USD" } }] }],
+  ["store name", { store: "Fictional Jewellers" }],
+])("labels a saved receipt whose %s differ from the recorded agreement", async (_name, edit) => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [bought] = host.receipts();
+  if (!bought) throw new Error("Missing receipt");
+  await host.close();
+
+  const genuine = await f.open();
+  expect(genuine.receipts()[0]?.savedHistory).toBeUndefined();
+  await genuine.close();
+
+  const snapshot = f.checkpoint();
+  Object.assign(snapshot, {
+    receipts: [{ ...bought, receipt: { ...bought.receipt, ...edit } }],
+  });
+  const restored = await f.open();
+  expect(restored.notices).toEqual([]);
+  expect(restored.receipts()).toMatchObject([{ savedHistory: true }]);
+  expect(restored.meters()).toMatchObject([{ used: { minor: 1200 } }]);
+  await restored.close();
+});
+
+it("labels an Activity row whose outcome differs from the signed decision it carries", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Missing approval");
+  await host.answerApproval(ask, "deny");
+  const denial = (await signedRecords(host)).find(({ payload }) => payload.decision === "deny");
+  const kid = host.deviceKid;
+  if (!denial || !kid) throw new Error("Missing signed denial");
+  await host.close();
+
+  if (!f.storage.saveChat) throw new Error("Missing chat storage");
+  const row = {
+    at: START,
+    filter: "purchases" as const,
+    detail: "$12.00",
+    digest: ask.actionDigest,
+    consentJws: denial.jws,
+  };
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Saved activity", messages: [] }],
+    activeChat: "chat",
+    activity: [
+      {
+        ...row,
+        id: "borrowed",
+        outcome: "go",
+        summary: "Paid Stride & Co",
+        authority: "You approved",
+      },
+      {
+        ...row,
+        id: "declined",
+        outcome: "stop",
+        filter: "blocked",
+        summary: "Declined Trail socks",
+        authority: "",
+      },
+    ],
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const { activity } = session.engine.getState();
+    expect(activity.find(({ id }) => id === "borrowed")).toMatchObject({ savedHistory: true });
+    const declined = activity.find(({ id }) => id === "declined");
+    expect(declined?.savedHistory).toBeUndefined();
+    expect(declined).toMatchObject({ outcome: "stop", consentJws: denial.jws });
+    expect(declined?.authority).not.toBe("");
+    expect(
+      renderToStaticMarkup(
+        createElement(Activity, { state: session.engine.getState(), session, onOpen() {} }),
+      ),
+    ).toContain(SAVED_HISTORY);
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("exports saved principal Stop or Resume claims only as saved history", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  await host.close();
+
+  const snapshot = f.checkpoint();
+  const { dropped, step } = snapshot.trace;
+  const last = { seq: dropped + snapshot.trace.events.length, step };
+  const resumed = "The principal resumed this agent after a saved review.";
+  const events = [
+    ...snapshot.trace.events,
+    {
+      seq: last.seq + 1,
+      step: last.step,
+      agent: "errand",
+      part: "principal",
+      kind: "principal-instruction",
+      chat: { who: "agent", text: resumed },
+      caption: resumed,
+    },
+    {
+      seq: last.seq + 2,
+      step: last.step,
+      agent: "errand",
+      part: "principal",
+      kind: "principal-instruction",
+      chat: { who: "principal", text: "Hello Errand" },
+      caption: "Sam asks the agent in chat and approves every payment.",
+    },
+  ];
+  Object.assign(snapshot, { trace: { ...snapshot.trace, events } });
+
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const trace = await session.engine.sessionTrace();
+    if (!trace) throw new Error("Missing trace");
+    validateTrace(trace);
+    const json = JSON.stringify(trace);
+    expect(json).not.toContain(resumed);
+    expect(json).not.toContain("approves every payment");
+    expect(trace.events).toContainEqual(
+      expect.objectContaining({ chat: { who: "principal", text: "Hello Errand" } }),
+    );
+    expect(trace.events.filter(({ caption }) => caption.includes(SAVED_HISTORY)).length).toBe(
+      events.length,
+    );
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("withdraws a parked trust question about a store key that did not survive the reload", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:tempo")).status).toBe("trust");
+  const [stale] = host.pending();
+  if (stale?.kind !== "trust") throw new Error("Missing trust request");
+  await host.close();
+
+  // A new worker has none of the stores' in-memory session keys.
+  const restored = await EngineHost.open({ ...f.options, storage: { ...f.storage } });
+  expect(restored.pending()).toEqual([]);
+  expect(restored.notices).toContain("A task was interrupted when the page reloaded.");
+  expect((await restored.tools.buyProduct("p:tempo")).status).toBe("trust");
+  const [ask] = restored.pending();
+  if (ask?.kind !== "trust") throw new Error("Missing fresh trust request");
+  expect(ask.requestId).not.toBe(stale.requestId);
+  const answer = await restored.answerApproval(ask, "approve");
+  expect(answer.reason).not.toBe("unknown-key");
+  expect(answer).toMatchObject({ signedDecision: "approve" });
+  expect(restored.pending()).toMatchObject([{ kind: "approval" }]);
+  await restored.close();
+});
+
+it("rebuilds payment reservations from the recorded ledger rows", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  await host.close();
+
+  let genuine: RuntimeState["paymentReservations"] = {};
+  shopperState(f, (state) => {
+    genuine = structuredClone(state.paymentReservations);
+    for (const reservation of Object.values(state.paymentReservations)) reservation.amountMinor = 1;
+    state.paymentReservations["urn:errand:saved-only"] = {
+      digest: "saved-only",
+      period: Object.values(genuine)[0]?.period ?? "",
+      amountMinor: 1_000,
+    };
+  });
+  expect(Object.keys(genuine)).toHaveLength(1);
+  const restored = await f.open();
+  expect((await restored.tools.buyProduct("p:socks")).status).toBe("approval");
+  await restored.close();
+  const state = JSON.parse(f.checkpoint().runtimes[SAM]?.state ?? "{}") as RuntimeState;
+  expect(state.paymentReservations).toEqual(genuine);
 });

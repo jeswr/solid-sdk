@@ -2,15 +2,18 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney } from "@jeswr/agent-consent";
-import { decodeJwt } from "jose";
+import type { OwnerApproval } from "@jeswr/agent-reference/host";
+import { decodeJwt, decodeProtectedHeader } from "jose";
 import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
 import type { Authorize, EngineOpenOptions, SettledPurchase } from "./host/persist.js";
+import { sameReceipt } from "./host/receipt-match.js";
 import { ruleViews } from "./host/rule-views.js";
 import type {
   GateStop,
   MortgageProgress,
   ProductQuery,
   PurchaseProgress,
+  PurchaseReceipt,
   SpendingLimit,
   SpendingMeter,
 } from "./host/tools.js";
@@ -27,6 +30,7 @@ import type {
 } from "./types.js";
 import type { WorkerHost } from "./worker/proxy.js";
 
+export { displayableReceipt } from "./host/receipt-match.js";
 export { AGENT_NAME, PERSONAS, PRINCIPAL, SIGN_INS } from "./presentation.js";
 export type { Authorize, SpendingLimit };
 export type MandateRuleView = ReturnType<EngineHost["mandateRules"]>[number];
@@ -55,6 +59,38 @@ export interface EngineOptions extends Omit<EngineOpenOptions, "commit"> {
 }
 
 export class StoppedError extends Error {}
+
+const SIGNED_AUTHORITY = {
+  approve: "You approved this on this device",
+  deny: "You declined this on this device",
+} as const;
+
+export const ACTIVITY_PAGE_SIZE = 20;
+
+function purchaseSummary(receipt: PurchaseReceipt) {
+  return `Bought ${receipt.items[0]?.name ?? "item"} at ${receipt.store}`;
+}
+
+/** The device-signed approval record for this action, when there is one. */
+function signedApproval(
+  jws: string | undefined,
+  signed: ReadonlySet<string>,
+  digest: string | undefined,
+): OwnerApproval | undefined {
+  if (!jws || !digest || !signed.has(jws)) return;
+  try {
+    const record = decodeJwt<OwnerApproval>(jws);
+    if (
+      decodeProtectedHeader(jws).typ === "awp-approval+jws" &&
+      record.type === "OwnerApproval" &&
+      record.actionDigest === digest &&
+      (record.decision === "approve" || record.decision === "deny")
+    )
+      return record;
+  } catch {
+    return;
+  }
+}
 
 const newChat = (): Chat => ({
   id: globalThis.crypto?.randomUUID?.() ?? "new-chat",
@@ -93,6 +129,7 @@ export class Engine {
   #listeners = new Set<() => void>();
   #current?: { ask: PrincipalAsk; chatId: string };
   #questionChat?: string;
+  #historyConsents = new Map<string, string>();
   #writes: Promise<void> = Promise.resolve();
   #run = new AbortController();
   #sessionKid?: string;
@@ -183,43 +220,51 @@ export class Engine {
       !saved.chats.some((chat) => chat?.id === saved.activeChat)
     )
       return;
-    const records = saved.activity.some(({ consentJws }) => consentJws)
-      ? (await host.exportRecords())?.records
-      : undefined;
+    this.#historyConsents = new Map(
+      saved.activity.flatMap(({ id, consentJws }) =>
+        typeof consentJws === "string" ? [[id, consentJws]] : [],
+      ),
+    );
+    const checked = await this.#checkActivity(saved.activity.slice(0, ACTIVITY_PAGE_SIZE));
     if (kid !== host.deviceKid || this.#closed) return;
-    const signed = new Set(records);
+    const activity = saved.activity.map((entry, index) => {
+      if (checked[index]) return checked[index];
+      const { consentJws: _consent, ...rest } = entry;
+      return { ...rest, savedHistory: true };
+    });
     const receipts = new Map(
       host
         .receipts()
         .filter(({ savedHistory }) => !savedHistory)
         .map(({ receipt }) => [receipt.orderRef, receipt]),
     );
-    const activity = saved.activity.map(({ savedHistory: _history, consentJws, ...entry }) => {
-      const verified =
-        !!consentJws &&
-        signed.has(consentJws) &&
-        !!entry.digest &&
-        decodeJwt(consentJws).actionDigest === entry.digest &&
-        (!entry.orderRef || receipts.has(entry.orderRef));
-      return {
-        ...entry,
-        ...(entry.authority === "You completed a face check"
-          ? { authority: "Simulated face check" }
-          : {}),
-        ...(verified ? { consentJws } : { savedHistory: true }),
-      };
-    });
+    const pending = new Map(
+      host.pending().map(({ actionDigest, chatText }) => [actionDigest, chatText]),
+    );
+    const approved = new Map(
+      activity.flatMap(({ digest, summary, consentJws, orderRef, outcome }) =>
+        digest && consentJws && orderRef && outcome === "go" ? [[digest, summary]] : [],
+      ),
+    );
     const chats = saved.chats.map((chat: Chat) => ({
       ...chat,
       messages: chat.messages.map((message) => {
-        if (message.type === "limit-chip") return { ...message, savedHistory: true };
+        if (message.type === "limit-chip" || message.type === "rule-change")
+          return { ...message, savedHistory: true };
+        if (message.type === "approval") {
+          const { savedHistory: _history, ...rest } = message;
+          const summary =
+            message.state === "pending"
+              ? pending.get(message.requestId)
+              : message.state === "approved-once"
+                ? approved.get(message.requestId)
+                : undefined;
+          return summary === undefined ? { ...rest, savedHistory: true } : { ...rest, summary };
+        }
         if (message.type !== "receipt") return message;
         const { savedHistory: _history, ...rest } = message;
         const receipt = receipts.get(message.orderRef);
-        return receipt &&
-          receipt.store === message.store &&
-          JSON.stringify(receipt.items) === JSON.stringify(message.items) &&
-          JSON.stringify(receipt.total) === JSON.stringify(message.total)
+        return receipt && sameReceipt(receipt, message)
           ? { ...rest, authority: "" }
           : { ...rest, savedHistory: true };
       }),
@@ -233,6 +278,90 @@ export class Engine {
     )
       await this.#saveChat(() => chat, undefined, kid);
     else this.#update(chat);
+  }
+
+  async #checkActivity(
+    entries: readonly ActivityEntry[],
+    archived = false,
+  ): Promise<ActivityEntry[]> {
+    const host = this.#getHost();
+    const recent = new Map<string, Pick<SettledPurchase, "receipt" | "receiptJws" | "agreement">>(
+      host
+        .receipts()
+        .filter(({ savedHistory }) => !savedHistory)
+        .map((record) => [record.receipt.orderRef, record]),
+    );
+    const consent = entries.map(
+      ({ id, consentJws }) => consentJws ?? this.#historyConsents.get(id),
+    );
+    const candidates = archived
+      ? entries.flatMap(({ orderRef, receiptJws }) =>
+          orderRef && receiptJws && !recent.has(orderRef) ? [{ orderRef, receiptJws }] : [],
+        )
+      : [];
+    const records = [...new Set(consent.filter((jws): jws is string => typeof jws === "string"))];
+    const [verified, older] = await Promise.all([
+      records.length ? host.verifyRecords(records) : [],
+      candidates.length ? host.archivedReceipts(candidates) : [],
+    ]);
+    const signed = new Set(verified);
+    for (const record of older) if (record) recent.set(record.receipt.orderRef, record);
+    return entries.map(({ savedHistory: _history, consentJws: _consent, ...entry }, index) => {
+      const jws = consent[index];
+      const approval = signedApproval(jws, signed, entry.digest);
+      const decision = approval?.decision;
+      const purchase = entry.orderRef ? recent.get(entry.orderRef) : undefined;
+      const order =
+        purchase && (!entry.receiptJws || purchase.receiptJws === entry.receiptJws)
+          ? purchase
+          : undefined;
+      const matches =
+        decision &&
+        entry.outcome === (decision === "approve" ? "go" : "stop") &&
+        (entry.orderRef || entry.filter === "purchases"
+          ? decision === "approve" &&
+            order?.agreement &&
+            approval.payment?.termsDigest === order.agreement
+          : true);
+      if (!matches || !decision)
+        return {
+          ...entry,
+          ...(entry.authority === "You completed a face check"
+            ? { authority: "Simulated face check" }
+            : {}),
+          savedHistory: true,
+        };
+      return {
+        ...entry,
+        consentJws: jws,
+        authority: SIGNED_AUTHORITY[decision],
+        ...(order
+          ? {
+              filter: "purchases",
+              summary: purchaseSummary(order.receipt),
+              detail: formatMoney(order.receipt.total),
+            }
+          : {
+              summary: decision === "approve" ? "Approved an action" : "Declined an action",
+              detail: undefined,
+            }),
+      };
+    });
+  }
+
+  async reviewActivity(ids: readonly string[]) {
+    const kid = this.#sessionKid;
+    const requested = new Set(ids);
+    const entries = this.#state.activity.filter(
+      ({ id, savedHistory }) => requested.has(id) && savedHistory,
+    );
+    if (!entries.length) return;
+    const checked = await this.#checkActivity(entries, true);
+    if (this.#closed || kid !== this.#sessionKid) return;
+    const replacements = new Map(entries.map((entry, index) => [entry, checked[index]]));
+    this.#update({
+      activity: this.#state.activity.map((entry) => replacements.get(entry) ?? entry),
+    });
   }
 
   #saveChat(
@@ -251,7 +380,16 @@ export class Engine {
       let saveFailed = this.#chatSaveFailed;
       if (kid && this.#host?.readOnly === false && this.#storage.saveChat) {
         try {
-          await this.#storage.saveChat(kid, { chats, activeChat, activity, usedLive });
+          const storedActivity = activity.map((entry) => {
+            const consentJws = this.#historyConsents.get(entry.id);
+            return consentJws && !entry.consentJws ? { ...entry, consentJws } : entry;
+          });
+          await this.#storage.saveChat(kid, {
+            chats,
+            activeChat,
+            activity: storedActivity,
+            usedLive,
+          });
           saveFailed = false;
         } catch {
           saveFailed = true;
@@ -294,6 +432,7 @@ export class Engine {
       this.#current = undefined;
       this.#trace = undefined;
       this.#questionChat = undefined;
+      this.#historyConsents.clear();
       this.#chatSaveFailed = false;
       this.#update({
         ...initialState(),
@@ -501,7 +640,7 @@ export class Engine {
     this.#messages(chatId, (chat) =>
       chat.messages.map((message) =>
         message.type === "approval" && message.requestId === id && message.state === "pending"
-          ? { ...message, state, resolvedAt: at }
+          ? { ...message, state, resolvedAt: at, savedHistory: undefined }
           : message,
       ),
     );
@@ -777,7 +916,15 @@ export class Engine {
     if (progress.intervention) this.#blocked(chatId, progress.intervention);
   }
 
-  #projectReceipt({ receipt, receiptJws, chatId, at, savedHistory, restored }: SettledPurchase) {
+  #projectReceipt({
+    receipt,
+    receiptJws,
+    chatId,
+    at,
+    savedHistory,
+    restored,
+    consent,
+  }: SettledPurchase) {
     if (this.#state.activity.some(({ orderRef }) => orderRef === receipt.orderRef)) return;
     const recordId = receipt.orderRef;
     const entry: ActivityEntry = {
@@ -785,10 +932,11 @@ export class Engine {
       at,
       outcome: "go",
       filter: "purchases",
-      summary: `Bought ${receipt.items[0]?.name ?? "item"} at ${receipt.store}`,
+      summary: purchaseSummary(receipt),
       detail: formatMoney(receipt.total),
       orderRef: receipt.orderRef,
       receiptJws,
+      ...(consent ? { digest: consent.digest, consentJws: consent.jws } : {}),
       ...(restored ? { savedHistory: true } : {}),
     };
     const lines: ChatMessage[] = [

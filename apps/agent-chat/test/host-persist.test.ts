@@ -22,6 +22,7 @@ import {
   calculateJwkThumbprint,
   compactVerify,
   decodeJwt,
+  decodeProtectedHeader,
   exportJWK,
   generateKeyPair,
   importJWK,
@@ -31,7 +32,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SampleFn } from "../src/engine/core.js";
 import { EngineHost } from "../src/engine/host/host.js";
-import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
+import {
+  type AuthorizationResult,
+  type EngineSnapshot,
+  LEDGER_HEAD_TYP,
+  sign,
+} from "../src/engine/host/persist.js";
 import {
   ERRAND,
   encodePayload,
@@ -1213,13 +1219,16 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const f = fixture();
     const signing = vi.spyOn(crypto.subtle, "sign");
     const principalSignatures = () =>
-      signing.mock.calls.filter(
-        ([algorithm]) =>
-          algorithm === "ECDSA" || (typeof algorithm === "object" && algorithm.name === "ECDSA"),
-      );
+      signing.mock.calls
+        .filter(
+          ([algorithm]) =>
+            algorithm === "ECDSA" || (typeof algorithm === "object" && algorithm.name === "ECDSA"),
+        )
+        .map(([, , bytes]) => decodeProtectedHeader(`${new TextDecoder().decode(bytes)}.`).typ);
     try {
       const first = await f.open(false, true);
-      expect(principalSignatures()).toHaveLength(0);
+      const runtimeCount = Object.keys(f.savedRow()[1].snapshot.runtimes).length;
+      expect(principalSignatures()).toEqual(Array(runtimeCount).fill(LEDGER_HEAD_TYP));
       expect(f.options.authorize).not.toHaveBeenCalled();
       await first.setMandate(first.mandateDraft());
       const initial = f.savedRow()[1].snapshot.runtimes[SAM]?.representation;
@@ -1228,15 +1237,29 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       const changed = required(f.savedRow()[1].snapshot.runtimes[SAM]?.representation);
       expect(changed).not.toBe(initial);
       expect(decodeJwt(changed).issuedAt).toBe(f.options.now().toISOString());
-      expect(principalSignatures()).toHaveLength(4);
+      expect(principalSignatures().filter((typ) => typ !== LEDGER_HEAD_TYP)).toEqual([
+        "awp-mandate+jws",
+        "awp-representation+jws",
+        "awp-mandate+jws",
+        "awp-representation+jws",
+      ]);
+      expect(principalSignatures().filter((typ) => typ === LEDGER_HEAD_TYP)).toHaveLength(
+        runtimeCount * 3,
+      );
       await first.close();
 
+      const savedBeforeReload = f.savedRow()[1].snapshot;
       signing.mockClear();
       f.options.authorize.mockClear();
       const create = vi.spyOn(AgentRuntime, "create");
       try {
-        const restored = await f.open();
+        const restored = await EngineHost.open({
+          ...f.options,
+          storage: f.storage,
+          peers: f.peers(),
+        });
         expect(restored.notices).toEqual([]);
+        expect(f.savedRow()[1].snapshot).toBe(savedBeforeReload);
         expect(f.savedRow()[1].snapshot.runtimes[SAM]?.representation).toBe(changed);
         expect(
           create.mock.calls.find(([options]) => options.identity.actor === ERRAND)?.[0],
@@ -1879,7 +1902,38 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     expect(f.savedRow()[1].snapshot.principal.kid).not.toBe(saved.principal.kid);
   });
 
-  it("moves older inline ledger entries to rows while preserving spent amounts", async () => {
+  it("discards a genuinely unsigned inline snapshot and preserves its Stop", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await limit(host, 2000);
+    expect((await host.tools.buyProduct(socks)).status).toBe("settled");
+    await host.stop();
+    const kid = host.deviceKid;
+    await host.close();
+    const saved = (await f.storage.load()).snapshot as EngineSnapshot;
+    const [key] = f.savedRow();
+    for (const runtime of Object.values(saved.runtimes))
+      Reflect.deleteProperty(runtime, "ledgerHeadSeal");
+    f.rows().set(key, { snapshot: { ...saved, version: 2 } });
+    for (const [ledgerKey] of f.ledgerRows()) f.rows().delete(ledgerKey);
+
+    const restored = await f.open();
+    try {
+      expect(restored.stopped).toBe(true);
+      expect(restored.deviceKid).not.toBe(kid);
+      expect(restored.hasMandate).toBe(false);
+      expect(restored.notices).toContain(
+        "Your saved session had no signed ledger tips and was discarded.",
+      );
+      const records = required(await restored.exportRecords());
+      expect(records.records.map((jws) => decodeJwt(jws))).toMatchObject([{ action: "stop" }]);
+      await expect(restored.tools.searchProducts("shoes")).rejects.toThrow("stopped-by-principal");
+    } finally {
+      await restored.close();
+    }
+  });
+
+  it("moves signed inline ledger entries to rows while preserving spent amounts", async () => {
     const f = fixture();
     const host = await f.open();
     await limit(host, 2000);

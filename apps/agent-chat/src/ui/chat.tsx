@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
-import { AGENT_NAME, PRINCIPAL } from "../engine/engine.js";
+import { AGENT_NAME, displayableReceipt, PRINCIPAL } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
 import {
   type ActivityCheck,
@@ -349,6 +349,12 @@ function Message({
         </div>
       );
     case "receipt":
+      if (!displayableReceipt(m))
+        return (
+          <div className="msg indent">
+            <div className="card card-pad muted">{SAVED_HISTORY}</div>
+          </div>
+        );
       return (
         <div className="msg indent">
           <div className="card card-pad">
@@ -457,12 +463,13 @@ function Message({
             onClick={pending ? onOpenApproval : undefined}
             disabled={!pending}
           >
-            <Icon name={pending ? "shield" : "check"} size={16} />
-            {words[m.state]}: {m.summary}
+            {!m.savedHistory && <Icon name={pending ? "shield" : "check"} size={16} />}
+            {m.savedHistory ? m.summary : `${words[m.state]}: ${m.summary}`}
             {m.resolvedAt && !pending
               ? ` · ${new Date(m.resolvedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
               : ""}
           </button>
+          {m.savedHistory && <div className="sub">{SAVED_HISTORY}</div>}
           {checks}
         </div>
       );
@@ -494,6 +501,15 @@ function Message({
         </div>
       );
     case "rule-change": {
+      if (m.savedHistory)
+        return (
+          <div className="msg indent">
+            <div className="rule-change">
+              <span>{m.summary}</span>
+              <span className="sub">{SAVED_HISTORY}</span>
+            </div>
+          </div>
+        );
       const live = m.change !== "revoked" && m.undoUntil && Date.parse(m.undoUntil) > Date.now();
       const active = state.rules.some((r) => r.store === m.rule.store);
       return (

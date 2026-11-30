@@ -77,6 +77,9 @@ function commands(
     recordInstruction: (text: string) => host.recordInstruction(text),
     markLiveUsed: () => host.markLiveUsed(),
     exportRecords: () => host.exportRecords(),
+    verifyRecords: (records: readonly string[]) => host.verifyRecords(records),
+    archivedReceipts: (candidates: Parameters<EngineHost["archivedReceipts"]>[0]) =>
+      host.archivedReceipts(candidates),
     compactTrace: async () => compactTrace(await host.trace(true)),
     activityChecks: async (entry: TraceLink) =>
       traceChecks((await activityTrace()).events, entry, host.savedTraceThrough),

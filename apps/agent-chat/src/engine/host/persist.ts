@@ -26,6 +26,7 @@ import {
   compactVerify,
   decodeJwt,
   importJWK,
+  type JWK,
 } from "jose";
 import {
   type EngineStorage,
@@ -39,6 +40,22 @@ import type { PrincipalSignKind } from "./world.js";
 export const SAVE_FAILED = "This session could not be saved. The agent has stopped.";
 export const DISCARDED = "The saved session could not be verified and was discarded.";
 export const TRACE_LIMIT = 10_000;
+export const RECENT_RECEIPTS = 3;
+export const PAYMENT_TRANSFER = "errand-payment-transfer";
+/** The device principal seals each ledger boundary under this type, used for nothing else. */
+export const LEDGER_SEAL_TYP = "errand-ledger-checkpoint+jws";
+export const LEDGER_HEAD_TYP = "errand-ledger-head+jws";
+type LedgerSignature = typeof LEDGER_SEAL_TYP | typeof LEDGER_HEAD_TYP;
+type SignLedger = (bytes: Uint8Array<ArrayBuffer>, typ: LedgerSignature) => Promise<string>;
+/** The device principal seals a parked purchase's store public keys under this type. */
+export const STORE_KEYS_TYP = "errand-store-keys+jws";
+const STORE_KEYS = "ErrandStoreKeys";
+
+export class UnsignedLedgerError extends Error {
+  constructor() {
+    super("Your saved session had no signed ledger tips and was discarded.");
+  }
+}
 
 type SignedKind = Exclude<PrincipalSignKind, "awp-representation+jws">;
 
@@ -80,6 +97,10 @@ export interface RuntimeCheckpoint {
   readonly entries: readonly LedgerEntry[];
   readonly ledgerFrom?: number;
   readonly ledgerThrough?: number;
+  /** Device principal signature over the boundary row at `ledgerFrom`. */
+  readonly ledgerSeal?: string;
+  /** Device principal signature over the committed tip, including any suffix. */
+  readonly ledgerHeadSeal: string;
 }
 
 export interface PausedPurchase {
@@ -89,7 +110,8 @@ export interface PausedPurchase {
   readonly invoice: string;
   readonly payment?: string;
   readonly chatId?: string;
-  readonly merchantProof?: Pick<SigningKey, "kid" | "alg" | "publicJwk">;
+  /** The store's public keys at the time it signed the parked messages, sealed by this device. */
+  readonly storeKeys?: string;
 }
 
 export interface SettledPurchase {
@@ -99,6 +121,8 @@ export interface SettledPurchase {
   readonly at: string;
   readonly savedHistory?: boolean;
   readonly restored?: boolean;
+  readonly agreement?: string;
+  readonly consent?: { readonly digest: string; readonly jws: string };
 }
 
 export interface TraceCheckpoint {
@@ -148,6 +172,7 @@ export interface EngineSnapshot extends CheckpointData {
 
 export interface EngineCheckpoint extends CheckpointData {
   readonly stopped: boolean;
+  readonly paymentTransfers: PaymentLedger["entries"];
   readonly runtimes: Readonly<
     Record<string, Omit<RuntimeCheckpoint, "state"> & { state?: string }>
   >;
@@ -235,7 +260,7 @@ export async function sessionPrincipal(saved?: DeviceKey): Promise<DeviceKey> {
 export async function sign(
   key: DeviceKey,
   bytes: Uint8Array,
-  typ: PrincipalSignKind,
+  typ: PrincipalSignKind | LedgerSignature | typeof STORE_KEYS_TYP,
 ): Promise<string> {
   const jws = await new CompactSign(bytes)
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ })
@@ -244,8 +269,130 @@ export async function sign(
   return jws;
 }
 
-export async function runtimeCursor(saved?: RuntimeCheckpoint): Promise<RuntimeCursor> {
-  if (!saved) return new RuntimeCursor(new MemoryStateStore(), new MemoryLedger());
+export interface CursorOptions {
+  /** The runtime this ledger belongs to, bound into every boundary seal. */
+  readonly runtime: string;
+  /** The device principal's public key, which must have sealed any saved boundary. */
+  readonly principal: JWK;
+  /** The complete set of tips committed together with this runtime's tip. */
+  readonly ledgerCommit?: string;
+  /** The payment provider whose verified receipts a boundary carries for this runtime. */
+  readonly receiptIssuer?: string;
+}
+
+export function ledgerCommitment(runtimes: readonly (readonly [string, number, LedgerHead])[]) {
+  return digestOf(
+    Object.fromEntries(runtimes.map(([id, from, { seq, hash }]) => [id, { from, seq, hash }])),
+  );
+}
+
+function sealPayload(
+  typ: LedgerSignature,
+  runtime: string,
+  { seq, hash }: LedgerHead,
+  ledgerCommit?: string,
+) {
+  const type = typ === LEDGER_SEAL_TYP ? "ErrandLedgerCheckpoint" : "ErrandLedgerHead";
+  return new TextEncoder().encode(JSON.stringify({ type, runtime, seq, hash, ledgerCommit }));
+}
+
+/** Check the device principal's seal before using any of the ledger's evidence. */
+async function verifySeal(
+  typ: LedgerSignature,
+  seal: unknown,
+  head: LedgerHead | undefined,
+  { runtime, principal, ledgerCommit }: CursorOptions,
+): Promise<void> {
+  if (typeof seal !== "string" || !head) corrupt();
+  let verified: Awaited<ReturnType<typeof compactVerify>>;
+  try {
+    verified = await compactVerify(seal, await importJWK(principal, "ES256"), {
+      algorithms: ["ES256"],
+    });
+  } catch {
+    corrupt();
+  }
+  const { protectedHeader, payload } = verified;
+  const expected = new TextDecoder().decode(
+    sealPayload(typ, runtime, head, typ === LEDGER_HEAD_TYP ? ledgerCommit : undefined),
+  );
+  if (
+    protectedHeader.typ !== typ ||
+    protectedHeader.kid !== (await calculateJwkThumbprint(principal)) ||
+    new TextDecoder().decode(payload) !== expected
+  )
+    corrupt();
+}
+
+type PublicKey = Pick<SigningKey, "kid" | "publicJwk">;
+
+interface StoreKeys {
+  readonly store: string;
+  readonly checkout: string;
+  readonly actor: PublicKey;
+  readonly source: PublicKey;
+}
+
+export function storeKeysPayload({ store, checkout, actor, source }: StoreKeys) {
+  const key = ({ kid, publicJwk }: PublicKey) => ({ kid, publicJwk });
+  return new TextEncoder().encode(
+    JSON.stringify({ type: STORE_KEYS, store, checkout, actor: key(actor), source: key(source) }),
+  );
+}
+
+/** Read store public keys this device sealed for a parked purchase, or nothing. */
+export async function verifyStoreKeys(
+  jws: unknown,
+  principal: JWK,
+  expected: Pick<StoreKeys, "store" | "checkout">,
+): Promise<Pick<StoreKeys, "actor" | "source"> | undefined> {
+  if (typeof jws !== "string") return;
+  try {
+    const { protectedHeader, payload } = await compactVerify(
+      jws,
+      await importJWK(principal, "ES256"),
+      {
+        algorithms: ["ES256"],
+      },
+    );
+    if (
+      protectedHeader.typ !== STORE_KEYS_TYP ||
+      protectedHeader.kid !== (await calculateJwkThumbprint(principal))
+    )
+      return;
+    const keys = JSON.parse(new TextDecoder().decode(payload)) as StoreKeys & { type: string };
+    if (
+      keys.type !== STORE_KEYS ||
+      keys.store !== expected.store ||
+      keys.checkout !== expected.checkout
+    )
+      return;
+    for (const { kid, publicJwk } of [keys.actor, keys.source])
+      if (publicJwk?.crv !== "Ed25519" || kid !== (await calculateJwkThumbprint(publicJwk))) return;
+    return { actor: keys.actor, source: keys.source };
+  } catch {
+    return;
+  }
+}
+
+/** Whether a saved snapshot's shopper state says stopped, read without trusting anything else. */
+export function savedEngineStop(snapshot: unknown, runtime: string): boolean {
+  try {
+    const runtimes = (snapshot as { runtimes?: Record<string, { state?: unknown }> } | undefined)
+      ?.runtimes;
+    const state = runtimes?.[runtime]?.state;
+    if (typeof state !== "string") return false;
+    return (JSON.parse(state) as RuntimeState).principalControl?.stopped === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function runtimeCursor(
+  saved: RuntimeCheckpoint | undefined,
+  options: CursorOptions,
+): Promise<RuntimeCursor> {
+  if (!saved) return new RuntimeCursor(new MemoryStateStore(), new MemoryLedger(), options);
   if (
     typeof saved.state !== "string" ||
     typeof saved.mandate !== "string" ||
@@ -264,10 +411,44 @@ export async function runtimeCursor(saved?: RuntimeCheckpoint): Promise<RuntimeC
   const restored = state.load();
   const head = restored.ledgerAuditHead;
   if (!head) corrupt();
+  await verifySeal(LEDGER_HEAD_TYP, saved.ledgerHeadSeal, head, options);
   const ledger = MemoryLedger.from(saved.entries, { expectedHead: head });
-  const cursor = new RuntimeCursor(state, ledger, restored, saved.ledgerFrom);
-  cursor.restoreLedgerState(restored, saved.mandate);
-  return cursor;
+  const from = saved.ledgerFrom ?? 1;
+  if (from > 1)
+    await verifySeal(
+      LEDGER_SEAL_TYP,
+      saved.ledgerSeal,
+      ledger.entries().find(({ seq }) => seq === from),
+      options,
+    );
+  return new RuntimeCursor(state, ledger, options, restored, saved);
+}
+
+/** A payment receipt the engine recorded after verifying it, keyed by the receipt id. */
+export interface RecordedReceipt {
+  readonly order: string;
+  readonly ledgerReference: string;
+  readonly agreement: string;
+}
+
+/** The recorded terms of a paid agreement, keyed by its terms digest. */
+export interface RecordedTerms {
+  readonly service: string;
+  readonly invoice: string;
+  readonly payee: string;
+  readonly amount: string;
+  readonly currency: string;
+}
+
+function lastAppliedStop(entries: readonly LedgerEntry[]): boolean | undefined {
+  const applied = entries.findLast(
+    ({ record }) =>
+      record.type === "principal-instruction" &&
+      record.producer !== "core" &&
+      record.outcome === "applied" &&
+      (record.action === "stop" || record.action === "resume"),
+  );
+  return applied && applied.record.action === "stop";
 }
 
 interface CheckpointEvidence {
@@ -275,22 +456,80 @@ interface CheckpointEvidence {
   readonly revocations: RuntimeState["revokedMandates"];
   readonly grant?: LedgerEntry;
   readonly verification?: LedgerEntry;
-  readonly verificationMaterial?: Record<string, string>;
+  readonly reservations?: Record<string, { period: string; amountMinor: number }>;
+  readonly receiptProofs?: readonly string[];
+  readonly receipts?: Record<string, RecordedReceipt>;
+  readonly agreements?: Record<string, RecordedTerms>;
+  readonly stopped?: boolean;
+  readonly paymentTip?: Pick<PaymentLedger["entries"][number], "sequence" | "digest">;
 }
 
-function ledgerEvidence(entries: readonly LedgerEntry[], prior?: CheckpointEvidence) {
+const text = (value: unknown): value is string => typeof value === "string";
+
+export function paymentTransfers(entries: readonly LedgerEntry[]) {
+  return entries.flatMap(({ record }) =>
+    record.type === PAYMENT_TRANSFER && record.producer !== "core"
+      ? [record.transfer as PaymentLedger["entries"][number]]
+      : [],
+  );
+}
+
+function recordedTerms(record: LedgerEntry["record"]): RecordedTerms | undefined {
+  const terms = record.terms as Record<string, unknown> | undefined;
+  const compensation = terms?.compensation as Record<string, unknown> | undefined;
+  if (
+    !text(terms?.service) ||
+    !text(terms.invoice) ||
+    !text(compensation?.payee) ||
+    !text(compensation.amount) ||
+    !text(compensation.currency)
+  )
+    return;
+  return {
+    service: terms.service,
+    invoice: terms.invoice,
+    payee: compensation.payee,
+    amount: compensation.amount,
+    currency: compensation.currency,
+  };
+}
+
+function ledgerEvidence(
+  entries: readonly LedgerEntry[],
+  prior?: CheckpointEvidence,
+  receiptIssuer?: string,
+) {
   const totals = new Map(Object.entries(prior?.totals ?? {}));
   const revocations = new Map(prior?.revocations.map((entry) => [entry.id, entry]));
-  const verificationMaterial = new Map(Object.entries(prior?.verificationMaterial ?? {}));
+  const reservations = new Map(Object.entries(prior?.reservations ?? {}));
+  const receiptProofs = new Set(prior?.receiptProofs);
+  const receipts = new Map(Object.entries(prior?.receipts ?? {}));
+  const agreements = new Map(Object.entries(prior?.agreements ?? {}));
   for (const { record, at } of entries) {
     if (record.producer === "core") continue;
-    if (
-      record.type === "verification" &&
-      record.outcome === "valid" &&
-      typeof record.attributedTo === "string" &&
-      typeof record.verificationMaterial === "string"
-    )
-      verificationMaterial.set(record.attributedTo, record.verificationMaterial);
+    if (receiptIssuer) {
+      if (
+        record.type === "verification" &&
+        record.outcome === "valid" &&
+        record.attributedTo === receiptIssuer &&
+        text(record.protectedObject)
+      )
+        receiptProofs.add(record.protectedObject);
+      if (
+        record.type === "payment-receipt-recorded" &&
+        text(record.receipt) &&
+        text(record.order) &&
+        text(record.ledgerReference) &&
+        text(record.agreement)
+      )
+        receipts.set(record.receipt, {
+          order: record.order,
+          ledgerReference: record.ledgerReference,
+          agreement: record.agreement,
+        });
+      const terms = record.type === "agreement" ? recordedTerms(record) : undefined;
+      if (terms && text(record.termsDigest)) agreements.set(record.termsDigest, terms);
+    }
     if (
       record.type === "payment-reserved" &&
       typeof record.period === "string" &&
@@ -301,6 +540,11 @@ function ledgerEvidence(entries: readonly LedgerEntry[], prior?: CheckpointEvide
       const total = (totals.get(record.period) ?? 0) + record.amountMinor;
       if (!Number.isSafeInteger(total)) corrupt();
       totals.set(record.period, total);
+      if (text(record.releaseId))
+        reservations.set(record.releaseId, {
+          period: record.period,
+          amountMinor: record.amountMinor,
+        });
     }
     if (
       record.type === "mandate-revoked" &&
@@ -322,7 +566,14 @@ function ledgerEvidence(entries: readonly LedgerEntry[], prior?: CheckpointEvide
   return {
     totals: Object.fromEntries(totals),
     revocations: [...revocations.values()],
-    verificationMaterial: Object.fromEntries(verificationMaterial),
+    reservations: Object.fromEntries(reservations),
+    ...(receiptIssuer
+      ? {
+          receiptProofs: [...receiptProofs],
+          receipts: Object.fromEntries(receipts),
+          agreements: Object.fromEntries(agreements),
+        }
+      : {}),
   };
 }
 
@@ -360,17 +611,25 @@ export class RuntimeCursor {
   #revision: number;
   #base: LedgerHead & { readonly record?: LedgerEntry["record"] };
   #evidence?: CheckpointEvidence;
+  #archivedStop?: boolean;
+  #seal?: string;
+  #headSeal?: string;
+  #ledgerCommit?: string;
+  readonly #options: CursorOptions;
 
   constructor(
     readonly state: MemoryStateStore,
     readonly ledger: MemoryLedger,
+    options: CursorOptions,
     restored?: RuntimeState,
-    ledgerFrom = 1,
+    saved?: Pick<RuntimeCheckpoint, "ledgerFrom" | "ledgerSeal" | "ledgerHeadSeal">,
   ) {
+    this.#options = options;
     this.#head = restored ? ledger.head() : LEDGER_GENESIS;
     this.#revision = restored ? state.revision : -1;
     this.#stateHead = restored?.ledgerAuditHead;
     this.#restored = restored;
+    const ledgerFrom = saved?.ledgerFrom ?? 1;
     const boundary =
       ledgerFrom > 1 ? ledger.entries().find(({ seq }) => seq === ledgerFrom) : undefined;
     if (
@@ -384,13 +643,72 @@ export class RuntimeCursor {
       corrupt();
     this.#base = boundary ?? LEDGER_GENESIS;
     this.#evidence = boundary?.record.errandEvidence as CheckpointEvidence | undefined;
+    this.#seal = boundary ? saved?.ledgerSeal : undefined;
+    this.#headSeal = saved?.ledgerHeadSeal;
+    this.#ledgerCommit = options.ledgerCommit;
   }
 
-  restoreLedgerState(state: RuntimeState, signedMandate: string): void {
-    const { totals, revocations } = ledgerEvidence(
+  get hasBoundary(): boolean {
+    return this.#base.seq > 0;
+  }
+
+  get ledgerFrom(): number {
+    return this.#base.seq || 1;
+  }
+
+  get paymentTip(): CheckpointEvidence["paymentTip"] {
+    const last = paymentTransfers(this.ledger.entriesSince(this.#base)).at(-1);
+    return last ? { sequence: last.sequence, digest: last.digest } : this.#evidence?.paymentTip;
+  }
+
+  async archive(load: () => Promise<StoredEngine>): Promise<readonly LedgerEntry[]> {
+    const head = this.#head;
+    const saved = readSnapshot(await load());
+    const entries = saved?.runtimes[this.#options.runtime]?.entries;
+    if (!entries || entries.length < head.seq) corrupt();
+    // The head is already authenticated. Require the entire prefix back to genesis.
+    return MemoryLedger.from(entries.slice(0, head.seq), { expectedHead: head }).entries();
+  }
+
+  #ledgerEvidence() {
+    return ledgerEvidence(
       this.ledger.entriesSince(this.#base),
       this.#evidence,
+      this.#options.receiptIssuer,
     );
+  }
+
+  #ledgerStopped(): boolean | undefined {
+    return (
+      lastAppliedStop(this.ledger.entriesSince(this.#base)) ??
+      (this.hasBoundary ? (this.#evidence?.stopped ?? this.#archivedStop) : false)
+    );
+  }
+
+  async restoreStop(load: () => Promise<StoredEngine>): Promise<boolean> {
+    const stopped = this.#ledgerStopped();
+    if (stopped !== undefined) return stopped;
+    // Older sealed boundaries did not carry principal control. Verify the archived prefix.
+    this.#archivedStop = lastAppliedStop(await this.archive(load)) ?? false;
+    return this.#archivedStop;
+  }
+
+  /** Verified receipt evidence: provider proofs, recorded receipts and their agreed terms. */
+  receiptEvidence(archive?: readonly LedgerEntry[]) {
+    const { receiptProofs, receipts, agreements } = archive
+      ? ledgerEvidence(archive, undefined, this.#options.receiptIssuer)
+      : this.#ledgerEvidence();
+    return {
+      proofs: new Set(receiptProofs),
+      receipts: new Map(Object.entries(receipts ?? {})),
+      agreements: new Map(Object.entries(agreements ?? {})),
+    };
+  }
+
+  restoreLedgerState(signedMandate: string): void {
+    const state = this.#restored;
+    if (!state) return;
+    const { totals, revocations, reservations } = this.#ledgerEvidence();
     const grant = this.mandateGrant;
     // Preserve the existing discard path for an inconsistent active revocation.
     if (
@@ -403,6 +721,15 @@ export class RuntimeCursor {
       corrupt();
     state.paymentTotals = totals;
     state.revokedMandates = revocations;
+    // The recorded rows carry each reservation's amount and period, not its action digest.
+    // Keep a saved digest only beside a recorded reservation, with the recorded amount.
+    const saved = state.paymentReservations ?? {};
+    state.paymentReservations = Object.fromEntries(
+      Object.entries(reservations).flatMap(([id, { period, amountMinor }]) => {
+        const digest = Object.hasOwn(saved, id) ? saved[id]?.digest : undefined;
+        return typeof digest === "string" ? [[id, { digest, period, amountMinor }]] : [];
+      }),
+    );
     const mandate = signedMandate ? decodeJwt(signedMandate) : undefined;
     state.mandateVersions =
       typeof mandate?.id === "string" &&
@@ -425,22 +752,6 @@ export class RuntimeCursor {
     );
   }
 
-  verifiedKey(subject: string, kid: string): boolean {
-    return (
-      this.#evidence?.verificationMaterial?.[subject] === kid ||
-      this.ledger
-        .entriesSince(this.#base)
-        .some(
-          ({ record }) =>
-            record.type === "verification" &&
-            record.producer !== "core" &&
-            record.outcome === "valid" &&
-            record.attributedTo === subject &&
-            record.verificationMaterial === kid,
-        )
-    );
-  }
-
   #startupEvidence(mandate: string | undefined, representation: string | undefined) {
     const entries = this.ledger.entriesSince(this.#base);
     const prior = this.#evidence?.verification;
@@ -452,12 +763,57 @@ export class RuntimeCursor {
     );
   }
 
-  prepareCheckpoint(at: string, mandate: string, representation?: string): void {
+  async prepareCheckpoint(
+    at: string,
+    mandate: string,
+    representation: string | undefined,
+    seal: SignLedger,
+    recent: readonly SettledPurchase[],
+    activePurchase?: { readonly invoice: string; readonly payment?: string },
+  ): Promise<void> {
     const head = this.ledger.head();
     if (head.seq - this.#base.seq < LEDGER_CHECKPOINT_INTERVAL) return;
     const retained = this.ledger.entriesSince(this.#base);
+    const boundaryEvidence = this.#ledgerEvidence();
+    const invoices = new Set(recent.map(({ receipt }) => receipt.orderRef));
+    if (activePurchase) invoices.add(activePurchase.invoice);
+    const agreements = Object.fromEntries(
+      Object.entries(boundaryEvidence.agreements ?? {}).filter(([, terms]) =>
+        invoices.has(terms.invoice),
+      ),
+    );
+    const proofs = new Set<string>(
+      recent.flatMap(({ receiptJws }) =>
+        typeof receiptJws === "string" ? [digestContent(receiptJws)] : [],
+      ),
+    );
+    const state = activePurchase?.payment ? this.state.load() : undefined;
+    const activeDigests = new Set(
+      Object.values(state?.paymentOrders ?? {}).flatMap(({ data, intentDigest }) =>
+        data.invoice === activePurchase?.invoice ? [intentDigest] : [],
+      ),
+    );
     const evidence: CheckpointEvidence = {
-      ...ledgerEvidence(retained, this.#evidence),
+      totals: boundaryEvidence.totals,
+      revocations: boundaryEvidence.revocations,
+      paymentTip: this.paymentTip,
+      reservations: Object.fromEntries(
+        Object.entries(boundaryEvidence.reservations).filter(([id]) =>
+          activeDigests.has(state?.paymentReservations[id]?.digest ?? ""),
+        ),
+      ),
+      ...(this.#options.receiptIssuer
+        ? {
+            stopped: this.#ledgerStopped(),
+            agreements,
+            receipts: Object.fromEntries(
+              Object.entries(boundaryEvidence.receipts ?? {}).filter(([, row]) =>
+                Object.hasOwn(agreements, row.agreement),
+              ),
+            ),
+            receiptProofs: boundaryEvidence.receiptProofs?.filter((proof) => proofs.has(proof)),
+          }
+        : {}),
       ...this.#startupEvidence(mandate, representation),
     };
     const implementation =
@@ -465,7 +821,7 @@ export class RuntimeCursor {
       this.#base.record?.implementation;
     // The reference engine verifies this boundary when opening a retained ledger.
     // IndexedDB still keeps the entire original chain for history reads.
-    this.#base = this.ledger.append(
+    const boundary = this.ledger.append(
       {
         type: "ledger-checkpoint",
         lastPrunedSeq: head.seq,
@@ -475,6 +831,13 @@ export class RuntimeCursor {
       },
       at,
     );
+    // The seal covers the boundary hash, so it binds the evidence and the head it closes.
+    // Saved data cannot replace it without the device principal's non-extractable key.
+    this.#seal = await seal(
+      sealPayload(LEDGER_SEAL_TYP, this.#options.runtime, boundary),
+      LEDGER_SEAL_TYP,
+    );
+    this.#base = boundary;
     this.#evidence = evidence;
   }
 
@@ -532,19 +895,30 @@ export class RuntimeCursor {
     return this.#stateHead?.seq !== next.seq || this.#stateHead.hash !== next.hash;
   }
 
-  delta(
+  async delta(
     keys: Pick<RuntimeCheckpoint, "actorKey" | "ownerKey">,
     mandate: string,
-    representation?: string,
+    representation: string | undefined,
+    seal: SignLedger,
+    ledgerCommit: string,
   ) {
     if (this.needsCheckpoint) corrupt();
+    const head = this.ledger.head();
+    if (!this.#headSeal || this.#ledgerCommit !== ledgerCommit) {
+      this.#headSeal = await seal(
+        sealPayload(LEDGER_HEAD_TYP, this.#options.runtime, head, ledgerCommit),
+        LEDGER_HEAD_TYP,
+      );
+      this.#ledgerCommit = ledgerCommit;
+    }
     return {
       ...keys,
       mandate,
       ...(representation === undefined ? {} : { representation }),
       entries: this.ledger.entriesSince(this.#head),
-      ...(this.#base.seq > 0 ? { ledgerFrom: this.#base.seq } : {}),
-      ledgerThrough: this.ledger.head().seq,
+      ...(this.#base.seq > 0 ? { ledgerFrom: this.#base.seq, ledgerSeal: this.#seal } : {}),
+      ledgerThrough: head.seq,
+      ledgerHeadSeal: this.#headSeal,
       ...(this.state.revision !== this.#revision ? { state: this.state.snapshot() } : {}),
     };
   }

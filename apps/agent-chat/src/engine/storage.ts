@@ -121,8 +121,10 @@ const fields = (value: unknown): Record<string, unknown> | undefined =>
 const ENGINE_KEY = "engine";
 const CONTROL_KEY = "engine-control";
 const LEDGER_PREFIX = "engine-ledger:";
+const PAYMENT_PREFIX = "engine-payment:";
 export const LEDGER_CHECKPOINT_INTERVAL = 1_024;
 const ledgerRange = () => IDBKeyRange.bound(LEDGER_PREFIX, "engine-ledger;", false, true);
+const paymentRange = () => IDBKeyRange.bound(PAYMENT_PREFIX, "engine-payment;", false, true);
 const ledgerKey = (runtime: string, seq: number) =>
   `${LEDGER_PREFIX}${JSON.stringify([runtime, seq])}`;
 
@@ -171,6 +173,7 @@ interface Checkpoint {
   readonly principal: { readonly kid: string };
   readonly stopped: boolean;
   readonly runtimes: Readonly<Record<string, { state?: string; entries: readonly LedgerRow[] }>>;
+  readonly paymentTransfers?: readonly { readonly sequence: number }[];
 }
 
 export interface SavedChat {
@@ -184,6 +187,8 @@ export interface EngineStorage {
   load(): Promise<StoredEngine>;
   /** Load the verified runtime's retained suffix when a ledger checkpoint is available. */
   loadCheckpoint?(): Promise<StoredEngine>;
+  /** Read the fictional payment journal only when the provider has a new order to settle. */
+  loadPayments?(): Promise<readonly unknown[]>;
   /** Read control and checkpoint metadata without loading the history. */
   loadControl(): Promise<StoredEngine>;
   /** Read the control generation without cloning the checkpoint after a commit. */
@@ -268,11 +273,11 @@ export function indexedDbEngineStorage(
 ): EngineStorage {
   const connect = connectToDatabase(demoMode, factory);
 
-  async function readRow(key: string): Promise<unknown> {
+  async function read<T>(requestFor: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const db = await connect();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, "readonly");
-      const request = tx.objectStore(STORE).get(key);
+      const request = requestFor(tx.objectStore(STORE));
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error);
     });
@@ -353,7 +358,7 @@ export function indexedDbEngineStorage(
             } catch {
               // Invalid ledger rows use the existing discarded-checkpoint path.
             }
-            finish(restored, restored === undefined);
+            finish(restored ?? row?.snapshot, restored === undefined);
           }
           if (includeLedger === "checkpoint") {
             let suffix: ReturnType<typeof ledgerSuffix>;
@@ -364,26 +369,26 @@ export function indexedDbEngineStorage(
               return;
             }
             if (suffix) {
-              const size = suffix.reduce((sum, { through }) => sum + through, 0);
               const keys = suffix.flatMap(({ id, from, through }) =>
                 Array.from({ length: through - from + 1 }, (_, index) =>
                   ledgerKey(id, from + index),
                 ),
               );
-              const countRows = store.count(ledgerRange());
+              // Read only the retained rows. A row after a runtime's saved end, or a missing
+              // retained row, uses the discard path; older rows are not walked.
+              const after = suffix.map(({ id, through }) => store.get(ledgerKey(id, through + 1)));
               const entries = keys.map((key) => store.get(key));
-              let remaining = entries.length + 1;
+              let remaining = entries.length + after.length;
               const loaded = () => {
                 if (--remaining) return;
-                if (countRows.result === size)
+                if (after.every((request) => request.result === undefined))
                   restore(
                     keys,
                     entries.map((request) => request.result),
                   );
                 else finish(row?.snapshot, true);
               };
-              countRows.onsuccess = loaded;
-              for (const request of entries) request.onsuccess = loaded;
+              for (const request of [...after, ...entries]) request.onsuccess = loaded;
               return;
             }
           }
@@ -419,7 +424,7 @@ export function indexedDbEngineStorage(
         store.delete(LEGACY_KEY);
       }),
     loadChat: async (kid) => {
-      const row = fields(await readRow(CHAT_KEY));
+      const row = fields(await read((store) => store.get(CHAT_KEY)));
       return row?.kid === kid ? (row.chat as SavedChat | undefined) : undefined;
     },
     saveChat: (kid, chat) =>
@@ -430,9 +435,10 @@ export function indexedDbEngineStorage(
       }),
     load: () => transaction("readonly", (saved) => saved, true),
     loadCheckpoint: () => transaction("readonly", (saved) => saved, "checkpoint"),
+    loadPayments: () => read((store) => store.getAll(paymentRange())),
     loadControl: () => transaction("readonly", (saved) => saved),
     loadGeneration: async () =>
-      readEngineControl(fields(await readRow(CONTROL_KEY)))?.generation ?? 0,
+      readEngineControl(fields(await read((store) => store.get(CONTROL_KEY))))?.generation ?? 0,
     begin: (expected) =>
       write(expected, (saved, control, store) => {
         if (saved.halted || saved.invalid || saved.stops.length) throw new GenerationConflict();
@@ -456,7 +462,9 @@ export function indexedDbEngineStorage(
             return [id, { ...delta, state }];
           }),
         );
-        const { stopped, ...data } = checkpoint;
+        const { stopped, paymentTransfers, ...data } = checkpoint;
+        for (const transfer of paymentTransfers ?? [])
+          store.add(transfer, `${PAYMENT_PREFIX}${transfer.sequence}`);
         const snapshot = { ...data, runtimes, version: 3, generation };
         store.put({ snapshot }, ENGINE_KEY);
         store.put(
@@ -485,6 +493,7 @@ export function indexedDbEngineStorage(
         store.delete(CHAT_KEY);
         store.delete(LEGACY_KEY);
         store.delete(ledgerRange());
+        store.delete(paymentRange());
         store.put({ generation, halted, stopped }, CONTROL_KEY);
         return generation;
       }),
