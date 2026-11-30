@@ -180,3 +180,19 @@ export {
 } from "./setup.js";
 export { FileLedger, MemoryLedger, verifyLedger } from "./store/ledger.js";
 export { FileStateStore, MemoryStateStore, type WireMessage } from "./store/state.js";
+
+export {
+  compactTrace,
+  expandTrace,
+  readTrace,
+  readTraceText,
+  type TraceReadOptions,
+  TraceRecordError,
+} from "./trace/compact.js";
+export {
+  type CompactPacketView,
+  type CompactTraceEvent,
+  type CompactTraceFile,
+  TRACE_SCHEMA_COMPACT,
+  type TraceRecordKey,
+} from "./trace/types.js";

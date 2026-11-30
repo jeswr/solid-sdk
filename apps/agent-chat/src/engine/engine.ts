@@ -581,8 +581,9 @@ export class Engine {
     if (!this.#canExportTrace()) return;
     const kid = this.#sessionKid;
     const host = this.#getHost();
-    const trace =
-      "compactTrace" in host ? await host.compactTrace() : compactTrace(await host.trace());
+    const trace = await ("compactTrace" in host
+      ? host.compactTrace()
+      : compactTrace(await host.trace()));
     if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
     return trace;
   }

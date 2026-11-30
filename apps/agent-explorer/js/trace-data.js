@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // Lossless explorer-copy decoding, shared by the browser accessor and the bundler.
 (function (root) {
   'use strict';
@@ -28,7 +29,191 @@
     delete trace.explorerCopy;
     return trace;
   }
-  var api = { restore: restore };
+
+  const recordKey = /^sha-256:[a-f0-9]{64}$/;
+  const documentFields = ['jsonld', 'context', 'rdf', 'attachments'];
+  const settlementFields = ['suite', 'objects', 'facts', 'from', 'sameDocument', 'note'];
+  const settlementObjectFields = ['name', 'form', 'shown', 'raw'];
+  const maxTraceRecords = 20_000;
+  function object(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function parseTraceJson(text) {
+    let value;
+    try { value = JSON.parse(text); }
+    catch { throw new Error('This trace is not valid JSON.'); }
+    const stack = [];
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (char === '{' || char === '[') {
+        if (stack.length > 100) throw new Error('This trace has too many nested JSON levels.');
+        stack.push(char === '{' ? new Set() : null);
+      } else if (char === '}' || char === ']') {
+        stack.pop();
+      } else if (char === '"') {
+        const start = i++;
+        while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+        const names = stack.at(-1);
+        if (!names) continue;
+        let next = i + 1;
+        while (/\s/.test(text[next] ?? '')) next++;
+        if (text[next] !== ':') continue;
+        const name = JSON.parse(text.slice(start, i + 1));
+        if (names.has(name)) throw new Error('Duplicate JSON member ' + JSON.stringify(name) + '.');
+        names.add(name);
+      }
+    }
+    return value;
+  }
+
+  function canonicalJson(value) {
+    if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+    if (object(value)) {
+      // Match the engine's installed canonicalize serializer for JSON data with this member.
+      if (value.toJSON != null) return JSON.stringify(value, function (_key, item) {
+        if (typeof item === 'number' && !Number.isFinite(item)) {
+          throw new Error('Record is not canonicalisable JSON');
+        }
+        return item;
+      });
+      return '{' + Object.keys(value).sort().map(function (key) {
+        return canonicalJson(key) + ':' + canonicalJson(value[key]);
+      }).join(',') + '}';
+    }
+    if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) {
+      return JSON.stringify(value);
+    }
+    throw new Error('Record is not canonicalisable JSON');
+  }
+  function validSettlement(value) {
+    function onlyFields(item, fields) {
+      return object(item) && Object.keys(item).every(function (name) { return fields.includes(name); });
+    }
+    return onlyFields(value, settlementFields) && typeof value.suite === 'string' &&
+      (value.note === undefined || typeof value.note === 'string') &&
+      (value.sameDocument === undefined || typeof value.sameDocument === 'string') &&
+      (value.from === undefined || (object(value.from) && Object.values(value.from).every(function (origin) {
+        return typeof origin === 'string';
+      }))) &&
+      (value.objects === undefined || (Array.isArray(value.objects) && value.objects.every(function (item) {
+        return onlyFields(item, settlementObjectFields) && typeof item.name === 'string' &&
+          (item.form === undefined || typeof item.form === 'string');
+      })));
+  }
+  function validDocument(value) {
+    function text(value) { return typeof value === 'string' && value.length > 0; }
+    return object(value) && Object.keys(value).length === documentFields.length &&
+      documentFields.every(function (key) { return Object.hasOwn(value, key); }) &&
+      text(value.jsonld) && text(value.rdf) &&
+      (text(value.context) || (Array.isArray(value.context) && value.context.length > 0 && value.context.every(text))) &&
+      Array.isArray(value.attachments) && value.attachments.every(function (a) {
+        return object(a) && Object.keys(a).length === 3 && typeof a.digest === 'string' && recordKey.test(a.digest) &&
+          text(a.mediaType) && Number.isSafeInteger(a.byteLength) && a.byteLength >= 0;
+      });
+  }
+
+  // The caller has already checked the JSON file's size, depth and event count.
+  async function expandRecords(trace, limit, fileBytes) {
+    const encoder = new TextEncoder();
+    let expandedBytes = fileBytes ?? encoder.encode(JSON.stringify(trace)).length;
+    const records = Object.create(null);
+    const used = new Set();
+    function fail(path, message) { throw new Error(path + ': ' + message); }
+    function checkSize(path) {
+      if (expandedBytes > limit) fail(path, 'Expanded trace exceeds the byte limit.');
+    }
+    checkSize('records');
+    const table = Object.hasOwn(trace, 'records') ? trace.records : {};
+    if (!object(table)) fail('records', 'Expected an object.');
+    const keys = Object.keys(table);
+    if (keys.length > maxTraceRecords) fail('records', 'A trace can have at most 20,000 records.');
+    for (const key of keys) {
+      const value = table[key];
+      const path = 'records[' + JSON.stringify(key) + ']';
+      if (!recordKey.test(key)) fail(path, 'Invalid record key.');
+      let canonical;
+      try { canonical = canonicalJson(value); }
+      catch (error) { fail(path, error.message); }
+      const digest = await crypto.subtle.digest('SHA-256', encoder.encode(canonical));
+      const hex = Array.from(new Uint8Array(digest), function (byte) {
+        return byte.toString(16).padStart(2, '0');
+      }).join('');
+      if ('sha-256:' + hex !== key) fail(path, 'Record digest mismatch.');
+      records[key] = { value: value, bytes: encoder.encode(JSON.stringify(value)).length };
+    }
+    const documents = new Map();
+    const settlements = new Map();
+    function verify(owner, ref, inlineFields, path) {
+      if (inlineFields.some(function (name) { return Object.hasOwn(owner, name); }))
+        fail(path, 'Conflicts with an inline value.');
+      const key = owner[ref];
+      if (typeof key !== 'string' || !recordKey.test(key)) fail(path, 'Invalid record key.');
+      if (!Object.hasOwn(records, key)) fail(path, 'Missing record.');
+      used.add(key);
+      expandedBytes += records[key].bytes;
+      checkSize(path);
+      const value = records[key].value;
+      if (object(value) && Object.hasOwn(value, '__proto__'))
+        fail(path, 'Record must have no own __proto__ member.');
+      return key;
+    }
+    for (const [i, event] of trace.events.entries()) {
+      if (!object(event)) continue; // The inline validator reports malformed events.
+      const path = 'events[' + i + ']';
+      if (Object.hasOwn(event, 'settlementRef')) {
+        const settlementPath = path + '.settlementRef';
+        const key = verify(event, 'settlementRef', ['settlement'], settlementPath);
+        if (!settlements.has(key)) settlements.set(key, settlementPath);
+      }
+      const packet = event.packet;
+      if (!object(packet)) continue;
+      if (Object.hasOwn(packet, 'documentRef')) {
+        const documentPath = path + '.packet.documentRef';
+        const key = verify(packet, 'documentRef', documentFields, documentPath);
+        if (!documents.has(key)) documents.set(key, documentPath);
+      } else {
+        const group = documentFields.filter(function (key) { return Object.hasOwn(packet, key); });
+        if (group.length && !validDocument(Object.fromEntries(group.map(function (key) { return [key, packet[key]]; }))))
+          fail(path + '.packet', 'Expected a complete inline packet document group.');
+      }
+      for (const [name, layer] of Object.entries(packet.layers ?? {})) {
+        if (object(layer) && Object.hasOwn(layer, 'rawRef'))
+          verify(layer, 'rawRef', ['raw'], path + '.packet.layers.' + name + '.rawRef');
+      }
+    }
+    for (const key of keys) {
+      if (!used.has(key)) fail('records[' + JSON.stringify(key) + ']', 'Unreferenced record.');
+    }
+    for (const [key, path] of settlements) {
+      if (!validSettlement(records[key].value)) fail(path, 'Record must contain a settlement object.');
+    }
+    for (const [key, path] of documents) {
+      if (!validDocument(records[key].value)) fail(path, 'Record must contain the packet document group.');
+    }
+
+    function copy(key) { return structuredClone(records[key].value); }
+    const events = trace.events.map(function (event) {
+      if (!object(event)) return event;
+      const { settlementRef, ...expanded } = event;
+      if (Object.hasOwn(event, 'settlementRef')) expanded.settlement = copy(settlementRef);
+      if (!object(event.packet)) return expanded;
+      const { documentRef, ...packet } = event.packet;
+      if (Object.hasOwn(event.packet, 'documentRef')) Object.assign(packet, copy(documentRef));
+      if (object(packet.layers)) {
+        packet.layers = Object.fromEntries(Object.entries(packet.layers).map(function ([name, layer]) {
+          if (!object(layer) || !Object.hasOwn(layer, 'rawRef')) return [name, layer];
+          const { rawRef, ...part } = layer;
+          return [name, { ...part, raw: copy(rawRef) }];
+        }));
+      }
+      return { ...expanded, packet: packet };
+    });
+    const { records: _records, ...inline } = trace;
+    return { ...inline, schema: 'agent-trace/0.1', events: events };
+  }
+
+  var api = { restore: restore, expandRecords: expandRecords, parseTraceJson: parseTraceJson };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AXTraceData = api;
 })(typeof window !== 'undefined' ? window : globalThis);
