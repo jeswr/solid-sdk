@@ -114,12 +114,12 @@
     },
     {
       "id": "AC-10",
-      "status": "document-only",
+      "status": "partly",
       "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
       "tests": ["test/forum-range.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Constrains how a verifier reads a witness receipt; the reference forum makes no claim beyond what the receipt shows."
+      "note": "The forum does not yet refuse to find fault on a respondent for a missing range whose end point only the claimant's own receipt attests (sst-ans.160)."
     },
     {
       "id": "AC-11",
@@ -137,7 +137,7 @@
       "tests": ["test/forum-range.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Limits what a verifier may conclude from a witnessed range; the forum's result reports only what AC-11 allows."
+      "note": "Limits what a verifier may conclude from a witnessed range. The forum's result does not yet report the statements in force, so a reader of a decision cannot apply AC-13 from it (sst-ans.161)."
     },
     {
       "id": "AC-13",

@@ -100,8 +100,11 @@ entry replaces it. Every other entry must name exactly it. An entry that names n
 is accepted only while nothing is in force.
 
 - **AC-10. What the witness signs.** A witness is shown a point, not the entries behind it.
-  Its receipt shows that the subject presented that point to it, at or before the time in
-  the receipt. When the receipt carries a statement digest, the digest is the subject's own
+  Its receipt is the witness's own signed statement that the subject presented that point
+  to it, at or before the time in the receipt. It carries no signature of the subject, so it
+  is only as good as the witness: when the witness is a party to a dispute, its receipt is
+  that party's claim, and a verifier MUST NOT find fault on the subject for failing to
+  produce a range ending at a point that only that party's receipt attests. When the receipt carries a statement digest, the digest is the subject's own
   claim about what was in force at the point. The witness has not checked it and cannot. A
   verifier MUST NOT treat a receipt as the witness's opinion of the subject's software, or
   of any entry.
