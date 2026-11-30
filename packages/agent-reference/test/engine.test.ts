@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -103,15 +104,25 @@ it("loads every declared case and preserves every catalogue branch, without clai
     }
   }
   expect(packageBlocks).toEqual(expectedPackageBlocks);
+  // sst-ans.99: a checkout records the five proof rows as runs. Where the local result
+  // adapter is unavailable, the engine blocks them; with the adapter, every row must run.
+  const blockedHere = registry.proofSystems.has(SPARQ_ZK_RESULT.method)
+    ? []
+    : resultProofPaths.filter((entry) =>
+        manifest.paths.some(
+          (p: { scenario: string; path: string; status: string; configuration?: string }) =>
+            !p.configuration && `${p.scenario}/${p.path}` === entry && p.status !== "blocked",
+        ),
+      );
   expect(runs + recorded).toBe(
     manifest.paths.filter(
       (p: { status: string; configuration?: string }) => !p.configuration && p.status !== "blocked",
-    ).length,
+    ).length - blockedHere.length,
   );
   expect(blocked).toBe(
     manifest.paths.filter(
       (p: { status: string; configuration?: string }) => !p.configuration && p.status === "blocked",
-    ).length,
+    ).length + blockedHere.length,
   );
 }, 600_000);
 

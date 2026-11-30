@@ -4,6 +4,7 @@
 
 export { DirectBus, type Interceptor, type TraceEntry } from "./bindings/direct.js";
 export { digestContent, digestOf } from "./core/canonical.js";
+export { useStrictCspValidation } from "./csp.js";
 export {
   applicationTermsFor,
   CLAIM,

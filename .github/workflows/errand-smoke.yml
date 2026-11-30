@@ -1,0 +1,50 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
+name: Errand production smoke
+
+on:
+  pull_request:
+    paths:
+      - "apps/agent-chat/**"
+      - "packages/agent-reference/**"
+      - "packages/agent-consent/**"
+      - ".github/workflows/errand-smoke.yml"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: errand-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04 # Playwright 1.60 (agent-chat) cannot install Chromium on ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build Errand's workspace dependencies
+        run: |
+          pnpm --filter-prod '@jeswr/app-agent-chat^...' --filter-prod '!@jeswr/agent-reference' run build
+      - name: Compile the reference engine without regenerating traces
+        working-directory: packages/agent-reference
+        run: npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs
+      - name: Install Playwright Chromium
+        working-directory: apps/agent-chat
+        run: |
+          timeout 600 pnpm exec playwright install --with-deps chromium \
+            || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
+      - name: Smoke-test the Pages and standalone builds
+        working-directory: apps/agent-chat
+        run: pnpm run test:smoke
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: errand-smoke-results
+          path: apps/agent-chat/e2e/results/production/

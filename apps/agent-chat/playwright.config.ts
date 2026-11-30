@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { defineConfig } from "@playwright/test";
+import { browserLaunchOptions } from "./e2e/browser.ts";
 
 /** The demo flows at phone and desktop widths. Set PW_CHROMIUM to use a preinstalled browser. */
 export default defineConfig({
@@ -13,9 +14,7 @@ export default defineConfig({
     baseURL: "http://localhost:5191",
     browserName: "chromium",
     trace: "off",
-    ...(process.env.PW_CHROMIUM
-      ? { launchOptions: { executablePath: process.env.PW_CHROMIUM } }
-      : {}),
+    launchOptions: browserLaunchOptions,
   },
   projects: [
     { name: "phone", use: { viewport: { width: 390, height: 844 } } },

@@ -385,24 +385,45 @@ describe("finding 4 — interrupted completion and reply recovery", () => {
     expect(b2.runtime.conversation(t.conversation)?.phase).toBe("completed");
   });
 
-  it("crash after the conclusion snapshot, before the reply was associated and handed off", async () => {
-    const inner = new MemoryStateStore();
-    const t = await toProposal(
-      fixedClock(),
-      new FaultyStore(inner, (s) => (effectState(s, "concluded") ? "after" : undefined)),
-    );
-    await expect(t.b.runtime.receive(t.proposeWire)).rejects.toThrow(CrashError);
-    const b2 = await t.openBob(inner);
-    const rec = await b2.runtime.recover();
-    expect(rec.outbound).toHaveLength(0); // conclusion and receipt were persisted together
-    const pending = b2.runtime.undeliveredOutbound();
-    expect(pending.map((o) => o.kind)).toEqual(["accept", "receipt"]);
-    const dup = await b2.runtime.receive(t.proposeWire);
-    expect(dup.outbound.map((o) => o.kind)).toEqual(["accept", "receipt"]);
-    await finish(t.a, b2, pending);
-    expect(b2.runtime.undeliveredOutbound()).toEqual([]);
-    expect([t.bobCalendar.holdCount, t.a.calendar.holdCount]).toEqual([1, 1]);
-  });
+  // The conclusion is saved before the receipt is released (sst-ans.98), so there are two
+  // crash points: after the conclusion alone (recovery then releases the receipt, and a replay
+  // of the proposal returns only the accept), and after the receipt joined the reply.
+  for (const [name, point, recovered, replayed] of [
+    [
+      "crash after the conclusion snapshot, before the receipt was released: recover() sends it",
+      (s: RuntimeState) => effectState(s, "concluded"),
+      ["receipt"],
+      ["accept"],
+    ],
+    [
+      "crash after the receipt was released, before the reply was handed off",
+      (s: RuntimeState) =>
+        Object.values(s.effects).some(
+          (e) => e.status === "concluded" && e.receiptSent && e.conversation !== "x",
+        ),
+      [],
+      ["accept", "receipt"],
+    ],
+  ] as const) {
+    it(name, async () => {
+      const inner = new MemoryStateStore();
+      const t = await toProposal(
+        fixedClock(),
+        new FaultyStore(inner, (s) => (point(s) ? "after" : undefined)),
+      );
+      await expect(t.b.runtime.receive(t.proposeWire)).rejects.toThrow(CrashError);
+      const b2 = await t.openBob(inner);
+      const rec = await b2.runtime.recover();
+      expect(rec.outbound.map((o) => o.kind)).toEqual(recovered);
+      const pending = b2.runtime.undeliveredOutbound();
+      expect(pending.map((o) => o.kind)).toEqual(["accept", "receipt"]);
+      const dup = await b2.runtime.receive(t.proposeWire);
+      expect(dup.outbound.map((o) => o.kind)).toEqual(replayed);
+      await finish(t.a, b2, pending);
+      expect(b2.runtime.undeliveredOutbound()).toEqual([]);
+      expect([t.bobCalendar.holdCount, t.a.calendar.holdCount]).toEqual([1, 1]);
+    });
+  }
 });
 
 describe("finding 5 — serialised runtime calls", () => {
