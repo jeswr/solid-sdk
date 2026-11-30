@@ -117,3 +117,16 @@ The normal daemon derives stable task labels before model invocation from accoun
 import location and raw digest, and stamps TaskContext on successful/failed model
 calls and proposal evidence. Preserve replay identities independently of model output.
 Unassigned legacy counters remain visible separately in JSON and CSV statistics.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80b) -->
+Gate recovery invariants. Write the attempt record before any verdict or release
+receipt can be published. A verdict or receipt confirms only if no gate-ledger
+decision closed its operation with a different outcome or transaction; keep
+`voidedCompletions` and the decision writer's in-process voiding in step. Never
+swallow a directory sync error on the verdict path. A start that stops on
+`Gate decision does not match its attempt` is resolved only by the operator's
+`awp gate resolve-mismatch`, which records the attempt's refusal. The gate
+summary reads only the signed payload; a summary failure is a recorded
+`malformed` refusal. The daemon refuses any projection whose preview does not
+start with the gate's own summary (CORE-OUT-7), and refuses a Proposer
+declaration that a pre-opened gate cannot sign.
