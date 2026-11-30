@@ -1,16 +1,20 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
-import { loadCase } from "../src/engine/load.js";
+import { loadCase, loadScenario, readCaseGraph } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { GateMemory } from "../src/gates/common.js";
+import { InboundGate } from "../src/gates/inbound.js";
 import {
   DatasetHolderState,
   type DatasetRow,
@@ -21,9 +25,20 @@ import { representationSchema, signStatement, TYP } from "../src/mechanisms/stat
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { recordEntryDataset, recordGraphIri } from "../src/model/store/record.js";
 import { testKey } from "../src/reference/keys.js";
+import { FictionalOriginDirectory } from "../src/standins/origin-hosted.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
+import { OriginHostedVerifier } from "../src/suites/authenticity-origin.js";
 import type { TraceEventInput } from "../src/trace/types.js";
+
+let activeHolderState: DatasetHolderState | undefined;
+afterEach(() => activeHolderState?.close());
+
+function freshHolderState(store: StateStore) {
+  activeHolderState?.close();
+  activeHolderState = new DatasetHolderState("urn:holder", store);
+  return activeHolderState;
+}
 
 async function fixture(store: StateStore = new MemoryStateStore(), rows?: DatasetRow[]) {
   const { scenario } = loadCase(join(import.meta.dirname, ".."), "research-data-access");
@@ -69,7 +84,7 @@ async function fixture(store: StateStore = new MemoryStateStore(), rows?: Datase
     identity: "urn:holder",
     key: holder,
     trust,
-    holderState: new DatasetHolderState("urn:holder", store),
+    holderState: freshHolderState(store),
     ledger: new MemoryLedger(),
     dataset: "urn:dataset",
     rows: data,
@@ -281,6 +296,11 @@ function payload(jws: string) {
   return JSON.parse(Buffer.from(required(jws.split(".")[1]), "base64url").toString());
 }
 
+function reencodedConsents(jws: string) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  return [jws.slice(0, -1) + alphabet[alphabet.indexOf(jws.slice(-1)) ^ 1], `${jws}\n`];
+}
+
 async function subjectFixture(store?: StateStore, rows?: DatasetRow[]) {
   const f = await fixture(store, rows);
   const protocol = { rules: f.protocol.rules, rule: f.protocol.rule };
@@ -325,7 +345,8 @@ async function subjectFixture(store?: StateStore, rows?: DatasetRow[]) {
       }),
     );
   }
-  return { ...f, protocol, consent, declaration, query };
+  const consentDigest = digestOf(payload(await consent()));
+  return { ...f, protocol, consent, declaration, query, consentDigest };
 }
 
 it("answers a subject query with a signed subject, consent, grant and terms", async () => {
@@ -382,7 +403,7 @@ it("requires the requested subject and rejects selectors and unknown request or 
       grant: await signStatement(f.holder, subjectGrantTyp, await f.declaration({ unknown: true })),
     }),
   ).toEqual(ruleNotAccepted);
-  expect(f.service.count("urn:consent")).toBe(0);
+  expect(f.service.count(f.consentDigest)).toBe(0);
 });
 
 it("requires an existing pin for the exact subject's consent signature", async () => {
@@ -436,23 +457,33 @@ it("restores withdrawal on reopen and leaves a released answer intact", async ()
   try {
     const f = await subjectFixture(store);
     const consent = await f.consent({ maxAnswers: 2 });
-    const grant = await f.service.issueSubjectGrant(
-      await f.declaration({ consent, relatedQueryCap: 2 }),
-    );
+    const declaration = await f.declaration({ consent, relatedQueryCap: 2 });
+    const grant = await f.service.issueSubjectGrant(declaration);
+    const encodings = reencodedConsents(consent);
+    for (const encoding of encodings) {
+      expect(encoding).not.toBe(consent);
+      await expect(
+        f.service.issueSubjectGrant({ ...declaration, consent: encoding }),
+      ).resolves.toEqual(expect.any(String));
+    }
     const answer = await f.query({ grant });
     if (!answer.ok) throw new Error("missing answer");
     const published = payload(answer.jws);
-    f.options.holderState.withdraw(digestBytes(consent));
+    await f.service.withdrawConsent(consent);
     store.close();
 
     const reopened = new FileStateStore(path);
     try {
       const resumed = new LocalDatasetHolder({
         ...f.options,
-        holderState: new DatasetHolderState("urn:holder", reopened),
+        holderState: freshHolderState(reopened),
       });
       expect(await f.query({ grant }, resumed)).toEqual(ruleNotAccepted);
-      expect(resumed.count("urn:consent")).toBe(1);
+      for (const encoding of encodings)
+        await expect(
+          resumed.issueSubjectGrant({ ...declaration, consent: encoding }),
+        ).rejects.toThrow("Subject query consent is not accepted");
+      expect(resumed.count(digestOf(payload(consent)))).toBe(1);
       expect(payload(answer.jws)).toEqual(published);
       expect(published.terms).toEqual(terms);
     } finally {
@@ -462,6 +493,59 @@ it("restores withdrawal on reopen and leaves a released answer intact", async ()
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("shares the cap across different encodings of one consent", async () => {
+  const f = await subjectFixture();
+  const consent = await f.consent();
+  const original = await f.service.issueSubjectGrant(await f.declaration({ consent }));
+  const alternate = await f.service.issueSubjectGrant(
+    await f.declaration({
+      id: "urn:alternate-grant",
+      consent: required(reencodedConsents(consent)[0]),
+    }),
+  );
+  expect((await f.query({ grant: original })).ok).toBe(true);
+  expect(await f.query({ grant: alternate })).toEqual(ruleNotAccepted);
+});
+
+it("scopes consent caps by subject even when the subjects choose the same id", async () => {
+  const f = await subjectFixture();
+  const first = await f.consent();
+  const second = await f.consent({ subject: person(1) }, required(f.subjects[1]));
+  expect(payload(first).id).toBe(payload(second).id);
+  const a = await f.service.issueSubjectGrant(await f.declaration({ consent: first }));
+  const b = await f.service.issueSubjectGrant(
+    await f.declaration({ id: "urn:other-subject-grant", subject: person(1), consent: second }),
+  );
+  expect((await f.query({ grant: a })).ok).toBe(true);
+  expect((await f.query({ grant: b, subject: person(1) })).ok).toBe(true);
+  expect(await f.query({ grant: a })).toEqual(ruleNotAccepted);
+  expect(await f.query({ grant: b, subject: person(1) })).toEqual(ruleNotAccepted);
+});
+
+it("keeps cap, replay and release state unchanged when appending the answer fails", async () => {
+  const f = await subjectFixture();
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  const request = await f.request({ grant, subject: person(0), protocol: f.protocol });
+  const store = f.options.holderState.store;
+  const before = store.load();
+  const append = f.options.ledger.append.bind(f.options.ledger);
+  let unavailable = false;
+  const ledger = vi.spyOn(f.options.ledger, "append").mockImplementation((record, ...rest) => {
+    if (record.type === "query-answer") unavailable = true;
+    if (unavailable) throw new Error("injected ledger failure");
+    return append(record, ...rest);
+  });
+  try {
+    expect(await f.service.query(request)).toEqual(ruleNotAccepted);
+    expect(ledger.mock.calls.some(([record]) => record.type === "query-answer")).toBe(true);
+    expect(store.load()).toEqual(before);
+  } finally {
+    ledger.mockRestore();
+  }
+  expect((await f.service.query(request)).ok).toBe(true);
+  expect(await f.service.query(request)).toEqual(ruleNotAccepted);
 });
 
 it("saves the shared consent cap before release and preserves it across a restart", async () => {
@@ -475,7 +559,7 @@ it("saves the shared consent cap before release and preserves it across a restar
     const service = new LocalDatasetHolder({
       ...f.options,
       sink: (event) => {
-        if (event.outcome === "go") expect(service.count("urn:consent")).toBe(1);
+        if (event.outcome === "go") expect(service.count(f.consentDigest)).toBe(1);
       },
     });
     expect((await f.query({ grant: a }, service)).ok).toBe(true);
@@ -484,9 +568,9 @@ it("saves the shared consent cap before release and preserves it across a restar
     try {
       const resumed = new LocalDatasetHolder({
         ...f.options,
-        holderState: new DatasetHolderState("urn:holder", reopened),
+        holderState: freshHolderState(reopened),
       });
-      expect(resumed.count("urn:consent")).toBe(1);
+      expect(resumed.count(f.consentDigest)).toBe(1);
       expect(await f.query({ grant: b }, resumed)).toEqual(ruleNotAccepted);
     } finally {
       reopened.close();
@@ -527,7 +611,7 @@ it("refuses without falling back when the named subject has no rows", async () =
   const original = await subjectFixture();
   const f = await subjectFixture(undefined, original.options.rows.slice(1));
   expect(await f.query()).toEqual(ruleNotAccepted);
-  expect(f.service.count("urn:consent")).toBe(0);
+  expect(f.service.count(f.consentDigest)).toBe(0);
   const reloadedRows = new LocalDatasetHolder({ ...f.options, rows: original.options.rows });
   expect((await f.query({}, reloadedRows)).ok).toBe(true);
   expect(f.options.ledger.entries().map((entry) => entry.record)).toContainEqual(
@@ -560,11 +644,6 @@ it("permanently excludes released subjects after withdrawal, expiry and a holder
     f.request({
       grant: await f.grant({ id, minimumPeople: 2, validUntil: "2027-01-01T00:00:00Z" }),
     });
-  const control = new LocalDatasetHolder({
-    ...f.options,
-    holderState: new DatasetHolderState("urn:holder", new MemoryStateStore()),
-  });
-  expect((await control.query(await population("urn:control"))).ok).toBe(true);
   for (let i = 0; i < 4; i++) {
     const consent = await f.consent(
       { id: `urn:consent:${i}`, subject: person(i) },
@@ -583,17 +662,22 @@ it("permanently excludes released subjects after withdrawal, expiry and a holder
     await f.query({ grant: await signStatement(f.holder, subjectGrantTyp, unregistered) }),
   ).toEqual(ruleNotAccepted);
 
-  f.options.holderState.withdraw(digestBytes(firstConsent));
+  await f.service.withdrawConsent(firstConsent);
   expect(await f.service.query(await population("urn:after-withdrawal"))).toMatchObject({
     reason: "prohibited",
   });
   f.advance("2026-12-02T00:00:00.000Z");
-  const resumedState = new DatasetHolderState("urn:holder", f.options.holderState.store);
+  const resumedState = freshHolderState(f.options.holderState.store);
   const resumed = new LocalDatasetHolder({ ...f.options, holderState: resumedState });
   expect(Object.keys(resumedState.load().grants)).toHaveLength(0);
   expect(await resumed.query(await population("urn:after-expiry"))).toMatchObject({
     reason: "prohibited",
   });
+  const control = new LocalDatasetHolder({
+    ...f.options,
+    holderState: freshHolderState(new MemoryStateStore()),
+  });
+  expect((await control.query(await population("urn:control"))).ok).toBe(true);
 });
 
 it("refuses a subject release that would let the reader isolate a tight population", async () => {
@@ -631,10 +715,133 @@ it("refuses a subject release that would let the reader isolate a tight populati
   );
 });
 
+it("excludes subjects from legacy grants for every reader even after the grants are pruned", async () => {
+  const original = await subjectFixture();
+  const store = new MemoryStateStore();
+  const f = await subjectFixture(store, original.options.rows.slice(0, 2));
+  const previousReader = "urn:previous-reader";
+  const declaration = await f.declaration({
+    validUntil: "2026-11-13T09:00:00Z",
+    reader: { actor: "urn:previous-reader:actor", party: previousReader },
+    consent: await f.consent({ reader: { party: previousReader } }),
+  });
+  const state = store.load();
+  state.domain["subject-query-grants"] = {
+    [digestOf(declaration)]: await signStatement(f.holder, subjectGrantTyp, declaration),
+  };
+  store.save(state);
+  const resumed = new LocalDatasetHolder(f.options);
+  expect(Object.keys(f.options.holderState.load().grants)).toHaveLength(0);
+  const population = await f.grant({ minimumPeople: 2 });
+  expect(await resumed.query(await f.request({ grant: population }))).toMatchObject({
+    reason: "prohibited",
+  });
+});
+
+it("refuses a subject answer when legacy population history for the reader is unknown", async () => {
+  const f = await subjectFixture();
+  const prior = await f.grant({ minimumPeople: 2 });
+  const state = f.options.holderState.store.load();
+  state.domain["query:urn:grant"] = {
+    grantDigest: digestOf(payload(prior)),
+    count: 1,
+    nonce: "legacy-population-release",
+    requests: { "urn:earlier-request": digestOf("earlier request") },
+  };
+  f.options.holderState.store.save(state);
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  expect(await f.query({ grant })).toEqual(ruleNotAccepted);
+  const newPopulation = await f.grant({ id: "urn:current-population", minimumPeople: 2 });
+  expect((await f.service.query(await f.request({ grant: newPopulation }))).ok).toBe(true);
+  expect(await f.query({ grant })).toEqual(ruleNotAccepted);
+  expect(f.service.count(f.consentDigest)).toBe(0);
+});
+
+it("requires reader population history even for a legacy registry with only subject grants", async () => {
+  const f = await subjectFixture();
+  const declaration = await f.declaration();
+  const state = f.options.holderState.store.load();
+  state.domain["subject-query-grants"] = {
+    [digestOf(declaration)]: await signStatement(f.holder, subjectGrantTyp, declaration),
+  };
+  f.options.holderState.store.save(state);
+  const grant = await f.service.issueSubjectGrant(await f.declaration({ id: "urn:new-grant" }));
+  expect(await f.query({ grant })).toEqual(ruleNotAccepted);
+  const population = await f.grant({ minimumPeople: 2 });
+  expect((await f.service.query(await f.request({ grant: population }))).ok).toBe(true);
+  expect((await f.query({ grant })).ok).toBe(true);
+});
+
+it("preserves a spent legacy consent cap when release history is already present", async () => {
+  const f = await subjectFixture();
+  const state = f.options.holderState.store.load();
+  state.domain["dataset-holder:urn:holder"] = { grants: {}, withdrawn: [], readers: {} };
+  state.domain["query-consent:urn:consent"] = { digest: f.consentDigest, count: 1 };
+  f.options.holderState.store.save(state);
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  expect(await f.query({ grant })).toEqual(ruleNotAccepted);
+});
+
+it("fails closed when an earlier snapshot has only compact withdrawal digests", async () => {
+  const f = await subjectFixture();
+  const consent = await f.consent();
+  const state = f.options.holderState.store.load();
+  state.domain["dataset-holder:urn:holder"] = {
+    grants: {},
+    withdrawn: [digestBytes(consent)],
+    readers: {},
+  };
+  f.options.holderState.store.save(state);
+  await expect(
+    f.service.issueSubjectGrant(await f.declaration({ consent: `${consent}\n` })),
+  ).rejects.toThrow("Subject query consent is not accepted");
+});
+
+it("refuses new population releases when the reader's history reaches its limit", async () => {
+  const f = await subjectFixture();
+  const state = f.options.holderState.store.load();
+  const registry = f.options.holderState.load(state);
+  registry.readers["urn:reader"] = {
+    subjects: [],
+    populations: Array.from({ length: 255 }, () => ({
+      minimumPeople: 2,
+      contributors: [[person(0), person(1)]],
+    })),
+  };
+  f.options.holderState.save(state, registry);
+  const grant = await f.grant({ minimumPeople: 2, relatedQueryCap: 3 });
+  await duringAnswerSigning(
+    (answer) => !(answer.derivation as JsonObject).subjectConsent,
+    async () => expect((await f.service.query(await f.request({ grant }))).ok).toBe(true),
+    async () =>
+      expect(await f.service.query(await f.request({ grant }))).toMatchObject({
+        reason: "limit-exceeded",
+      }),
+  );
+  expect(await f.service.query(await f.request({ grant }))).toMatchObject({
+    reason: "limit-exceeded",
+  });
+  expect(f.service.count("urn:grant")).toBe(2);
+  expect(f.options.holderState.load().readers["urn:reader"]?.populations).toHaveLength(256);
+});
+
+it("refuses to start a dataset service with another party's registry", async () => {
+  const f = await subjectFixture();
+  const holderState = new DatasetHolderState("urn:other-holder", new MemoryStateStore());
+  expect(() => new LocalDatasetHolder({ ...f.options, holderState })).toThrow(
+    "Dataset holder state belongs to a different party",
+  );
+});
+
 it("shares consent caps and subject releases across datasets of one holder", async () => {
   const original = await subjectFixture();
   const f = await subjectFixture(undefined, original.options.rows.slice(0, 2));
-  const otherService = new LocalDatasetHolder({ ...f.options, dataset: "urn:other-dataset" });
+  const independentState = new DatasetHolderState("urn:holder", new MemoryStateStore());
+  const otherService = new LocalDatasetHolder({
+    ...f.options,
+    holderState: independentState,
+    dataset: "urn:other-dataset",
+  });
   const a = await f.service.issueSubjectGrant(await f.declaration());
   const b = await otherService.issueSubjectGrant(
     await f.declaration({
@@ -650,9 +857,12 @@ it("shares consent caps and subject releases across datasets of one holder", asy
     true,
   );
   // That release would block the subject. Use fresh holder state to check the opposite order.
-  const holderState = new DatasetHolderState("urn:holder", new MemoryStateStore());
+  const holderState = freshHolderState(new MemoryStateStore());
   const subjectService = new LocalDatasetHolder({ ...f.options, holderState });
-  const populationService = new LocalDatasetHolder({ ...otherService.options, holderState });
+  const populationService = new LocalDatasetHolder({
+    ...otherService.options,
+    holderState: independentState,
+  });
   expect(await subjectService.issueSubjectGrant(await f.declaration())).toBe(a);
   expect(
     await populationService.issueSubjectGrant(
@@ -664,7 +874,7 @@ it("shares consent caps and subject releases across datasets of one holder", asy
   ).toBe(b);
   expect((await f.query({ grant: a }, subjectService)).ok).toBe(true);
   expect(await f.query({ grant: b }, populationService)).toEqual(ruleNotAccepted);
-  expect(populationService.count("urn:consent")).toBe(1);
+  expect(populationService.count(f.consentDigest)).toBe(1);
   expect(
     await populationService.query(await askPopulation("urn:after-subject-release")),
   ).toMatchObject({ reason: "prohibited" });
@@ -681,7 +891,7 @@ it("counts only usable records toward the population minimum, including expiry",
   expect(await f.service.query(await f.request({ grant }))).toMatchObject({ reason: "prohibited" });
   const control = new LocalDatasetHolder({
     ...f.options,
-    holderState: new DatasetHolderState("urn:holder", new MemoryStateStore()),
+    holderState: freshHolderState(new MemoryStateStore()),
   });
   const answer = await control.query(await f.request({ grant }));
   if (!answer.ok) throw new Error("missing answer");
@@ -692,6 +902,7 @@ it.each([
   "subject",
   "grant",
   "consent",
+  "task",
   "no presented grant",
 ])("refuses a forwarded compact answer with a mismatched %s", async (mismatch) => {
   const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "mortgage-income-answer");
@@ -701,6 +912,7 @@ it.each([
   scenario.expect = [];
   const query = LocalDatasetHolder.prototype.query;
   let forwarded: string | undefined;
+  const enter = vi.spyOn(GateMemory.prototype, "enter");
   const holder = vi.spyOn(LocalDatasetHolder.prototype, "query").mockImplementation(async function (
     this: LocalDatasetHolder,
     request: string,
@@ -723,13 +935,21 @@ it.each([
         part: "inbound-gate",
       }),
     );
+    if (mismatch === "task")
+      expect(
+        enter.mock.calls
+          .filter(([, item]) => item.claimType === "income.gross.annual")
+          .map(([task]) => task),
+      ).toEqual(["urn:scenario:mortgage-income-answer:ask-payroll"]);
   } finally {
     holder.mockRestore();
+    enter.mockRestore();
   }
   const admit = scenario.script.find((step) => step.type === "admit-derived");
   if (admit?.type !== "admit-derived") throw new Error("missing admission step");
   admit.jws = required(forwarded);
   if (mismatch === "no presented grant") scenario.script = [admit];
+  else if (mismatch !== "task") admit.queryStep = "ask-payroll";
   scenario.result = { outcome: "refuse", check: "source", reason: "source-not-authoritative" };
   const run = required((await runScenario(profile, scenario, { compare: false }))[0]);
   expect(required(run.trace).events).toContainEqual(
@@ -747,6 +967,142 @@ it.each([
         event.outcome === "admit" && event.agent === "north-agent" && event.part === "inbound-gate",
     ),
   ).toBe(false);
+});
+
+it("checks the issuer and task of a relayed origin-hosted subject answer", async () => {
+  const at = "2026-11-13T09:00:00.000Z";
+  const register = "https://register.example/";
+  const issuer = "https://paywell.example/#org";
+  const other = "https://harbour.example/#org";
+  const subject = "https://sam.example/#me";
+  const taskId = "urn:payroll-task";
+  const key = await testKey("query/relayed-register");
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: "urn:reader",
+    keys: [
+      { kid: key.kid, alg: key.alg, publicJwk: key.publicJwk, role: "issuer", subject: register },
+    ],
+    sourceAuthority: [
+      {
+        id: "urn:register-rule",
+        version: "1",
+        source: register,
+        claimTypes: ["source.address"],
+        subjects: [issuer, other],
+      },
+      ...[issuer, other].map((source, index) => ({
+        id: `urn:rule:${index}`,
+        version: "1",
+        source,
+        claimTypes: ["mortgage.product"],
+        subjects: [subject],
+      })),
+    ],
+  });
+  const directory = new FictionalOriginDirectory({ identity: register, key }, at);
+  const grant = digestOf("presented grant");
+  const consent = digestOf("consent");
+  for (const [source, host] of [
+    [issuer, "paywell"],
+    [other, "harbour"],
+  ] as const)
+    await directory.publish(`https://${host}.example/income`, {
+      id: `urn:answer:${host}`,
+      issuer: source,
+      subject,
+      claimType: "mortgage.product",
+      method: "published-by-lender",
+      issuedAt: at,
+      derivation: { queryGrant: grant, subjectConsent: consent },
+    });
+  const gate = new InboundGate({
+    identity: { actor: "urn:reader:actor", party: "urn:reader" },
+    trust,
+    limits: DEFAULT_LIMITS,
+    now: () => at,
+    record: () => {},
+    gate: { originHosted: new OriginHostedVerifier(register, directory.fetch) },
+    memory: new GateMemory(),
+    agreementTerms: () => undefined,
+    presentedSubjectGrant: (digest, task) =>
+      digest === grant ? { issuer, subject, consent, taskMatches: task === taskId } : undefined,
+  });
+  const assess = (host: string, task: string) =>
+    gate.assessClaim(
+      {
+        role: "credential",
+        format: "origin-hosted",
+        value: directory.locator(`urn:answer:${host}`),
+      },
+      subject,
+      undefined,
+      task,
+    );
+  expect(await assess("paywell", taskId)).toMatchObject({ verdict: "pass" });
+  for (const checked of [
+    await assess("harbour", taskId),
+    await assess("paywell", "urn:other-task"),
+  ])
+    expect(checked).toMatchObject({
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      rule: { id: "DA-13" },
+    });
+});
+
+it("runs a consent withdrawal step and refuses the later dataset query", async () => {
+  const root = join(import.meta.dirname, "..");
+  const { profile, scenario } = loadCase(root, "mortgage-income-answer");
+  const query = required(scenario.script.find((step) => step.type === "dataset-query"));
+  scenario.branches = [];
+  scenario.expect = [];
+  scenario.stress = ["authority"];
+  scenario.script = [
+    {
+      id: "withdraw-consent",
+      agent: query.agent,
+      type: "withdraw-subject-consent",
+      holder: "paywell",
+      consent: "sam-payroll-consent",
+    },
+    query,
+  ];
+  scenario.result = { outcome: "refuse", check: "authority", reason: "rule-not-accepted" };
+  const raw = JSON.parse(readFileSync(join(root, "scenarios/mortgage-income-answer.json"), "utf8"));
+  const dir = mkdtempSync(join(tmpdir(), "withdraw-subject-consent-"));
+  try {
+    const path = join(dir, "mortgage-income-answer.json");
+    writeFileSync(path, JSON.stringify({ ...raw, script: scenario.script, branches: [] }));
+    const { dataset } = await readCaseGraph(path);
+    expect(
+      dataset.countQuads(
+        null,
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+        "https://w3id.org/jeswr/awp/scenario#WithdrawSubjectConsentStep",
+        null,
+      ),
+    ).toBe(1);
+    const run = required(
+      (
+        await runScenario(
+          profile,
+          { ...scenario, script: loadScenario(path).script },
+          { compare: false },
+        )
+      )[0],
+    );
+    const events = required(run.trace).events.filter((event) => event.agent === "paywell");
+    expect(events).toEqual([
+      expect.objectContaining({
+        outcome: "refuse",
+        check: "authority",
+        reason: "rule-not-accepted",
+      }),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("refuses consent terms that allow another purpose or wider sharing", async () => {
@@ -798,11 +1154,36 @@ it("releases just one answer for simultaneous queries using the same consent", a
         ),
       async () => expect((await f.query({ grant })).ok).toBe(true),
     );
-    expect(f.service.count("urn:consent")).toBe(1);
+    expect(f.service.count(f.consentDigest)).toBe(1);
     expect(select).toHaveBeenCalledTimes(1);
   } finally {
     select.mockRestore();
   }
+});
+
+it("does not repeat a released query number after an earlier concurrent refusal", async () => {
+  const f = await subjectFixture();
+  const consent = await f.consent({ maxAnswers: 2 });
+  const grant = await f.service.issueSubjectGrant(
+    await f.declaration({ consent, relatedQueryCap: 2 }),
+  );
+  async function queryNumber() {
+    const answer = await f.query({ grant });
+    if (!answer.ok) throw new Error("missing answer");
+    return payload(answer.jws).derivation.query;
+  }
+  let firstReleased: number | undefined;
+  await duringAnswerSigning(
+    (answer) => Boolean((answer.derivation as JsonObject).subjectConsent),
+    async () => {
+      firstReleased = await queryNumber();
+      throw new Error("injected earlier signing failure");
+    },
+    async () => expect(await f.query({ grant })).toEqual(ruleNotAccepted),
+  );
+  expect(firstReleased).toBe(2);
+  expect(await queryNumber()).toBe(3);
+  expect(await f.query({ grant })).toEqual(ruleNotAccepted);
 });
 
 it("reverifies consent with the current pin even for a registered grant", async () => {
@@ -814,7 +1195,7 @@ it("reverifies consent with the current pin even for a registered grant", async 
   });
   const service = new LocalDatasetHolder({ ...f.options, trust });
   expect(await f.query({ grant }, service)).toEqual(ruleNotAccepted);
-  expect(service.count("urn:consent")).toBe(0);
+  expect(service.count(f.consentDigest)).toBe(0);
   expect((await f.query({ grant })).ok).toBe(true);
 });
 
@@ -902,7 +1283,7 @@ it("rejects a foreign row even when subject selection returns it", async () => {
   );
   expect(await f.query()).toEqual(ruleNotAccepted);
   expect(selection).toHaveBeenCalledWith(person(0));
-  expect(f.service.count("urn:consent")).toBe(0);
+  expect(f.service.count(f.consentDigest)).toBe(0);
 });
 
 it.each(["withdrawal", "expiry"])("rechecks subject %s after signing", async (event) => {
@@ -911,13 +1292,13 @@ it.each(["withdrawal", "expiry"])("rechecks subject %s after signing", async (ev
   const grant = await f.service.issueSubjectGrant(await f.declaration({ consent }));
   await duringAnswerSigning(
     (answer) => Boolean((answer.derivation as JsonObject).subjectConsent),
-    () => {
-      if (event === "withdrawal") f.options.holderState.withdraw(digestBytes(consent));
+    async () => {
+      if (event === "withdrawal") await f.service.withdrawConsent(consent);
       else f.advance(expiry);
     },
     async () => {
       expect(await f.query({ grant })).toEqual(ruleNotAccepted);
-      expect(f.service.count("urn:consent")).toBe(0);
+      expect(f.service.count(f.consentDigest)).toBe(0);
     },
   );
 });
@@ -948,7 +1329,7 @@ it("rechecks prior population releases after signing a subject answer", async ()
       expect((await f.service.query(await f.request({ grant: populationGrant }))).ok).toBe(true),
     async () => {
       expect(await f.query({ grant: subjectGrant })).toEqual(ruleNotAccepted);
-      expect(f.service.count("urn:consent")).toBe(0);
+      expect(f.service.count(f.consentDigest)).toBe(0);
     },
   );
 });
@@ -986,7 +1367,7 @@ it("emits one generic sink event for subject refusals while keeping private chec
   expectMasked();
   expect(await f.query({ grant }, service)).toEqual(ruleNotAccepted);
   expectMasked();
-  f.options.holderState.withdraw(digestBytes(consent));
+  await f.service.withdrawConsent(consent);
   expect(await f.query({ grant }, service)).toEqual(ruleNotAccepted);
   expectMasked();
   expect(f.options.ledger.entries().map(({ record }) => record)).toEqual(

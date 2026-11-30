@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -964,10 +965,17 @@ export class AgentRuntime {
           configuration,
           this.admission?.approvedUnknownConfigurationFloor,
         ),
-      presentedSubjectGrant: (digest) =>
-        this.getDomain(`_presentedSubjectGrant:${digest}`) as
+      presentedSubjectGrant: (digest, taskId) => {
+        const key = `_presentedSubjectGrant:${digest}`;
+        const binding = this.getDomain(key) as
           | { issuer: string; subject: string; consent: string }
-          | undefined,
+          | undefined;
+        if (binding)
+          return {
+            ...binding,
+            taskMatches: taskId !== undefined && this.getDomain(`${key}:${taskId}`) === true,
+          };
+      },
       requestPurpose: (ref) => {
         const sent = peekWire(this.state.outbox[ref]?.wire);
         const purpose = (sent?.body as { purpose?: unknown } | undefined)?.purpose;
@@ -9466,7 +9474,7 @@ export class AgentRuntime {
       startedAt: at,
     };
     if (plan.intent.operation === DATASET_QUERY_OPERATION)
-      await this.rememberDatasetQuery(plan.intent.recipient, plan.params.request);
+      await this.rememberDatasetQuery(ownerId, plan.intent.recipient, plan.params.request);
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
@@ -9474,7 +9482,11 @@ export class AgentRuntime {
     return this.conclude(attempting, result, "direct-response");
   }
 
-  private async rememberDatasetQuery(recipient: string | undefined, requestJws: unknown) {
+  private async rememberDatasetQuery(
+    taskId: string,
+    recipient: string | undefined,
+    requestJws: unknown,
+  ) {
     if (typeof requestJws !== "string") return;
     const verified = await verifyCompact(requestJws, {
       typ: DATASET_QUERY_TYP,
@@ -9489,11 +9501,13 @@ export class AgentRuntime {
     if (request.actor !== this.identity.actor || request.party !== this.identity.party) return;
     const grant = presentedSubjectGrant(request);
     if (!grant || grant.issuer !== recipient) return;
-    this.setDomain(`_presentedSubjectGrant:${grant.grant}`, {
+    const key = `_presentedSubjectGrant:${grant.grant}`;
+    this.setDomain(key, {
       issuer: grant.issuer,
       subject: grant.subject,
       consent: grant.consent,
     });
+    this.setDomain(`${key}:${taskId}`, true, taskId);
   }
 
   /**
@@ -9671,7 +9685,11 @@ export class AgentRuntime {
       }
       if (decision?.outcome === "permit" && plan) {
         if (plan.intent.operation === DATASET_QUERY_OPERATION)
-          await this.rememberDatasetQuery(plan.intent.recipient, plan.params.request);
+          await this.rememberDatasetQuery(
+            effect.conversation,
+            plan.intent.recipient,
+            plan.params.request,
+          );
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;

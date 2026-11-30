@@ -324,3 +324,132 @@ that history at release. Mandate-based agent signing stays deferred under J2.
 | Linked trace guard and explorer import | Passed. Three mortgage paths re-recorded with the manifest at 298 runs, zero disagreements and five existing blocked paths. |
 | Agent Explorer Node tests | 87 passed. Ignored explorer data cleaned. |
 | Changed-file Biome check at error level, RDF pipeline and `git diff --check` | Passed |
+
+
+## Re-review fix (60-29c)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
+
+### Findings
+
+| Review | Change and regression coverage |
+|---|---|
+| GPT 2 and Fable 2, 4 | The holder keys withdrawals and caps by the verified consent payload digest. The tests issue grants using both re-encodings before withdrawal, then refuse both after reopen. A second grant using an equivalent encoding shares the cap. Two subjects using the same consent id can each spend their own cap. A legacy cap still applies when its stored payload digest matches. Legacy compact-only withdrawal records lack a reliable payload mapping, so the holder refuses subject consents when it encounters them. The digest in the signed answer still binds to the grant's embedded consent bytes. |
+| GPT 3 and Fable 6 | Legacy grant subjects are excluded for every reader, including after expired registrations are pruned. An upgrade without release history requires a population record for the reader. When a legacy query attempt could have produced a population release, the holder keeps refusing subject answers even after a new population release. A new record cannot recover the old cohort. |
+| GPT 4 | Service startup rejects a registry for another party. Services for one party use the same active registry and store, even when independently configured. The test exercises independent backing stores. The runner releases its fictional holders at the end of each path. Separate processes serving one holder must use the same locked state file. |
+| GPT 5 | The holder appends `query-answer` before saving the subject cap, replay record and release history. The failure-injection test makes the ledger unavailable from that append onwards. The holder returns the generic refusal, its durable snapshot is unchanged and the same request can subsequently succeed. Population caps retain their attempt semantics. |
+| Fable 5 | Dispatch durably associates a presented grant with the originating task. The inbound gate checks that association, the issuer and the signed bindings for compact and relayed origin-hosted claims. Tests refuse a valid compact answer in a different task and independently exercise issuer and task checks on the relayed path. |
+| GPT 6 and Fable 8 | The scenario runner supports `withdraw-subject-consent`. A unit scenario reads the new step through the pinned JSON-LD context and confirms the subsequent holder refusal. |
+| Fable 7 | Successful subject answers retain the highest released query number, including when an earlier in-flight signing attempt fails. The population history limit is 256 releases per reader. The holder checks the limit before selection and again after signing. The earlier `src/engine/compare.ts` witness relaxation stays limited to refused inbound decisions carrying a failed check and the exact expected reason. |
+| Fable 3 | DA-16 states the holder accepts the tight-cohort membership disclosure that a subject refusal or answer can reveal. |
+| GPT 1 and Fable 1 | Differencing across overlapping population answers remains for the separate design decision. |
+
+### Specification changes
+
+**DA-13**
+
+> - **DA-13. One subject, fixed by the holder and the subject.** Under a subject-scoped
+>   grant: the request MUST name the subject and the holder MUST refuse when it differs
+>   from the grant's; the request MUST NOT carry a selector, and the holder MUST refuse a
+>   request or a grant with any field it does not know; the holder selects the rows that
+>   its own records tie to the subject's identity, and no others; before release it MUST
+>   check that every row read is about that subject; and the answer is a statement about
+>   that subject which names the grant and the consent by digest. The reader's inbound
+>   gate MUST compare the signed answer's issuer, subject, grant digest and consent digest
+>   with a grant recorded in the reader's own state when it presented the grant to that
+>   holder for the same task, and MUST refuse if there is no match. A holder with no rows
+>   for the subject refuses. It never answers from other rows. On the wire, the holder
+>   MUST use `rule-not-accepted` for every subject-scoped query refusal. If it shares refusal
+>   events, it MUST use the same part, check and reason for every subject-scoped refusal,
+>   without exposing the preceding checks. It records the specific reason in its own ledger.
+
+**DA-14**
+
+> - **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
+>   the subject's agent under a mandate that allows it, with a key the holder already
+>   holds for that subject. It names the subject, the holder, the reader, the purpose, the
+>   rules by digest, the terms the answer must carry, the most answers allowed and an
+>   expiry. The holder MUST verify it when it signs the grant and again at each query, and
+>   MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
+>   the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
+>   outlast the consent or allow more answers than it. Answers are counted against the
+>   consent, so two grants under one consent share one cap. The holder MUST key consent
+>   caps and withdrawals by the digest of the verified consent payload and restore them
+>   before accepting queries. Only a released subject-scoped answer spends the consent
+>   and grant caps.
+
+**DA-16**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. A person the holder has released a subject-scoped
+>   answer about to that reader never counts toward the reader's population minimum,
+>   even after withdrawal, expiry or exhaustion of the grant. The holder MUST refuse a
+>   subject-scoped answer with `rule-not-accepted` if its release would leave an earlier
+>   population answer to that reader with fewer countable contributors than its minimum.
+>   This includes a first release about a contributor to an earlier population answer
+>   with fewer than the minimum plus one contributors. Whether the holder refuses or
+>   answers a subject query can reveal that the subject belongs to a cohort close to
+>   its minimum. The holder accepts this disclosure.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST refuse subject-scoped answers to a reader until it has population release
+>   history for that reader. If an earlier population release may still be missing from
+>   that history, the holder MUST continue to refuse subject-scoped answers.
+
+**Scenario authoring context**
+
+> A `withdraw-subject-consent` step names the holder and the consent by their
+> fixture slugs. An `admit-derived` step can name an earlier dataset query in
+> `queryStep` to submit a forwarded answer to that query's task. A direct
+> `steps.<slug>.jws` reference to a subject query uses the query's task by default.
+
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Reference compile, generated-file copy, schema export check and package typecheck | Passed |
+| Dataset query, mortgage scenarios, conformance, labels, fixture JSON-LD, derivation, branch comparison, origin-hosted proofs and full engine suite | 271 Vitest tests passed, with one worker and a 2 GB Node heap |
+| Agent Explorer Node tests | 96 passed. Ignored explorer data cleaned. |
+| Changed-code Biome check, JSON lint, RDF pipeline and `git diff --check` | Passed. The exported schema keeps the generator's byte formatting. |
+| Main trace guard | Ran unchanged on the merged upstream scripts and 295-run baseline in a temporary copy. It preserved traces, outlines and manifest rows. Using the upstream guard against the branch inventory reports the branch's existing 298-run count. |
+| Branch trace guard and mortgage income-answer replay | The existing branch guard passed at 298 runs, zero disagreements and five existing blocked paths. All seven income-answer trace, outline and linked-table files matched in a temporary replay, apart from the generated commit field. |
+
+### Barrier mutations
+
+All 20 mutations caused their intended regression test to fail. Each ran the full
+dataset-query suite and the source was restored before the next mutation.
+
+| Mutated behavior | Regression that failed |
+|---|---|
+| Withdraw using the compact token digest | Re-encoded consent refused after restart |
+| Key the cap by compact token digest | One cap across equivalent encodings |
+| Key the cap by consent id alone | Two subjects can independently spend caps with the same id |
+| Include legacy grant subjects in the minimum | Legacy exclusions across readers and after pruning |
+| Allow a reader with no population records to receive a subject answer | Reader history required for legacy subject grants |
+| Clear unknown legacy population history after a fresh release | Earlier unknown population release remains a barrier |
+| Forget a legacy cap | Spent cap survives a history-preserving upgrade |
+| Forget a compact-only legacy withdrawal | Unknown legacy withdrawals fail closed |
+| Save subject release state before appending the answer | Ledger failure leaves the snapshot unchanged |
+| Throw again when the ledger is still unavailable | Ledger failure returns the masked refusal |
+| Accept a registry owned by another party | Service startup checks holder identity |
+| Use each service's separately supplied registry | Independently configured holder services share caps and history |
+| Skip the task comparison | Forwarded compact answer refused in the wrong task |
+| Enter the admitted answer in the generic task context | The valid answer enters only the query task context |
+| Skip the issuer comparison | Relayed origin-hosted answer from a different issuer is refused |
+| Skip the relayed-claim binding check | Relayed origin-hosted grant binding is enforced |
+| Skip the scenario withdrawal call | Withdrawal step causes the next query to be refused |
+| Derive the query number from the committed count and pending size | Earlier concurrent refusal cannot cause a repeat |
+| Skip the history bound before population selection | A request at the bound cannot start another attempt |
+| Skip the history bound after signing | Concurrent population releases cannot exceed the bound |

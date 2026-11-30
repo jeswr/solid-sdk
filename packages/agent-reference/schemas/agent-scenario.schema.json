@@ -11253,10 +11253,66 @@
               },
               "type": {
                 "type": "string",
+                "const": "withdraw-subject-consent"
+              },
+              "holder": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "consent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              }
+            },
+            "required": [
+              "id",
+              "agent",
+              "type",
+              "holder",
+              "consent"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "agent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "atStep": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "segment": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "segmentEnd": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "type": {
+                "type": "string",
                 "const": "admit-derived"
               },
               "jws": {
                 "$ref": "#/$defs/__schema0"
+              },
+              "queryStep": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
               },
               "subject": {
                 "type": "string",
@@ -15174,6 +15230,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)",
   "$id": "urn:agent-reference:schema:agent-scenario:0.2"
 }

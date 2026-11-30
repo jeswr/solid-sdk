@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
 
 # Scenario JSON-LD context v1
 
@@ -108,3 +109,8 @@ containing profile, scenario or path.
   `roleStatement`, `statement` and `store` in their slug scopes. `attachments`,
   `evidence`, `records` and `statements` can list local references. `$ref` is an
   engine expression rather than an RDF identifier.
+
+A `withdraw-subject-consent` step names the holder and the consent by their
+fixture slugs. An `admit-derived` step can name an earlier dataset query in
+`queryStep` to submit a forwarded answer to that query's task. A direct
+`steps.<slug>.jws` reference to a subject query uses the query's task by default.

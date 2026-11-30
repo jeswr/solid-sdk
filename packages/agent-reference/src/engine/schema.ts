@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
@@ -438,8 +439,15 @@ const step = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...base,
+    type: z.literal("withdraw-subject-consent"),
+    holder: slug,
+    consent: slug,
+  }),
+  z.strictObject({
+    ...base,
     type: z.literal("admit-derived"),
     jws: json,
+    queryStep: slug.optional(),
     subject: iri.optional(),
     purpose: iri,
     operation: iri.optional(),

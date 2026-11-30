@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -110,13 +111,13 @@ request-admission failures for either kind.
   its own records tie to the subject's identity, and no others; before release it MUST
   check that every row read is about that subject; and the answer is a statement about
   that subject which names the grant and the consent by digest. The reader's inbound
-  gate MUST compare the signed answer's subject, grant digest and consent digest with
-  a grant recorded in the reader's own state when it presented the grant to that holder,
-  and MUST refuse if there is no match. A holder with no rows for the subject refuses;
-  it never answers from other rows. On the wire, the holder MUST use `rule-not-accepted`
-  for every subject-scoped query refusal. If it shares refusal events, it MUST use the
-  same part, check and reason for every subject-scoped refusal, without exposing the
-  preceding checks. It records the specific reason in its own ledger.
+  gate MUST compare the signed answer's issuer, subject, grant digest and consent digest
+  with a grant recorded in the reader's own state when it presented the grant to that
+  holder for the same task, and MUST refuse if there is no match. A holder with no rows
+  for the subject refuses. It never answers from other rows. On the wire, the holder
+  MUST use `rule-not-accepted` for every subject-scoped query refusal. If it shares refusal
+  events, it MUST use the same part, check and reason for every subject-scoped refusal,
+  without exposing the preceding checks. It records the specific reason in its own ledger.
 - **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
   the subject's agent under a mandate that allows it, with a key the holder already
   holds for that subject. It names the subject, the holder, the reader, the purpose, the
@@ -125,9 +126,10 @@ request-admission failures for either kind.
   MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
   the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
   outlast the consent or allow more answers than it. Answers are counted against the
-  consent, so two grants under one consent share one cap. The holder MUST save
-  withdrawals by consent digest and restore them before accepting queries. Only a
-  released subject-scoped answer spends the consent and grant caps.
+  consent, so two grants under one consent share one cap. The holder MUST key consent
+  caps and withdrawals by the digest of the verified consent payload and restore them
+  before accepting queries. Only a released subject-scoped answer spends the consent
+  and grant caps.
 - **DA-15. Terms of the answer.** The answer carries the terms stated in the consent, or
   stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
   outside the consent's own purpose or sharing beyond the reader. The source's signature
@@ -140,11 +142,24 @@ request-admission failures for either kind.
   subject-scoped answer with `rule-not-accepted` if its release would leave an earlier
   population answer to that reader with fewer countable contributors than its minimum.
   This includes a first release about a contributor to an earlier population answer
-  with fewer than the minimum plus one contributors. The holder MUST keep one registry
-  for all its datasets, including issued subject grants, caps, withdrawals and release
-  records. It MUST record each subject-scoped grant before issuing it and accept
-  queries only under grants it has recorded. It may prune expired grants when no release
-  record depends on them.
+  with fewer than the minimum plus one contributors. Whether the holder refuses or
+  answers a subject query can reveal that the subject belongs to a cohort close to
+  its minimum. The holder accepts this disclosure.
+
+  The holder MUST keep one registry for all its datasets, including issued subject
+  grants, caps, withdrawals and release records. All services for a holder party
+  in one process MUST use the same registry. Separate processes serving the same
+  holder MUST share one state file under the holder's file lock. The holder MUST
+  record each subject-scoped grant before issuing it and accept queries only under
+  grants it has recorded. It may prune expired grants when no release record depends
+  on them. It may bound population release history by refusing further population
+  releases when the bound is reached, while retaining the existing records.
+
+  On upgrade from a registry without release history, the holder MUST exclude every
+  person named in a recorded subject grant from every reader's population minimum.
+  It MUST refuse subject-scoped answers to a reader until it has population release
+  history for that reader. If an earlier population release may still be missing from
+  that history, the holder MUST continue to refuse subject-scoped answers.
 
 The question itself can reveal things about the asker. A query to a public service MUST
 carry no personal data, and the asker filters on its own side. The holder's outbound gate

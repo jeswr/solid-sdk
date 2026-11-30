@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -156,6 +157,10 @@ import {
 const QUERY_CONDITION_FALSE =
   "The verified query released false. The requested condition is unmet.";
 
+function isSubjectQueryAnswer(claim: Claim): boolean {
+  return typeof (claim.derivation as JsonObject | undefined)?.subjectConsent === "string";
+}
+
 export interface InboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly trust: TrustStore;
@@ -175,7 +180,8 @@ export interface InboundDeps {
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
   readonly presentedSubjectGrant?: (
     digest: string,
-  ) => { issuer: string; subject: string; consent: string } | undefined;
+    taskId: string | undefined,
+  ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
@@ -1399,15 +1405,16 @@ export class InboundGate {
   }
 
   /** Source: who stands behind one relayed claim, and is that source accepted for it? */
-  private queryBindingFailure(claim: Claim) {
+  private queryBindingFailure(claim: Claim, taskId: string | undefined) {
     const derivation = claim.derivation as JsonObject | undefined;
     const presented =
       typeof derivation?.queryGrant === "string"
-        ? this.deps.presentedSubjectGrant?.(derivation.queryGrant)
+        ? this.deps.presentedSubjectGrant?.(derivation.queryGrant, taskId)
         : undefined;
     if (derivation?.subjectConsent === undefined && !presented) return;
     if (
       presented &&
+      presented.taskMatches &&
       presented.issuer === claim.issuer &&
       presented.subject === claim.subject &&
       presented.consent === derivation?.subjectConsent
@@ -1428,6 +1435,7 @@ export class InboundGate {
     item: EvidenceItem,
     subject: Iri | undefined,
     requiredRole?: "party",
+    taskId = this.deps.gate.taskId,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1451,7 +1459,7 @@ export class InboundGate {
         issuer = node.string("issuer")!,
         kind = node.string("claimType")!,
         about = node.string("subject") ?? subject;
-      const bindingFailure = this.queryBindingFailure(claim);
+      const bindingFailure = this.queryBindingFailure(claim, taskId);
       if (bindingFailure) return bindingFailure;
       const input = {
         evaluator: this.deps.identity.actor,
@@ -1539,7 +1547,7 @@ export class InboundGate {
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
     if (check.signer?.subject !== issuer)
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
-    const bindingFailure = this.queryBindingFailure(s);
+    const bindingFailure = this.queryBindingFailure(s, taskId);
     if (bindingFailure) return bindingFailure;
     this.observeVerified(s, item);
     if (this.deps.gate.organizations && check.signer) {
@@ -1936,7 +1944,7 @@ export class InboundGate {
   ): Promise<boolean> {
     let r = cache.get(item.value);
     if (!r) {
-      r = await this.assessClaim(item, subject);
+      r = await this.assessClaim(item, subject, undefined, need.taskId);
       cache.set(item.value, r);
     }
     if (
@@ -2592,7 +2600,10 @@ export class InboundGate {
       ...(this.deps.memory.receivingReceipt && {
         admittingDelivery: {
           receipt: this.deps.memory.receivingReceipt,
-          task: this.deps.gate.taskId ?? need.taskId ?? need.task,
+          task:
+            (isSubjectQueryAnswer(c) ? need.taskId : this.deps.gate.taskId) ??
+            need.taskId ??
+            need.task,
         },
       }),
       admittedPurpose: need.purpose,
@@ -2748,7 +2759,12 @@ export class InboundGate {
       }
     }
     const assess = async (item: EvidenceItem) => {
-      const checked = await this.assessClaim(item, opts.expectedSubject ?? opts.subject);
+      const checked = await this.assessClaim(
+        item,
+        opts.expectedSubject ?? opts.subject,
+        undefined,
+        opts.taskId ?? opts.task,
+      );
       if (
         checked.verdict === "pass" &&
         opts.expectedSubject !== undefined &&
@@ -2963,14 +2979,16 @@ export class InboundGate {
       this.storeEvent(
         claim,
         undefined,
-        opts.expectedSubject !== undefined ||
-          typeof (claim.derivation as JsonObject | undefined)?.subjectConsent === "string",
+        opts.expectedSubject !== undefined || isSubjectQueryAnswer(claim),
       );
       const fact = this.deps.memory.facts.get(claim.id ?? digestOf(claim));
       if (fact && !opts.policyMetadata) {
         const granted = reference ? { ...fact, dataUseGrant: reference.pointer.terms.grant } : fact;
         if (reference) this.deps.memory.facts.set(fact.id, granted);
-        this.deps.memory.enter(this.deps.gate.taskId ?? opts.taskId ?? "*", {
+        const task = isSubjectQueryAnswer(r.claim ?? claim)
+          ? (opts.taskId ?? opts.task)
+          : (this.deps.gate.taskId ?? opts.taskId ?? "*");
+        this.deps.memory.enter(task, {
           ...granted,
           accepted: true,
           kind: "statement",
@@ -3633,7 +3651,7 @@ export class Admission {
       for (const c of this.admittedClaims) {
         const fact = this.deps.memory.facts.get(c.id ?? digestOf(c));
         if (fact)
-          this.deps.memory.enter(task, {
+          this.deps.memory.enter(isSubjectQueryAnswer(c) ? conv.id : task, {
             ...fact,
             kind: "statement",
             accepted: true,

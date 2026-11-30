@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -737,23 +738,26 @@ export async function runScenario(
       );
     const judgedAgent = judgedParty?.traceId ?? judgedParty?.id;
     const tracked = registryForRun(verifiers, options.testOnly);
-    const run = await runPath(
-      pathProfile,
-      world,
-      path.id,
-      options.commit ?? "unknown",
-      tracked.registry,
-      {
-        ...options,
-        alternative,
-        pathKind: path.kind,
-        judgedAgent,
-        collectEffects:
-          path.kind === "main"
-            ? anyPermissiveBranch || path.expect?.outcome === "go"
-            : ["go", "admit"].includes(path.expect?.outcome ?? ""),
-        ...("onlyUnder" in path && path.onlyUnder ? { onlyUnder: path.onlyUnder } : {}),
-      },
+    const run = await withDatasetHolders(world, (holderStates) =>
+      runPath(
+        pathProfile,
+        world,
+        path.id,
+        options.commit ?? "unknown",
+        tracked.registry,
+        holderStates,
+        {
+          ...options,
+          alternative,
+          pathKind: path.kind,
+          judgedAgent,
+          collectEffects:
+            path.kind === "main"
+              ? anyPermissiveBranch || path.expect?.outcome === "go"
+              : ["go", "admit"].includes(path.expect?.outcome ?? ""),
+          ...("onlyUnder" in path && path.onlyUnder ? { onlyUnder: path.onlyUnder } : {}),
+        },
+      ),
     );
     const { trace } = run;
     if (path.kind === "main") mainRun = run;
@@ -942,12 +946,33 @@ export async function runScenario(
   return results;
 }
 
+// Each scenario path has its own fictional world, including any reused holder identity.
+let datasetRun = Promise.resolve();
+function withDatasetHolders<T>(
+  scenario: Scenario,
+  run: (holderStates: Map<string, DatasetHolderState>) => Promise<T>,
+): Promise<T> {
+  const holderStates = new Map<string, DatasetHolderState>();
+  if (!scenario.datasets.length) return run(holderStates);
+  const result = datasetRun
+    .then(() => run(holderStates))
+    .finally(() => {
+      for (const state of holderStates.values()) state.close();
+    });
+  datasetRun = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+
 async function runPath(
   profile: DomainProfile,
   scenario: Scenario,
   path: string,
   commit: string,
   verifiers: VerifierRegistry,
+  holderStates: Map<string, DatasetHolderState>,
   options: {
     proofCache?: ProofCache;
     generateProofs?: boolean;
@@ -1807,7 +1832,6 @@ async function runPath(
   const emailChallenges = new Map<string, string>();
   let fixtureEmailNonce: string | undefined;
   const datasets = new Map<string, Map<string, LocalDatasetHolder>>();
-  const holderStates = new Map<string, DatasetHolderState>();
   for (const d of scenario.datasets) {
     const identity = required(parties.get(d.holder)).identity;
     const holderState =
@@ -2250,6 +2274,7 @@ async function runPath(
     (party) => recorder.sink(parties.get(party)?.traceId ?? party),
   );
   const task = `urn:scenario:${scenario.id}:task`;
+  const queryTasks = new Map<string, string>();
   const variables = (current?: HandlerContext) => ({
     steps: outputs,
     statements: Object.fromEntries(
@@ -3587,8 +3612,10 @@ async function runPath(
           request,
           ...(step.subject === undefined ? {} : { subject: step.subject }),
         };
+        const taskId = `urn:scenario:${scenario.id}:${step.id}`;
+        if (step.subject !== undefined) queryTasks.set(step.id, taskId);
         await runtime.runTask({
-          taskId: `urn:scenario:${scenario.id}:${step.id}`,
+          taskId,
           kind: "dataset-query",
           plan: {
             adapter: "urn:scenario:dataset",
@@ -3612,6 +3639,20 @@ async function runPath(
         if (answer?.ok && step.subject !== undefined) {
           result = { ...answer, statement: decodeCompactPayload(answer.jws) };
         } else result = answer ?? null;
+        break;
+      }
+      case "withdraw-subject-consent": {
+        const consent = required(
+          scenario.subjectConsents?.find((entry) => entry.id === step.consent),
+        );
+        const dataset = required(
+          scenario.datasets.find(
+            (d) => d.holder === step.holder && d.subjectPins?.includes(consent.signer),
+          ),
+        );
+        const holder = required(datasets.get(step.holder)?.get(dataset.id));
+        await holder.withdrawConsent(required(subjectConsents.get(step.consent)));
+        result = { ok: true };
         break;
       }
       case "proof-request":
@@ -3756,9 +3797,16 @@ async function runPath(
       }
       case "admit-derived": {
         const jws = template<string>(step.jws);
+        const reference = (step.jws as Record<string, unknown> | null)?.$ref;
+        const queryStep =
+          step.queryStep ??
+          (typeof reference === "string"
+            ? /^steps\.([^.]+)\.jws$/.exec(reference)?.[1]
+            : undefined);
+        const taskId = (queryStep && queryTasks.get(queryStep)) || task;
         result = await runtime.admitStatements([{ jws }], {
           task,
-          taskId: task,
+          taskId,
           purpose: step.purpose,
           operation: step.operation,
           expectedSubject: step.subject,

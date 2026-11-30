@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)",
   "schema": "agent-conformance/0.1",
   "document": "11-data-access.md",
   "requirements": [
@@ -144,33 +144,18 @@
     {
       "id": "DA-11",
       "status": "met",
-      "code": [
-        "src/mechanisms/dataset-query.ts",
-        "src/derive/rules.ts"
-      ],
-      "tests": [
-        "test/dataset-query.test.ts"
-      ],
-      "traces": [
-        "research-data-access--baseline.json"
-      ],
+      "code": ["src/mechanisms/dataset-query.ts", "src/derive/rules.ts"],
+      "tests": ["test/dataset-query.test.ts"],
+      "traces": ["research-data-access--baseline.json"],
       "reasons": [],
       "note": "The holder counts distinct people whose inputs match kind, period and validity. Request-admission failures use rule-not-accepted."
     },
     {
       "id": "DA-12",
       "status": "met",
-      "code": [
-        "src/mechanisms/dataset-query.ts",
-        "src/mechanisms/statements.ts"
-      ],
-      "tests": [
-        "test/dataset-query.test.ts",
-        "test/mortgage-suite-scenarios.test.ts"
-      ],
-      "traces": [
-        "mortgage-income-answer--baseline.json"
-      ],
+      "code": ["src/mechanisms/dataset-query.ts", "src/mechanisms/statements.ts"],
+      "tests": ["test/dataset-query.test.ts", "test/mortgage-suite-scenarios.test.ts"],
+      "traces": ["mortgage-income-answer--baseline.json"],
       "reasons": [],
       "note": "A distinct holder-signed grant and subject-signed consent authorize a closed by-source rule."
     },
@@ -183,69 +168,44 @@
         "src/engine/run.ts",
         "src/runtime/agent.ts"
       ],
-      "tests": [
-        "test/dataset-query.test.ts",
-        "test/mortgage-suite-scenarios.test.ts"
-      ],
+      "tests": ["test/dataset-query.test.ts", "test/mortgage-suite-scenarios.test.ts"],
       "traces": [
         "mortgage-income-answer--baseline.json",
         "mortgage-income-answer--answer-from-non-source--baseline.json",
         "mortgage-income-answer--query-about-second-person--baseline.json"
       ],
-      "reasons": [
-        "rule-not-accepted",
-        "deriver-not-accepted"
-      ],
-      "note": "The holder selects rows by their recorded person key and uses a single shared refusal event. The reader checks the subject and both digests against a grant saved at dispatch."
+      "reasons": ["rule-not-accepted", "deriver-not-accepted"],
+      "note": "The holder selects rows by their recorded person key and uses a single shared refusal event. The reader checks the issuer, subject and both digests against the grant presented in the same task on both inbound paths."
     },
     {
       "id": "DA-14",
       "status": "partly",
-      "code": [
-        "src/mechanisms/dataset-query.ts",
-        "src/model/store/record.ts"
-      ],
-      "tests": [
-        "test/dataset-query.test.ts"
-      ],
+      "code": ["src/mechanisms/dataset-query.ts", "src/model/store/record.ts", "src/engine/run.ts"],
+      "tests": ["test/dataset-query.test.ts"],
       "traces": [
         "mortgage-income-answer--baseline.json",
         "mortgage-income-answer--query-about-second-person--baseline.json"
       ],
       "reasons": [],
-      "note": "The holder verifies the subject’s own pinned key at issuance and at each query. Withdrawal survives restart and only released answers spend the shared cap. Agent signing under a mandate is a follow-up."
+      "note": "The holder verifies the subject’s pinned key at issuance and at each query. Caps and withdrawals use the verified payload digest across encodings and restarts. The runner exercises withdrawal, and a failed answer ledger append leaves the cap unused. Agent signing under a mandate is a follow-up."
     },
     {
       "id": "DA-15",
       "status": "met",
-      "code": [
-        "src/mechanisms/dataset-query.ts",
-        "src/gates/quality.ts"
-      ],
-      "tests": [
-        "test/dataset-query.test.ts"
-      ],
-      "traces": [
-        "mortgage-income-answer--baseline.json"
-      ],
+      "code": ["src/mechanisms/dataset-query.ts", "src/gates/quality.ts"],
+      "tests": ["test/dataset-query.test.ts"],
+      "traces": ["mortgage-income-answer--baseline.json"],
       "reasons": [],
       "note": "The signed answer carries the consent’s policy with use constrained to its purpose and distribution constrained to its reader."
     },
     {
       "id": "DA-16",
       "status": "met",
-      "code": [
-        "src/mechanisms/dataset-query.ts",
-        "src/engine/run.ts"
-      ],
-      "tests": [
-        "test/dataset-query.test.ts"
-      ],
-      "traces": [
-        "research-data-access--baseline.json"
-      ],
+      "code": ["src/mechanisms/dataset-query.ts", "src/engine/run.ts"],
+      "tests": ["test/dataset-query.test.ts"],
+      "traces": ["research-data-access--baseline.json"],
       "reasons": [],
-      "note": "One holder registry spans datasets. Released subject answers permanently exclude their subjects from that reader’s minimum. Prior population releases can bar a later subject answer in the opposite order."
+      "note": "One process-wide registry spans the holder’s datasets. The file lock protects the shared state file across processes. History bounds and incomplete legacy history fail closed. The specification accepts the disclosure about tight-cohort membership that a subject refusal can reveal."
     }
   ]
 }

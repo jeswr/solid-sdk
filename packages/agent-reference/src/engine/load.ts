@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
@@ -321,8 +322,24 @@ export function validateReferences(
         throw new Error(`unknown subject consent ${consent}`);
     }
   }
+  const datasetSteps = new Set<string>();
   for (const step of scenario.script) {
     requireParty(step.agent);
+    if (step.type === "dataset-query") datasetSteps.add(step.id);
+    if (step.type === "admit-derived" && step.queryStep && !datasetSteps.has(step.queryStep))
+      throw new Error(`unknown earlier dataset query step ${step.queryStep}`);
+    if (step.type === "withdraw-subject-consent") {
+      const consent = subjectConsents.find((entry) => entry.id === step.consent);
+      const holder = scenario.parties.find((party) => party.id === step.holder);
+      if (
+        !consent ||
+        consent.value.holder !== holder?.identity ||
+        !scenario.datasets.some(
+          (d) => d.holder === step.holder && d.subjectPins?.includes(consent.signer),
+        )
+      )
+        throw new Error(`unknown subject consent ${step.consent} for holder ${step.holder}`);
+    }
     if (step.type === "start") {
       requireParty(step.peer);
       if (!profile.operations.some((o) => o.id === step.operation))
