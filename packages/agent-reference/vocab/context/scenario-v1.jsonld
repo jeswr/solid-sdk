@@ -1078,6 +1078,7 @@
       "@container": "@list",
       "@context": {
         "id": "awps:slug",
+        "maxStepsPerTask": "awps:maxStepsPerTask",
         "configurations": {
           "@id": "awps:partyConfigurations",
           "@container": "@list"

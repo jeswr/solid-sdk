@@ -140,6 +140,24 @@ const checked = (seq: number, extra: Partial<TraceEvent> = {}): TraceEvent => ({
   ...extra,
 });
 
+it("witnesses a decision-only refusal for the exact agent and reason", () => {
+  const witness = { outcome: "refuse", reason: "conversation-closed" };
+  const refuse: TraceEvent = {
+    ...accepted(2, "admit"),
+    outcome: "refuse",
+    reason: witness.reason,
+  };
+  const run = { events: [refuse] };
+  expect(witnessedDecision(run, witness, "agent")).toBe(refuse);
+  expect(witnessedDecision(run, witness, "another-agent")).toBeUndefined();
+  expect(witnessedDecision(run, { ...witness, reason: "protocol-violation" })).toBeUndefined();
+  expect(witnessedDecision(run, { ...witness, check: "integrity" })).toBeUndefined();
+  expect(
+    witnessedDecision({ events: [{ ...refuse, part: "outbound-gate" }] }, witness),
+  ).toBeUndefined();
+  expect(witnessedDecision({ events: [{ ...refuse, outcome: "stop" }] }, witness)).toBeUndefined();
+});
+
 const refusedId = "urn:statement:refused";
 const refusedValue = "Private synthetic reference CODE-941";
 const refusedClaim = {

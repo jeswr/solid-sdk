@@ -98,9 +98,9 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
   // mortgage-main step-down-refused run. Brief 60-14 adds five named mortgage baseline paths.
   // Brief 60-36 adds three refusal scenarios: 7 envelope, 4 fee and 3 approval baseline paths.
-  expect(manifest.paths).toHaveLength(314);
-  expect(traces).toBe(309 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(192 - missingPaths.length);
+  expect(manifest.paths).toHaveLength(325);
+  expect(traces).toBe(320 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(203 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

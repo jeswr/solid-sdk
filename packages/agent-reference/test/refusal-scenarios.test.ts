@@ -12,15 +12,15 @@ interface Expected {
   agent: string;
   part: "inbound-gate" | "outbound-gate";
   outcome: "refuse" | "stop";
-  check: string;
+  check?: string;
   reason: string;
 }
 
-const inbound = (agent: string, check: string, reason: string): Expected => ({
+const inbound = (agent: string, check: string | undefined, reason: string): Expected => ({
   agent,
   part: "inbound-gate",
   outcome: "refuse",
-  check,
+  ...(check ? { check } : {}),
   reason,
 });
 const outbound = (agent: string, check: string, reason: string): Expected => ({
@@ -31,9 +31,7 @@ const outbound = (agent: string, check: string, reason: string): Expected => ({
   reason,
 });
 
-// Brief 60-36 part B. The conversation file and the approval-mismatch, terms-digest-mismatch,
-// missing-context, task-budget and adapter-fails branches are not published; see
-// BRIEF-60-36-PART-B.md for the reason each was left out.
+// Published refusals from Briefs 60-36 and 60-36d.
 const table: Record<string, Record<string, Expected>> = {
   "mortgage-envelope-refusals": {
     "wrong-audience": inbound("lender", "integrity", "wrong-audience"),
@@ -51,6 +49,21 @@ const table: Record<string, Record<string, Expected>> = {
   "mortgage-authority-refusals": {
     "mandate-invalid": outbound("sams-agent", "mandate", "mandate-invalid"),
     "representation-expired": inbound("lender", "authority", "representation-expired"),
+  },
+  "mortgage-conversation-refusals": {
+    "after-close": inbound("lender", undefined, "conversation-closed"),
+    "deliver-without-request": inbound("lender", undefined, "protocol-violation"),
+    "operation-not-offered": inbound("lender", undefined, "unsupported-operation"),
+    "refuse-of-unsent-message": inbound("lender", undefined, "protocol-violation"),
+  },
+  "mortgage-terms-refusals": {
+    "accept-of-earlier-terms": inbound("lender", undefined, "terms-digest-mismatch"),
+  },
+  "mortgage-unpinned-key": {
+    "unknown-key": inbound("lender", "integrity", "unknown-key"),
+  },
+  "mortgage-task-budget": {
+    "task-budget": outbound("sams-agent", "limits-approval", "budget-exceeded"),
   },
 };
 
@@ -89,7 +102,7 @@ function repliedTo(event: TraceEvent): string[] {
 }
 
 describe.each(Object.keys(table))("%s", (id) => {
-  it("refuses each branch at the check, verdict and reason in the table, and nothing follows", async () => {
+  it("witnesses each refusal and checks what follows it", async () => {
     const { profile, scenario } = loadCase(root, id);
     const expected = table[id] ?? {};
     expect(scenario.branches.map((branch) => branch.id).sort()).toEqual(
@@ -100,13 +113,14 @@ describe.each(Object.keys(table))("%s", (id) => {
     const main = results.find((result) => result.pathKind === "main");
     expect(main?.disagrees, `${id}/main`).toBe(false);
     expect(main?.trace?.configuration.id, `${id}/main`).toBe("baseline");
+    expect(scenario.configurations, `${id}: additional configurations`).toEqual([]);
     for (const [branch, want] of Object.entries(expected)) {
       const label = `${id}/${branch}`;
       const result = results.find((path) => path.path === branch);
       expect(result?.disagrees, label).toBe(false);
-      expect(result?.actual, label).toEqual({
+      expect(result?.actual, label).toStrictEqual({
         outcome: want.outcome,
-        check: want.check,
+        ...(want.check ? { check: want.check } : {}),
         reason: want.reason,
       });
       const events: readonly TraceEvent[] = result?.trace?.events ?? [];
@@ -120,19 +134,23 @@ describe.each(Object.keys(table))("%s", (id) => {
       );
       expect(decision, `${label}: deciding decision`).toBeDefined();
       if (!decision) continue;
-      const check = events.find(
-        (e) =>
-          e.kind === "check" &&
-          e.seq < decision.seq &&
-          e.agent === want.agent &&
-          e.part === want.part &&
-          e.gateRun === decision.gateRun &&
-          e.check === want.check,
-      );
-      expect(check, `${label}: deciding check`).toMatchObject({
-        verdict: "fail",
-        reason: want.reason,
-      });
+      if (want.check) {
+        const check = events.find(
+          (e) =>
+            e.kind === "check" &&
+            e.seq < decision.seq &&
+            e.agent === want.agent &&
+            e.part === want.part &&
+            e.gateRun === decision.gateRun &&
+            e.check === want.check,
+        );
+        expect(check, `${label}: deciding check`).toMatchObject({
+          verdict: "fail",
+          reason: want.reason,
+        });
+      } else {
+        expect(decision.verdict, `${label}: refusal verdict`).toBe("fail");
+      }
       // CF-8: the deciding agent stores nothing and releases no action or effect after the
       // refusal; at most it answers with a refusal bound to the refused message.
       const later = events.filter((e) => e.seq > decision.seq && e.agent === want.agent);
@@ -156,6 +174,13 @@ describe.each(Object.keys(table))("%s", (id) => {
         `${label}: later release other than a refusal reply`,
       ).toEqual([]);
       const sent = later.filter((e) => e.kind === "message-out");
+      if (want.reason === "unsupported-operation") {
+        expect(sent, `${label}: unsupported reply`).toHaveLength(1);
+        expect(sent[0]?.packet?.layers.content.raw, `${label}: peer-visible reason`).toEqual({
+          ref: decision.messageId,
+          reason: want.reason,
+        });
+      }
       for (const out of sent) {
         expect(refusalReplies.has(out.packet?.kind ?? ""), `${label}: ${out.packet?.kind}`).toBe(
           true,
