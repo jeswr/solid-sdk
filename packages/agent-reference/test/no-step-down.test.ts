@@ -26,6 +26,7 @@ import {
 } from "../src/profile/configurations.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
+import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import {
@@ -96,7 +97,7 @@ async function fixture(allowDecision = true) {
   const make = async (
     accepted = [entry, CONFIG_ED25519, CONFIG_TRANSPORT_EMAIL],
     store: StateStore = f.store,
-    extra: Pick<AgentRuntimeOptions, "limits"> = {},
+    extra: Partial<Pick<AgentRuntimeOptions, "limits" | "ledger">> = {},
     gates: AgentRuntimeOptions["gates"] = {},
     unboundKid?: string,
   ) =>
@@ -346,7 +347,8 @@ it("holds a quiet party's weaker offer after a trusted-party flood and restart",
   const path = join(directory, "state.nq");
   let store = new FileStateStore(path);
   const limits = { maxSeenMessages: 3 };
-  let runtime = await f.make(undefined, store, { limits });
+  const gates = { maxConfigurationEvictionsPerReplayWindow: 2 };
+  let runtime = await f.make(undefined, store, { limits }, gates);
   onTestFinished(() => {
     runtime.close();
     rmSync(directory, { recursive: true, force: true });
@@ -374,7 +376,7 @@ it("holds a quiet party's weaker offer after a trusted-party flood and restart",
   f.advance(30 * day);
   runtime.close();
   store = new FileStateStore(path);
-  runtime = await f.make(undefined, store, { limits });
+  runtime = await f.make(undefined, store, { limits }, gates);
   const unrepresented = {
     ...f.invoke(5),
     from: { actor: fourth.identity.actor, onBehalfOf: fourth.identity.party },
@@ -398,24 +400,27 @@ it("holds a quiet party's weaker offer after a trusted-party flood and restart",
       .entries()
       .filter(({ record }) => record.type === evictionType)
       .map(({ record }) => record),
-  ).toEqual([{ type: evictionType, party: sender.party, lastSeenAt, at }]);
+  ).toEqual([
+    { type: evictionType, party: sender.party, configuration: CONFIG_ED25519, lastSeenAt, at },
+  ]);
   expect(await describe(7, f.attacker, entry)).toMatchObject({ disposition: "pending-approval" });
   expect(await describe(8, third, entry)).toMatchObject({ disposition: "pending-approval" });
   runtime.close();
   store = new FileStateStore(path);
-  runtime = await f.make(undefined, store, { limits });
+  runtime = await f.make(undefined, store, { limits }, gates);
   const held = await describe(9, f.peer, entry);
   expect(held.disposition).toBe("pending-approval");
   expect(held.outbound).toHaveLength(0);
   const request = required(held.pendingApproval);
   expect(request.intent.parameters).toMatchObject({
     party: sender.party,
-    stronger: CONFIG_ED25519,
+    previous: CONFIG_ED25519,
     offered: entry,
   });
-  expect(request.intent.parameters).not.toHaveProperty("previous");
   expect(store.load().seen[f.invoke(9).id]).toBeUndefined();
-  expect(store.load().configurationEvictions).toEqual([{ party: sender.party, lastSeenAt, at }]);
+  expect(store.load().configurationEvictions).toEqual([
+    { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt, at },
+  ]);
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "configuration-approval-requested",
@@ -428,10 +433,48 @@ it("holds a quiet party's weaker offer after a trusted-party flood and restart",
       await f.cast.approval(principal.name, request.actionDigest, f.invoke(9).conversation),
     ),
   ).toMatchObject({ admitted: true });
-  expect(store.load().strongestConfigurations?.[sender.party]?.configuration).toBe(entry);
+  expect(store.load().strongestConfigurations?.[sender.party]?.configuration).toBe(CONFIG_ED25519);
+  f.advance(replayWindow + 1);
+  expect(await describe(11, f.peer, entry)).toMatchObject({ disposition: "pending-approval" });
   expect(store.load().configurationEvictions?.map(({ party }) => party)).toEqual([
     f.attacker.identity.party,
   ]);
+});
+
+it("holds an unordered offer against an evicted floor and signs only floor-compatible alternatives", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.store.save({
+    ...f.store.load(),
+    configurationEvictions: [
+      { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+    ],
+  });
+  const runtime = await f.make();
+  const unordered = f.invoke(1, CONFIG_TRANSPORT_EMAIL);
+  const held = await f.send(runtime, unordered);
+  expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(f.store.load().seen[unordered.id]).toBeUndefined();
+  const denied = await runtime.submitApproval(
+    await f.cast.approval(
+      principal.name,
+      required(held.pendingApproval).actionDigest,
+      unordered.conversation,
+      "deny",
+    ),
+  );
+  const reply = required(denied.outbound[0]);
+  if (!isMessagePacket(reply.wire)) throw new Error("Expected a signed native refusal");
+  const verified = await verifyMessagePacket(reply.wire, {
+    suite: "jws",
+    resolve: (kid) => (kid === f.receiver.actorKey.kid ? f.receiver.actorKey : undefined),
+  });
+  if (!verified.ok) throw new Error("Could not verify the refusal");
+  expect(requireMessageNode(verified.root, verified.dataset).toObject().body).toEqual({
+    ref: unordered.id,
+    reason: "unsupported-configuration",
+    accepted: [CONFIG_ED25519],
+  });
 });
 
 it("keeps only the newest floor evictions across startup and a further eviction", async () => {
@@ -450,12 +493,17 @@ it("keeps only the newest floor evictions across startup and a further eviction"
     at,
   }));
   f.store.save({ ...state, configurationEvictions: entries });
-  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  const runtime = await f.make(
+    undefined,
+    f.store,
+    { limits: { maxSeenMessages: 2 } },
+    { maxConfigurationEvictionsPerReplayWindow: 4 },
+  );
   expect(f.store.load().configurationEvictions).toEqual(entries.slice(1));
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
   expect(f.store.load().configurationEvictions).toEqual([
     entries[2],
-    { party: oldestParty, lastSeenAt, at },
+    { party: oldestParty, configuration: CONFIG_ED25519, lastSeenAt, at },
   ]);
   f.advance(replayWindow + 1);
   const returning: Message<"describe"> = {
@@ -486,12 +534,17 @@ it("restores the newest distinct evictions from a legacy ledger and holds a retu
   f.store.save({ ...state, ledgerAuditHead: f.ledger.head() });
   f.ledger.append({ type: evictionType, party: "urn:party:uncommitted", lastSeenAt, at }, at);
 
-  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  const runtime = await f.make(
+    undefined,
+    f.store,
+    { limits: { maxSeenMessages: 2 } },
+    { maxConfigurationEvictionsPerReplayWindow: 6 },
+  );
   expect(f.store.load().configurationEvictions).toEqual([
     { party: newer, lastSeenAt, at },
     { party: sender.party, lastSeenAt, at },
   ]);
-  const weak = f.invoke(1, entry);
+  const weak = f.invoke(1);
   expect(await f.send(runtime, weak)).toMatchObject({ disposition: "pending-approval" });
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
@@ -500,6 +553,136 @@ it("restores the newest distinct evictions from a legacy ledger and holds a retu
       evicted: true,
     }),
   );
+  const held = required(runtime.pendingApprovals()[0]);
+  expect(
+    await runtime.submitApproval(
+      await f.cast.approval(principal.name, held.actionDigest, weak.conversation),
+    ),
+  ).toMatchObject({ admitted: true });
+  expect(await f.send(runtime, f.invoke(2))).toMatchObject({ disposition: "pending-approval" });
+});
+
+it("warns once and saves an empty eviction list when the ledger cannot be verified", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
+  const entries = f.ledger.entries.bind(f.ledger);
+  const corrupted = vi
+    .spyOn(f.ledger, "entries")
+    .mockImplementation(() =>
+      entries().map((entry) =>
+        entry.seq === 1 ? { ...entry, record: { ...entry.record, party: principal.party } } : entry,
+      ),
+    );
+  onTestFinished(() => {
+    corrupted.mockRestore();
+  });
+  await f.make();
+  expect(f.store.load().configurationEvictions).toEqual([]);
+  const warnings = () =>
+    entries().filter(({ record }) => record.type === "configuration-eviction-seed-warning");
+  expect(warnings()).toMatchObject([{ record: { detail: "hash mismatch" } }]);
+  await f.make();
+  expect(warnings()).toHaveLength(1);
+  expect(await f.send(await f.make(), f.invoke(1, entry))).toMatchObject({ admitted: true });
+});
+
+it("reports a failed file-ledger seed without advancing the saved checkpoint", async () => {
+  const f = await fixture();
+  const directory = mkdtempSync(join(tmpdir(), "agent-eviction-seed-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const ledger = new FileLedger(join(directory, "ledger.nq"));
+  const at = f.now().toISOString();
+  ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
+  const checkpoint = ledger.head();
+  f.store.save({ ...f.store.load(), ledgerAuditHead: checkpoint });
+  const entries = ledger.entries.bind(ledger);
+  const corrupted = vi
+    .spyOn(ledger, "entries")
+    .mockImplementation(() =>
+      entries().map((entry) => ({ ...entry, record: { ...entry.record, party: principal.party } })),
+    );
+  onTestFinished(() => {
+    corrupted.mockRestore();
+  });
+  await f.make(undefined, f.store, { ledger });
+  expect(f.store.load()).toMatchObject({
+    configurationEvictions: [],
+    ledgerAuditHead: checkpoint,
+  });
+  expect(ledger.head()).toEqual(checkpoint);
+  const warnings = () =>
+    f.trace.events().filter(({ reason }) => reason === "configuration-eviction-seed-warning");
+  expect(warnings()).toMatchObject([
+    { kind: "record", caption: expect.stringContaining("hash mismatch") },
+  ]);
+  await f.make(undefined, f.store, { ledger });
+  expect(warnings()).toHaveLength(1);
+});
+
+it("alerts once at the burst threshold and holds weaker new parties when the cap is reached", async () => {
+  const f = await fixture();
+  const limits = { maxSeenMessages: 4 };
+  const gates = {
+    maxConfigurationEvictionsPerReplayWindow: 2,
+    configurationEvictionAlertThreshold: 1,
+  };
+  const state = f.store.load();
+  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
+  state.strongestConfigurations = Object.fromEntries(
+    [sender.party, "urn:party:second", "urn:party:third", "urn:party:fourth"].map((party) => [
+      party,
+      { configuration: CONFIG_ED25519, lastSeenAt },
+    ]),
+  );
+  f.store.save(state);
+  let runtime = await f.make(undefined, f.store, { limits }, gates);
+  const describe = (i: number, peer: typeof f.peer, configuration = CONFIG_ED25519) =>
+    craftSigned(peer, {
+      ...f.invoke(i, configuration),
+      kind: "describe",
+      from: { actor: peer.identity.actor, onBehalfOf: peer.identity.party },
+      body: {},
+      evidence: [],
+    }).then((wire) => runtime.receive(wire));
+  expect(await describe(1, f.attacker)).toMatchObject({ admitted: true });
+  f.advance(1);
+  expect(await describe(2, f.peer)).toMatchObject({ admitted: true });
+  expect(f.store.load().configurationEvictions?.map(({ party }) => party)).toEqual([
+    "urn:party:second",
+  ]);
+  const newcomer = await f.cast.add(
+    { name: "newcomer", actor: "urn:agent:newcomer", party: "urn:party:newcomer" },
+    mandateOf("newcomer", []),
+    [],
+  );
+  f.cast.pin(principal.name, newcomer.identity.name);
+  runtime.close();
+  runtime = await f.make(undefined, f.store, { limits }, gates);
+  const before = f.store.load();
+  const weak = await describe(3, newcomer, entry);
+  expect(weak).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(required(weak.pendingApproval).intent.parameters).toMatchObject({
+    stronger: CONFIG_ED25519,
+    offered: entry,
+  });
+  expect(await describe(4, newcomer)).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+  });
+  expect(f.store.load().strongestConfigurations).toEqual(before.strongestConfigurations);
+  expect(f.store.load().configurationEvictions).toEqual(before.configurationEvictions);
+  expect(f.store.load().seen[f.invoke(3).id]).toBeUndefined();
+  expect(
+    f.ledger.entries().filter(({ record }) => record.type === "configuration-eviction-burst"),
+  ).toMatchObject([{ record: { count: 1 } }]);
+  // The first eviction is now exactly one replay window old, the second is still in the window.
+  f.advance(replayWindow - 1);
+  expect(await describe(5, newcomer)).toMatchObject({ admitted: true });
+  expect(f.store.load().configurationEvictions?.map(({ party }) => party)).toEqual([
+    "urn:party:second",
+    "urn:party:third",
+  ]);
 });
 
 it("does not refill an initialized empty eviction list from the ledger on restart", async () => {
@@ -637,7 +820,13 @@ it("holds entry email from a second agent whose verified key has no party bindin
     { ownerKey: f.peer.ownerKey },
   );
   f.cast.pin(principal.name, second.identity.name);
-  const runtime = await f.make([CONFIG_ED25519, entry], f.store, {}, {}, second.actorKey.kid);
+  const runtime = await f.make(
+    [CONFIG_ED25519, entry, CONFIG_TRANSPORT_EMAIL],
+    f.store,
+    {},
+    {},
+    second.actorKey.kid,
+  );
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
   const invoke = (i: number, configuration: string) => ({
     ...f.invoke(i, configuration),
@@ -668,6 +857,9 @@ it("holds entry email from a second agent whose verified key has no party bindin
   expect(await runtime.receive(await craftSigned(second, invoke(3, CONFIG_ED25519)))).toMatchObject(
     { admitted: true },
   );
+  expect(
+    await runtime.receive(await craftSigned(second, invoke(4, CONFIG_TRANSPORT_EMAIL))),
+  ).toMatchObject({ admitted: true });
   expect(f.store.load().strongestConfigurations).toEqual({
     [sender.party]: { configuration: CONFIG_ED25519, lastSeenAt: f.now().toISOString() },
   });

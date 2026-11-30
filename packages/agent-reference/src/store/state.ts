@@ -183,6 +183,7 @@ export interface RememberedConfiguration {
 
 export interface ConfigurationMemoryEviction {
   readonly party: Iri;
+  readonly configuration?: Iri;
   readonly lastSeenAt: string;
   readonly at: string;
 }
@@ -205,6 +206,8 @@ export interface RuntimeState {
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
   /** Recent floor evictions, oldest first. */
   configurationEvictions?: ConfigurationMemoryEviction[];
+  /** Eviction times in the replay window, independent of which evicted parties return. */
+  configurationEvictionTimes?: number[];
   configurationHolds?: Record<string, ConfigurationHold>;
   configurationRefusals?: Record<string, string>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;

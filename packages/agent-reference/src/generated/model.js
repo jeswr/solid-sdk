@@ -47,6 +47,13 @@ const manifest = {
           }
         },
         {
+          "name": "configuration",
+          "predicate": "https://w3id.org/jeswr/awp#evictedConfiguration",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "party",
           "predicate": "https://w3id.org/jeswr/awp#party",
           "kind": "iri",

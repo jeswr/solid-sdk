@@ -6,7 +6,7 @@
 
 awp:ConfigurationMemoryEvictionShape a sh:NodeShape;
     sh:name "ConfigurationMemoryEviction";
-    sh:property shapes:04aa1c6284a4dca54fcdc29096b0756e05454b70ab1981d97721fe42fbc0c6ad-ConfigurationMemoryEviction-configurationLastSeenAt, shapes:3fd7a691799c18dc51cf701ddc95cf967aa03cc9d63b177baeb8f480d1d4eac1-ConfigurationMemoryEviction-at, shapes:639088bb187e287d0ce8a84faf430424282f95c7a945b34e3d04dfc5189620ce-ConfigurationMemoryEviction-party;
+    sh:property shapes:04aa1c6284a4dca54fcdc29096b0756e05454b70ab1981d97721fe42fbc0c6ad-ConfigurationMemoryEviction-configurationLastSeenAt, shapes:3fd7a691799c18dc51cf701ddc95cf967aa03cc9d63b177baeb8f480d1d4eac1-ConfigurationMemoryEviction-at, shapes:5d937e8483ace9ebe8e9db9feec2fd69878c0633461dd4e5a684ddf6302086ca-ConfigurationMemoryEviction-evictedConfiguration, shapes:639088bb187e287d0ce8a84faf430424282f95c7a945b34e3d04dfc5189620ce-ConfigurationMemoryEviction-party;
     sh:targetClass awp:ConfigurationMemoryEviction.
 awp:GrantRecordShape a sh:NodeShape;
     <http://www.w3.org/2000/01/rdf-schema#comment> "A grant: an authorisation artefact (mandate, data-use grant, access grant) (A4).";
@@ -123,6 +123,10 @@ shapes:56fdcd470d88e99c329811e229bc2b0cc9ff37182d6d92de53a6c03b89a1e8fd-Withheld
     sh:minCount 1;
     sh:name "entryHash";
     sh:path awp:entryHash.
+shapes:5d937e8483ace9ebe8e9db9feec2fd69878c0633461dd4e5a684ddf6302086ca-ConfigurationMemoryEviction-evictedConfiguration sh:maxCount 1;
+    sh:name "configuration";
+    sh:nodeKind sh:IRI;
+    sh:path awp:evictedConfiguration.
 shapes:6122e770278ddc72c2c8a482750df46aec38edb89d01a4a7787fe1c4c5ecf445-GrantRecord-grantor sh:maxCount 1;
     sh:minCount 1;
     sh:name "grantor";

@@ -106,6 +106,7 @@ import {
   configurationAtLeast,
   configurationById,
   ENTRY_EMAIL_LAYERS,
+  UNKNOWN_EVICTED_CONFIGURATION,
 } from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
 import { AWP } from "../profile/vocabulary.js";
@@ -846,15 +847,17 @@ export class InboundGate {
         layers.authenticity = `${integrity.mechanism}/${integrity.alg}`;
       return layers;
     };
-    const before = stack(comparison);
+    const before = comparison === UNKNOWN_EVICTED_CONFIGURATION ? undefined : stack(comparison);
     const after = stack(message.configuration);
-    const layers = (Object.keys(before) as (keyof typeof before)[])
-      .filter((layer) => before[layer] !== after[layer])
-      .map((layer) => ({
-        layer,
-        ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
-        offered: after[layer],
-      }));
+    const layers = before
+      ? (Object.keys(before) as (keyof typeof before)[])
+          .filter((layer) => before[layer] !== after[layer])
+          .map((layer) => ({
+            layer,
+            ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
+            offered: after[layer],
+          }))
+      : [];
     return {
       action: "use",
       target: CONFIGURATION_STEP_DOWN,
@@ -892,9 +895,12 @@ export class InboundGate {
       rule,
       chat: {
         who: "agent",
-        text: previous
-          ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
-          : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
+        text:
+          previous === UNKNOWN_EVICTED_CONFIGURATION
+            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration.`
+            : previous
+              ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
+              : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
       },
       caption: rule.text,
     });

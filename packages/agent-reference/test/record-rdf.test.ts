@@ -152,10 +152,14 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
   ).toBe(true);
 });
 
-it("writes configuration memory evictions as typed RDF with both times", async () => {
+it.each([
+  undefined,
+  "urn:configuration:previous",
+])("writes configuration memory evictions as typed RDF with floor %s", async (configuration) => {
   const record = {
     type: "configuration-memory-evicted",
     party: "urn:party:fictional",
+    ...(configuration ? { configuration } : {}),
     lastSeenAt: "2026-11-18T08:00:00.000Z",
     at,
   };
@@ -167,6 +171,9 @@ it("writes configuration memory evictions as typed RDF with both times", async (
     namedNode(awp + "ConfigurationMemoryEviction"),
   ]);
   expect(dataset.getObjects(payload, awp + "party", graph)).toEqual([namedNode(record.party)]);
+  expect(dataset.getObjects(payload, awp + "evictedConfiguration", graph)).toEqual(
+    configuration ? [namedNode(configuration)] : [],
+  );
   expect(dataset.getObjects(payload, awp + "configurationLastSeenAt", graph)).toEqual([
     literal(record.lastSeenAt, namedNode("http://www.w3.org/2001/XMLSchema#dateTime")),
   ]);
@@ -177,6 +184,7 @@ it("writes configuration memory evictions as typed RDF with both times", async (
   const projection = storeProjection(dataset, graph);
   expect(entities.ConfigurationMemoryEviction.parse(payload.value, projection)).toEqual({
     party: record.party,
+    ...(configuration ? { configuration } : {}),
     lastSeenAt: new Date(record.lastSeenAt),
     at: new Date(record.at),
   });

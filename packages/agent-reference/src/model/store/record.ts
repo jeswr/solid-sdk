@@ -151,9 +151,9 @@ if (!evictionShape || evictionShape.kind === "composite")
   throw new TypeError("Expected a flat configuration memory eviction model");
 // The ledger codec uses the generated predicates and preserves the sealed date-time spelling.
 export const configurationEvictionFields = Object.fromEntries(
-  evictionShape.fields.map(({ name, predicate, kind }) => [
+  evictionShape.fields.map(({ name, predicate, kind, minCount }) => [
     name,
-    field(kind === "iri" ? "iri" : "time", predicate),
+    field(kind === "iri" ? "iri" : "time", predicate, !minCount),
   ]),
 );
 // These kinds were previously written as UntypedRecord in sealed ledger segments.

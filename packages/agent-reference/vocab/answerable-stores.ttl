@@ -1111,7 +1111,12 @@ awp:ConfigurationHold a owl:Class;
 
 awp:ConfigurationMemoryEviction a owl:Class;
     rdfs:label "Configuration memory eviction";
-    rdfs:comment "Records the party, last qualifying contact and time its configuration floor was evicted." .
+    rdfs:comment "Records the party, its evicted configuration floor, its last qualifying contact and the eviction time." .
+
+awp:evictedConfiguration a rdf:Property;
+    rdfs:label "Evicted configuration identifier";
+    rdfs:comment "Identifies the configuration floor when the memory entry was evicted. Legacy records may omit it.";
+    rdfs:domain awp:ConfigurationMemoryEviction; rdfs:range rdfs:Resource .
 
 awp:ConfigurationRefusal a owl:Class;
     rdfs:label "Configuration refusal";

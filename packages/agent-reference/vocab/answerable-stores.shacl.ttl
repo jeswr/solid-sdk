@@ -581,6 +581,7 @@ awp:ConfigurationMemoryEvictionShape a sh:NodeShape;
     sh:targetClass awp:ConfigurationMemoryEviction;
     sh:name "ConfigurationMemoryEviction";
     sh:property [ sh:path awp:party; sh:name "party"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:evictedConfiguration; sh:name "configuration"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:configurationLastSeenAt; sh:name "lastSeenAt"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:at; sh:name "at"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:dateTime ] .
 
