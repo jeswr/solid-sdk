@@ -55,3 +55,52 @@ retained index entries matched the committed versions. Only the six rewritten
 files were restored by `git checkout --` using a temporary copy of the index,
 because the worktree's Git metadata is read-only. `traces/` and `scenario-runs.json`
 match `HEAD`.
+
+## Review fixes (round 2)
+
+- **Failed release decision.** With both mirror flushes passing, the regression
+  injected a `FileLedger.append` failure for the outbound `go` decision. The
+  first `startInvocation()` rejected with one queued message. Retrying the
+  invocation saved both messages, and reopening the file-backed runtime loaded
+  both. The runtime now removes the queued entry if the `message-out` append
+  or the announcement throws, including a failed `go` append. It links the
+  response to its inbound message after the announcement succeeds. Only the
+  retry appears in the saved and reopened outbox. A `message-out` row appended
+  before a failed `go` can remain in the append-only ledger as evidence of the
+  attempt. The audit counts releases by `go` decisions.
+- **Audit after mirror recovery.** The regression passed the first flush,
+  failed the final flush, and passed the retry after `recover()`. The
+  invocation sent successfully, and `auditRecord()` returned zero judged
+  and one unjudged release. The final non-pointer mirror check still records
+  the failed flush as indeterminate. It records `ask-more` if recovery fails
+  or throws. Successful recovery keeps the original gate run open, and the
+  audit re-evaluates the invocation's mandate with one judged release inside
+  the mandate. The negative cases verify that unsuccessful recovery closes
+  the gate run and leaves an empty outbox.
+
+Both new regression tests failed on `ef8705e88` and passed against the
+`origin/main` runtime (`d82bca7de`). On `origin/main`, the outbound decision is
+appended before the final flush, so the injected failure leaves an empty outbox
+after the first call. For recovery, the audit on `origin/main` sees `go` before
+the mirror wait and judges the release.
+
+### Verification
+
+- `pod-mirror.test.ts` passed all 11 tests. The subsequent run passed 118 tests
+  across `engine.test.ts`, both `oracle*.test.ts` files, the conformance matrix
+  and claim tests, and the record audit, approval release, Solid by-reference,
+  and implementation statement tests.
+- The full adapter suite passed all 10 tests, covering the adapter change from
+  round 1. The test runs completed without a sandbox listen or spawn refusal.
+- The direct engine build (`tsc -p tsconfig.build.json` and `copy-generated.mjs`),
+  package typecheck, Biome at error level, and `git diff --check` passed.
+
+### Trace verification
+
+`check-no-trace-change.mjs` passed. `generate-traces.mjs` regenerated five mortgage
+baselines. Their events matched `HEAD` exactly, and only the generated commit
+and authorship metadata changed in the trace files. The generator rewrote the
+295-entry index with its five baseline entries, each identical to its entry in
+`HEAD`. I restored the five trace files and their index with `git checkout --`
+using a temporary copy of the read-only Git index. `traces/` and
+`scenario-runs.json` both match `HEAD`.

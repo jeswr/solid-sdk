@@ -39,6 +39,7 @@ import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /**
  * The outbound gate. Every action and disclosure the core proposes is checked before anything
  * leaves: mandate, recipient, disclosure, data terms, limits and approval, evidence, in that
@@ -456,7 +457,7 @@ export class OutboundGate {
   }
 
   /** Independent record availability is an evidence precondition, never a core assertion. */
-  async ensureRecord(subject: string): Promise<boolean> {
+  async ensureRecord(subject: string, { deferWaitDecision = false } = {}): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
     if (await mirror.flush()) return true;
@@ -468,14 +469,23 @@ export class OutboundGate {
       "The independent record store is unavailable; the action waits.",
       { reason: "record-unavailable" },
     );
-    this.decide(
-      "ask-more",
-      "The action waits for the independent record store.",
-      "record-unavailable",
-    );
-    if (!mirror.recover) return false;
-    await mirror.recover();
-    return mirror.flush();
+    const wait = () =>
+      this.decide(
+        "ask-more",
+        "The action waits for the independent record store.",
+        "record-unavailable",
+      );
+    // At final publication a successful retry belongs to the current authorisation run.
+    if (!deferWaitDecision) wait();
+    let recovered = false;
+    try {
+      if (!mirror.recover) return false;
+      await mirror.recover();
+      recovered = await mirror.flush();
+      return recovered;
+    } finally {
+      if (deferWaitDecision && !recovered) wait();
+    }
   }
 
   private narrowerAnswer(

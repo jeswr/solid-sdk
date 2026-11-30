@@ -17,7 +17,12 @@ import { verifyCompact } from "../src/mechanisms/jws.js";
 import { testKey } from "../src/reference/keys.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
-import { FileLedger, type LedgerRecord, MemoryLedger } from "../src/store/ledger.js";
+import {
+  FileLedger,
+  type LedgerEntry,
+  type LedgerRecord,
+  MemoryLedger,
+} from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
 import { controlsFixture } from "./helpers/runtime-controls.js";
 
@@ -242,6 +247,105 @@ it.each([
     await runtime.checkpoint();
     expect(f.store.load().outbox).toEqual({});
     expect(f.ledger.entries().some(({ record }) => record.type === "message-out")).toBe(false);
+  } finally {
+    runtime.close();
+  }
+});
+
+it("does not queue an invocation when the release decision append fails, even after retry and reopen", async () => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "record-mirror-decision-"));
+  const statePath = join(dir, "state.nq");
+  const ledgerPath = join(dir, "record.nq");
+  const store = new FileStateStore(statePath);
+  const ledger = new FileLedger(ledgerPath);
+  const flush = vi.fn(async () => true);
+  const gates = { recordMirror: { flush }, sink: f.trace.sink("receiver") };
+  let runtime = await f.make({ store, ledger, gates });
+  try {
+    const append = ledger.append.bind(ledger);
+    const ledgerFailure = new Error("Fictional release decision append failure");
+    const fault = vi.spyOn(ledger, "append").mockImplementation((record, ...args) => {
+      const row = record as LedgerEntry["record"];
+      if (row.type === "gate-decision" && row.gate === "outbound-gate" && row.outcome === "go")
+        throw ledgerFailure;
+      return append(record, ...args);
+    });
+    await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
+    expect.soft(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual([]);
+    const flushesBeforeRetry = flush.mock.calls.length;
+    fault.mockRestore();
+
+    const retry = await f.start(runtime);
+    expect(retry).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
+    const ids = retry.outbound.map(({ id }) => id);
+    expect.soft(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
+    expect.soft(Object.keys(store.load().outbox)).toEqual(ids);
+    expect(flush).toHaveBeenCalledTimes(flushesBeforeRetry + 2);
+
+    runtime.close();
+    runtime = await f.make({
+      store: new FileStateStore(statePath),
+      ledger: new FileLedger(ledgerPath),
+      gates,
+    });
+    expect(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
+  } finally {
+    runtime.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("re-evaluates the mandate for an invocation released after the final mirror check recovers", async () => {
+  const f = await controlsFixture();
+  const flush = vi
+    .fn(async () => true)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  const recover = vi.fn(async () => {});
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  try {
+    const step = await f.start(runtime);
+    expect(step).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
+    expect(flush).toHaveBeenCalledTimes(3);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(await runtime.auditRecord()).toMatchObject({
+      ok: true,
+      judged: 1,
+      inside: 1,
+      unjudged: 0,
+      outside: [],
+      released: [{ actionDigest: step.decisions[0]?.actionDigest, verdict: "inside" }],
+    });
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  "fails",
+  "throws",
+] as const)("closes the outbound gate run when final mirror recovery %s", async (failure) => {
+  const f = await controlsFixture();
+  const flush = vi.fn(async () => false).mockResolvedValueOnce(true);
+  const recoveryError = new Error("Fictional mirror recovery failure");
+  const recover = vi.fn(async () => {
+    if (failure === "throws") throw recoveryError;
+  });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  try {
+    const step = f.start(runtime);
+    if (failure === "throws") await expect(step).rejects.toBe(recoveryError);
+    else await expect(step).resolves.toMatchObject({ reason: "record-unavailable", outbound: [] });
+    expect(flush).toHaveBeenCalledTimes(failure === "throws" ? 2 : 3);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "message-out")).toEqual([]);
+    expect(
+      rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
+    ).toEqual([expect.objectContaining({ outcome: "ask-more", reason: "record-unavailable" })]);
+    expect(await runtime.auditRecord()).toMatchObject({ judged: 0, unjudged: 0 });
   } finally {
     runtime.close();
   }

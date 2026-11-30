@@ -319,7 +319,11 @@ Each executable main path passes confinement and has a configuration-only failur
 Hosts can read `runtime.hasRecordMirror` to check whether a mirror is configured.
 For a non-pointer release with a mirror, the gate flushes `message-release-intended`
 and other staged evidence before inserting the outbox entry and recording `message-out`.
-A refusal at the final check can retain the staged intent as evidence of the attempt.
+If recording or announcing the release throws, the runtime removes the queued entry.
+The ledger can retain attempt evidence, including a `message-out` row appended before
+a failed `go` decision. The audit treats `go` as the release decision.
+Recovery during the final flush keeps the same gate run open for mandate audit.
+If recovery fails, the gate closes the run with `ask-more` and withholds the message.
 The local release record reaches the mirror on a subsequent flush.
 
 The shared storage is a fictional provider with its own signing key, WAC on each supported

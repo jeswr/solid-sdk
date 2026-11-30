@@ -11957,7 +11957,7 @@ export class AgentRuntime {
       this.retainedMessageViews.set(message.id, message);
       this.recordItemTransfer(message, conv, false);
       // Mirror the staged records before exposing the message to carriage.
-      if (!(await this.outbound.ensureRecord(message.id)))
+      if (!(await this.outbound.ensureRecord(message.id, { deferWaitDecision: mirroredRelease })))
         throw new MessageReleaseError(
           this.result("rejected", { reason: "record-unavailable", outbound: [] }),
         );
@@ -11979,6 +11979,7 @@ export class AgentRuntime {
       try {
         // The state checkpoint pairs the outbox entry with the resulting ledger head.
         release?.recordDelivery();
+        release?.announce();
       } catch (error) {
         delete this.state.outbox[entry.id];
         throw error;
@@ -11989,7 +11990,6 @@ export class AgentRuntime {
       if (this.current && seen && !seen.responses.includes(message.id)) {
         this.state.seen[this.current.id] = { ...seen, responses: [...seen.responses, message.id] };
       }
-      release?.announce();
       return out;
     };
 
