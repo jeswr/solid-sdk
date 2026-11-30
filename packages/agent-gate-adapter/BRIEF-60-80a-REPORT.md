@@ -342,3 +342,41 @@ but only because the fixture uses the new `approvalRequest` return shape. After 
 | `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
 | `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json` | Passed |
 | `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |
+
+## Review round 3
+
+Review: `reviews/60-80a-gpt-review-3.md` (FAIL, five mediums). As directed, each fix takes
+the simplest fail-closed route: anything uncertain ends as deferred, `unknown` or `stop`,
+never `go`, and no uncertain answer is deleted. Against the round-2 sources (`63b2b844`,
+with only a `recordMirror` helper export added so the files load), 8 of the 70 tests fail;
+the two release-fixture tests pass there (they are coverage tests) and fail under the
+mutations below. After the fixes, 70 of 70 pass.
+
+| Finding | Status | Change and test |
+| --- | --- | --- |
+| 1. A failed save after a same-digest re-hold let an old answer release the replacement | Fixed | A hold position is read only from a settled record (no rows past the saved checkpoint). While unsettled, nothing is published and no answer is claimed or submitted; answers wait. Test: "after a same-digest re-hold whose save failed, an answer to the old request waits" (nothing submitted or published, answer kept; after an engine restart at the old checkpoint the answer applies). |
+| 2. The marker declared completion after a submission exception or failed save | Fixed | `submitted` is written and the claim removed only when the engine returned with its state saved (a definitive refusal or a settled record), or when the saved record holds the answer's approval row. A throw or an unsettled record keeps the claim and the `in-flight` marker, sets waiting statuses to `unknown`, and retries at a later poll. The sweep removes an `in-flight` claim only once the record holds it, and removes nothing while the record is unsettled. Tests: "a submission that throws keeps the answer and submits it again"; "rows appended before a failed state save are never evidence, and the answer is kept"; "after a failed state save and a restart at the old checkpoint, the answer is submitted again" (the engine restarts from its saved state, rows past the checkpoint dropped). "a restart after the engine recorded a claimed answer …" now fails if `recorded(jws)` is removed (mutation run). |
+| 3. The prefix cache accepted newly read rows on top of a cached anchor | Fixed | The incremental path is gone. Whenever the checkpoint or ledger shape changes, the whole prefix is verified again, and the evidence used is a copy of the rows that verified. Test: "a changed interior row is never evidence when the checkpoint advances" (a permit row rewritten as a release row, then the head advances: `unknown`, never `go`). |
+| 4. Ambiguous recovery could credit a later release to an earlier proposal | Fixed | Legacy statuses migrate only when the record has exactly one hold of the digest; otherwise `unknown` with a startup notice. Restart attribution uses the one hold after the operation's starting checkpoint (`heldFrom`). A later hold is followed only on the live path when the engine's step reports `pendingApproval` for that digest and no refusal was recorded; from the record alone the proposal stops (`not-authorised` or the recorded reason). Tests: "an earlier version's status is not migrated when its digest was held twice", "a later hold of the same digest is never followed from the record alone". |
+| 5. With a record mirror, `message-out` can precede a refused outbox release | Guarded; engine bead proposed | The adapter refuses to start when the runtime was created with `gates.recordMirror` (`serve` never sets one). The engine has no accessor, so the check reads the runtime's creation options; a real-engine test pins that field. Tests: "the adapter refuses a runtime with a record mirror", "the record mirror check reads the real runtime's gate options". README documents it. Proposed bead: **"agent-reference: record message-out only after the record mirror check and outbox insert, so a committed release row implies outbox publication"**. |
+| Missing release-fixture tests | Added | "a release row with another approval id or another digest is never a release" (live path and after restart). Removing either the approval-id check or the digest check makes it fail (mutation runs). |
+
+Remaining limits:
+
+- If the engine's ledger append itself fails while parking (the pending entry is replaced
+  in memory but no row is written), the record stays settled and the old request remains
+  valid for the same action digest. This is an engine consistency gap; the adapter cannot
+  observe it. Possible bead: "agent-reference: park() must not replace a pending entry
+  before its approval-requested row is recorded".
+- An `in-flight` answer whose action has left the engine without the record holding it is
+  kept indefinitely (never deleted while uncertain).
+- The mirror check depends on the engine's private `options` field. Proposed bead:
+  "agent-reference: expose whether a runtime has a record mirror".
+
+| Command | Result |
+| --- | --- |
+| `vitest run --root packages/agent-gate-adapter --maxWorkers=2` against round-2 `src/` plus helper export | 8 failed, 62 passed |
+| `pnpm -w exec vitest run --root packages/agent-gate-adapter --maxWorkers=2` | 4 files, 70 tests passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json` | Passed |
+| `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |
