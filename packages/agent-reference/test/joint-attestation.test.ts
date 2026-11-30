@@ -5,6 +5,7 @@ import { JOINT_ATTESTATION_MAX_BYTES } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
 import { verifyJointMessageOutcome } from "../src/derive/verification.js";
 import { JointParty } from "../src/mechanisms/joint.js";
+import { attestedQuality } from "../src/mechanisms/joint-attestation.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
@@ -142,7 +143,6 @@ it.each([
   "another question",
   "another subject",
   "another item",
-  "another commitment",
   "another party",
 ])("refuses an input attestation with %s", async (attack) => {
   const f = await gateFixture({ nonIdentityFirst: attack === "non-identity key" });
@@ -153,7 +153,6 @@ it.each([
     value.question = digestOf({ ...f.fixed.question, receiver: "urn:other" });
   if (attack === "another subject") statement.subject = "urn:subject:other";
   if (attack === "another item") value.item = "other.item";
-  if (attack === "another commitment") value.commitment = digestOf(required(f.contributions[1]));
   if (attack === "another party") value.party = required(f.parties[1]);
   const key =
     attack === "non-identity key"
@@ -161,6 +160,38 @@ it.each([
       : required(f.holderKeys[attack === "another party's key" ? 1 : 0]);
   f.attestations[0] = await signClaim(key, statement);
   expect(await f.admit()).toMatchObject({ admitted: 0, refused: 1 });
+  expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("derivation-not-verified");
+});
+
+it.each([
+  "an observation below the floor",
+  "a different commitment",
+])("rejects %s at DER-14 even when the record matches the attested quality", async (mismatch) => {
+  const floor = "2026-11-12T10:00:00.000Z";
+  const f = await gateFixture({
+    notBefore: floor,
+    secondTime: floor,
+    attestCompleteness: true,
+    requireCompleteness: true,
+  });
+  const claim = required(f.claims[0]);
+  if (mismatch === "an observation below the floor") claim.asOf = "2026-11-12T09:30:00.000Z";
+  else claim.value.commitment = digestOf(required(f.contributions[1]));
+  f.attestations[0] = await signClaim(required(f.holderKeys[0]), claim);
+  const { asOf, currency, terms, inputs, basis, completeness } = required(
+    attestedQuality(f.claims, f.methods),
+  );
+  Object.assign(f.statement, { asOf, currency, terms });
+  Object.assign(f.statement.derivation as JsonObject, { inputs, basis, completeness });
+  expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14" }),
+      verdict: "fail",
+      reason: "derivation-not-verified",
+      caption: "Input attestation did not verify.",
+    }),
+  );
   expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("derivation-not-verified");
 });
 

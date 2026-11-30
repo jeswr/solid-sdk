@@ -55,12 +55,14 @@ export type JointContributions = Parameters<JointProtocol["verifyOutcome"]>[0]["
 export type JointPolicy = NonNullable<GateContext["acceptedJoint"]>[number];
 
 export function jointPolicy(gate: Pick<GateContext, "acceptedJoint">, fixed: FixedJointSession) {
+  const question = fixed.question;
+  if (!question) return undefined;
   return gate.acceptedJoint?.find(
     (entry) =>
       entry.rule === fixed.rule &&
       entry.method === fixed.method &&
       entry.purposes.includes(fixed.purpose) &&
-      entry.item === fixed.question.item,
+      entry.item === question.item,
   );
 }
 
@@ -182,7 +184,6 @@ export type VerifyAttestations = (
 export function attestedQuality(
   attestations: readonly Attestation[],
   methodOrder: readonly string[],
-  requiredCompleteness?: string,
 ) {
   const asOf = oldest(attestations.map((a) => a.asOf));
   const basis = weakest(
@@ -206,11 +207,8 @@ export function attestedQuality(
   const completeness = attestations.flatMap(({ issuer, value }) =>
     value.completeness ? [{ issuer, ...value.completeness }] : [],
   );
-  const partial =
-    !!requiredCompleteness &&
-    attestations.some(({ value }) => value.completeness?.claimType !== requiredCompleteness);
   const terms = inheritedTerms(
     attestations.map(({ value }) => ({ target: value.commitment, terms: value.terms })),
   );
-  return { inputs, asOf, basis: [basis], currency, completeness, partial, terms };
+  return { inputs, asOf, basis: [basis], currency, completeness, terms };
 }

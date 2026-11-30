@@ -3499,11 +3499,7 @@ export class AgentRuntime {
       joint.attestations,
     );
     if (!verified.ok) return { ok: false as const, reason: "derivation-not-verified" };
-    const quality = attestedQuality(
-      verified.attestations,
-      this.jointMethodOrder(fixed),
-      this.acceptedJointPolicy(fixed)?.completeness,
-    );
+    const quality = attestedQuality(verified.attestations, this.jointMethodOrder(fixed));
     if (!quality) return { ok: false as const, reason: "derivation-not-verified" };
     const value =
       outcome.type === "threshold-verdict"
@@ -3525,7 +3521,6 @@ export class AgentRuntime {
       method: "derived",
       asOf: quality.asOf,
       ...(quality.currency === null ? {} : { currency: quality.currency }),
-      ...(quality.partial ? { partial: true } : {}),
       terms: quality.terms,
       value: value as Json,
       derivation: {

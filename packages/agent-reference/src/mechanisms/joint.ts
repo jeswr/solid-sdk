@@ -233,6 +233,7 @@ export class JointParty {
             return { ok: false, reason: "derivation-not-verified" };
           }
           Object.assign(state, this.load());
+          if (state.outcome) return { ok: false, reason: "replay-conflict" };
           state.outcome = message.outcome as unknown as JointOutcome;
         }
       }

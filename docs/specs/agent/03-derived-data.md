@@ -153,8 +153,10 @@ rely on besides the sources and the rule.
   subject (DER-18), and MUST take the output's quality from these inputs under DER-20:
   its time is the oldest attested observation time and its basis is the weakest attested
   method. Attested currencies or units MUST all be the same, and the output states that
-  one; otherwise the derivation fails. Where the rule needs complete inputs, each holder's
-  attestation MUST refer to its statement of completeness; if one does not, the output is
+  one; otherwise the derivation fails. Where the receiver's joint policy requires a
+  completeness claim for the rule and purpose, each holder's attestation MUST refer to a
+  statement of that kind. If any required reference is missing or names another kind, the
+  receiver MUST refuse with `completeness-not-established`. Joint result records omit
   `partial`. The receiver MUST recompute these values from the attestations and refuse a
   record whose stated inputs, time, basis, currency or completeness differ from them.
 - **DER-14d. The question travels with the result.** A `joint` derivation record MUST
@@ -193,8 +195,8 @@ Nothing new is checked. Each existing check has one more case.
   - its time is the time of its oldest input;
   - its basis is the lowest-ranked method among its inputs, in the profile's order, so a
     total of self-reported figures is still self-reported;
-  - when a needed statement of completeness is missing, it is marked `partial`, and the
-    profile says whether the task accepts that.
+  - when a needed statement of completeness is missing, DER-14c governs joint results.
+    Other derived claims are marked `partial`, and the profile says whether the task accepts that.
   Assurance does not raise quality. A proof makes a claim checkable, not better founded.
 
 ### Outbound
@@ -248,8 +250,8 @@ A rule runs on the inputs it is given. The holder chooses what to give.
   MUST itself be a claim made by a party in a position to know: "these are all the accounts
   this customer holds here, as of this date", signed by the bank; "this person has no other
   employer on record", signed by the tax authority. It is checked by the source check like
-  any other claim. Where no one can state it, the result is `partial` (DER-20), and the
-  record says "over the inputs supplied".
+  any other claim. When it is missing, DER-14c governs joint results. Other results are
+  `partial` (DER-20), and their records say "over the inputs supplied".
 - **DER-26. One subject.** Every input MUST be bound to the same subject, or the rule MUST
   state how subjects relate. A total over two people's accounts is not one person's
   deposit.

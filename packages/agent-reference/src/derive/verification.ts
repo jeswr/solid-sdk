@@ -143,7 +143,6 @@ function checkedJointQuality(
   const quality = attestedQuality(
     attestations,
     jointMethodOrder(gate.reliance, fixed.question.item),
-    completeness,
   );
   if (!quality) {
     step(
@@ -154,7 +153,10 @@ function checkedJointQuality(
     );
     return fail("derivation-not-verified");
   }
-  if (quality.partial) {
+  if (
+    completeness &&
+    attestations.some(({ value }) => value.completeness?.claimType !== completeness)
+  ) {
     step(
       "DER-25",
       false,

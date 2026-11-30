@@ -14,21 +14,25 @@ import type { JsonObject } from "../src/core/types.js";
 import { availableAdapters } from "../src/derive/adapters/index.js";
 import { loadSparqAggregate } from "../src/derive/adapters/sparq-aggregate.js";
 import { verifyJointMessageOutcome } from "../src/derive/verification.js";
-import type { SessionParams } from "../src/derive/verifiers.js";
+import type { FixedJointSession, SessionParams } from "../src/derive/verifiers.js";
 import { verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { JointParty } from "../src/mechanisms/joint.js";
-import { buildAttestation, type VerifyAttestations } from "../src/mechanisms/joint-attestation.js";
+import {
+  buildAttestation,
+  JOINT_INPUT_ATTESTATION,
+  type VerifyAttestations,
+} from "../src/mechanisms/joint-attestation.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
-import { item, jointFacts, subject } from "./helpers/joint.js";
+import { item, jointFacts, now, subject } from "./helpers/joint.js";
 
 const installed = loadSparqAggregate();
 if (!installed)
@@ -339,6 +343,98 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       await gate.checkJointBindings({ wire: {}, roster: [{ ...member, keyBinding: forged }] }),
     ).toBe(false);
   }, 60000);
+  it("requires an attestation signed by the party key bound to the real roster", async () => {
+    const f = await fixture();
+    const party = required(f.parties[0]);
+    const keys = await Promise.all(
+      f.parties.map((holder) => testKey(`aggregate/identity/${holder}`)),
+    );
+    const otherKey = await testKey("aggregate/other-key");
+    const trust = await TrustStore.load({
+      version: 1,
+      owner: "urn:receiver",
+      keys: [...keys, otherKey].map(({ kid, alg, publicJwk }, i) => ({
+        role: "party",
+        subject: f.parties[i] ?? party,
+        kid,
+        alg,
+        publicJwk,
+      })),
+      sourceAuthority: f.parties.map((holder) => ({
+        id: `${holder}:source`,
+        version: "1",
+        source: holder,
+        subjects: [subject, holder],
+        claimTypes: ["joint.keys", JOINT_INPUT_ATTESTATION],
+      })),
+    });
+    const inbound = new InboundGate({
+      identity: { actor: "urn:receiver" },
+      trust,
+      limits: DEFAULT_LIMITS,
+      now: () => now,
+      record: () => {},
+      memory: new GateMemory(),
+      gate: {},
+      agreementTerms: () => undefined,
+    });
+    const roster = await Promise.all(
+      (f.made.session.roster as JsonObject[]).map(async (member, i) => ({
+        ...member,
+        keyBinding: await signClaim(required(keys[i]), {
+          id: `urn:binding:${i}`,
+          issuer: member.party,
+          subject: member.party,
+          claimType: "joint.keys",
+          method: "recorded-by-authority",
+          asOf: now,
+          value: { publicKeys: member.publicKeys, computeOnly: false },
+        }),
+      })),
+    );
+    const fixed: FixedJointSession = {
+      method: f.protocol.method,
+      session: { ...f.made.session, roster },
+      ruleDigest: f.made.ruleDigest,
+      rule: "urn:rule",
+      purpose: "urn:purpose",
+      assurances: ["joint"],
+      question: {
+        rule: "urn:rule",
+        purpose: "urn:purpose",
+        receiver: "urn:receiver",
+        subject,
+        item,
+      },
+    };
+    expect(await inbound.checkJointBindings(fixed.session)).toBe(true);
+    const claims = f.contributions.map((contribution, i) => ({
+      id: `urn:attestation:${i}`,
+      ...required(
+        buildAttestation(jointFacts(String(contribution.party)), fixed, contribution, undefined, [
+          "recorded-by-authority",
+        ]),
+      ),
+    }));
+    const tokens = await Promise.all(claims.map((claim, i) => signClaim(required(keys[i]), claim)));
+    expect(await inbound.checkInputAttestations(fixed, f.contributions, tokens)).toMatchObject({
+      ok: true,
+    });
+    const replacement = await signClaim(otherKey, required(claims[0]));
+    expect(
+      await inbound.assessClaim(
+        { role: "credential", format: "derivation+jws", value: replacement },
+        subject,
+        "party",
+      ),
+    ).toMatchObject({ verdict: "pass", claim: { issuer: party } });
+    expect(
+      await inbound.checkInputAttestations(fixed, f.contributions, [
+        replacement,
+        ...tokens.slice(1),
+      ]),
+    ).toMatchObject({ ok: false, partyAtFault: party });
+  });
   it("answers once to open/contribute, refuses a rule mismatch, and routes partials only to their encrypted recipient", async () => {
     const f = await fixture(),
       party = required(f.parties[0]);

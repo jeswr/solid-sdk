@@ -7,8 +7,9 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
-import type { JsonObject } from "../src/core/types.js";
+import { expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import type { Json, JsonObject } from "../src/core/types.js";
 import { type FixedJointSession, verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
@@ -17,13 +18,23 @@ import { JointParty, jointPayloadSchema } from "../src/mechanisms/joint.js";
 import { buildAttestation, JOINT_INPUT_ATTESTATION } from "../src/mechanisms/joint-attestation.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
-import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
 import { ToyJointProtocol } from "./doubles/joint.js";
-import { gateFixture, item, jointFacts, jointFixture, required, subject } from "./helpers/joint.js";
+import {
+  gateFixture,
+  item,
+  jointFacts,
+  jointFixture,
+  now,
+  required,
+  subject,
+} from "./helpers/joint.js";
 
 it("accepts a joint record only after every roster signature, contribution and outcome checks", async () => {
   const f = await gateFixture();
@@ -337,6 +348,7 @@ async function openingFixture() {
   const records: JsonObject[] = [];
   const facts = jointFacts(party);
   const local = { entry: f.gate.acceptedJoint?.[0], facts };
+  const release = vi.fn(() => true);
   const make = (binding = fixed, store = new MemoryStateStore(), localParty = party) =>
     new JointParty({
       fixed: binding,
@@ -352,13 +364,15 @@ async function openingFixture() {
         ({
           acceptedJointPolicy: () => local.entry,
           admittedStatements: () => local.facts,
-          derivationRelease: () => false,
+          derivationRelease: release,
+          verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
     });
-  const ctx = {
-    peer: { party: fixed.question.receiver },
-    record: (entry: JsonObject) => records.push(entry),
-  } as unknown as HandlerContext;
+  const from = (sender: string) =>
+    ({
+      peer: { party: sender },
+      record: (entry: JsonObject) => records.push(entry),
+    }) as unknown as HandlerContext;
   const message = {
     sessionId: fixed.session.sessionId!,
     session: fixed.session,
@@ -366,9 +380,74 @@ async function openingFixture() {
     question: fixed.question,
   };
   const receive = (holder: JointParty, opening: JsonObject = message) =>
-    holder.receive(ctx, "urn:op:joint:open", opening);
-  return { ...f, records, local, make, message, receive, party };
+    holder.receive(from(fixed.question.receiver), "urn:op:joint:open", opening);
+  return { ...f, records, local, make, message, receive, party, from, release };
 }
+
+it("refuses to finish when durable state lacks one holder attestation", async () => {
+  const f = await openingFixture();
+  const store = new MemoryStateStore();
+  const holder = f.make(f.fixed, store);
+  const snapshot = store.load();
+  snapshot.domain.joint = {
+    fixedDigest: digestOf(f.fixed),
+    opened: true,
+    contributions: Object.fromEntries(f.contributions.map((c) => [String(c.party), c])),
+    shares: {},
+    attestations: Object.fromEntries(
+      f.attestations.slice(1).map((token, i) => [required(f.parties[i + 1]), token]),
+    ),
+    partials: Object.fromEntries(f.partials.map((p) => [String(p.party), p])),
+  };
+  store.save(snapshot);
+  const finish = vi.spyOn(f.protocol, "finish");
+  expect(await holder.finish()).toEqual({ ok: false, reason: "derivation-not-verified" });
+  expect(finish).not.toHaveBeenCalled();
+  expect(f.release).toHaveBeenCalledWith(
+    expect.objectContaining({
+      way: "joint outcome",
+      evidenceOk: false,
+      partyAtFault: f.parties[0],
+    }),
+    undefined,
+  );
+});
+
+it("refuses to record an outcome without its holder attestations", async () => {
+  const f = await openingFixture();
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  const sender = f.from(required(f.parties[1]));
+  expect(
+    await holder.receive(sender, "urn:op:joint:outcome", { ...f.outcomeMessage, attestations: [] }),
+  ).toEqual({ ok: false, reason: "derivation-not-verified" });
+  expect(f.release).toHaveBeenCalledWith(
+    expect.objectContaining({ way: "joint outcome", evidenceOk: false }),
+    undefined,
+  );
+  expect(await holder.receive(sender, "urn:op:joint:outcome", f.outcomeMessage)).toEqual({
+    ok: true,
+  });
+});
+
+it("records only the first verified outcome when different senders race", async () => {
+  const f = await openingFixture();
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  const sender1 = required(f.parties[1]);
+  const sender2 = required(f.parties[2]);
+  const checks = vi.spyOn(f.protocol, "verifyOutcome");
+  const results = await Promise.all([
+    holder.receive(f.from(sender1), "urn:op:joint:outcome", f.outcomeMessage),
+    holder.receive(f.from(sender2), "urn:op:joint:outcome", f.outcomeMessage),
+  ]);
+  expect(results).toContainEqual({ ok: true });
+  expect(results).toContainEqual({ ok: false, reason: "replay-conflict" });
+  expect(checks).toHaveBeenCalledTimes(2);
+  expect(f.records.filter(({ operation }) => operation === "urn:op:joint:outcome")).toEqual([
+    expect.objectContaining({ sender: results[0].ok ? sender1 : sender2 }),
+  ]);
+});
 
 it.each([
   "rule",
@@ -423,6 +502,26 @@ it("requires local holder policy and an explicit exception for a receiver other 
   });
   f.local.entry = { ...entry, receivers: [question.receiver] };
   expect(await f.receive(holder, { ...f.message, question })).toEqual({ ok: true });
+});
+
+it.each([
+  { receiver: "urn:allowed-third-party" },
+  { notBefore: "2026-11-13T08:00:00.000Z" },
+])("refuses a policy-acceptable opening that changes the fixed question with %j", async (change) => {
+  const f = await openingFixture();
+  const question = { ...f.fixed.question, ...change };
+  f.local.entry = {
+    ...required(f.local.entry),
+    receivers: [f.fixed.question.receiver, question.receiver],
+  };
+  expect(await f.receive(f.make({ ...f.fixed, question }), { ...f.message, question })).toEqual({
+    ok: true,
+  });
+  expect(await f.receive(f.make(), { ...f.message, question })).toEqual({
+    ok: false,
+    reason: "rule-not-accepted",
+  });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "question");
 });
 
 it("refuses facts about another subject and rechecks facts swapped after admission", async () => {
@@ -501,6 +600,189 @@ it.each([
       reason: "derivation-not-verified",
     }),
   );
+});
+
+it("refuses a verified total at a holder other than the question's receiver", async () => {
+  const f = await gateFixture({ localParty: "urn:party:0" });
+  expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14d" }),
+      verdict: "fail",
+      reason: "derivation-not-verified",
+    }),
+  );
+});
+
+it.each([
+  { localParty: "urn:receiver", accepted: true },
+  { localParty: "urn:party:0", accepted: false },
+])("admits the joint outcome evidence for its fixed receiver only ($localParty)", async ({
+  localParty,
+  accepted,
+}) => {
+  const f = await gateFixture({ localParty });
+  const jws = await signClaim(f.key, {
+    id: "urn:outcome",
+    issuer: "urn:computer",
+    subject: "urn:computer",
+    claimType: "joint.message",
+    method: "recorded-by-authority",
+    asOf: now,
+    value: f.outcomeMessage,
+  });
+  const passed = await f.inbound.claimChecks(
+    { role: "credential", format: "derivation+jws", value: jws },
+    undefined,
+    { task: "urn:task", purpose: f.fixed.purpose },
+    "source",
+    new Map(),
+  );
+  expect(passed).toBe(accepted);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14" }),
+      verdict: accepted ? "pass" : "fail",
+      reason: accepted ? "source-accepted" : "derivation-not-verified",
+      caption: expect.stringContaining(
+        accepted ? "before core admission" : "names a different receiver",
+      ),
+    }),
+  );
+});
+
+async function jointSender(options: { legacy?: boolean; requireCompleteness?: boolean } = {}) {
+  const f = await gateFixture({ requireCompleteness: options.requireCompleteness });
+  const clock = () => new Date(now);
+  const cast = new Cast(clock);
+  const operation = { id: "urn:op:joint:outcome", version: "0.1" };
+  const sender = await cast.add(
+    { name: "computer", actor: "urn:computer:agent", party: "urn:computer" },
+    mandateOf("computer", [permit("use", operation.id, [f.fixed.purpose])]),
+    [operation.id],
+  );
+  const peerKeys = await Promise.all(
+    [f.fixed.question.receiver, required(f.parties[0])].map(async (party) => {
+      const { kid, alg, publicJwk } = await testKey(`actor/${party}`);
+      return { role: "actor", subject: `${party}:agent`, party, kid, alg, publicJwk };
+    }),
+  );
+  const trust = await TrustStore.load({
+    ...sender.trust,
+    keys: [
+      ...sender.trust.keys,
+      ...f.trust.data.keys.filter(({ role }) => role === "party"),
+      ...peerKeys,
+    ],
+    sourceAuthority: f.trust.data.sourceAuthority,
+  });
+  const store = new MemoryStateStore();
+  if (options.legacy) {
+    const { question, ...legacy } = f.fixed;
+    const snapshot = store.load();
+    snapshot.domain.fixedJointSessions = {
+      [f.outcomeMessage.sessionId]: legacy as unknown as Json,
+    };
+    store.save(snapshot);
+  }
+  const runtime = await AgentRuntime.create({
+    identity: sender.identity,
+    actorKeys: [sender.actorKey],
+    sourceKey: sender.ownerKey,
+    trust,
+    mandateJws: sender.mandateJws,
+    representationJws: sender.representationJws,
+    accepted: [CONFIG_ED25519],
+    handlers: [
+      {
+        description: {
+          ...operation,
+          label: "Joint outcome",
+          pattern: "invoke",
+          access: "represented",
+          roles: ["initiator"],
+          models: [],
+          effects: [],
+          outcomes: [],
+        },
+        requiresRepresentation: true,
+        intentForInvoke: (ctx) => ({
+          action: "use",
+          target: operation.id,
+          operation: operation.id,
+          purpose: f.fixed.purpose,
+          recipient: ctx.peer.party,
+          parameters: {},
+          conversation: ctx.conversation.id,
+        }),
+      },
+    ],
+    store,
+    ledger: new MemoryLedger(),
+    now: clock,
+    gates: f.gate,
+  });
+  if (!options.legacy) runtime.fixJointSession(f.fixed);
+  const send = async (party: string) => {
+    const { statement, jws } = await runtime.protocolStatement(
+      "joint.message",
+      f.outcomeMessage,
+      f.fixed.purpose,
+    );
+    return runtime.startInvocation({
+      peer: { actor: `${party}:agent`, party },
+      operation,
+      input: { items: [String(statement.id)] },
+      evidence: [{ role: "credential", format: "derivation+jws", value: jws }],
+      purpose: f.fixed.purpose,
+      basis: { kind: "represented" },
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+    });
+  };
+  return { ...f, runtime, send };
+}
+
+it("sends a verified outcome only to the receiver fixed in the question", async () => {
+  const f = await jointSender();
+  expect(await f.send(required(f.parties[0]))).toMatchObject({
+    disposition: "rejected",
+    reason: "derivation-not-verified",
+    outbound: [],
+  });
+  expect(await f.send(f.fixed.question.receiver)).toMatchObject({
+    disposition: "local",
+    outbound: [expect.any(Object)],
+  });
+});
+
+it("refuses to send an outcome from a restored question-less fixed session", async () => {
+  const f = await jointSender({ legacy: true });
+  expect(await f.send(f.fixed.question.receiver)).toMatchObject({
+    disposition: "rejected",
+    reason: "derivation-not-verified",
+    outbound: [],
+  });
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      part: "outbound-gate",
+      rule: expect.objectContaining({ id: "DER-23" }),
+      verdict: "fail",
+      reason: "derivation-not-verified",
+    }),
+  );
+});
+
+it("signs the available completeness references without marking the joint result partial", async () => {
+  const f = await jointSender({ requireCompleteness: true });
+  const joint = required((f.statement.derivation as JsonObject).joint) as JsonObject;
+  const result = await f.runtime.jointResult(f.fixed.rule, joint);
+  expect(result).toMatchObject({
+    ok: true,
+    statement: { derivation: { completeness: [] } },
+  });
+  expect(result.ok && result.statement).not.toHaveProperty("partial");
 });
 
 it("admits no total when the requester signs different subjects under one session ID", async () => {

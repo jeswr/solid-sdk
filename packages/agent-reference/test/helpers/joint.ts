@@ -105,6 +105,8 @@ export async function gateFixture(
     secondMethod?: string;
     allowWeaker?: boolean;
     nonIdentityFirst?: boolean;
+    notBefore?: string;
+    localParty?: string;
   } = {},
 ) {
   const f = await jointFixture(3, 5, options.computeOnly),
@@ -135,6 +137,7 @@ export async function gateFixture(
       purpose: "urn:purpose:test",
       subject,
       item,
+      ...(options.notBefore ? { notBefore: options.notBefore } : {}),
     },
   };
   const key = await testKey("joint/gate-signer");
@@ -163,17 +166,26 @@ export async function gateFixture(
         };
       }),
     ],
-    sourceAuthority: f.parties.map((party, i) => ({
-      id: `${party}:source`,
-      version: "1",
-      source: party,
-      subjects: [subject],
-      claimTypes: [
-        JOINT_INPUT_ATTESTATION,
-        completeness,
-        ...(options.missingSource && i === 0 ? [] : [item]),
-      ],
-    })),
+    sourceAuthority: [
+      {
+        id: "urn:computer:source",
+        version: "1",
+        source: "urn:computer",
+        subjects: ["urn:computer"],
+        claimTypes: ["joint.message"],
+      },
+      ...f.parties.map((party, i) => ({
+        id: `${party}:source`,
+        version: "1",
+        source: party,
+        subjects: [subject],
+        claimTypes: [
+          JOINT_INPUT_ATTESTATION,
+          completeness,
+          ...(options.missingSource && i === 0 ? [] : [item]),
+        ],
+      })),
+    ],
   });
   const claims = holders.map((party, index) => ({
     id: `${party}:attestation`,
@@ -204,11 +216,7 @@ export async function gateFixture(
   const attestations = await Promise.all(
     claims.map((claim, index) => signClaim(required(holderKeys[index]), claim)),
   );
-  const quality = attestedQuality(
-    claims,
-    methods,
-    options.requireCompleteness ? completeness : undefined,
-  );
+  const quality = attestedQuality(claims, methods);
   const events: TraceEventInput[] = [],
     memory = new GateMemory();
   const gate: GateContext = {
@@ -249,7 +257,6 @@ export async function gateFixture(
     value: options.computeOnly ? { count: 10, sum: 1000 } : { count: 15, sum: 1500 },
     asOf: quality?.asOf ?? now,
     currency: quality?.currency ?? "GBP",
-    ...(quality?.partial ? { partial: true } : {}),
     ...(quality ? { terms: quality.terms } : {}),
     derivation: {
       rule: rule.id,
@@ -275,7 +282,7 @@ export async function gateFixture(
     },
   };
   const inbound = new InboundGate({
-    identity: { actor: "urn:actor:receiver", party: "urn:receiver" },
+    identity: { actor: "urn:actor:receiver", party: options.localParty ?? fixed.question.receiver },
     trust,
     limits: DEFAULT_LIMITS,
     now: () => now,
@@ -298,6 +305,9 @@ export async function gateFixture(
     admit,
     inbound,
     claims,
+    methods,
+    key,
+    trust,
     holderKeys,
     nonIdentityKey,
     attestations,

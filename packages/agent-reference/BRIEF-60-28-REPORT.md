@@ -176,3 +176,64 @@ The oracle contains 175 paths, with only the targeted paths refreshed.
   ratchet accepted the existing joint payload types, so generated model shapes needed no refresh.
 - The live-adapter oracle passed both tests and reproduced all 175 executable paths.
 - The recorder rejected both incomplete flag combinations before writing any artifacts.
+
+## Review follow-ups (60-28b)
+
+F4. DER-14c, DER-20, DER-25 and the mortgage profile now describe the joint-policy
+completeness requirement. When the receiver requires a claim kind for this rule and
+purpose, each holder must attest a reference of that kind. The receiver refuses with
+`completeness-not-established` if a reference is missing or of the wrong kind. A lender
+that accepts a joint estimate for product search needs a separate policy entry for that
+purpose without a completeness requirement. `jointResult` signs the actual references
+and omits `partial`. The receiver applies its policy on intake.
+
+F7. Joint policy lookup treats a restored session without a question as having no
+matching policy. The outbound gate returns `derivation-not-verified` and records the
+failed DER-23 evidence check.
+
+F9. Outcome intake rechecks the stored outcome after verification and the state reload.
+Two concurrent deliveries from different senders produce one acceptance, one
+`replay-conflict`, and one outcome record.
+
+### Guard-removal results
+
+The tests ran with one guard removed per run and with the original source restored after
+each run. All ten F1/F2 cases failed with their guard removed.
+
+| Finding | Guard removed | Failure in the targeted test |
+|---|---|---|
+| F1 | Observation floor in `attestationMatches` | Intake admitted the rebuilt record with an observation below the fixed floor. |
+| F1 | Commitment digest in `attestationMatches` | Intake admitted the rebuilt record with a mismatched commitment. |
+| F2 | Receiver in DER-14d | A holder admitted the derived total. |
+| F2 | Receiver in the inbound outcome gate | A holder passed the outcome source check. |
+| F2 | Receiver in the finisher's outbound gate | The finisher emitted the outcome to the holder. |
+| F2 | Verified attestation set in `JointParty.finish` | Finishing succeeded with a holder attestation missing from durable state. |
+| F2 | Verified attestation set in `JointParty.receive` | The party accepted the outcome with an empty attestation set. |
+| F2 | Roster binding key in `checkInputAttestations` | The real roster accepted a second pinned party key for the same holder. |
+| F2 | Question digest in `openingFailure` | Both changed openings were accepted, one with a policy-allowed receiver and one with a different observation floor. |
+
+The F1 tests rebuild the signed result's age, currency, terms, inputs, basis and
+completeness from the fixture attestations. With the guards restored they assert the
+DER-14 attestation failure event as well as the refusal.
+
+Removing the F7 guard reproduced the `TypeError` in policy lookup. Removing the F9
+guard let both senders' outcomes be accepted. Both guards were restored.
+
+### Verification
+
+- The prescribed TypeScript compilation and generated asset copy passed. Package
+  typechecking and the error-level Biome check on changed files also passed.
+- All 117 tests passed across `joint`, `joint-attestation`, `minimum-contributors`,
+  `mortgage-suite-scenarios`, `sparq-aggregate`, `labels` and `fixtures-jsonld`.
+  All five selected `engine.test.ts` data-contract tests passed.
+- `check-no-trace-change.mjs` reproduced the `mortgage-core` and `pay-an-invoice` paths
+  with 297 runnable paths, zero disagreements and five blocked paths in the manifest.
+  The live mortgage deposit tests matched the recorded decisions and outlines, including
+  the lender's completeness refusal. No traces were regenerated.
+
+### For the lead to file
+
+- F3. A holder's accept/refuse decision can reveal whether it holds records about a subject.
+- F5. DA-8 describes a policy mapping from the question item to input kinds that the engine does not enforce.
+- F6. The per-attestation allowance has limited headroom for longer terms, IRIs or session identifiers.
+- F8. The signed question omits the required completeness kind, so holder and receiver policies can disagree.
