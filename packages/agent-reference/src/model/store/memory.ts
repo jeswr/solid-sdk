@@ -64,6 +64,7 @@ storeModel("MemoryItem", {
     "precedence-hold",
   ]),
   accepted: field("boolean", "accepted", true),
+  exposedToCore: field("boolean", "exposedToCore", true),
   admissionOrder: field("integer", "admissionOrder", true),
 });
 storeModel("PrecedenceHold", factFields, "MemoryItem");

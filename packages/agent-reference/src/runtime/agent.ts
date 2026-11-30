@@ -4337,7 +4337,13 @@ export class AgentRuntime {
     // newer unconfirmed revision or omit a revision provisionally held by precedence.
     items.sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
     const facts = new Map<string, AdmittedFact>();
-    for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of items) {
+    for (const {
+      kind: _kind,
+      accepted: _accepted,
+      exposedToCore: _exposure,
+      admissionOrder: _order,
+      ...fact
+    } of items) {
       facts.set(fact.id, fact);
     }
     // Older snapshots could store a same-delivery loser solely in the precedence holds.
@@ -7121,7 +7127,7 @@ export class AgentRuntime {
     }
     for (const [index, item] of items.entries()) {
       if (item.kind === "precedence-hold" && item.statement && digests.has(item.digest))
-        items[index] = { ...item, kind: "statement", accepted: false };
+        items[index] = { ...item, exposedToCore: true };
     }
   }
 

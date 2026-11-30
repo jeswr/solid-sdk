@@ -158,3 +158,38 @@ survives reopening and still reaches the email gate.
   authorship metadata. I restored the five trace files and the index with
   `git checkout --` using a temporary copy of the worktree index. The trace
   directory and `scenario-runs.json` match HEAD.
+
+## Review fixes (round 5)
+
+The signed receipt-free regression admitted A1, held A2 behind a stronger
+statement, and reopened the runtime before sending a `describe` carrying A2 to
+`describeFor`. The checkpoint assertion failed because the saved A2 row had
+changed from a precedence hold to an unaccepted statement. The active view
+still returned only the winner in this sequence. Restoration also recognizes
+unaccepted statement rows that retain their admission order and precedence
+decision. [Regression test](test/admitted-precedence.test.ts)
+
+Describe evidence tracking now records exposure on the exact held revision.
+The checkpoint retains its hold kind, admission order and precedence decision.
+Outbound context still carries the held revision's terms, and both active fact
+views return only the winner after reopening. The earlier email regressions
+cover live exposure, durable exposure and recovery from a round-three snapshot.
+Recovering exposure on a hold without the marker still requires the retained
+signed request and its matching context entry. [Runtime](src/runtime/agent.ts),
+[gate memory](src/gates/common.ts)
+
+### Round 5 verification
+
+- The engine batch passed all 197 tests across 17 files. It covered the changed
+  precedence suite, `engine.test.ts`, all four matrix files and the related
+  claim, email, persistence, vocabulary and codegen suites. The two oracle files
+  passed all three tests against the checked-in traces.
+- The prescribed engine build, package typecheck, Biome error-level check and
+  RDF pipeline passed.
+- `check-no-trace-change.mjs` reported 295 runs, zero disagreements and five
+  blocked paths in each scenario run. `generate-traces.mjs` regenerated five
+  mortgage traces. Their events and five index rows matched HEAD. The trace
+  files differed in commit and authorship metadata, and the generated index
+  contained only those five rows. I restored the six files with `git checkout --`
+  using a temporary copy of the worktree index. The trace directory and
+  `scenario-runs.json` match HEAD.

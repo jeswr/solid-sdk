@@ -387,6 +387,40 @@ it.each([
   expect(f.activeFacts()).toEqual([freshest]);
 });
 
+it("keeps a receipt-free precedence hold after describeFor reads the held revision", async () => {
+  const seen: JsonObject[] = [];
+  const f = await fixture((_ctx, evidence) => {
+    seen.push(...evidence.map(unverifiedEvidenceClaim));
+    return undefined;
+  });
+  const original = statement(weaker, 10, "original assessment");
+  const replacement = statement(weaker, 11, "revised assessment");
+  const winner = statement(stronger, 12, "winning assessment");
+  await f.deliver(original, { withReceipt: false, usePurpose: null });
+  expect(f.activeFacts()).toEqual([original]);
+  await f.deliver([replacement, winner], { withReceipt: false, usePurpose: null });
+  await f.restart();
+  expect(f.activeFacts()).toEqual([winner]);
+
+  await f.deliver(replacement, { describe: true, withReceipt: false });
+  expect(seen).toEqual([replacement]);
+  expect.soft(f.activeFacts()).toEqual([winner]);
+  await f.restart((state) => {
+    expect.soft(state.contextItems[task]).toContainEqual(
+      expect.objectContaining({
+        kind: "precedence-hold",
+        statement: replacement,
+        accepted: false,
+        exposedToCore: true,
+        supersededBy: winner.id,
+        admissionOrder: expect.any(Number),
+      }),
+    );
+  });
+  expect(f.activeFacts()).toEqual([winner]);
+  expect(f.coreFacts()).toEqual([winner]);
+});
+
 function legacySnapshot(state: RuntimeState) {
   // Before revision links were added, the gate stored only the winning ID in both places.
   const hold = required(state.precedenceHolds[weaker]);
@@ -510,9 +544,7 @@ it.each([
   expect(f.coreFacts()).toEqual([winner]);
   const roundThreeSnapshot = (state: RuntimeState) => {
     const items = required(state.contextItems[task]);
-    state.contextItems[task] = items.map((item) =>
-      item.id === loser.id ? { ...item, kind: "precedence-hold" } : item,
-    );
+    state.contextItems[task] = items.map(({ exposedToCore: _exposure, ...item }) => item);
   };
   const quote = required(seen.find(({ id }) => id === weaker));
   await f.sendEmail(

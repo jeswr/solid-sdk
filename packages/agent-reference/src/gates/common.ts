@@ -178,6 +178,8 @@ export interface ContextItem extends AdmittedFact {
   readonly kind: "statement" | "memory" | "message" | "reading" | "content" | "precedence-hold";
   readonly accepted?: boolean;
   readonly digest: string;
+  /** A describe hook saw this held revision, so its terms apply to outbound context. */
+  readonly exposedToCore?: boolean;
   /** Admission sequence, independent of where a revision first appears in the context. */
   readonly admissionOrder?: number;
 }
@@ -289,7 +291,10 @@ export class GateMemory {
     return known;
   }
   context(task: string): readonly ContextItem[] {
-    return this.history(task).filter((item) => item.kind !== "precedence-hold");
+    return this.history(task).filter(
+      (item) =>
+        item.kind !== "precedence-hold" || (item.exposedToCore === true && item.accepted === false),
+    );
   }
   history(task: string): readonly ContextItem[] {
     return [...(this.contexts["*"] ?? []), ...(this.contexts[task] ?? [])];

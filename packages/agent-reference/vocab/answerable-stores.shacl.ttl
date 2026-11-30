@@ -396,6 +396,7 @@ awp:MemoryItemShape a sh:NodeShape;
     sh:property [ sh:path awp:statement; sh:name "statement"; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
     sh:property [ sh:path awp:itemKind; sh:name "itemKind"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:accepted; sh:name "accepted"; sh:maxCount 1; sh:datatype xsd:boolean ];
+    sh:property [ sh:path awp:exposedToCore; sh:name "exposedToCore"; sh:maxCount 1; sh:datatype xsd:boolean ];
     sh:property [ sh:path awp:admissionOrder; sh:name "admissionOrder"; sh:maxCount 1; sh:datatype xsd:integer ];
     sh:property [ sh:path awp:terms; sh:name "terms"; sh:maxCount 1; sh:node awp:ItemTermsShape ];
     sh:property [ sh:path awp:dataUseGrant; sh:name "dataUseGrant"; sh:maxCount 1; sh:nodeKind sh:IRI ];

@@ -923,6 +923,10 @@ awp:accepted a rdf:Property; rdfs:label "accepted";
     rdfs:comment "Records the accepted in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
 
+awp:exposedToCore a rdf:Property; rdfs:label "exposed to core";
+    rdfs:comment "Records that a describe hook saw a held revision and its terms apply to outbound context.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
+
 awp:admissionOrder a rdf:Property; rdfs:label "admission order";
     rdfs:comment "Records the admission order in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:integer .
