@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -164,7 +164,7 @@
     {
       "id": "CF-13",
       "status": "met",
-      "code": ["src/trace/compact.ts"],
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
@@ -173,38 +173,43 @@
     {
       "id": "CF-14",
       "status": "met",
-      "code": ["src/trace/compact.ts", "src/wire/strict-json.ts"],
+      "code": [
+        "src/trace/compact.ts",
+        "src/trace/records.ts",
+        "src/trace/schema.ts",
+        "src/wire/strict-json.ts"
+      ],
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The reader checks every key against its record's digest, refuses missing, unused and mixed references and invalid record shapes before using any event, and readTraceText rejects duplicate member names."
+      "note": "The reader checks every key against its record's digest, refuses missing, unused and mixed references and invalid record shapes before using any event, and readTraceText rejects duplicate member names. The linked-table schema also verifies compact records."
     },
     {
       "id": "CF-15",
       "status": "met",
-      "code": ["src/trace/compact.ts"],
-      "tests": ["test/trace-compact.test.ts"],
+      "code": ["src/trace/compact.ts", "src/trace/records.ts", "src/trace/schema.ts"],
+      "tests": ["test/trace-compact.test.ts", "test/traces.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Expansion yields an agent-trace/0.1 trace; every committed trace, including the one listed, round-trips byte for byte through compact and expand."
+      "note": "The readers check linked view references and the materialised size before expansion. Every committed trace round-trips byte for byte."
     },
     {
       "id": "CF-16",
       "status": "met",
-      "code": ["src/trace/compact.ts"],
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The writer replaces only eligible values of 256 bytes or more in the three places, writes records in key order and keeps byte-different occurrences and separated document groups inline."
+      "note": "The writer replaces only eligible values of 256 bytes or more in the three places, writes records in key order and keeps byte-different occurrences and separated document groups inline. It omits undefined object members when interning and refuses settlements that violate the record shape."
     },
     {
       "id": "CF-17",
       "status": "met",
-      "code": ["src/trace/compact.ts"],
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The reader computes the expanded size and structural depth before copying any record and refuses a trace over its default or explicit limits."
+      "note": "Before copying any record, the reader enforces byte, node and depth limits. Every reference is charged for all object, array and primitive nodes in its record."
     },
     {
       "id": "CF-12",

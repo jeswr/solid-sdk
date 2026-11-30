@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -72,6 +73,39 @@ test("refuses an oversized expansion before cloning even the first record", asyn
     /events\[2\].*Expanded trace exceeds the byte limit/,
   );
   assert.equal(clone.mock.callCount(), 0);
+});
+
+test(
+  "refuses a million empty objects referenced forty times before cloning any record",
+  async (t) => {
+    const value = `[${"{},".repeat(999_999)}{}]`;
+    const key = `sha-256:${createHash("sha256").update(value).digest("hex")}`;
+    const event = { packet: { layers: { content: { rawRef: key } } } };
+    const head = JSON.stringify({ schema: "agent-trace/0.2", events: Array(40).fill(event) });
+    const text = `${head.slice(0, -1)},"records":{"${key}":${value}}}`;
+    const bytes = Buffer.byteLength(text);
+    assert.ok(bytes < 12_000_000);
+    assert.ok(bytes + 14 * value.length < 48_000_000);
+    const digest = t.mock.method(crypto.subtle, "digest");
+    const clone = t.mock.method(globalThis, "structuredClone", () => {
+      throw new Error("Record was copied before the node check");
+    });
+    const trace = traceData.parseTraceJson(text);
+    await assert.rejects(
+      traceData.expandRecords(trace, 48_000_000, bytes),
+      /events\[0\]\.packet\.layers\.content\.rawRef: Expanded trace exceeds the node limit/,
+    );
+    assert.equal(digest.mock.callCount(), 0);
+    assert.equal(clone.mock.callCount(), 0);
+  },
+  { timeout: 5_000 },
+);
+
+test("accepts 100 trace JSON container levels including the root and refuses 101", () => {
+  const atDepth = (levels) =>
+    `{"schema":"agent-trace/0.1","events":[],"extra":${"[".repeat(levels - 1)}0${"]".repeat(levels - 1)}}`;
+  assert.equal(traceData.parseTraceJson(atDepth(100)).schema, "agent-trace/0.1");
+  assert.throws(() => traceData.parseTraceJson(atDepth(101)), /too many nested JSON levels/);
 });
 
 test("refuses too many records before hashing any of them", async (t) => {
@@ -643,7 +677,10 @@ test("engine reimport removes blocked traces and wholly unreferenced tables", as
   // previous import still bundles.
   const runsFile = join(dir, "data/scenario-runs.json");
   const priorRuns = readFileSync(runsFile, "utf8");
-  writeRuns([{ ...keep, status: "blocked" }, { ...branch, trace: "absent--baseline.json" }]);
+  writeRuns([
+    { ...keep, status: "blocked" },
+    { ...branch, trace: "absent--baseline.json" },
+  ]);
   await assert.rejects(importRuns(), /absent--baseline\.json/);
   assert.equal(readFileSync(runsFile, "utf8"), priorRuns);
   assert.deepEqual(readdirSync(traces).sort(), ["linked", keep.trace]);
@@ -878,10 +915,7 @@ test("Home shows the model layer count and seeks the current walkthrough chapter
   assert.match(page.innerHTML, new RegExp("The " + model.layers.length + " questions"));
   assert.match(page.innerHTML, /poster="media\/answerable-walkthrough-poster\.jpg"/);
   assert.match(page.innerHTML, /src="media\/answerable-walkthrough\.vtt"/);
-  assert.match(
-    page.innerHTML,
-    /Recorded 1 December 2026\. The voice is a synthetic stand-in\./,
-  );
+  assert.match(page.innerHTML, /Recorded 1 December 2026\. The voice is a synthetic stand-in\./);
   const chapters = Array.from(
     page.innerHTML.matchAll(/data-at="(\d+)"><span class="t">([^<]+)<\/span>([^<]+)<\/button>/g),
     (match) => match.slice(1),

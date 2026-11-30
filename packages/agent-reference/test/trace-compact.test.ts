@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -36,6 +37,7 @@ const traces = new URL("../traces/", import.meta.url);
 const read = (path: string | URL) => readFileSync(path, "utf8");
 const pretty = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const load = (name: string): TraceFile => JSON.parse(read(new URL(`${name}.json`, traces)));
+const resolveLinkedTable = (ref: string): unknown => JSON.parse(read(new URL(ref, traces)));
 const invoice = "pay-an-invoice--baseline";
 const document = { jsonld: "{}", context: "urn:context", rdf: "rdf ".repeat(100), attachments: [] };
 const layer = { present: false, summary: "Layer" };
@@ -94,7 +96,7 @@ it("round-trips every committed trace byte for byte", () => {
     const original = read(path);
     const trace: TraceFile = JSON.parse(original);
     const compact = compactTrace(trace);
-    const expanded = expandTrace(compact);
+    const expanded = expandTrace(compact, { resolveLinkedTable });
     expect(isDeepStrictEqual(expanded, trace), name).toBe(true);
     expect(pretty(expanded) === original, name).toBe(true);
     if (i === 0) console.info(name, bytes, Buffer.byteLength(pretty(compact)));
@@ -132,14 +134,15 @@ it("writes a deterministic fixed point with sorted digest keys and the same outl
   const trace = load(invoice);
   const compact = compactTrace(trace);
   const serialised = pretty(compact);
+  const options = { resolveLinkedTable };
   expect(pretty(compactTrace(structuredClone(trace))) === serialised).toBe(true);
-  expect(pretty(compactTrace(expandTrace(compact))) === serialised).toBe(true);
+  expect(pretty(compactTrace(expandTrace(compact, options))) === serialised).toBe(true);
   const keys = Object.keys(compact.records ?? {});
   expect(keys).toEqual(keys.toSorted());
   for (const [key, record] of Object.entries(compact.records ?? {}))
     expect(key).toBe(digestOf(record));
-  expect(outlineOf(readTrace(JSON.parse(serialised)))).toEqual(outlineOf(trace));
-  expect(readTrace(trace)).toBe(trace);
+  expect(outlineOf(readTrace(JSON.parse(serialised), options))).toEqual(outlineOf(trace));
+  expect(readTrace(trace, options)).toBe(trace);
   expect(traceFileSchema.safeParse(compact).success).toBe(false);
   expect(Buffer.byteLength(serialised)).toBeLessThan(1_000_000);
   const refs = compact.events.flatMap(({ settlementRef }) => settlementRef ?? []);
@@ -155,11 +158,43 @@ it("keeps external linked views available to the existing resolver in either for
   });
   if (!linkedFile) throw new Error("Expected a committed trace with an external table");
   const original: TraceFile = JSON.parse(read(new URL(linkedFile, traces)));
-  const schema = traceFileSchemaWithLinkedTable((ref) => JSON.parse(read(new URL(ref, traces))));
+  const schema = traceFileSchemaWithLinkedTable(resolveLinkedTable);
   const compact = compactTrace(original);
   expect(schema.safeParse(original).success).toBe(true);
   expect(schema.safeParse(compact).success).toBe(true);
-  expect(isDeepStrictEqual(readTrace(compact), original)).toBe(true);
+  const options = { resolveLinkedTable };
+  expect(isDeepStrictEqual(readTrace(compact, options), original)).toBe(true);
+  expect(isDeepStrictEqual(readTraceText(JSON.stringify(compact), options), original)).toBe(true);
+  refuses(() => readTrace(compact), "linkedTable", "Invalid or unavailable linked table");
+});
+
+it("checks linked views in both versions and reader entry points", () => {
+  const key = digestOf("missing view");
+  for (const trace of [synthetic, compactTrace(synthetic)]) {
+    const missing = { ...trace, events: [{ ...trace.events[0], linked: [key] }] };
+    if (trace.schema === TRACE_SCHEMA)
+      expect(traceFileSchema.safeParse(missing).success).toBe(false);
+    const path = "events[0].linked[0]";
+    refuses(() => readTrace(missing), path, "Missing linked view");
+    refuses(() => readTraceText(JSON.stringify(missing)), path, "Missing linked view");
+  }
+});
+
+it("validates compact record integrity through the linked-table schema", () => {
+  const schema = traceFileSchemaWithLinkedTable();
+  const compact = compactTrace(synthetic);
+  const key = digestOf(settlement);
+  const { [key]: _missing, ...withoutSettlement } = compact.records ?? {};
+  const unused = digestOf("unused");
+  expect(schema.safeParse(compact).success).toBe(true);
+  for (const [records, reason] of [
+    [{ ...compact.records, [key]: { ...settlement, suite: "altered" } }, "Record digest mismatch"],
+    [withoutSettlement, "Missing record"],
+    [{ ...compact.records, [unused]: "unused" }, "Unreferenced record"],
+  ] as const) {
+    const result = schema.safeParse({ ...compact, records });
+    expect(result.error?.issues[0]?.message).toContain(reason);
+  }
 });
 
 it("compacts a scenario write only when requested and after rewriting principal questions", async () => {
@@ -268,6 +303,59 @@ it("rejects mixed reference forms and mislabelled 0.1 traces", () => {
   expect(traceFileSchema.safeParse(mislabelled).success).toBe(false);
 });
 
+it("reports malformed event shapes from expandTrace as typed errors", () => {
+  for (const [events, location] of [
+    [[null], /^events\[0\]/],
+    [[{ ...synthetic.events[0], packet: { ...packet, layers: null } }], /^events\[0\]\.packet/],
+  ] as const) {
+    const malformed = { ...compactTrace(synthetic), events } as unknown as CompactTraceFile;
+    expect(() => expandTrace(malformed)).toThrow(
+      expect.objectContaining({ name: "TraceRecordError", path: expect.stringMatching(location) }),
+    );
+    expect(() => expandTrace(malformed)).toThrow(TraceRecordError);
+  }
+});
+
+it("refuses settlements outside the record shape when writing a valid inline trace", () => {
+  for (const invalid of [
+    { ...settlement, extra: true },
+    { ...settlement, objects: [{ name: "invoice", status: "x".repeat(300) }] },
+    { ...settlement, from: { invoice: false } },
+  ]) {
+    const trace = { ...synthetic, events: [{ ...synthetic.events[0], settlement: invalid }] };
+    expect(traceFileSchema.safeParse(trace).success).toBe(true);
+    refuses(
+      () => compactTrace(trace as TraceFile),
+      "events[0].settlement",
+      "Record must contain a settlement object",
+    );
+  }
+});
+
+it("interns nested undefined members with the JSON round trip's digest", () => {
+  const raw = { pad: "z".repeat(256), opt: undefined, items: [{ keep: "yes", opt: undefined }] };
+  const payment = { ...settlement, optional: undefined, facts: raw };
+  const trace = {
+    ...synthetic,
+    events: [
+      {
+        ...synthetic.events[0],
+        settlement: payment,
+        packet: { ...packet, layers: { ...packet.layers, content: { ...layer, raw } } },
+      },
+    ],
+  } as TraceFile;
+  const ordinary: TraceFile = JSON.parse(JSON.stringify(trace));
+  const compact = compactTrace(trace);
+  const rawKey = digestOf(ordinary.events[0]?.packet?.layers.content.raw);
+  const paymentKey = digestOf(ordinary.events[0]?.settlement);
+  expect(compact.events[0]?.packet?.layers.content.rawRef).toBe(rawKey);
+  expect(compact.events[0]?.settlementRef).toBe(paymentKey);
+  expect(compact.records?.[rawKey]).toStrictEqual(ordinary.events[0]?.packet?.layers.content.raw);
+  expect(compact.records?.[paymentKey]).toStrictEqual(ordinary.events[0]?.settlement);
+  expect(pretty(readTrace(compact))).toBe(pretty(ordinary));
+});
+
 it("recognises references only in place and gives every occurrence its own record copy", () => {
   const [event] = synthetic.events;
   if (!event) throw new Error("Expected an event");
@@ -324,6 +412,80 @@ it("limits inline trace bytes, including the original file whitespace", () => {
   expect(readTrace(synthetic, { maxExpandedBytes: bytes })).toBe(synthetic);
   refuses(() => readTraceText(`${text}\n`, { maxExpandedBytes: bytes }), "$", "byte limit");
   expect(readTraceText(`${text}\n`, { maxExpandedBytes: bytes + 1 })).toEqual(synthetic);
+});
+
+it("refuses a million empty objects referenced forty times before copying any record", () => {
+  const record = `[${"{},".repeat(999_999)}{}]`;
+  const key = digestBytes(record);
+  const event = {
+    packet: { ...packet, layers: { ...packet.layers, content: { ...layer, rawRef: key } } },
+  };
+  const head = JSON.stringify({
+    ...synthetic,
+    schema: TRACE_SCHEMA_COMPACT,
+    events: Array(40).fill(event),
+  });
+  const text = `${head.slice(0, -1)},"records":{"${key}":${record}}}`;
+  expect(Buffer.byteLength(text) + 40 * record.length).toBeLessThan(128_000_000);
+  const digest = vi.spyOn(canonical, "digestOf");
+  const clone = vi.spyOn(copy, "copyData").mockImplementation(() => {
+    throw new Error("Record was copied before the node check");
+  });
+  try {
+    let error: unknown;
+    try {
+      readTraceText(text);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(TraceRecordError);
+    expect(error).toMatchObject({
+      path: "events[0].packet.layers.content.rawRef",
+      message: expect.stringContaining("Expanded trace exceeds the node limit"),
+    });
+    expect(digest).not.toHaveBeenCalled();
+    expect(clone).not.toHaveBeenCalled();
+  } finally {
+    digest.mockRestore();
+    clone.mockRestore();
+  }
+}, 5_000);
+
+it("charges input values and every occurrence against the explicit node limit", () => {
+  const value = { parts: [0, false, null, "string", {}] }; // Seven JSON values.
+  const key = digestOf(value);
+  const packetWithRef = {
+    ...packet,
+    layers: { ...packet.layers, content: { ...layer, rawRef: key } },
+  };
+  const compact = {
+    schema: TRACE_SCHEMA_COMPACT,
+    records: { [key]: value },
+    events: [{ packet: packetWithRef }, { packet: packetWithRef }],
+  };
+  const count = (item: unknown): number =>
+    item !== null && typeof item === "object"
+      ? 1 + Object.values(item).reduce<number>((total, child) => total + count(child), 0)
+      : 1;
+  const limit = count(compact) + 2 * 7;
+  expect(
+    readTrace(compact, { maxExpandedNodes: limit }).events[1]?.packet?.layers.content.raw,
+  ).toEqual(value);
+  refuses(
+    () => readTrace(compact, { maxExpandedNodes: limit - 1 }),
+    "events[1].packet.layers.content.rawRef",
+    "node limit",
+  );
+  refuses(() => readTrace(synthetic, { maxExpandedNodes: 1 }), "$", "node limit");
+});
+
+it("accepts 100 JSON container levels including the root and refuses 101", () => {
+  const atDepth = (levels: number) =>
+    `{"schema":"agent-trace/0.1","events":[],"extra":${"[".repeat(levels - 1)}0${"]".repeat(levels - 1)}}`;
+  expect(readTraceText(atDepth(100)).schema).toBe(TRACE_SCHEMA);
+  expect(readTrace(JSON.parse(atDepth(100))).schema).toBe(TRACE_SCHEMA);
+  refuses(() => readTraceText(atDepth(101)), "$", "nested JSON levels");
+  refuses(() => readTrace(JSON.parse(atDepth(101))), "$", "nested JSON levels");
 });
 
 it("rejects a deeply nested record before hashing or copying and allows a higher depth limit", () => {

@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b) -->
 # Conformance
 
 Draft 0.5, 13 November 2026.
@@ -99,15 +100,19 @@ of a non-null `toJSON` data member, which preserves the object's JSON member ord
 - **CF-15.** Expanding a compact trace replaces each reference with its record and gives an
   `agent-trace/0.1` trace. A compact trace is evidence of exactly what its expansion is
   evidence of. CF-1 to CF-9 apply to the expansion. Compacting and expanding MUST preserve
-  the original JSON serialization, including member order.
+  the original JSON serialization, including member order. A reader MUST bound expansion
+  by materialised size, including every resolved occurrence.
 - **CF-16.** A writer MUST produce a compact trace only by replacing values in a complete
   trace. It MUST NOT leave out an event or a value. So that CF-4 holds, it replaces every
   eligible value in the three places whose canonical JSON is 256 bytes or longer, and
   writes `records` in key order. When a key already has a record, a writer MUST leave
   the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.
   The packet document group remains inline if its members are separated by other members.
+  A writer MUST refuse to compact a settlement that would be invalid as a settlement record.
+  The writer omits object members with JavaScript `undefined` values, as `JSON.stringify` does.
 - **CF-17.** A reader that takes a trace from an untrusted source MUST work out the expanded
-  size before it expands, and MUST refuse a trace over its limit.
+  size before it expands, and MUST refuse a trace over its limit. The calculation MUST
+  account for each object, array and primitive value that expansion would materialise.
 
 A reference shows that an event and a record belong together. Like the rest of a trace, it
 does not show who wrote the file.
