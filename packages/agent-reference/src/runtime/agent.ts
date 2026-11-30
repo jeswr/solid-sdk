@@ -3484,7 +3484,7 @@ export class AgentRuntime {
    * its age and method are judged as any input's would be (60-28c M1). Without a reliance rule
    * for the kind nothing is fit, and the holder attests no reference.
    */
-  jointCompleteness(fixed: FixedJointSession, kind: string): JsonObject | undefined {
+  jointCompleteness(fixed: FixedJointSession, kind: string) {
     const at = this.now();
     return this.admittedStatements().find(
       (fact) =>
