@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { existsSync, readFileSync, statSync } from "fs";
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { expect, it } from "vitest";
 import { CORE_REASON_CODES } from "../src/core/types.js";
@@ -48,7 +49,6 @@ interface Matrix {
 
 // Work packages 2 and later remove entries as the engine gains producers.
 const unproduced = new Set([
-  "budget-exceeded",
   "form-not-available",
   "insufficient-scope",
   "partial-result",
@@ -168,4 +168,29 @@ it("accounts for every core reason code", () => {
   expect([...registry].filter((reason) => !produced.has(reason)).sort()).toEqual(
     [...unproduced].sort(),
   );
+});
+
+// Brief 60-36 part B publishes these refusals in committed outlines. The branches for
+// approval-mismatch, terms-digest-mismatch, missing-context, budget-exceeded,
+// execution-failed, conversation-closed, protocol-violation and unsupported-operation were
+// left out (see BRIEF-60-36-PART-B.md), so those codes are not listed here.
+const published = [
+  "wrong-audience",
+  "expired",
+  "not-yet-valid",
+  "lifetime-too-long",
+  "malformed",
+  "bounds-exceeded",
+  "representation-expired",
+  "mandate-invalid",
+  "receipt-mismatch",
+];
+
+it("shows each published refusal code in at least one committed outline", () => {
+  const seen = new Set(
+    readdirSync(join(packageRoot, "outlines"))
+      .filter((file) => file.endsWith(".json"))
+      .flatMap((file) => [...reasonsIn(file)]),
+  );
+  expect(published.filter((reason) => !seen.has(reason))).toEqual([]);
 });

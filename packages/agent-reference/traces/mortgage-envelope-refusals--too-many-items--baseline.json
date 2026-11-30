@@ -1,0 +1,915 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "mortgage-in-principle",
+  "path": {
+    "index": 6,
+    "what": "Sam’s agent signs and sends an application with seventeen evidence items."
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "name": "Sam, the fictional applicant"
+    },
+    {
+      "id": "north",
+      "name": "The fictional lender"
+    },
+    {
+      "id": "sam-agent",
+      "name": "Sam’s agent"
+    },
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider"
+    },
+    {
+      "id": "harbour",
+      "name": "Sam’s fictional bank"
+    }
+  ],
+  "scenario": {
+    "id": "mortgage-envelope-refusals--too-many-items",
+    "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application with seventeen evidence items.",
+    "steps": {
+      "3": "Sam’s agent sends a mortgage application.",
+      "5": "North Bank checks the application."
+    }
+  },
+  "configuration": {
+    "id": "baseline",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-value",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "sams-agent",
+      "name": "Sam’s agent",
+      "actsFor": "sam",
+      "role": "agent"
+    },
+    {
+      "id": "lender",
+      "name": "The fictional lender’s agent",
+      "actsFor": "north",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "3ea647f71129752da0179ea4aa653cc897624f26",
+    "core": "scripted",
+    "statement": "sha-256:67623ed136760a207fe51ba6a7f373648e7a7786d66438413314efdf6bc0cac2"
+  },
+  "standIns": [
+    {
+      "what": "Lender, bank, payroll, product index, register and identity-provider services",
+      "replacedBy": "Fictional separately keyed local parties and issuer-only sources, serving the same checked mortgage protocol"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "step": 3,
+      "agent": "sams-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in Mortgage decision in principle with The fictional lender."
+    },
+    {
+      "seq": 2,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:awp:rule:932134b682c37461fb4624fe2522034f:compare",
+        "text": "Sam, the fictional applicant's mandate lets the agent use Mortgage decision in principle for Mortgage Application with The fictional lender or the unlabelled resource, on its own."
+      },
+      "reason": "within-mandate",
+      "caption": "Sam, the fictional applicant's mandate covers this action.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:f4788941619706a68c3b1c295d686bdb99578463f18d386a6d32dd977940c75f"
+      ]
+    },
+    {
+      "seq": 3,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The fictional lender a party I can send Mortgage decision in principle to?",
+        "path": [
+          {
+            "at": "Sam, the fictional applicant's own list",
+            "kind": "own-list",
+            "says": "No entry for The fictional lender."
+          },
+          {
+            "at": "National trust root",
+            "kind": "root",
+            "says": "Lenders are answered by the Sector register."
+          },
+          {
+            "at": "Sector register",
+            "kind": "register",
+            "says": "The fictional lender is authorized for Mortgage decision in principle. Checked 2026-11-13T09:00:00.000Z."
+          }
+        ],
+        "answer": "Accepted, for Mortgage decision in principle only."
+      },
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#fixture/sector-register/north-bank#2026-11-13",
+        "text": "The fictional lender is authorized for Mortgage decision in principle. Checked 2026-11-13T09:00:00.000Z."
+      },
+      "reason": "recipient-established",
+      "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+      ]
+    },
+    {
+      "seq": 4,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 5,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 6,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within Sam, the fictional applicant's limits.",
+      "gateRun": 1
+    },
+    {
+      "seq": 7,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "minimal-disclosure",
+      "caption": "The vocabulary identifies only the necessary claims: mortgage application.",
+      "gateRun": 1
+    },
+    {
+      "seq": 8,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+        "text": "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record."
+      },
+      "reason": "evidence-complete",
+      "caption": "Signed (JWS Ed DSA) with Sam’s agent's pinned key, and written to the record.",
+      "gateRun": 1
+    },
+    {
+      "seq": 9,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "messageId": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+      "messageDigest": "sha-256:96ea91eb74f6ac7533ca10f315ff097a53109e6649eb245dbbe91b576d302795",
+      "caption": "The propose message goes to The fictional lender’s agent.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:b1c0af3b4b18181e23359ab96783d79673f18a95013602afcc2c901116c4f255"
+      ]
+    },
+    {
+      "seq": 10,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:513860c60f2b5e4aeb82550c6d6572e450cadf71fd57ff525baedb220cc4d4de",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "transport",
+      "kind": "message-out",
+      "messageId": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002\",\"type\":[\"Message\",\"Propose\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"propose\",\"conversation\":\"urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA\"},\"to\":{\"id\":\"urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk\"},\"evidence\":{\"id\":\"urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U\"},\"@included\":[{\"id\":\"urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA\",\"type\":\"ParticipantRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"onBehalfOf\":\"https://sam.example/#me\",\"operator\":\"https://agents.hostco.example/#org\"},{\"id\":\"urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk\",\"type\":\"AudienceRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"party\":\"https://northbank.example/#org\"},{\"id\":\"urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk\",\"type\":\"ProposeBody\",\"operation\":{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\"},\"round\":\"1\",\"terms\":{\"id\":\"urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y\"},\"termsDigest\":\"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\"},{\"id\":\"urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8\"},{\"id\":\"urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8\"},{\"id\":\"urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY\"},{\"id\":\"urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY\"},{\"id\":\"urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E\"},{\"id\":\"urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo\"}]},{\"id\":\"urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"https://sam.example/#me\",\"proofGraph\":\"urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://w3id.org/jeswr/awp#model/mortgage-application\"},\"name\":\"model\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:model\"},{\"id\":\"urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"450000\"},\"name\":\"propertyPrice\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:propertyPrice\"},{\"id\":\"urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"380000\"},\"name\":\"loanAmount\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:loanAmount\"},{\"id\":\"urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY\",\"type\":\"PropertyValue\",\"domainValue\":\"USD\",\"name\":\"currency\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:currency\"},{\"id\":\"urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://sam.example/#me\"},\"name\":\"applicant\",\"position\":\"4\",\"propertyID\":\"urn:awp:legacy-field:applicant\"},{\"id\":\"urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#boolean\",\"@value\":\"true\"},\"name\":\"synthetic\",\"position\":\"5\",\"propertyID\":\"urn:awp:legacy-field:synthetic\"},{\"id\":\"urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns\"}},{\"id\":\"urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:943f63c116bf2b075e7f9d02e00ce28131028a22d8fa45c0142c2f1c87adea02\",\"byteLength\":\"10298\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc\",\"@graph\":[{\"id\":\"urn:awp:n:GEIbJw0AS5J56JUVABu3Z4MZc9F0Ezw9sWxsujPDo0c\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IkVGTWlqWENuYkV5NURNMENndkd1Z09ETGM5elVJQWxhUFhnRHlDdlU0NzgiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246OWJlZTk4NTFkYzZiNDY1ZGEzZTg4MjNlNjQ4NWM2MWM6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9zYW0uZXhhbXBsZS8jbWUiLCJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsImFjdG9yS2lkIjoiR2pvcmVsbENsVzV2T0JmV0MxVFQyYnZDOWowY0R2b0k0Z2lMSFAxOUYxbyIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.EG-KgflArP_BJuKJ5CzLFzegAmStwx10HrpIDpY39VbPOGOL66B48dX1aWEQyovdWfwWJ0a-0f8nFGv0Ap46CA\"}]}],\"presentFields\":\"https://w3id.org/jeswr/awp#evidence\",\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46ZWduTnlPeWNNZ3ZsV1F6bUJZemc2REVlNlJSLWpqZklsODQxaFhCX0FLQSIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjo4U1loSlhPUUdZMUVnV3ZvOTlscFVKTm9vVWU5b0U5Q2xKdUgtSUdjVndrIiwicGFydHkiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImlkIjoidXJuOmF3cDpuOkZfSW1HZHQ2TXJON085QU9DY2lEMXpOV251S3N2akotUzdQb2RIMjZGa2siLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMSIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOjVWUFBhUlJLN3Uyc3NVdVRBMEh6R2J1U1VLdW1lMFM3WURvVk1HMnE1OVkifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjJjZGJiYjdlMjE3ZDcwNWRiMmZkMzhjYjlhOGEyZjMzNWY2NTNhMzZiNTYyMGQyNmNiMTAxMDg2ZTg0MmZiNTkiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpKNjJkQXRPMnlPeTl5SkhlZDMtTURRWkNiSTJERjNkNUVfYUh3RmZ2MV9NIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46UFJ2S2UzamdIOUdmdmZtbVBJaGg1aC01OVBYemFlcFNrRVpZZGhnVnUtVSIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjo1VlBQYVJSSzd1MnNzVXVUQTBIekdidVNVS3VtZTBTN1lEb1ZNRzJxNTlZIiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpnM2VpcngzQUtIbGRIakxya0pnM25NRlhjMkMzZTgxVFhOQl9YTVZzcWs4In0seyJpZCI6InVybjphd3A6bjpOTVFvVW1Id3I4OFpBQ25rU0dLS0V4Y3hiLVl0NVZmTXFUcXA0R3QyRU44In0seyJpZCI6InVybjphd3A6bjp3N01JTjI5QUFiU3F2QjFLVWxHVXVYcmtXWmI2UGg3SVFkS1FlVjVYR3VZIn0seyJpZCI6InVybjphd3A6bjpBNDhfLVpqdDFzSUlvaERYcDVVSGE0RmxLTE5kX1EwSkFkeW95d2hkX0xZIn0seyJpZCI6InVybjphd3A6bjpqM2VycmtyRVhvM2RmSkRrbzFiMDlsRzhrcFh5LThLX3JMc1VxMlZpSzVFIn0seyJpZCI6InVybjphd3A6bjpxMDh5b2lZMGszM3FsUXFKcllPUlY2VFhTYlJnNUVrOV9RLVNmazg3RnZvIn1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOk9uZ1R2a2Nvb1pUMHVJc0tDbVVpLWkxZDFrT0Yyc05KN3ZoMkxDQm9IcjQiLCJpZCI6InVybjphd3A6bjpKNjJkQXRPMnlPeTl5SkhlZDMtTURRWkNiSTJERjNkNUVfYUh3RmZ2MV9NIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInByb29mR3JhcGgiOiJ1cm46YXdwOm46QXVFby1sVnV1eUFPaW9ZMmpMU3BIWU93TUZjZWZtRDVBdmloWnl2RnlIYyIsInR5cGUiOiJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsInZhbGlkRnJvbSI6IjIwMjYtMTEtMTNUMDg6NTk6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAxLTEyVDA5OjAwOjAwLjAwMFoifSx7ImRvbWFpblZhbHVlIjp7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjbW9kZWwvbW9ydGdhZ2UtYXBwbGljYXRpb24ifSwiaWQiOiJ1cm46YXdwOm46ZzNlaXJ4M0FLSGxkSGpMcmtKZzNuTUZYYzJDM2U4MVRYTkJfWE1Wc3FrOCIsIm5hbWUiOiJtb2RlbCIsInBvc2l0aW9uIjoiMCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDptb2RlbCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiI0NTAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjpOTVFvVW1Id3I4OFpBQ25rU0dLS0V4Y3hiLVl0NVZmTXFUcXA0R3QyRU44IiwibmFtZSI6InByb3BlcnR5UHJpY2UiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6cHJvcGVydHlQcmljZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiIzODAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjp3N01JTjI5QUFiU3F2QjFLVWxHVXVYcmtXWmI2UGg3SVFkS1FlVjVYR3VZIiwibmFtZSI6ImxvYW5BbW91bnQiLCJwb3NpdGlvbiI6IjIiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6bG9hbkFtb3VudCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6IlVTRCIsImlkIjoidXJuOmF3cDpuOkE0OF8tWmp0MXNJSW9oRFhwNVVIYTRGbEtMTmRfUTBKQWR5b3l3aGRfTFkiLCJuYW1lIjoiY3VycmVuY3kiLCJwb3NpdGlvbiI6IjMiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6Y3VycmVuY3kiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpqM2VycmtyRVhvM2RmSkRrbzFiMDlsRzhrcFh5LThLX3JMc1VxMlZpSzVFIiwibmFtZSI6ImFwcGxpY2FudCIsInBvc2l0aW9uIjoiNCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDphcHBsaWNhbnQiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiQHZhbHVlIjoidHJ1ZSIsInR5cGUiOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSNib29sZWFuIn0sImlkIjoidXJuOmF3cDpuOnEwOHlvaVkwazMzcWxRcUpyWU9SVjZUWFNiUmc1RWs5X1EtU2ZrODdGdm8iLCJuYW1lIjoic3ludGhldGljIiwicG9zaXRpb24iOiI1IiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnN5bnRoZXRpYyIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjpPbmdUdmtjb29aVDB1SXNLQ21VaS1pMWQxa09GMnNOSjd2aDJMQ0JvSHI0Iiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjpKQkxNeGNjdnZSZF9xckZhU3M2NEJwMThNclNFd1cxYXR6WXlyVWducW5zIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6OTQzZjYzYzExNmJmMmIwNzVlN2Y5ZDAyZTAwY2UyODEzMTAyOGEyMmQ4ZmE0NWMwMTQyYzJmMWM4N2FkZWEwMiIsImJ5dGVMZW5ndGgiOiIxMDI5OCIsImlkIjoidXJuOmF3cDpuOkpCTE14Y2N2dlJkX3FyRmFTczY0QnAxOE1yU0V3VzFhdHpZeXJVZ25xbnMiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOkdFSWJKdzBBUzVKNTZKVVZBQnUzWjRNWmM5RjBFenc5c1d4c3VqUERvMGMiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtWR1RXbHFXRU51WWtWNU5VUk5NRU5uZGtkMVowOUVUR001ZWxWSlFXeGhVRmhuUkhsRGRsVTBOemdpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZPV0psWlRrNE5URmtZelppTkRZMVpHRXpaVGc0TWpObE5qUTROV00yTVdNNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl6WVcwdVpYaGhiWEJzWlM4amJXVWlMQ0poWTNSdmNpSTZJbWgwZEhCek9pOHZZV2RsYm5SekxtaHZjM1JqYnk1bGVHRnRjR3hsTDNOaGJTTmhaMlZ1ZENJc0ltRmpkRzl5UzJsa0lqb2lSMnB2Y21Wc2JFTnNWelYyVDBKbVYwTXhWRlF5WW5aRE9Xb3dZMFIyYjBrMFoybE1TRkF4T1VZeGJ5SXNJbTl3WlhKaGRHOXlJam9pYUhSMGNITTZMeTloWjJWdWRITXVhRzl6ZEdOdkxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuRUctS2dmbEFyUF9CSnVLSjVDekxGemVnQW1TdHd4MTBIcnBJRHBZMzlWYlBPR09MNjZCNDhkWDFhV0VReW92ZFdmd1dKMGEtMGY4bkZHdjBBcDQ2Q0EiLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpBdUVvLWxWdXV5QU9pb1kyakxTcEhZT3dNRmNlZm1ENUF2aWhaeXZGeUhjIn1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOkZfSW1HZHQ2TXJON085QU9DY2lEMXpOV251S3N2akotUzdQb2RIMjZGa2sifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1lbnZlbG9wZS1yZWZ1c2Fscy10b28tbWFueS1pdGVtczpzYW0tYWdlbnQ6MDAwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDA6MDAuMDAwWiIsImV2aWRlbmNlIjp7ImlkIjoidXJuOmF3cDpuOlBSdktlM2pnSDlHZnZmbW1QSWhoNWgtNTlQWHphZXBTa0VaWWRoZ1Z1LVUifSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjplZ25OeU95Y01ndmxXUXptQll6ZzZERWU2UlItampmSWw4NDFoWEJfQUtBIn0sImlkIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtZW52ZWxvcGUtcmVmdXNhbHMtdG9vLW1hbnktaXRlbXM6c2FtLWFnZW50OjAwMDIiLCJraW5kIjoicHJvcG9zZSIsInByZXNlbnRGaWVsZHMiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNldmlkZW5jZSIsInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOjhTWWhKWE9RR1kxRWdXdm85OWxwVUpOb29VZTlvRTlDbEp1SC1JR2NWd2sifSwidHlwZSI6WyJNZXNzYWdlIiwiUHJvcG9zZSJdfQ.naFamuzzsay647IdS5P-Bj5LstAS7oZQFlWY6xtSsTb8FTmm1UuXgKSCdM2eZK9fzcma95E75G0ejVu4sQAMBw\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<https://w3id.org/jeswr/awp#op/mortgage-prequalification> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002> a awp:Message, awp:Propose;\n    awp:body <urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/propose>;\n    awp:presentFields awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk>;\n    sec:proof _:awp0.\n<urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk> a awp:ProposeBody;\n    awp:operation <https://w3id.org/jeswr/awp#op/mortgage-prequalification>;\n    awp:round 1;\n    awp:terms <urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y>;\n    awp:termsDigest \"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\".\n<urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M>.\n<urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA> a awp:ParticipantRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://sam.example/#me>;\n    awp:operator <https://agents.hostco.example/#org>.\n<urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk> a awp:AudienceRef;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:party <https://northbank.example/#org>.\n<urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY>, <urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8>, <urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8>, <urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E>, <urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo>, <urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY>.\n<urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:credentialSubject <urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4>;\n    vc:issuer <https://sam.example/#me>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"currency\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:currency>;\n    <https://schema.org/value> \"USD\".\n<urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"propertyPrice\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:propertyPrice>;\n    <https://schema.org/value> 450000.\n<urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"model\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:model>;\n    <https://schema.org/value> <https://w3id.org/jeswr/awp#model/mortgage-application>.\n<urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 4;\n    <https://schema.org/name> \"applicant\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:applicant>;\n    <https://schema.org/value> <https://sam.example/#me>.\n<urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 5;\n    <https://schema.org/name> \"synthetic\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:synthetic>;\n    <https://schema.org/value> true.\n<urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"loanAmount\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:loanAmount>;\n    <https://schema.org/value> 380000.\n<urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns>.\n<urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:943f63c116bf2b075e7f9d02e00ce28131028a22d8fa45c0142c2f1c87adea02\";\n    awp:byteLength 10298.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46ZWduTnlPeWNNZ3ZsV1F6bUJZemc2REVlNlJSLWpqZklsODQxaFhCX0FLQSIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjo4U1loSlhPUUdZMUVnV3ZvOTlscFVKTm9vVWU5b0U5Q2xKdUgtSUdjVndrIiwicGFydHkiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImlkIjoidXJuOmF3cDpuOkZfSW1HZHQ2TXJON085QU9DY2lEMXpOV251S3N2akotUzdQb2RIMjZGa2siLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMSIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOjVWUFBhUlJLN3Uyc3NVdVRBMEh6R2J1U1VLdW1lMFM3WURvVk1HMnE1OVkifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjJjZGJiYjdlMjE3ZDcwNWRiMmZkMzhjYjlhOGEyZjMzNWY2NTNhMzZiNTYyMGQyNmNiMTAxMDg2ZTg0MmZiNTkiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpKNjJkQXRPMnlPeTl5SkhlZDMtTURRWkNiSTJERjNkNUVfYUh3RmZ2MV9NIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46UFJ2S2UzamdIOUdmdmZtbVBJaGg1aC01OVBYemFlcFNrRVpZZGhnVnUtVSIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjo1VlBQYVJSSzd1MnNzVXVUQTBIekdidVNVS3VtZTBTN1lEb1ZNRzJxNTlZIiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpnM2VpcngzQUtIbGRIakxya0pnM25NRlhjMkMzZTgxVFhOQl9YTVZzcWs4In0seyJpZCI6InVybjphd3A6bjpOTVFvVW1Id3I4OFpBQ25rU0dLS0V4Y3hiLVl0NVZmTXFUcXA0R3QyRU44In0seyJpZCI6InVybjphd3A6bjp3N01JTjI5QUFiU3F2QjFLVWxHVXVYcmtXWmI2UGg3SVFkS1FlVjVYR3VZIn0seyJpZCI6InVybjphd3A6bjpBNDhfLVpqdDFzSUlvaERYcDVVSGE0RmxLTE5kX1EwSkFkeW95d2hkX0xZIn0seyJpZCI6InVybjphd3A6bjpqM2VycmtyRVhvM2RmSkRrbzFiMDlsRzhrcFh5LThLX3JMc1VxMlZpSzVFIn0seyJpZCI6InVybjphd3A6bjpxMDh5b2lZMGszM3FsUXFKcllPUlY2VFhTYlJnNUVrOV9RLVNmazg3RnZvIn1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOk9uZ1R2a2Nvb1pUMHVJc0tDbVVpLWkxZDFrT0Yyc05KN3ZoMkxDQm9IcjQiLCJpZCI6InVybjphd3A6bjpKNjJkQXRPMnlPeTl5SkhlZDMtTURRWkNiSTJERjNkNUVfYUh3RmZ2MV9NIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInByb29mR3JhcGgiOiJ1cm46YXdwOm46QXVFby1sVnV1eUFPaW9ZMmpMU3BIWU93TUZjZWZtRDVBdmloWnl2RnlIYyIsInR5cGUiOiJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsInZhbGlkRnJvbSI6IjIwMjYtMTEtMTNUMDg6NTk6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAxLTEyVDA5OjAwOjAwLjAwMFoifSx7ImRvbWFpblZhbHVlIjp7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjbW9kZWwvbW9ydGdhZ2UtYXBwbGljYXRpb24ifSwiaWQiOiJ1cm46YXdwOm46ZzNlaXJ4M0FLSGxkSGpMcmtKZzNuTUZYYzJDM2U4MVRYTkJfWE1Wc3FrOCIsIm5hbWUiOiJtb2RlbCIsInBvc2l0aW9uIjoiMCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDptb2RlbCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiI0NTAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjpOTVFvVW1Id3I4OFpBQ25rU0dLS0V4Y3hiLVl0NVZmTXFUcXA0R3QyRU44IiwibmFtZSI6InByb3BlcnR5UHJpY2UiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6cHJvcGVydHlQcmljZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiIzODAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjp3N01JTjI5QUFiU3F2QjFLVWxHVXVYcmtXWmI2UGg3SVFkS1FlVjVYR3VZIiwibmFtZSI6ImxvYW5BbW91bnQiLCJwb3NpdGlvbiI6IjIiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6bG9hbkFtb3VudCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6IlVTRCIsImlkIjoidXJuOmF3cDpuOkE0OF8tWmp0MXNJSW9oRFhwNVVIYTRGbEtMTmRfUTBKQWR5b3l3aGRfTFkiLCJuYW1lIjoiY3VycmVuY3kiLCJwb3NpdGlvbiI6IjMiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6Y3VycmVuY3kiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpqM2VycmtyRVhvM2RmSkRrbzFiMDlsRzhrcFh5LThLX3JMc1VxMlZpSzVFIiwibmFtZSI6ImFwcGxpY2FudCIsInBvc2l0aW9uIjoiNCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDphcHBsaWNhbnQiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiQHZhbHVlIjoidHJ1ZSIsInR5cGUiOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSNib29sZWFuIn0sImlkIjoidXJuOmF3cDpuOnEwOHlvaVkwazMzcWxRcUpyWU9SVjZUWFNiUmc1RWs5X1EtU2ZrODdGdm8iLCJuYW1lIjoic3ludGhldGljIiwicG9zaXRpb24iOiI1IiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnN5bnRoZXRpYyIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjpPbmdUdmtjb29aVDB1SXNLQ21VaS1pMWQxa09GMnNOSjd2aDJMQ0JvSHI0Iiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjpKQkxNeGNjdnZSZF9xckZhU3M2NEJwMThNclNFd1cxYXR6WXlyVWducW5zIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6OTQzZjYzYzExNmJmMmIwNzVlN2Y5ZDAyZTAwY2UyODEzMTAyOGEyMmQ4ZmE0NWMwMTQyYzJmMWM4N2FkZWEwMiIsImJ5dGVMZW5ndGgiOiIxMDI5OCIsImlkIjoidXJuOmF3cDpuOkpCTE14Y2N2dlJkX3FyRmFTczY0QnAxOE1yU0V3VzFhdHpZeXJVZ25xbnMiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOkdFSWJKdzBBUzVKNTZKVVZBQnUzWjRNWmM5RjBFenc5c1d4c3VqUERvMGMiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtWR1RXbHFXRU51WWtWNU5VUk5NRU5uZGtkMVowOUVUR001ZWxWSlFXeGhVRmhuUkhsRGRsVTBOemdpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZPV0psWlRrNE5URmtZelppTkRZMVpHRXpaVGc0TWpObE5qUTROV00yTVdNNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl6WVcwdVpYaGhiWEJzWlM4amJXVWlMQ0poWTNSdmNpSTZJbWgwZEhCek9pOHZZV2RsYm5SekxtaHZjM1JqYnk1bGVHRnRjR3hsTDNOaGJTTmhaMlZ1ZENJc0ltRmpkRzl5UzJsa0lqb2lSMnB2Y21Wc2JFTnNWelYyVDBKbVYwTXhWRlF5WW5aRE9Xb3dZMFIyYjBrMFoybE1TRkF4T1VZeGJ5SXNJbTl3WlhKaGRHOXlJam9pYUhSMGNITTZMeTloWjJWdWRITXVhRzl6ZEdOdkxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuRUctS2dmbEFyUF9CSnVLSjVDekxGemVnQW1TdHd4MTBIcnBJRHBZMzlWYlBPR09MNjZCNDhkWDFhV0VReW92ZFdmd1dKMGEtMGY4bkZHdjBBcDQ2Q0EiLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpBdUVvLWxWdXV5QU9pb1kyakxTcEhZT3dNRmNlZm1ENUF2aWhaeXZGeUhjIn1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOkZfSW1HZHQ2TXJON085QU9DY2lEMXpOV251S3N2akotUzdQb2RIMjZGa2sifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1lbnZlbG9wZS1yZWZ1c2Fscy10b28tbWFueS1pdGVtczpzYW0tYWdlbnQ6MDAwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDA6MDAuMDAwWiIsImV2aWRlbmNlIjp7ImlkIjoidXJuOmF3cDpuOlBSdktlM2pnSDlHZnZmbW1QSWhoNWgtNTlQWHphZXBTa0VaWWRoZ1Z1LVUifSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjplZ25OeU95Y01ndmxXUXptQll6ZzZERWU2UlItampmSWw4NDFoWEJfQUtBIn0sImlkIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtZW52ZWxvcGUtcmVmdXNhbHMtdG9vLW1hbnktaXRlbXM6c2FtLWFnZW50OjAwMDIiLCJraW5kIjoicHJvcG9zZSIsInByZXNlbnRGaWVsZHMiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNldmlkZW5jZSIsInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOjhTWWhKWE9RR1kxRWdXdm85OWxwVUpOb29VZTlvRTlDbEp1SC1JR2NWd2sifSwidHlwZSI6WyJNZXNzYWdlIiwiUHJvcG9zZSJdfQ.naFamuzzsay647IdS5P-Bj5LstAS7oZQFlWY6xtSsTb8FTmm1UuXgKSCdM2eZK9fzcma95E75G0ejVu4sQAMBw\"\n}\n<urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc> {\n<urn:awp:n:GEIbJw0AS5J56JUVABu3Z4MZc9F0Ezw9sWxsujPDo0c> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IkVGTWlqWENuYkV5NURNMENndkd1Z09ETGM5elVJQWxhUFhnRHlDdlU0NzgiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246OWJlZTk4NTFkYzZiNDY1ZGEzZTg4MjNlNjQ4NWM2MWM6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9zYW0uZXhhbXBsZS8jbWUiLCJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsImFjdG9yS2lkIjoiR2pvcmVsbENsVzV2T0JmV0MxVFQyYnZDOWowY0R2b0k0Z2lMSFAxOUYxbyIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.EG-KgflArP_BJuKJ5CzLFzegAmStwx10HrpIDpY39VbPOGOL66B48dX1aWEQyovdWfwWJ0a-0f8nFGv0Ap46CA\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:943f63c116bf2b075e7f9d02e00ce28131028a22d8fa45c0142c2f1c87adea02",
+            "mediaType": "application/n-quads",
+            "byteLength": 10298
+          }
+        ],
+        "id": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+        "from": "Sam’s agent",
+        "to": "The fictional lender’s agent",
+        "kind": "propose",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Handed to the carriage. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From Sam’s agent to The fictional lender’s agent; propose; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+              "id": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+              "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+              "kind": "propose",
+              "from": {
+                "actor": "https://agents.hostco.example/sam#agent",
+                "onBehalfOf": "https://sam.example/#me",
+                "operator": "https://agents.hostco.example/#org"
+              },
+              "to": {
+                "actor": "https://northbank.example/agents/intake#agent",
+                "party": "https://northbank.example/#org"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:96ea91eb74f6ac7533ca10f315ff097a53109e6649eb245dbbe91b576d302795"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): Sam, the fictional applicant says Sam’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:9bee9851dc6b465da3e8823e6485c61c:1794560400000",
+                "party": "https://sam.example/#me",
+                "actor": "https://agents.hostco.example/sam#agent",
+                "actorKid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "operator": "https://agents.hostco.example/#org",
+                "operations": [
+                  "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                  "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+                  "https://w3id.org/jeswr/awp#op/balance-statement"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:4b6d028790c211fb0073ed3bbc5f2f804ba45726700578c875cd58a6d95656e9"
+          },
+          "content": {
+            "present": true,
+            "summary": "An offer for Mortgage decision in principle, with terms (round 1).",
+            "raw": {
+              "operation": {
+                "id": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "version": "0.1"
+              },
+              "terms": {
+                "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+                "propertyPrice": 450000,
+                "loanAmount": 380000,
+                "currency": "USD",
+                "applicant": "https://sam.example/#me",
+                "synthetic": true
+              },
+              "termsDigest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59",
+              "round": 1
+            },
+            "digest": "sha-256:ab87cc1fe7492e6d1b354b7cbe19e850f8f9f164e5253f77798fd1da40662a09"
+          },
+          "evidence": {
+            "present": false,
+            "summary": "No third-party statements."
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+              "propertyPrice": 450000,
+              "loanAmount": 380000,
+              "currency": "USD",
+              "applicant": "https://sam.example/#me",
+              "synthetic": true
+            },
+            "digest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59"
+          },
+          "provenance": {
+            "present": false,
+            "summary": "Opens or continues the conversation.",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001"
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "Sam’s agent sends a propose message to The fictional lender’s agent.",
+      "gateRun": 1
+    },
+    {
+      "seq": 11,
+      "step": 5,
+      "agent": "lender",
+      "part": "transport",
+      "kind": "message-in",
+      "messageId": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002\",\"type\":[\"Message\",\"Propose\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"propose\",\"conversation\":\"urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA\"},\"to\":{\"id\":\"urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk\"},\"evidence\":[{\"id\":\"urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U\"},{\"id\":\"urn:awp:n:zmeaUsUCEfq_paURrDQ9kUC2rEfeSJMYh-Msg5WIpw4\"},{\"id\":\"urn:awp:n:TTHrLfKW6qXY7cG7Q-415y6o_epf3BHC-vgvlAlEqxU\"},{\"id\":\"urn:awp:n:GoXyY7RoCy0N79YSGuk8_V1IDZ3WlGiN90IupoWjP9Q\"},{\"id\":\"urn:awp:n:0aZ18TSaWJExpfWNauCqbTrT2WjlcMWIlipHFMn38_Y\"},{\"id\":\"urn:awp:n:gchqZBLrR_JNkX5KzeBxg55Od4sVGS9J1iqjv6d0QsY\"},{\"id\":\"urn:awp:n:2ZYKG3n5Hvx7a4b95047JKVBIiZFlRYYuX4BQ-D7nCM\"},{\"id\":\"urn:awp:n:1H7E1Glnzo7BcrfBMzLnJSdCzLiH8Abr4oqUUAwqyq8\"},{\"id\":\"urn:awp:n:7Ey33h3ydWcxsLmMiUOGKRiO9Ht7ll8FV_DjHFLAu_s\"},{\"id\":\"urn:awp:n:cIAz1vG1sPpQrwxmODLsqZ7_48SNS4v5Cvu-gzu_654\"},{\"id\":\"urn:awp:n:IM_DSVIBqArlD6GLbopsKYpIgCBjM1yYBKThS6VzXcc\"},{\"id\":\"urn:awp:n:GX00SUv5IsPiwFK9rERH0cMgPw_sq9Hkpa2KnIcawB0\"},{\"id\":\"urn:awp:n:778KIMEiNcFPk8JAfoyzXOn9dNuzTn9eoyu9lkAUxV4\"},{\"id\":\"urn:awp:n:brmg0B8URCGSZFNqQGE93FM_BRsFFisXpIbr59Gr2Tg\"},{\"id\":\"urn:awp:n:Bcg8riZc5iAEbipUDm37OLvzwRIoSwInO7-uQ01vgMU\"},{\"id\":\"urn:awp:n:hT_ohVES7Dt3OvGnrpR2mlv4mktykyhfWGvVmkgBxRs\"},{\"id\":\"urn:awp:n:acqPoflWDlCcBrhDp4TOigyBFA51J1vxvL5cMwFmcAA\"}],\"@included\":[{\"id\":\"urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA\",\"type\":\"ParticipantRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"onBehalfOf\":\"https://sam.example/#me\",\"operator\":\"https://agents.hostco.example/#org\"},{\"id\":\"urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk\",\"type\":\"AudienceRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"party\":\"https://northbank.example/#org\"},{\"id\":\"urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk\",\"type\":\"ProposeBody\",\"operation\":{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\"},\"round\":\"1\",\"terms\":{\"id\":\"urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y\"},\"termsDigest\":\"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\"},{\"id\":\"urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:zmeaUsUCEfq_paURrDQ9kUC2rEfeSJMYh-Msg5WIpw4\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:imBTB0qFJOoZEzBT7AYCWsX_M9swzja3Vyuf5TxmrFE\"},\"format\":\"jws-compact\",\"position\":\"1\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:TTHrLfKW6qXY7cG7Q-415y6o_epf3BHC-vgvlAlEqxU\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:9qjc1_8o2WdveR-ZhqvIStcNtilB_PStlDzczhSrhnA\"},\"format\":\"jws-compact\",\"position\":\"2\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:GoXyY7RoCy0N79YSGuk8_V1IDZ3WlGiN90IupoWjP9Q\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:S9oR_kVfU0D_JbDo7K0qLwqTMTOkyW1xgpaCOfpWqJY\"},\"format\":\"jws-compact\",\"position\":\"3\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:0aZ18TSaWJExpfWNauCqbTrT2WjlcMWIlipHFMn38_Y\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:nB4EsIf5d4CzzxXNp2n3Oe1Tngn77L5nyBITmqv80Dk\"},\"format\":\"jws-compact\",\"position\":\"4\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:gchqZBLrR_JNkX5KzeBxg55Od4sVGS9J1iqjv6d0QsY\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:P5bQEFtjOn3KQYJJ9JLmFTyKPSTkPCDE8xxob7X-ATM\"},\"format\":\"jws-compact\",\"position\":\"5\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:2ZYKG3n5Hvx7a4b95047JKVBIiZFlRYYuX4BQ-D7nCM\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:o7-NINdtbThBqjAgIW30WX6imwSakENP603Swg37MHk\"},\"format\":\"jws-compact\",\"position\":\"6\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:1H7E1Glnzo7BcrfBMzLnJSdCzLiH8Abr4oqUUAwqyq8\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:MaGnAwndWsB6CGuMErLC0ejtXpvwuAAqdNnOZ_6x9o8\"},\"format\":\"jws-compact\",\"position\":\"7\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:7Ey33h3ydWcxsLmMiUOGKRiO9Ht7ll8FV_DjHFLAu_s\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:glXQshcco0Lolut4m7lhweHFDSv0QuhB-gv6UufxPAM\"},\"format\":\"jws-compact\",\"position\":\"8\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:cIAz1vG1sPpQrwxmODLsqZ7_48SNS4v5Cvu-gzu_654\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:2LHh3NgIQdl4WQ7nSVtDJ3AHTADUxH5bjX_uQ2297jg\"},\"format\":\"jws-compact\",\"position\":\"9\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:IM_DSVIBqArlD6GLbopsKYpIgCBjM1yYBKThS6VzXcc\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:mQW95vdUI8_JxLqqpEkWM9KWehQw1Sr40xu46uJJ5I0\"},\"format\":\"jws-compact\",\"position\":\"10\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:GX00SUv5IsPiwFK9rERH0cMgPw_sq9Hkpa2KnIcawB0\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:YE-CgPP3meCFkT2o2XXzDoSMS3iWqXxhVbi50OEH1sk\"},\"format\":\"jws-compact\",\"position\":\"11\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:778KIMEiNcFPk8JAfoyzXOn9dNuzTn9eoyu9lkAUxV4\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:ykvK9SO12S5UKHgJkO0XHYlRY4ed2FVKNKWRjrLqsq8\"},\"format\":\"jws-compact\",\"position\":\"12\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:brmg0B8URCGSZFNqQGE93FM_BRsFFisXpIbr59Gr2Tg\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:Bzq3OKY4KbJh07dzS1-2TMmtCa3GVgYmFRr2n-AWmb8\"},\"format\":\"jws-compact\",\"position\":\"13\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:Bcg8riZc5iAEbipUDm37OLvzwRIoSwInO7-uQ01vgMU\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:94MXK2G9CpPX9k4gp7FzSMu2nbiN2QaY9XPScroG-9Y\"},\"format\":\"jws-compact\",\"position\":\"14\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:hT_ohVES7Dt3OvGnrpR2mlv4mktykyhfWGvVmkgBxRs\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:dafJh6c2m2vTqtRAZvuGUutNLu5JmCXBjAeWhk5jQc8\"},\"format\":\"jws-compact\",\"position\":\"15\",\"role\":\"credential\"},{\"id\":\"urn:awp:n:acqPoflWDlCcBrhDp4TOigyBFA51J1vxvL5cMwFmcAA\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:bny9k-4xojaJebrdPYTrmF2ma7o8OdVIgoEZVI-oGJI\"},\"format\":\"jws-compact\",\"position\":\"16\",\"role\":\"credential\"},{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8\"},{\"id\":\"urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8\"},{\"id\":\"urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY\"},{\"id\":\"urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY\"},{\"id\":\"urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E\"},{\"id\":\"urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo\"}]},{\"id\":\"urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc\"},{\"id\":\"urn:awp:n:imBTB0qFJOoZEzBT7AYCWsX_M9swzja3Vyuf5TxmrFE\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:LG-dUtuylTqMMICK5iOq4yt0VraycRzT869cGZqIf8g\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:ovp_31YvFMZV-8tVuCkIJw7wu-cY0sczcqyEpObP9yI\"},{\"id\":\"urn:awp:n:9qjc1_8o2WdveR-ZhqvIStcNtilB_PStlDzczhSrhnA\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:m_PUJvF1v5eCTFs3o2cKQOyzwSJuumNw4b6DE_fgqw8\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:8LmvZGZJxiaXHCZmWkuBRaikB6O99B6aP7ydJkb7HMY\"},{\"id\":\"urn:awp:n:S9oR_kVfU0D_JbDo7K0qLwqTMTOkyW1xgpaCOfpWqJY\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:ohRSzTka8l6tXk7CGyYsR_EGX8mTafqkPLCaF3aOdk4\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:Uw-Sx_YE-2tQxcqRoWDUa-Lqqsd1WZpL99N0JJm93xY\"},{\"id\":\"urn:awp:n:nB4EsIf5d4CzzxXNp2n3Oe1Tngn77L5nyBITmqv80Dk\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:X-ixKrpifnUEr3Kc3vDC51LdtWPq7RFcTOIMx6PbeOg\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:JX8UOhyMq5qx-UXIyyqR6rgq_QDf3FIxuOH3EG3mxRI\"},{\"id\":\"urn:awp:n:P5bQEFtjOn3KQYJJ9JLmFTyKPSTkPCDE8xxob7X-ATM\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:mB6J_20hKdKzHNsUmJnFBAoqUur56DlMn0yTy0Rxv7Q\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:lZchcvkyiSD7_mBstR9SbVlwtG1sCNwYdPnrrLE6aTg\"},{\"id\":\"urn:awp:n:o7-NINdtbThBqjAgIW30WX6imwSakENP603Swg37MHk\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:alhNjW9qV0BYtkBvWGxRR60wAVsXgszrlHi88dNttOQ\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:g6U8GorgS4JD3MzrJ--3hIr2cusQyzRu4-6qnzJPDIM\"},{\"id\":\"urn:awp:n:MaGnAwndWsB6CGuMErLC0ejtXpvwuAAqdNnOZ_6x9o8\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:v9giiD42WxucOHEWKyu8JeiuMSUHiFz2JU_KmXSOk98\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:toL5PHM0LowN5AIoDwTjM4jSaF9NjuPuB9J6o5XAvRY\"},{\"id\":\"urn:awp:n:glXQshcco0Lolut4m7lhweHFDSv0QuhB-gv6UufxPAM\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:Dlqc8YrOFZbuoJ5JbOgGaEVvnwrX7pi2ZFkfkrfVPU4\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:CyXuGunRSzxCOYKO1Me_1HLpvzccudW1u6diwB1wflc\"},{\"id\":\"urn:awp:n:2LHh3NgIQdl4WQ7nSVtDJ3AHTADUxH5bjX_uQ2297jg\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:VxvefE3FxyPGOD8DODpaGRYEOPQo9d1kMSdb0et4K5w\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:Ut3kiEAaFuDpJiv0WRFF65Z9bglv2COHDs2SqePJSfQ\"},{\"id\":\"urn:awp:n:mQW95vdUI8_JxLqqpEkWM9KWehQw1Sr40xu46uJJ5I0\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:r0ij_0A5AaRF7YUsEEglx8giBzfGROX5M8wEBKxnhqk\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:yotnf5gXCTEIy45wdLCzojSfHkEPZKBpF42xhpAEo58\"},{\"id\":\"urn:awp:n:YE-CgPP3meCFkT2o2XXzDoSMS3iWqXxhVbi50OEH1sk\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:YEhktSm18DQFIDPH9q4pd6HuX2u8Y7KCZbpu90UQeis\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:jUu4Y8RR3RJq9bPm3v5QmE-bxTfg1NAmUc6dZGdIfE8\"},{\"id\":\"urn:awp:n:ykvK9SO12S5UKHgJkO0XHYlRY4ed2FVKNKWRjrLqsq8\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:dAFh8wVEND8YtH1V9ef2H6_tg3CfhT_X9ZAFLV3ShYk\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:ZyU_pkYW3oXwLRyNwY_jDD_YeSWZl5sCX3bnybVPStY\"},{\"id\":\"urn:awp:n:Bzq3OKY4KbJh07dzS1-2TMmtCa3GVgYmFRr2n-AWmb8\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:LxLEBOvcgb8AAshJni3y2W652m0rpSnDS4BPkZ0Bq2A\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:E0-hch2wNAKuT4iP2evtPL09K-t9jWVQbItMl4I98Ik\"},{\"id\":\"urn:awp:n:94MXK2G9CpPX9k4gp7FzSMu2nbiN2QaY9XPScroG-9Y\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:Bj4d2mqaM57r3V5SPrHmj1owaHsoG9HDPnoWh5HjCzk\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:5fpFKCjZKbeamvelSeXcBKGsc-Yqqd5NYlUW257ETSM\"},{\"id\":\"urn:awp:n:dafJh6c2m2vTqtRAZvuGUutNLu5JmCXBjAeWhk5jQc8\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:UP5upDJbXmej-RUFJ4RqBC-sQT_7jcAEdeioLQWdC4M\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:YMm38xcMoh9HM7C8Y2KvCO6a5Z0eeeMAv1ehHsNZycY\"},{\"id\":\"urn:awp:n:bny9k-4xojaJebrdPYTrmF2ma7o8OdVIgoEZVI-oGJI\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:jPM4AfjZtIysEry3EgTafETJsbzXq7RKgAoWNWhRcAE\",\"issuer\":\"https://paywell.example/#org\",\"proofGraph\":\"urn:awp:n:r6a27CQBrXS8Q82tWqyCDlJxQrERKrKYIBI8D6p2E_I\"},{\"id\":\"urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://w3id.org/jeswr/awp#model/mortgage-application\"},\"name\":\"model\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:model\"},{\"id\":\"urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"450000\"},\"name\":\"propertyPrice\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:propertyPrice\"},{\"id\":\"urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"380000\"},\"name\":\"loanAmount\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:loanAmount\"},{\"id\":\"urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY\",\"type\":\"PropertyValue\",\"domainValue\":\"USD\",\"name\":\"currency\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:currency\"},{\"id\":\"urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://sam.example/#me\"},\"name\":\"applicant\",\"position\":\"4\",\"propertyID\":\"urn:awp:legacy-field:applicant\"},{\"id\":\"urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#boolean\",\"@value\":\"true\"},\"name\":\"synthetic\",\"position\":\"5\",\"propertyID\":\"urn:awp:legacy-field:synthetic\"},{\"id\":\"urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns\"}},{\"id\":\"urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:ifGGKpMOtf0Yok-HQCGPdub9o5kXs7WIarVqiaGvPmo\"},{\"id\":\"urn:awp:n:5oQs8XJfaN_T7moj_RZQY6gr2peiRetTvDCxe4nV2NU\"},{\"id\":\"urn:awp:n:ABuisiC8MliAN3rcpulxC6QawRvgr54eKN2ejZP9zC0\"},{\"id\":\"urn:awp:n:T3l47qQRt1EbG__m0s3WJr18qY11Wcq3NBBRu0ej81s\"}]},{\"id\":\"urn:awp:n:ifGGKpMOtf0Yok-HQCGPdub9o5kXs7WIarVqiaGvPmo\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:5oQs8XJfaN_T7moj_RZQY6gr2peiRetTvDCxe4nV2NU\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:ABuisiC8MliAN3rcpulxC6QawRvgr54eKN2ejZP9zC0\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:T3l47qQRt1EbG__m0s3WJr18qY11Wcq3NBBRu0ej81s\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:LG-dUtuylTqMMICK5iOq4yt0VraycRzT869cGZqIf8g\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:OFiyQM_PwCb1oSMQ3wZfVsTNNv8PP5gkch0CYJhli2Q\"}},{\"id\":\"urn:awp:n:OFiyQM_PwCb1oSMQ3wZfVsTNNv8PP5gkch0CYJhli2Q\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:QfrAl-67T8x87mcz_cxvZCxDz2rQZ6P-iiwS0k09tk0\"},{\"id\":\"urn:awp:n:NC0ojVHJa9X8_YPsViS62qv3tQPsKDTVOOXe41hQRc8\"},{\"id\":\"urn:awp:n:JhI0bodbgDMfJvLYvN2LhyQgPbIBDVQSsvNbzsahDog\"},{\"id\":\"urn:awp:n:M1UbE6qyaBtmDKhpe3C1evM1yCXWTeGSAg8A_42ZFsI\"}]},{\"id\":\"urn:awp:n:QfrAl-67T8x87mcz_cxvZCxDz2rQZ6P-iiwS0k09tk0\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:NC0ojVHJa9X8_YPsViS62qv3tQPsKDTVOOXe41hQRc8\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:JhI0bodbgDMfJvLYvN2LhyQgPbIBDVQSsvNbzsahDog\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:M1UbE6qyaBtmDKhpe3C1evM1yCXWTeGSAg8A_42ZFsI\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:m_PUJvF1v5eCTFs3o2cKQOyzwSJuumNw4b6DE_fgqw8\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:PQkOyDEF-NHVVwdn1OnS4QKY6FL4UO8uYsDCgGsQSCc\"}},{\"id\":\"urn:awp:n:PQkOyDEF-NHVVwdn1OnS4QKY6FL4UO8uYsDCgGsQSCc\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:ghDqhw7QesHXcCWPzWKRcqwV6btbJ_hiIJEVTFr0WSo\"},{\"id\":\"urn:awp:n:04PrVZ20GkbY5eGgywfyr61Rxhs7cKD36DFAAu59uuY\"},{\"id\":\"urn:awp:n:lipY_N0nlLz-9kRZskltKNW_k-8T7TtHuQ7N6wzX22s\"},{\"id\":\"urn:awp:n:Bmd-xow5fszZj3Ne_acxg0a4RxEasXBtIgaSagMMihk\"}]},{\"id\":\"urn:awp:n:ghDqhw7QesHXcCWPzWKRcqwV6btbJ_hiIJEVTFr0WSo\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:04PrVZ20GkbY5eGgywfyr61Rxhs7cKD36DFAAu59uuY\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:lipY_N0nlLz-9kRZskltKNW_k-8T7TtHuQ7N6wzX22s\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:Bmd-xow5fszZj3Ne_acxg0a4RxEasXBtIgaSagMMihk\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:ohRSzTka8l6tXk7CGyYsR_EGX8mTafqkPLCaF3aOdk4\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:RLUqTIOdXU6hWajBjQInEG6o3ytEu-aZDgcP5ba31jM\"}},{\"id\":\"urn:awp:n:RLUqTIOdXU6hWajBjQInEG6o3ytEu-aZDgcP5ba31jM\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:VJNVLShbn6MB0K5zvtXbrEynZnCkSylEwF3qCs9eRRA\"},{\"id\":\"urn:awp:n:VCHZ8ZLxeQzvCSADanNlmf7irKJv1QotWKpSI_D1AHg\"},{\"id\":\"urn:awp:n:Xi0X7KZH_3FgPAyGWkiRG3Elulo-udjN_8mF4ImCMMQ\"},{\"id\":\"urn:awp:n:ktwSrYROuzsVIXJ0xXHZrMJy9Zk1CkQvscaqsBnJE-U\"}]},{\"id\":\"urn:awp:n:VJNVLShbn6MB0K5zvtXbrEynZnCkSylEwF3qCs9eRRA\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:VCHZ8ZLxeQzvCSADanNlmf7irKJv1QotWKpSI_D1AHg\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:Xi0X7KZH_3FgPAyGWkiRG3Elulo-udjN_8mF4ImCMMQ\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:ktwSrYROuzsVIXJ0xXHZrMJy9Zk1CkQvscaqsBnJE-U\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:X-ixKrpifnUEr3Kc3vDC51LdtWPq7RFcTOIMx6PbeOg\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:3nt0lHx9sFi39CpbmdezZIA-qpnHUhFuHu8nMorI6us\"}},{\"id\":\"urn:awp:n:3nt0lHx9sFi39CpbmdezZIA-qpnHUhFuHu8nMorI6us\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:zGupY9a_0Lq8lPC1bgTjr-vUbJ2w_3a8Yr9F6MWvA2k\"},{\"id\":\"urn:awp:n:tMQ53w9FmpS3pwp3sXYgFqYKROvZGaACd-78u1awh8I\"},{\"id\":\"urn:awp:n:CDpR5IGFuFKHRTXHpADl48LD-ErdPyqkGk9mw8QeZ0o\"},{\"id\":\"urn:awp:n:FfEhgdZKFhcntBG3AK4zDJQLdG3z9xjnRZzX6XGF8j8\"}]},{\"id\":\"urn:awp:n:zGupY9a_0Lq8lPC1bgTjr-vUbJ2w_3a8Yr9F6MWvA2k\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:tMQ53w9FmpS3pwp3sXYgFqYKROvZGaACd-78u1awh8I\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:CDpR5IGFuFKHRTXHpADl48LD-ErdPyqkGk9mw8QeZ0o\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:FfEhgdZKFhcntBG3AK4zDJQLdG3z9xjnRZzX6XGF8j8\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:mB6J_20hKdKzHNsUmJnFBAoqUur56DlMn0yTy0Rxv7Q\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:m_IuktFryZazkgwDaL9MfjEvjWXwhO-4tP2mR6aIpbQ\"}},{\"id\":\"urn:awp:n:m_IuktFryZazkgwDaL9MfjEvjWXwhO-4tP2mR6aIpbQ\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:gaPHgEv9wwZeWlKEchiF4pLb_wPHe6nNEpZTdOZvjb8\"},{\"id\":\"urn:awp:n:aqpVMsaDmn_LCb3TzqLevGKWjqGTzlkb6H0IvYIX8kU\"},{\"id\":\"urn:awp:n:1sAiXTUtQNPvq5aGz_27F2MsMijk7Ej7exjl4AY2XEw\"},{\"id\":\"urn:awp:n:YO9Df2KYzGm-Zao4HxbvHBoVrdyRW7l25Pn0d0dTaxM\"}]},{\"id\":\"urn:awp:n:gaPHgEv9wwZeWlKEchiF4pLb_wPHe6nNEpZTdOZvjb8\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:aqpVMsaDmn_LCb3TzqLevGKWjqGTzlkb6H0IvYIX8kU\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:1sAiXTUtQNPvq5aGz_27F2MsMijk7Ej7exjl4AY2XEw\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:YO9Df2KYzGm-Zao4HxbvHBoVrdyRW7l25Pn0d0dTaxM\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:alhNjW9qV0BYtkBvWGxRR60wAVsXgszrlHi88dNttOQ\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:33Q0i9DORyRqsLgPeKu0HhC6q3LCWjSSd-XZbJS4fSw\"}},{\"id\":\"urn:awp:n:33Q0i9DORyRqsLgPeKu0HhC6q3LCWjSSd-XZbJS4fSw\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:ZYF9oCp_l47M6APjKp3Jadg0gLd6ow8cmVfLDgglXbU\"},{\"id\":\"urn:awp:n:Z8_yfTeqnyul9HGz_4xZv3gBufofsROr09qU8Hx_4Fg\"},{\"id\":\"urn:awp:n:sHxRjdfW7mo9lbQ3b604RceEktVUxH3lmBDmRQLU8ds\"},{\"id\":\"urn:awp:n:O7pyGzsYrI_YW7pQiqR1TGYvCTfT2NRZRxkhcuE1ZUw\"}]},{\"id\":\"urn:awp:n:ZYF9oCp_l47M6APjKp3Jadg0gLd6ow8cmVfLDgglXbU\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:Z8_yfTeqnyul9HGz_4xZv3gBufofsROr09qU8Hx_4Fg\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:sHxRjdfW7mo9lbQ3b604RceEktVUxH3lmBDmRQLU8ds\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:O7pyGzsYrI_YW7pQiqR1TGYvCTfT2NRZRxkhcuE1ZUw\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:v9giiD42WxucOHEWKyu8JeiuMSUHiFz2JU_KmXSOk98\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:ZV5e-tg_Xx27zRmbol7WsSiUq5myu0ILDZ-QnmmvbGg\"}},{\"id\":\"urn:awp:n:ZV5e-tg_Xx27zRmbol7WsSiUq5myu0ILDZ-QnmmvbGg\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:RS3TYqLlrUmY-pJuY3yM5pFmgu2dv3R0_Lisqu8EBck\"},{\"id\":\"urn:awp:n:xGasCcLjpeLUptlXEhi-wSkR2gBQtiX2b2TdgPPwEh4\"},{\"id\":\"urn:awp:n:2P1NbeC49z9zvjERmrxHquluJKxLPEF3ymSq5GRlWnY\"},{\"id\":\"urn:awp:n:Mm6pmppt6QrvJz-hWnPPjgeDyu58BdFQgdlfUyIdGVI\"}]},{\"id\":\"urn:awp:n:RS3TYqLlrUmY-pJuY3yM5pFmgu2dv3R0_Lisqu8EBck\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:xGasCcLjpeLUptlXEhi-wSkR2gBQtiX2b2TdgPPwEh4\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:2P1NbeC49z9zvjERmrxHquluJKxLPEF3ymSq5GRlWnY\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:Mm6pmppt6QrvJz-hWnPPjgeDyu58BdFQgdlfUyIdGVI\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:Dlqc8YrOFZbuoJ5JbOgGaEVvnwrX7pi2ZFkfkrfVPU4\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:LiXeb03Kg1U1m65N01XCOEUCJVPuKCFFzOBgHYOpZ5Y\"}},{\"id\":\"urn:awp:n:LiXeb03Kg1U1m65N01XCOEUCJVPuKCFFzOBgHYOpZ5Y\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:iZGgoaDbNPpRu1AD1-BMQwkPiHcn3e9Aqx_8gVns_lw\"},{\"id\":\"urn:awp:n:ZT-WiFseWpPdOnrfOYAYCwuHnZWFtDucU64c28nt1SM\"},{\"id\":\"urn:awp:n:Yk364MMmaAxk0BYRiSmaMBsLzvru1xziCYLhVEAKnCk\"},{\"id\":\"urn:awp:n:qbiEMlxMwyWB2XcfFmRPY_mZD-hBHTQkWxe5zAYnrJ0\"}]},{\"id\":\"urn:awp:n:iZGgoaDbNPpRu1AD1-BMQwkPiHcn3e9Aqx_8gVns_lw\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:ZT-WiFseWpPdOnrfOYAYCwuHnZWFtDucU64c28nt1SM\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:Yk364MMmaAxk0BYRiSmaMBsLzvru1xziCYLhVEAKnCk\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:qbiEMlxMwyWB2XcfFmRPY_mZD-hBHTQkWxe5zAYnrJ0\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:VxvefE3FxyPGOD8DODpaGRYEOPQo9d1kMSdb0et4K5w\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:b-S6ur50GVYVlZyxz3fEHaT7scJm7mhi5Pwxl49Be-Q\"}},{\"id\":\"urn:awp:n:b-S6ur50GVYVlZyxz3fEHaT7scJm7mhi5Pwxl49Be-Q\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:j3G6jOkB9PbQhGc5xVm0lIQ6RKg3dL02FPo5cPnDY2o\"},{\"id\":\"urn:awp:n:3drR4PIpQo7hO8FYScsFPkM0sC6NiAElkrjEvYA0hEU\"},{\"id\":\"urn:awp:n:5KXjj_HFbSMn_1MxjYgrxAg4vHWG0EH_sPfOfnRKHVo\"},{\"id\":\"urn:awp:n:KAFNjg_W22LAFHoikxoprstcfPZylejmiUxrKXEiutE\"}]},{\"id\":\"urn:awp:n:j3G6jOkB9PbQhGc5xVm0lIQ6RKg3dL02FPo5cPnDY2o\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:3drR4PIpQo7hO8FYScsFPkM0sC6NiAElkrjEvYA0hEU\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:5KXjj_HFbSMn_1MxjYgrxAg4vHWG0EH_sPfOfnRKHVo\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:KAFNjg_W22LAFHoikxoprstcfPZylejmiUxrKXEiutE\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:r0ij_0A5AaRF7YUsEEglx8giBzfGROX5M8wEBKxnhqk\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:npIuuTOXkCyoT4aXw3np4qRCd5v9Wgow2RWoR6SFav0\"}},{\"id\":\"urn:awp:n:npIuuTOXkCyoT4aXw3np4qRCd5v9Wgow2RWoR6SFav0\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:r3vPJG2yZHRWTZa3q4OI0aCQWs15vB-5KtbVxWDidd0\"},{\"id\":\"urn:awp:n:h_zAI8GSVTgsW-ORr7FiouvNVW10PsYFOzGQLNnTDwY\"},{\"id\":\"urn:awp:n:oZRBvKFJFZUrqNx1SSh47kxzbFDzOFRc9p5EZhPNDhQ\"},{\"id\":\"urn:awp:n:TfTrUMgDOqNVlJIf4_xRsQfz-1CzsQPEbH49UnHf7ek\"}]},{\"id\":\"urn:awp:n:r3vPJG2yZHRWTZa3q4OI0aCQWs15vB-5KtbVxWDidd0\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:h_zAI8GSVTgsW-ORr7FiouvNVW10PsYFOzGQLNnTDwY\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:oZRBvKFJFZUrqNx1SSh47kxzbFDzOFRc9p5EZhPNDhQ\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:TfTrUMgDOqNVlJIf4_xRsQfz-1CzsQPEbH49UnHf7ek\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:YEhktSm18DQFIDPH9q4pd6HuX2u8Y7KCZbpu90UQeis\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:Id67VGTtR9TIvmfvldqEnholbheknIM0LnmWt6Um2Ns\"}},{\"id\":\"urn:awp:n:Id67VGTtR9TIvmfvldqEnholbheknIM0LnmWt6Um2Ns\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:LLYcHPTPmy8S08YAZsqck9ly3muh1k-BoYilHqEecxs\"},{\"id\":\"urn:awp:n:Yk1DqmT38yonp-175gVP88SjbZlr-0F5uDl_j8k5xUI\"},{\"id\":\"urn:awp:n:OlepLfbk3VD6j7zQP3ygRcVNqtHPJk0VjVVTtMKGJhw\"},{\"id\":\"urn:awp:n:TBnZif91eyGfpIyRnsDgbWW3kCP1Pb_MW8H26hpwpuU\"}]},{\"id\":\"urn:awp:n:LLYcHPTPmy8S08YAZsqck9ly3muh1k-BoYilHqEecxs\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:Yk1DqmT38yonp-175gVP88SjbZlr-0F5uDl_j8k5xUI\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:OlepLfbk3VD6j7zQP3ygRcVNqtHPJk0VjVVTtMKGJhw\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:TBnZif91eyGfpIyRnsDgbWW3kCP1Pb_MW8H26hpwpuU\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:dAFh8wVEND8YtH1V9ef2H6_tg3CfhT_X9ZAFLV3ShYk\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:1utEc5XL0F-XSLRZ014ZhK4IX5YMhwcHnyx1Y1MhlFs\"}},{\"id\":\"urn:awp:n:1utEc5XL0F-XSLRZ014ZhK4IX5YMhwcHnyx1Y1MhlFs\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:gpIaQlNUXgcFnxn3XfpgtzVXI_mckUJhHYVb1fazZ_Y\"},{\"id\":\"urn:awp:n:aM9G20_FF7JB8NAoQXCbYagyiTAwMEC-RTyUek8emfU\"},{\"id\":\"urn:awp:n:MZdMTZwo2nNS1rmNK_Ubh026uVrA_i-Z_F8qtTFPVgc\"},{\"id\":\"urn:awp:n:isN3igRXf5uIfKtD4iNRcwOGlJhIEbj8A-TQEf89TSc\"}]},{\"id\":\"urn:awp:n:gpIaQlNUXgcFnxn3XfpgtzVXI_mckUJhHYVb1fazZ_Y\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:aM9G20_FF7JB8NAoQXCbYagyiTAwMEC-RTyUek8emfU\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:MZdMTZwo2nNS1rmNK_Ubh026uVrA_i-Z_F8qtTFPVgc\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:isN3igRXf5uIfKtD4iNRcwOGlJhIEbj8A-TQEf89TSc\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:LxLEBOvcgb8AAshJni3y2W652m0rpSnDS4BPkZ0Bq2A\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:nfuxYTLZmisogAab-P02yBe3kfjogo5wjy8L4dd17JI\"}},{\"id\":\"urn:awp:n:nfuxYTLZmisogAab-P02yBe3kfjogo5wjy8L4dd17JI\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:MfbJNz2YpeGI827-mKaoQnL2Ffa0s6DtexS1c85E4cw\"},{\"id\":\"urn:awp:n:3Wz1YKypCfjMTr6T-TpZqLQ4SPYgCMKyUkTRkrQxvyk\"},{\"id\":\"urn:awp:n:fYDncIhnpPXR7e6pOP8ZHXFzqgmfvHM5-Hh2gnSgXoY\"},{\"id\":\"urn:awp:n:agr4gmK82oJguhU63DjnNvFN6MAnF_qyrju9bfTi7Gs\"}]},{\"id\":\"urn:awp:n:MfbJNz2YpeGI827-mKaoQnL2Ffa0s6DtexS1c85E4cw\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:3Wz1YKypCfjMTr6T-TpZqLQ4SPYgCMKyUkTRkrQxvyk\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:fYDncIhnpPXR7e6pOP8ZHXFzqgmfvHM5-Hh2gnSgXoY\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:agr4gmK82oJguhU63DjnNvFN6MAnF_qyrju9bfTi7Gs\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:Bj4d2mqaM57r3V5SPrHmj1owaHsoG9HDPnoWh5HjCzk\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:Km_7FzSlus2bMTLvXtG8E8jh7LSZWUYCMDIMikM1DKo\"}},{\"id\":\"urn:awp:n:Km_7FzSlus2bMTLvXtG8E8jh7LSZWUYCMDIMikM1DKo\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:VjFhJdAy1jYsSDaT7Iwq8j363arRPhfywECY0N4IaVw\"},{\"id\":\"urn:awp:n:HzhUnO79SI-B7w-r3Tq3wBlGpoHj_3zTxrTvqrLV97Y\"},{\"id\":\"urn:awp:n:ehEiPGd8g3Fqte9TFpJYjbXcfYWo0FNx2CFX4pIXbkU\"},{\"id\":\"urn:awp:n:z2RFyy4Y8wltx8hZXWgOMc51WbQA7VhNKStR-euDEx0\"}]},{\"id\":\"urn:awp:n:VjFhJdAy1jYsSDaT7Iwq8j363arRPhfywECY0N4IaVw\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:HzhUnO79SI-B7w-r3Tq3wBlGpoHj_3zTxrTvqrLV97Y\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:ehEiPGd8g3Fqte9TFpJYjbXcfYWo0FNx2CFX4pIXbkU\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:z2RFyy4Y8wltx8hZXWgOMc51WbQA7VhNKStR-euDEx0\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:UP5upDJbXmej-RUFJ4RqBC-sQT_7jcAEdeioLQWdC4M\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:BBASYFhNoQUwc4O3dMibBAlF48Y-eRKw0lBa6vw76Ws\"}},{\"id\":\"urn:awp:n:BBASYFhNoQUwc4O3dMibBAlF48Y-eRKw0lBa6vw76Ws\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:_62RrQ8r5sLr4dADCzBDzwUbF-JCA1SbqIw9YEBDtr0\"},{\"id\":\"urn:awp:n:S-Sketu8MV_vsGZaOL-8-RMn-dgkMSE3qCaGl6c57hk\"},{\"id\":\"urn:awp:n:z4jf401GwtBtgl0tgfh_dJHATfVaEGtk_BpumJ78WKU\"},{\"id\":\"urn:awp:n:3XtAZPSWznxQ2tbvG91Hr4mICGmyO2NQx0wURyDkK5c\"}]},{\"id\":\"urn:awp:n:_62RrQ8r5sLr4dADCzBDzwUbF-JCA1SbqIw9YEBDtr0\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:S-Sketu8MV_vsGZaOL-8-RMn-dgkMSE3qCaGl6c57hk\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:z4jf401GwtBtgl0tgfh_dJHATfVaEGtk_BpumJ78WKU\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:3XtAZPSWznxQ2tbvG91Hr4mICGmyO2NQx0wURyDkK5c\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:jPM4AfjZtIysEry3EgTafETJsbzXq7RKgAoWNWhRcAE\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:WF3cHMaalMKupiK55sbpBWNOw14j-TYF1nFZPZHkBUs\"}},{\"id\":\"urn:awp:n:WF3cHMaalMKupiK55sbpBWNOw14j-TYF1nFZPZHkBUs\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:CoGQ6gs4dcG9-9kVy4OnY_sy4bxUU24rpddD2VcKC2A\"},{\"id\":\"urn:awp:n:hM6lezc58QdZ_6F3KwyUui57h-Mpx6CR-_Zo9wPJd7s\"},{\"id\":\"urn:awp:n:RUPPEVGzC2ZrV8Ymya_a0iqYvo7wEK5R8OGmc6X91VM\"},{\"id\":\"urn:awp:n:AMuYbVL5k1A0gaQWqhEonw9C8hfQr7pwMvNN0x8c5-E\"}]},{\"id\":\"urn:awp:n:CoGQ6gs4dcG9-9kVy4OnY_sy4bxUU24rpddD2VcKC2A\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:paywell:income\"},\"name\":\"id\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:id\"},{\"id\":\"urn:awp:n:hM6lezc58QdZ_6F3KwyUui57h-Mpx6CR-_Zo9wPJd7s\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://paywell.example/#org\"},\"name\":\"issuer\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:issuer\"},{\"id\":\"urn:awp:n:RUPPEVGzC2ZrV8Ymya_a0iqYvo7wEK5R8OGmc6X91VM\",\"type\":\"PropertyValue\",\"domainValue\":\"income\",\"name\":\"claimType\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:claimType\"},{\"id\":\"urn:awp:n:AMuYbVL5k1A0gaQWqhEonw9C8hfQr7pwMvNN0x8c5-E\",\"type\":\"PropertyValue\",\"domainValue\":\"recorded-by-authority\",\"name\":\"method\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:method\"},{\"id\":\"urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc\",\"@graph\":[{\"id\":\"urn:awp:n:GEIbJw0AS5J56JUVABu3Z4MZc9F0Ezw9sWxsujPDo0c\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:ovp_31YvFMZV-8tVuCkIJw7wu-cY0sczcqyEpObP9yI\",\"@graph\":[{\"id\":\"urn:awp:n:eIhyIuryQYDrRFsWkr30jJ6UN3qeNHkrpIPtRRaZV38\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:8LmvZGZJxiaXHCZmWkuBRaikB6O99B6aP7ydJkb7HMY\",\"@graph\":[{\"id\":\"urn:awp:n:Ak-PG2Y6BRo1hpCjY2ANPQCxfZAjywixm2TidjAi8tU\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:Uw-Sx_YE-2tQxcqRoWDUa-Lqqsd1WZpL99N0JJm93xY\",\"@graph\":[{\"id\":\"urn:awp:n:DjhSTBeuUmRkASE5zYwcEihOpyMr_DMn0Cl0cuGmGwY\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:JX8UOhyMq5qx-UXIyyqR6rgq_QDf3FIxuOH3EG3mxRI\",\"@graph\":[{\"id\":\"urn:awp:n:8drpCz5k2kESXsg-qmhQrFdSbR7l-KVJPH7GPlAs-_4\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:lZchcvkyiSD7_mBstR9SbVlwtG1sCNwYdPnrrLE6aTg\",\"@graph\":[{\"id\":\"urn:awp:n:qPgza4ROTqUKVBlnIHPcAWilrIFkX1N25nxDL0l9yXc\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:g6U8GorgS4JD3MzrJ--3hIr2cusQyzRu4-6qnzJPDIM\",\"@graph\":[{\"id\":\"urn:awp:n:HqXEwQR0gypGKYqV4H2zCU7ZSpUmMVhrqKtKlqvV0LQ\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:toL5PHM0LowN5AIoDwTjM4jSaF9NjuPuB9J6o5XAvRY\",\"@graph\":[{\"id\":\"urn:awp:n:rC81atydb86X1XqGxopHPUN5d6KZuWXvbYjVNLTfiYQ\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:CyXuGunRSzxCOYKO1Me_1HLpvzccudW1u6diwB1wflc\",\"@graph\":[{\"id\":\"urn:awp:n:h07_CRRIn5XESILnz5V4e5ScHiNK8AOYkk9eOzBhwmg\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:Ut3kiEAaFuDpJiv0WRFF65Z9bglv2COHDs2SqePJSfQ\",\"@graph\":[{\"id\":\"urn:awp:n:OpoJAMGg930zvV9CwtSrUISuITagpeozw4glev2P7qs\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:yotnf5gXCTEIy45wdLCzojSfHkEPZKBpF42xhpAEo58\",\"@graph\":[{\"id\":\"urn:awp:n:uXNocXXKk2Q7qcCRjzbNHXS3UNqo4NWGIsiPpEjm_Hc\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:jUu4Y8RR3RJq9bPm3v5QmE-bxTfg1NAmUc6dZGdIfE8\",\"@graph\":[{\"id\":\"urn:awp:n:XeTRDyq5y3qAPvF3VguNhu3I_rpgWQk7uH2CBHomKCE\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:ZyU_pkYW3oXwLRyNwY_jDD_YeSWZl5sCX3bnybVPStY\",\"@graph\":[{\"id\":\"urn:awp:n:nvLYBq2cVxgw00KzjnUmu3TxeVw-xTL7__IR5GuEs28\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:E0-hch2wNAKuT4iP2evtPL09K-t9jWVQbItMl4I98Ik\",\"@graph\":[{\"id\":\"urn:awp:n:K8QaxT_r8WHYO56MXTWSX_Caf41cUwEkukC9FLArcUg\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:5fpFKCjZKbeamvelSeXcBKGsc-Yqqd5NYlUW257ETSM\",\"@graph\":[{\"id\":\"urn:awp:n:02zAH5QmxcC-BdZritvcpmN619JOdSSWQu5IhZl-knI\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:YMm38xcMoh9HM7C8Y2KvCO6a5Z0eeeMAv1ehHsNZycY\",\"@graph\":[{\"id\":\"urn:awp:n:PIUjl2BLWxtkD5z36ccSswkwQLE14kVSWrTWCOVXtdc\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]},{\"id\":\"urn:awp:n:r6a27CQBrXS8Q82tWqyCDlJxQrERKrKYIBI8D6p2E_I\",\"@graph\":[{\"id\":\"urn:awp:n:ybtvR6n2lV5Q2-51Xqq635x-QEFdmduFl2boVeVq23s\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"}]}],\"presentFields\":\"https://w3id.org/jeswr/awp#evidence\",\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9..Ru_FTlTU0aFZwB080D-yv8EGfwTlUe3FUK1IpoRbS_ALS0HAn592ZcFZ2w8xo6T4fEYzM1SHwPGX01gj11ApBQ\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<https://w3id.org/jeswr/awp#op/mortgage-prequalification> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002> a awp:Message, awp:Propose;\n    awp:body <urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:0aZ18TSaWJExpfWNauCqbTrT2WjlcMWIlipHFMn38_Y>, <urn:awp:n:1H7E1Glnzo7BcrfBMzLnJSdCzLiH8Abr4oqUUAwqyq8>, <urn:awp:n:2ZYKG3n5Hvx7a4b95047JKVBIiZFlRYYuX4BQ-D7nCM>, <urn:awp:n:778KIMEiNcFPk8JAfoyzXOn9dNuzTn9eoyu9lkAUxV4>, <urn:awp:n:7Ey33h3ydWcxsLmMiUOGKRiO9Ht7ll8FV_DjHFLAu_s>, <urn:awp:n:Bcg8riZc5iAEbipUDm37OLvzwRIoSwInO7-uQ01vgMU>, <urn:awp:n:GX00SUv5IsPiwFK9rERH0cMgPw_sq9Hkpa2KnIcawB0>, <urn:awp:n:GoXyY7RoCy0N79YSGuk8_V1IDZ3WlGiN90IupoWjP9Q>, <urn:awp:n:IM_DSVIBqArlD6GLbopsKYpIgCBjM1yYBKThS6VzXcc>, <urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U>, <urn:awp:n:TTHrLfKW6qXY7cG7Q-415y6o_epf3BHC-vgvlAlEqxU>, <urn:awp:n:acqPoflWDlCcBrhDp4TOigyBFA51J1vxvL5cMwFmcAA>, <urn:awp:n:brmg0B8URCGSZFNqQGE93FM_BRsFFisXpIbr59Gr2Tg>, <urn:awp:n:cIAz1vG1sPpQrwxmODLsqZ7_48SNS4v5Cvu-gzu_654>, <urn:awp:n:gchqZBLrR_JNkX5KzeBxg55Od4sVGS9J1iqjv6d0QsY>, <urn:awp:n:hT_ohVES7Dt3OvGnrpR2mlv4mktykyhfWGvVmkgBxRs>, <urn:awp:n:zmeaUsUCEfq_paURrDQ9kUC2rEfeSJMYh-Msg5WIpw4>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/propose>;\n    awp:presentFields awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk>;\n    sec:proof _:awp0.\n<urn:awp:n:F_ImGdt6MrN7O9AOCciD1zNWnuKsvjJ-S7PodH26Fkk> a awp:ProposeBody;\n    awp:operation <https://w3id.org/jeswr/awp#op/mortgage-prequalification>;\n    awp:round 1;\n    awp:terms <urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y>;\n    awp:termsDigest \"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\".\n<urn:awp:n:0aZ18TSaWJExpfWNauCqbTrT2WjlcMWIlipHFMn38_Y> a awp:EvidenceItem;\n    <https://schema.org/position> 4;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:nB4EsIf5d4CzzxXNp2n3Oe1Tngn77L5nyBITmqv80Dk>.\n<urn:awp:n:1H7E1Glnzo7BcrfBMzLnJSdCzLiH8Abr4oqUUAwqyq8> a awp:EvidenceItem;\n    <https://schema.org/position> 7;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:MaGnAwndWsB6CGuMErLC0ejtXpvwuAAqdNnOZ_6x9o8>.\n<urn:awp:n:2ZYKG3n5Hvx7a4b95047JKVBIiZFlRYYuX4BQ-D7nCM> a awp:EvidenceItem;\n    <https://schema.org/position> 6;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:o7-NINdtbThBqjAgIW30WX6imwSakENP603Swg37MHk>.\n<urn:awp:n:778KIMEiNcFPk8JAfoyzXOn9dNuzTn9eoyu9lkAUxV4> a awp:EvidenceItem;\n    <https://schema.org/position> 12;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:ykvK9SO12S5UKHgJkO0XHYlRY4ed2FVKNKWRjrLqsq8>.\n<urn:awp:n:7Ey33h3ydWcxsLmMiUOGKRiO9Ht7ll8FV_DjHFLAu_s> a awp:EvidenceItem;\n    <https://schema.org/position> 8;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:glXQshcco0Lolut4m7lhweHFDSv0QuhB-gv6UufxPAM>.\n<urn:awp:n:Bcg8riZc5iAEbipUDm37OLvzwRIoSwInO7-uQ01vgMU> a awp:EvidenceItem;\n    <https://schema.org/position> 14;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:94MXK2G9CpPX9k4gp7FzSMu2nbiN2QaY9XPScroG-9Y>.\n<urn:awp:n:GX00SUv5IsPiwFK9rERH0cMgPw_sq9Hkpa2KnIcawB0> a awp:EvidenceItem;\n    <https://schema.org/position> 11;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:YE-CgPP3meCFkT2o2XXzDoSMS3iWqXxhVbi50OEH1sk>.\n<urn:awp:n:GoXyY7RoCy0N79YSGuk8_V1IDZ3WlGiN90IupoWjP9Q> a awp:EvidenceItem;\n    <https://schema.org/position> 3;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:S9oR_kVfU0D_JbDo7K0qLwqTMTOkyW1xgpaCOfpWqJY>.\n<urn:awp:n:IM_DSVIBqArlD6GLbopsKYpIgCBjM1yYBKThS6VzXcc> a awp:EvidenceItem;\n    <https://schema.org/position> 10;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:mQW95vdUI8_JxLqqpEkWM9KWehQw1Sr40xu46uJJ5I0>.\n<urn:awp:n:PRvKe3jgH9GfvfmmPIhh5h-59PXzaepSkEZYdhgVu-U> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M>.\n<urn:awp:n:TTHrLfKW6qXY7cG7Q-415y6o_epf3BHC-vgvlAlEqxU> a awp:EvidenceItem;\n    <https://schema.org/position> 2;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:9qjc1_8o2WdveR-ZhqvIStcNtilB_PStlDzczhSrhnA>.\n<urn:awp:n:acqPoflWDlCcBrhDp4TOigyBFA51J1vxvL5cMwFmcAA> a awp:EvidenceItem;\n    <https://schema.org/position> 16;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:bny9k-4xojaJebrdPYTrmF2ma7o8OdVIgoEZVI-oGJI>.\n<urn:awp:n:brmg0B8URCGSZFNqQGE93FM_BRsFFisXpIbr59Gr2Tg> a awp:EvidenceItem;\n    <https://schema.org/position> 13;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:Bzq3OKY4KbJh07dzS1-2TMmtCa3GVgYmFRr2n-AWmb8>.\n<urn:awp:n:cIAz1vG1sPpQrwxmODLsqZ7_48SNS4v5Cvu-gzu_654> a awp:EvidenceItem;\n    <https://schema.org/position> 9;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:2LHh3NgIQdl4WQ7nSVtDJ3AHTADUxH5bjX_uQ2297jg>.\n<urn:awp:n:gchqZBLrR_JNkX5KzeBxg55Od4sVGS9J1iqjv6d0QsY> a awp:EvidenceItem;\n    <https://schema.org/position> 5;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:P5bQEFtjOn3KQYJJ9JLmFTyKPSTkPCDE8xxob7X-ATM>.\n<urn:awp:n:hT_ohVES7Dt3OvGnrpR2mlv4mktykyhfWGvVmkgBxRs> a awp:EvidenceItem;\n    <https://schema.org/position> 15;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:dafJh6c2m2vTqtRAZvuGUutNLu5JmCXBjAeWhk5jQc8>.\n<urn:awp:n:zmeaUsUCEfq_paURrDQ9kUC2rEfeSJMYh-Msg5WIpw4> a awp:EvidenceItem;\n    <https://schema.org/position> 1;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/credential>;\n    vc:verifiableCredential <urn:awp:n:imBTB0qFJOoZEzBT7AYCWsX_M9swzja3Vyuf5TxmrFE>.\n<urn:awp:n:egnNyOycMgvlWQzmBYzg6DEe6RR-jjfIl841hXB_AKA> a awp:ParticipantRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://sam.example/#me>;\n    awp:operator <https://agents.hostco.example/#org>.\n<urn:awp:n:8SYhJXOQGY1EgWvo99lpUJNooUe9oE9ClJuH-IGcVwk> a awp:AudienceRef;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:party <https://northbank.example/#org>.\n<urn:awp:n:5VPPaRRK7u2ssUuTA0HzGbuSUKume0S7YDoVMG2q59Y> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY>, <urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8>, <urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8>, <urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E>, <urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo>, <urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY>.\n<urn:awp:n:nB4EsIf5d4CzzxXNp2n3Oe1Tngn77L5nyBITmqv80Dk> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:JX8UOhyMq5qx-UXIyyqR6rgq_QDf3FIxuOH3EG3mxRI>;\n    vc:credentialSubject <urn:awp:n:X-ixKrpifnUEr3Kc3vDC51LdtWPq7RFcTOIMx6PbeOg>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:MaGnAwndWsB6CGuMErLC0ejtXpvwuAAqdNnOZ_6x9o8> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:toL5PHM0LowN5AIoDwTjM4jSaF9NjuPuB9J6o5XAvRY>;\n    vc:credentialSubject <urn:awp:n:v9giiD42WxucOHEWKyu8JeiuMSUHiFz2JU_KmXSOk98>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:o7-NINdtbThBqjAgIW30WX6imwSakENP603Swg37MHk> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:g6U8GorgS4JD3MzrJ--3hIr2cusQyzRu4-6qnzJPDIM>;\n    vc:credentialSubject <urn:awp:n:alhNjW9qV0BYtkBvWGxRR60wAVsXgszrlHi88dNttOQ>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:ykvK9SO12S5UKHgJkO0XHYlRY4ed2FVKNKWRjrLqsq8> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:ZyU_pkYW3oXwLRyNwY_jDD_YeSWZl5sCX3bnybVPStY>;\n    vc:credentialSubject <urn:awp:n:dAFh8wVEND8YtH1V9ef2H6_tg3CfhT_X9ZAFLV3ShYk>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:glXQshcco0Lolut4m7lhweHFDSv0QuhB-gv6UufxPAM> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:CyXuGunRSzxCOYKO1Me_1HLpvzccudW1u6diwB1wflc>;\n    vc:credentialSubject <urn:awp:n:Dlqc8YrOFZbuoJ5JbOgGaEVvnwrX7pi2ZFkfkrfVPU4>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:94MXK2G9CpPX9k4gp7FzSMu2nbiN2QaY9XPScroG-9Y> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:5fpFKCjZKbeamvelSeXcBKGsc-Yqqd5NYlUW257ETSM>;\n    vc:credentialSubject <urn:awp:n:Bj4d2mqaM57r3V5SPrHmj1owaHsoG9HDPnoWh5HjCzk>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:YE-CgPP3meCFkT2o2XXzDoSMS3iWqXxhVbi50OEH1sk> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:jUu4Y8RR3RJq9bPm3v5QmE-bxTfg1NAmUc6dZGdIfE8>;\n    vc:credentialSubject <urn:awp:n:YEhktSm18DQFIDPH9q4pd6HuX2u8Y7KCZbpu90UQeis>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:S9oR_kVfU0D_JbDo7K0qLwqTMTOkyW1xgpaCOfpWqJY> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:Uw-Sx_YE-2tQxcqRoWDUa-Lqqsd1WZpL99N0JJm93xY>;\n    vc:credentialSubject <urn:awp:n:ohRSzTka8l6tXk7CGyYsR_EGX8mTafqkPLCaF3aOdk4>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:mQW95vdUI8_JxLqqpEkWM9KWehQw1Sr40xu46uJJ5I0> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:yotnf5gXCTEIy45wdLCzojSfHkEPZKBpF42xhpAEo58>;\n    vc:credentialSubject <urn:awp:n:r0ij_0A5AaRF7YUsEEglx8giBzfGROX5M8wEBKxnhqk>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:J62dAtO2yOy9yJHed3-MDQZCbI2DF3d5E_aHwFfv1_M> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc>;\n    vc:credentialSubject <urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:9qjc1_8o2WdveR-ZhqvIStcNtilB_PStlDzczhSrhnA> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:8LmvZGZJxiaXHCZmWkuBRaikB6O99B6aP7ydJkb7HMY>;\n    vc:credentialSubject <urn:awp:n:m_PUJvF1v5eCTFs3o2cKQOyzwSJuumNw4b6DE_fgqw8>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:bny9k-4xojaJebrdPYTrmF2ma7o8OdVIgoEZVI-oGJI> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:r6a27CQBrXS8Q82tWqyCDlJxQrERKrKYIBI8D6p2E_I>;\n    vc:credentialSubject <urn:awp:n:jPM4AfjZtIysEry3EgTafETJsbzXq7RKgAoWNWhRcAE>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:Bzq3OKY4KbJh07dzS1-2TMmtCa3GVgYmFRr2n-AWmb8> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:E0-hch2wNAKuT4iP2evtPL09K-t9jWVQbItMl4I98Ik>;\n    vc:credentialSubject <urn:awp:n:LxLEBOvcgb8AAshJni3y2W652m0rpSnDS4BPkZ0Bq2A>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:2LHh3NgIQdl4WQ7nSVtDJ3AHTADUxH5bjX_uQ2297jg> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:Ut3kiEAaFuDpJiv0WRFF65Z9bglv2COHDs2SqePJSfQ>;\n    vc:credentialSubject <urn:awp:n:VxvefE3FxyPGOD8DODpaGRYEOPQo9d1kMSdb0et4K5w>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:P5bQEFtjOn3KQYJJ9JLmFTyKPSTkPCDE8xxob7X-ATM> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:lZchcvkyiSD7_mBstR9SbVlwtG1sCNwYdPnrrLE6aTg>;\n    vc:credentialSubject <urn:awp:n:mB6J_20hKdKzHNsUmJnFBAoqUur56DlMn0yTy0Rxv7Q>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:dafJh6c2m2vTqtRAZvuGUutNLu5JmCXBjAeWhk5jQc8> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:YMm38xcMoh9HM7C8Y2KvCO6a5Z0eeeMAv1ehHsNZycY>;\n    vc:credentialSubject <urn:awp:n:UP5upDJbXmej-RUFJ4RqBC-sQT_7jcAEdeioLQWdC4M>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:imBTB0qFJOoZEzBT7AYCWsX_M9swzja3Vyuf5TxmrFE> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:ovp_31YvFMZV-8tVuCkIJw7wu-cY0sczcqyEpObP9yI>;\n    vc:credentialSubject <urn:awp:n:LG-dUtuylTqMMICK5iOq4yt0VraycRzT869cGZqIf8g>;\n    vc:issuer <https://paywell.example/#org>.\n<urn:awp:n:04PrVZ20GkbY5eGgywfyr61Rxhs7cKD36DFAAu59uuY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:X-ixKrpifnUEr3Kc3vDC51LdtWPq7RFcTOIMx6PbeOg> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:3nt0lHx9sFi39CpbmdezZIA-qpnHUhFuHu8nMorI6us>.\n<urn:awp:n:v9giiD42WxucOHEWKyu8JeiuMSUHiFz2JU_KmXSOk98> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:ZV5e-tg_Xx27zRmbol7WsSiUq5myu0ILDZ-QnmmvbGg>.\n<urn:awp:n:1sAiXTUtQNPvq5aGz_27F2MsMijk7Ej7exjl4AY2XEw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:1utEc5XL0F-XSLRZ014ZhK4IX5YMhwcHnyx1Y1MhlFs> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:MZdMTZwo2nNS1rmNK_Ubh026uVrA_i-Z_F8qtTFPVgc>, <urn:awp:n:aM9G20_FF7JB8NAoQXCbYagyiTAwMEC-RTyUek8emfU>, <urn:awp:n:gpIaQlNUXgcFnxn3XfpgtzVXI_mckUJhHYVb1fazZ_Y>, <urn:awp:n:isN3igRXf5uIfKtD4iNRcwOGlJhIEbj8A-TQEf89TSc>.\n<urn:awp:n:MZdMTZwo2nNS1rmNK_Ubh026uVrA_i-Z_F8qtTFPVgc> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:aM9G20_FF7JB8NAoQXCbYagyiTAwMEC-RTyUek8emfU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:gpIaQlNUXgcFnxn3XfpgtzVXI_mckUJhHYVb1fazZ_Y> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:isN3igRXf5uIfKtD4iNRcwOGlJhIEbj8A-TQEf89TSc> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:VxvefE3FxyPGOD8DODpaGRYEOPQo9d1kMSdb0et4K5w> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:b-S6ur50GVYVlZyxz3fEHaT7scJm7mhi5Pwxl49Be-Q>.\n<urn:awp:n:b-S6ur50GVYVlZyxz3fEHaT7scJm7mhi5Pwxl49Be-Q> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:3drR4PIpQo7hO8FYScsFPkM0sC6NiAElkrjEvYA0hEU>, <urn:awp:n:5KXjj_HFbSMn_1MxjYgrxAg4vHWG0EH_sPfOfnRKHVo>, <urn:awp:n:KAFNjg_W22LAFHoikxoprstcfPZylejmiUxrKXEiutE>, <urn:awp:n:j3G6jOkB9PbQhGc5xVm0lIQ6RKg3dL02FPo5cPnDY2o>.\n<urn:awp:n:2P1NbeC49z9zvjERmrxHquluJKxLPEF3ymSq5GRlWnY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:alhNjW9qV0BYtkBvWGxRR60wAVsXgszrlHi88dNttOQ> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:33Q0i9DORyRqsLgPeKu0HhC6q3LCWjSSd-XZbJS4fSw>.\n<urn:awp:n:33Q0i9DORyRqsLgPeKu0HhC6q3LCWjSSd-XZbJS4fSw> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:O7pyGzsYrI_YW7pQiqR1TGYvCTfT2NRZRxkhcuE1ZUw>, <urn:awp:n:Z8_yfTeqnyul9HGz_4xZv3gBufofsROr09qU8Hx_4Fg>, <urn:awp:n:ZYF9oCp_l47M6APjKp3Jadg0gLd6ow8cmVfLDgglXbU>, <urn:awp:n:sHxRjdfW7mo9lbQ3b604RceEktVUxH3lmBDmRQLU8ds>.\n<urn:awp:n:O7pyGzsYrI_YW7pQiqR1TGYvCTfT2NRZRxkhcuE1ZUw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:Z8_yfTeqnyul9HGz_4xZv3gBufofsROr09qU8Hx_4Fg> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:ZYF9oCp_l47M6APjKp3Jadg0gLd6ow8cmVfLDgglXbU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:sHxRjdfW7mo9lbQ3b604RceEktVUxH3lmBDmRQLU8ds> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:3Wz1YKypCfjMTr6T-TpZqLQ4SPYgCMKyUkTRkrQxvyk> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:3XtAZPSWznxQ2tbvG91Hr4mICGmyO2NQx0wURyDkK5c> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:3drR4PIpQo7hO8FYScsFPkM0sC6NiAElkrjEvYA0hEU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:3nt0lHx9sFi39CpbmdezZIA-qpnHUhFuHu8nMorI6us> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:CDpR5IGFuFKHRTXHpADl48LD-ErdPyqkGk9mw8QeZ0o>, <urn:awp:n:FfEhgdZKFhcntBG3AK4zDJQLdG3z9xjnRZzX6XGF8j8>, <urn:awp:n:tMQ53w9FmpS3pwp3sXYgFqYKROvZGaACd-78u1awh8I>, <urn:awp:n:zGupY9a_0Lq8lPC1bgTjr-vUbJ2w_3a8Yr9F6MWvA2k>.\n<urn:awp:n:CDpR5IGFuFKHRTXHpADl48LD-ErdPyqkGk9mw8QeZ0o> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:FfEhgdZKFhcntBG3AK4zDJQLdG3z9xjnRZzX6XGF8j8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:tMQ53w9FmpS3pwp3sXYgFqYKROvZGaACd-78u1awh8I> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:zGupY9a_0Lq8lPC1bgTjr-vUbJ2w_3a8Yr9F6MWvA2k> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:5KXjj_HFbSMn_1MxjYgrxAg4vHWG0EH_sPfOfnRKHVo> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:A48_-Zjt1sIIohDXp5UHa4FlKLNd_Q0JAdyoywhd_LY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"currency\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:currency>;\n    <https://schema.org/value> \"USD\".\n<urn:awp:n:NMQoUmHwr88ZACnkSGKKExcxb-Yt5VfMqTqp4Gt2EN8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"propertyPrice\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:propertyPrice>;\n    <https://schema.org/value> 450000.\n<urn:awp:n:g3eirx3AKHldHjLrkJg3nMFXc2C3e81TXNB_XMVsqk8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"model\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:model>;\n    <https://schema.org/value> <https://w3id.org/jeswr/awp#model/mortgage-application>.\n<urn:awp:n:j3errkrEXo3dfJDko1b09lG8kpXy-8K_rLsUq2ViK5E> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 4;\n    <https://schema.org/name> \"applicant\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:applicant>;\n    <https://schema.org/value> <https://sam.example/#me>.\n<urn:awp:n:q08yoiY0k33qlQqJrYORV6TXSbRg5Ek9_Q-Sfk87Fvo> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 5;\n    <https://schema.org/name> \"synthetic\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:synthetic>;\n    <https://schema.org/value> true.\n<urn:awp:n:w7MIN29AAbSqvB1KUlGUuXrkWZb6Ph7IQdKQeV5XGuY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"loanAmount\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:loanAmount>;\n    <https://schema.org/value> 380000.\n<urn:awp:n:5oQs8XJfaN_T7moj_RZQY6gr2peiRetTvDCxe4nV2NU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:dAFh8wVEND8YtH1V9ef2H6_tg3CfhT_X9ZAFLV3ShYk> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:1utEc5XL0F-XSLRZ014ZhK4IX5YMhwcHnyx1Y1MhlFs>.\n<urn:awp:n:Dlqc8YrOFZbuoJ5JbOgGaEVvnwrX7pi2ZFkfkrfVPU4> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:LiXeb03Kg1U1m65N01XCOEUCJVPuKCFFzOBgHYOpZ5Y>.\n<urn:awp:n:Bj4d2mqaM57r3V5SPrHmj1owaHsoG9HDPnoWh5HjCzk> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:Km_7FzSlus2bMTLvXtG8E8jh7LSZWUYCMDIMikM1DKo>.\n<urn:awp:n:Km_7FzSlus2bMTLvXtG8E8jh7LSZWUYCMDIMikM1DKo> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:HzhUnO79SI-B7w-r3Tq3wBlGpoHj_3zTxrTvqrLV97Y>, <urn:awp:n:VjFhJdAy1jYsSDaT7Iwq8j363arRPhfywECY0N4IaVw>, <urn:awp:n:ehEiPGd8g3Fqte9TFpJYjbXcfYWo0FNx2CFX4pIXbkU>, <urn:awp:n:z2RFyy4Y8wltx8hZXWgOMc51WbQA7VhNKStR-euDEx0>.\n<urn:awp:n:m_PUJvF1v5eCTFs3o2cKQOyzwSJuumNw4b6DE_fgqw8> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:PQkOyDEF-NHVVwdn1OnS4QKY6FL4UO8uYsDCgGsQSCc>.\n<urn:awp:n:PQkOyDEF-NHVVwdn1OnS4QKY6FL4UO8uYsDCgGsQSCc> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:04PrVZ20GkbY5eGgywfyr61Rxhs7cKD36DFAAu59uuY>, <urn:awp:n:Bmd-xow5fszZj3Ne_acxg0a4RxEasXBtIgaSagMMihk>, <urn:awp:n:ghDqhw7QesHXcCWPzWKRcqwV6btbJ_hiIJEVTFr0WSo>, <urn:awp:n:lipY_N0nlLz-9kRZskltKNW_k-8T7TtHuQ7N6wzX22s>.\n<urn:awp:n:ABuisiC8MliAN3rcpulxC6QawRvgr54eKN2ejZP9zC0> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:AMuYbVL5k1A0gaQWqhEonw9C8hfQr7pwMvNN0x8c5-E> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:BBASYFhNoQUwc4O3dMibBAlF48Y-eRKw0lBa6vw76Ws> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:3XtAZPSWznxQ2tbvG91Hr4mICGmyO2NQx0wURyDkK5c>, <urn:awp:n:S-Sketu8MV_vsGZaOL-8-RMn-dgkMSE3qCaGl6c57hk>, <urn:awp:n:_62RrQ8r5sLr4dADCzBDzwUbF-JCA1SbqIw9YEBDtr0>, <urn:awp:n:z4jf401GwtBtgl0tgfh_dJHATfVaEGtk_BpumJ78WKU>.\n<urn:awp:n:S-Sketu8MV_vsGZaOL-8-RMn-dgkMSE3qCaGl6c57hk> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:_62RrQ8r5sLr4dADCzBDzwUbF-JCA1SbqIw9YEBDtr0> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:z4jf401GwtBtgl0tgfh_dJHATfVaEGtk_BpumJ78WKU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:HzhUnO79SI-B7w-r3Tq3wBlGpoHj_3zTxrTvqrLV97Y> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:VjFhJdAy1jYsSDaT7Iwq8j363arRPhfywECY0N4IaVw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:ehEiPGd8g3Fqte9TFpJYjbXcfYWo0FNx2CFX4pIXbkU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:z2RFyy4Y8wltx8hZXWgOMc51WbQA7VhNKStR-euDEx0> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:Bmd-xow5fszZj3Ne_acxg0a4RxEasXBtIgaSagMMihk> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:LxLEBOvcgb8AAshJni3y2W652m0rpSnDS4BPkZ0Bq2A> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:nfuxYTLZmisogAab-P02yBe3kfjogo5wjy8L4dd17JI>.\n<urn:awp:n:nfuxYTLZmisogAab-P02yBe3kfjogo5wjy8L4dd17JI> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:3Wz1YKypCfjMTr6T-TpZqLQ4SPYgCMKyUkTRkrQxvyk>, <urn:awp:n:MfbJNz2YpeGI827-mKaoQnL2Ffa0s6DtexS1c85E4cw>, <urn:awp:n:agr4gmK82oJguhU63DjnNvFN6MAnF_qyrju9bfTi7Gs>, <urn:awp:n:fYDncIhnpPXR7e6pOP8ZHXFzqgmfvHM5-Hh2gnSgXoY>.\n<urn:awp:n:CoGQ6gs4dcG9-9kVy4OnY_sy4bxUU24rpddD2VcKC2A> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:LiXeb03Kg1U1m65N01XCOEUCJVPuKCFFzOBgHYOpZ5Y> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:Yk364MMmaAxk0BYRiSmaMBsLzvru1xziCYLhVEAKnCk>, <urn:awp:n:ZT-WiFseWpPdOnrfOYAYCwuHnZWFtDucU64c28nt1SM>, <urn:awp:n:iZGgoaDbNPpRu1AD1-BMQwkPiHcn3e9Aqx_8gVns_lw>, <urn:awp:n:qbiEMlxMwyWB2XcfFmRPY_mZD-hBHTQkWxe5zAYnrJ0>.\n<urn:awp:n:Yk364MMmaAxk0BYRiSmaMBsLzvru1xziCYLhVEAKnCk> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:ZT-WiFseWpPdOnrfOYAYCwuHnZWFtDucU64c28nt1SM> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:iZGgoaDbNPpRu1AD1-BMQwkPiHcn3e9Aqx_8gVns_lw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:qbiEMlxMwyWB2XcfFmRPY_mZD-hBHTQkWxe5zAYnrJ0> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:YEhktSm18DQFIDPH9q4pd6HuX2u8Y7KCZbpu90UQeis> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:Id67VGTtR9TIvmfvldqEnholbheknIM0LnmWt6Um2Ns>.\n<urn:awp:n:ohRSzTka8l6tXk7CGyYsR_EGX8mTafqkPLCaF3aOdk4> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:RLUqTIOdXU6hWajBjQInEG6o3ytEu-aZDgcP5ba31jM>.\n<urn:awp:n:r0ij_0A5AaRF7YUsEEglx8giBzfGROX5M8wEBKxnhqk> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:npIuuTOXkCyoT4aXw3np4qRCd5v9Wgow2RWoR6SFav0>.\n<urn:awp:n:Id67VGTtR9TIvmfvldqEnholbheknIM0LnmWt6Um2Ns> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:LLYcHPTPmy8S08YAZsqck9ly3muh1k-BoYilHqEecxs>, <urn:awp:n:OlepLfbk3VD6j7zQP3ygRcVNqtHPJk0VjVVTtMKGJhw>, <urn:awp:n:TBnZif91eyGfpIyRnsDgbWW3kCP1Pb_MW8H26hpwpuU>, <urn:awp:n:Yk1DqmT38yonp-175gVP88SjbZlr-0F5uDl_j8k5xUI>.\n<urn:awp:n:LLYcHPTPmy8S08YAZsqck9ly3muh1k-BoYilHqEecxs> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:OlepLfbk3VD6j7zQP3ygRcVNqtHPJk0VjVVTtMKGJhw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:TBnZif91eyGfpIyRnsDgbWW3kCP1Pb_MW8H26hpwpuU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:Yk1DqmT38yonp-175gVP88SjbZlr-0F5uDl_j8k5xUI> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:OngTvkcooZT0uIsKCmUi-i1d1kOF2sNJ7vh2LCBoHr4> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns>.\n<urn:awp:n:JBLMxccvvRd_qrFaSs64Bp18MrSEwW1atzYyrUgnqns> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:5oQs8XJfaN_T7moj_RZQY6gr2peiRetTvDCxe4nV2NU>, <urn:awp:n:ABuisiC8MliAN3rcpulxC6QawRvgr54eKN2ejZP9zC0>, <urn:awp:n:T3l47qQRt1EbG__m0s3WJr18qY11Wcq3NBBRu0ej81s>, <urn:awp:n:ifGGKpMOtf0Yok-HQCGPdub9o5kXs7WIarVqiaGvPmo>.\n<urn:awp:n:T3l47qQRt1EbG__m0s3WJr18qY11Wcq3NBBRu0ej81s> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:ifGGKpMOtf0Yok-HQCGPdub9o5kXs7WIarVqiaGvPmo> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:JhI0bodbgDMfJvLYvN2LhyQgPbIBDVQSsvNbzsahDog> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:KAFNjg_W22LAFHoikxoprstcfPZylejmiUxrKXEiutE> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:LG-dUtuylTqMMICK5iOq4yt0VraycRzT869cGZqIf8g> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:OFiyQM_PwCb1oSMQ3wZfVsTNNv8PP5gkch0CYJhli2Q>.\n<urn:awp:n:OFiyQM_PwCb1oSMQ3wZfVsTNNv8PP5gkch0CYJhli2Q> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:JhI0bodbgDMfJvLYvN2LhyQgPbIBDVQSsvNbzsahDog>, <urn:awp:n:M1UbE6qyaBtmDKhpe3C1evM1yCXWTeGSAg8A_42ZFsI>, <urn:awp:n:NC0ojVHJa9X8_YPsViS62qv3tQPsKDTVOOXe41hQRc8>, <urn:awp:n:QfrAl-67T8x87mcz_cxvZCxDz2rQZ6P-iiwS0k09tk0>.\n<urn:awp:n:M1UbE6qyaBtmDKhpe3C1evM1yCXWTeGSAg8A_42ZFsI> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:NC0ojVHJa9X8_YPsViS62qv3tQPsKDTVOOXe41hQRc8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:QfrAl-67T8x87mcz_cxvZCxDz2rQZ6P-iiwS0k09tk0> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:MfbJNz2YpeGI827-mKaoQnL2Ffa0s6DtexS1c85E4cw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:agr4gmK82oJguhU63DjnNvFN6MAnF_qyrju9bfTi7Gs> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:fYDncIhnpPXR7e6pOP8ZHXFzqgmfvHM5-Hh2gnSgXoY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:ZV5e-tg_Xx27zRmbol7WsSiUq5myu0ILDZ-QnmmvbGg> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:2P1NbeC49z9zvjERmrxHquluJKxLPEF3ymSq5GRlWnY>, <urn:awp:n:Mm6pmppt6QrvJz-hWnPPjgeDyu58BdFQgdlfUyIdGVI>, <urn:awp:n:RS3TYqLlrUmY-pJuY3yM5pFmgu2dv3R0_Lisqu8EBck>, <urn:awp:n:xGasCcLjpeLUptlXEhi-wSkR2gBQtiX2b2TdgPPwEh4>.\n<urn:awp:n:Mm6pmppt6QrvJz-hWnPPjgeDyu58BdFQgdlfUyIdGVI> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:mB6J_20hKdKzHNsUmJnFBAoqUur56DlMn0yTy0Rxv7Q> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:m_IuktFryZazkgwDaL9MfjEvjWXwhO-4tP2mR6aIpbQ>.\n<urn:awp:n:m_IuktFryZazkgwDaL9MfjEvjWXwhO-4tP2mR6aIpbQ> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:1sAiXTUtQNPvq5aGz_27F2MsMijk7Ej7exjl4AY2XEw>, <urn:awp:n:YO9Df2KYzGm-Zao4HxbvHBoVrdyRW7l25Pn0d0dTaxM>, <urn:awp:n:aqpVMsaDmn_LCb3TzqLevGKWjqGTzlkb6H0IvYIX8kU>, <urn:awp:n:gaPHgEv9wwZeWlKEchiF4pLb_wPHe6nNEpZTdOZvjb8>.\n<urn:awp:n:ghDqhw7QesHXcCWPzWKRcqwV6btbJ_hiIJEVTFr0WSo> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:lipY_N0nlLz-9kRZskltKNW_k-8T7TtHuQ7N6wzX22s> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:RLUqTIOdXU6hWajBjQInEG6o3ytEu-aZDgcP5ba31jM> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:VCHZ8ZLxeQzvCSADanNlmf7irKJv1QotWKpSI_D1AHg>, <urn:awp:n:VJNVLShbn6MB0K5zvtXbrEynZnCkSylEwF3qCs9eRRA>, <urn:awp:n:Xi0X7KZH_3FgPAyGWkiRG3Elulo-udjN_8mF4ImCMMQ>, <urn:awp:n:ktwSrYROuzsVIXJ0xXHZrMJy9Zk1CkQvscaqsBnJE-U>.\n<urn:awp:n:VCHZ8ZLxeQzvCSADanNlmf7irKJv1QotWKpSI_D1AHg> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:VJNVLShbn6MB0K5zvtXbrEynZnCkSylEwF3qCs9eRRA> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:Xi0X7KZH_3FgPAyGWkiRG3Elulo-udjN_8mF4ImCMMQ> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:ktwSrYROuzsVIXJ0xXHZrMJy9Zk1CkQvscaqsBnJE-U> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:RS3TYqLlrUmY-pJuY3yM5pFmgu2dv3R0_Lisqu8EBck> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:RUPPEVGzC2ZrV8Ymya_a0iqYvo7wEK5R8OGmc6X91VM> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:TfTrUMgDOqNVlJIf4_xRsQfz-1CzsQPEbH49UnHf7ek> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:UP5upDJbXmej-RUFJ4RqBC-sQT_7jcAEdeioLQWdC4M> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:BBASYFhNoQUwc4O3dMibBAlF48Y-eRKw0lBa6vw76Ws>.\n<urn:awp:n:j3G6jOkB9PbQhGc5xVm0lIQ6RKg3dL02FPo5cPnDY2o> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:WF3cHMaalMKupiK55sbpBWNOw14j-TYF1nFZPZHkBUs> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:AMuYbVL5k1A0gaQWqhEonw9C8hfQr7pwMvNN0x8c5-E>, <urn:awp:n:CoGQ6gs4dcG9-9kVy4OnY_sy4bxUU24rpddD2VcKC2A>, <urn:awp:n:RUPPEVGzC2ZrV8Ymya_a0iqYvo7wEK5R8OGmc6X91VM>, <urn:awp:n:hM6lezc58QdZ_6F3KwyUui57h-Mpx6CR-_Zo9wPJd7s>.\n<urn:awp:n:hM6lezc58QdZ_6F3KwyUui57h-Mpx6CR-_Zo9wPJd7s> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:YO9Df2KYzGm-Zao4HxbvHBoVrdyRW7l25Pn0d0dTaxM> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"method\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:method>;\n    <https://schema.org/value> \"recorded-by-authority\".\n<urn:awp:n:xGasCcLjpeLUptlXEhi-wSkR2gBQtiX2b2TdgPPwEh4> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:jPM4AfjZtIysEry3EgTafETJsbzXq7RKgAoWNWhRcAE> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:WF3cHMaalMKupiK55sbpBWNOw14j-TYF1nFZPZHkBUs>.\n<urn:awp:n:aqpVMsaDmn_LCb3TzqLevGKWjqGTzlkb6H0IvYIX8kU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:gaPHgEv9wwZeWlKEchiF4pLb_wPHe6nNEpZTdOZvjb8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n<urn:awp:n:h_zAI8GSVTgsW-ORr7FiouvNVW10PsYFOzGQLNnTDwY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"issuer\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:issuer>;\n    <https://schema.org/value> <https://paywell.example/#org>.\n<urn:awp:n:npIuuTOXkCyoT4aXw3np4qRCd5v9Wgow2RWoR6SFav0> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:TfTrUMgDOqNVlJIf4_xRsQfz-1CzsQPEbH49UnHf7ek>, <urn:awp:n:h_zAI8GSVTgsW-ORr7FiouvNVW10PsYFOzGQLNnTDwY>, <urn:awp:n:oZRBvKFJFZUrqNx1SSh47kxzbFDzOFRc9p5EZhPNDhQ>, <urn:awp:n:r3vPJG2yZHRWTZa3q4OI0aCQWs15vB-5KtbVxWDidd0>.\n<urn:awp:n:oZRBvKFJFZUrqNx1SSh47kxzbFDzOFRc9p5EZhPNDhQ> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"claimType\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:claimType>;\n    <https://schema.org/value> \"income\".\n<urn:awp:n:r3vPJG2yZHRWTZa3q4OI0aCQWs15vB-5KtbVxWDidd0> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"id\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:id>;\n    <https://schema.org/value> <urn:paywell:income>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9..Ru_FTlTU0aFZwB080D-yv8EGfwTlUe3FUK1IpoRbS_ALS0HAn592ZcFZ2w8xo6T4fEYzM1SHwPGX01gj11ApBQ\"\n}\n<urn:awp:n:JX8UOhyMq5qx-UXIyyqR6rgq_QDf3FIxuOH3EG3mxRI> {\n<urn:awp:n:8drpCz5k2kESXsg-qmhQrFdSbR7l-KVJPH7GPlAs-_4> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:toL5PHM0LowN5AIoDwTjM4jSaF9NjuPuB9J6o5XAvRY> {\n<urn:awp:n:rC81atydb86X1XqGxopHPUN5d6KZuWXvbYjVNLTfiYQ> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:Ut3kiEAaFuDpJiv0WRFF65Z9bglv2COHDs2SqePJSfQ> {\n<urn:awp:n:OpoJAMGg930zvV9CwtSrUISuITagpeozw4glev2P7qs> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:g6U8GorgS4JD3MzrJ--3hIr2cusQyzRu4-6qnzJPDIM> {\n<urn:awp:n:HqXEwQR0gypGKYqV4H2zCU7ZSpUmMVhrqKtKlqvV0LQ> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:ZyU_pkYW3oXwLRyNwY_jDD_YeSWZl5sCX3bnybVPStY> {\n<urn:awp:n:nvLYBq2cVxgw00KzjnUmu3TxeVw-xTL7__IR5GuEs28> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:CyXuGunRSzxCOYKO1Me_1HLpvzccudW1u6diwB1wflc> {\n<urn:awp:n:h07_CRRIn5XESILnz5V4e5ScHiNK8AOYkk9eOzBhwmg> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:5fpFKCjZKbeamvelSeXcBKGsc-Yqqd5NYlUW257ETSM> {\n<urn:awp:n:02zAH5QmxcC-BdZritvcpmN619JOdSSWQu5IhZl-knI> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:8LmvZGZJxiaXHCZmWkuBRaikB6O99B6aP7ydJkb7HMY> {\n<urn:awp:n:Ak-PG2Y6BRo1hpCjY2ANPQCxfZAjywixm2TidjAi8tU> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:E0-hch2wNAKuT4iP2evtPL09K-t9jWVQbItMl4I98Ik> {\n<urn:awp:n:K8QaxT_r8WHYO56MXTWSX_Caf41cUwEkukC9FLArcUg> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:jUu4Y8RR3RJq9bPm3v5QmE-bxTfg1NAmUc6dZGdIfE8> {\n<urn:awp:n:XeTRDyq5y3qAPvF3VguNhu3I_rpgWQk7uH2CBHomKCE> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:Uw-Sx_YE-2tQxcqRoWDUa-Lqqsd1WZpL99N0JJm93xY> {\n<urn:awp:n:DjhSTBeuUmRkASE5zYwcEihOpyMr_DMn0Cl0cuGmGwY> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:yotnf5gXCTEIy45wdLCzojSfHkEPZKBpF42xhpAEo58> {\n<urn:awp:n:uXNocXXKk2Q7qcCRjzbNHXS3UNqo4NWGIsiPpEjm_Hc> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:AuEo-lVuuyAOioY2jLSpHYOwMFcefmD5AvihZyvFyHc> {\n<urn:awp:n:GEIbJw0AS5J56JUVABu3Z4MZc9F0Ezw9sWxsujPDo0c> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:lZchcvkyiSD7_mBstR9SbVlwtG1sCNwYdPnrrLE6aTg> {\n<urn:awp:n:qPgza4ROTqUKVBlnIHPcAWilrIFkX1N25nxDL0l9yXc> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:r6a27CQBrXS8Q82tWqyCDlJxQrERKrKYIBI8D6p2E_I> {\n<urn:awp:n:ybtvR6n2lV5Q2-51Xqq635x-QEFdmduFl2boVeVq23s> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:YMm38xcMoh9HM7C8Y2KvCO6a5Z0eeeMAv1ehHsNZycY> {\n<urn:awp:n:PIUjl2BLWxtkD5z36ccSswkwQLE14kVSWrTWCOVXtdc> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n<urn:awp:n:ovp_31YvFMZV-8tVuCkIJw7wu-cY0sczcqyEpObP9yI> {\n<urn:awp:n:eIhyIuryQYDrRFsWkr30jJ6UN3qeNHkrpIPtRRaZV38> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IjJnZGZKN2praWxzLWs3dXlyYXBTYUJ2Z0dHUTN4QnM2SnRBZWNHQUhPUDgiLCJ0eXAiOiJhd3Atc3RhdGVtZW50K2p3cyJ9.eyJpZCI6InVybjpwYXl3ZWxsOmluY29tZSIsImlzc3VlciI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJjbGFpbVR5cGUiOiJpbmNvbWUiLCJtZXRob2QiOiJyZWNvcmRlZC1ieS1hdXRob3JpdHkifQ.1bzWJlac5UNeUA9iOFPGgB5rYNNvL8JbugPtT4B13NSjwLnbzPHhKFgNEdUYLEdhg_WUOiI8RvrgoVfZlQIeBw\"\n}\n",
+        "attachments": [],
+        "id": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+        "from": "Sam’s agent",
+        "to": "The fictional lender’s agent",
+        "kind": "propose",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Arrived over direct-local/0.1. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From Sam’s agent to The fictional lender’s agent; propose; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+              "id": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+              "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+              "kind": "propose",
+              "from": {
+                "actor": "https://agents.hostco.example/sam#agent",
+                "onBehalfOf": "https://sam.example/#me",
+                "operator": "https://agents.hostco.example/#org"
+              },
+              "to": {
+                "actor": "https://northbank.example/agents/intake#agent",
+                "party": "https://northbank.example/#org"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:66c273fc09248c340b3d77a39b3825734581106b6c792fb527596759ab166910"
+          },
+          "authority": {
+            "present": false,
+            "summary": "No statement of who the sender acts for."
+          },
+          "content": {
+            "present": true,
+            "summary": "An offer for Mortgage decision in principle, with terms (round 1). It also carries untrusted free text; the original is available separately as content.",
+            "raw": {
+              "operation": {
+                "id": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "version": "0.1"
+              },
+              "terms": {
+                "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+                "propertyPrice": 450000,
+                "loanAmount": 380000,
+                "currency": "USD",
+                "applicant": "https://sam.example/#me",
+                "synthetic": true
+              },
+              "termsDigest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59",
+              "round": 1
+            },
+            "digest": "sha-256:ab87cc1fe7492e6d1b354b7cbe19e850f8f9f164e5253f77798fd1da40662a09",
+            "untrusted": [
+              {
+                "path": "operation.id",
+                "text": "https://w3id.org/jeswr/awp#op/mortgage-prequalification"
+              },
+              {
+                "path": "terms.model",
+                "text": "https://w3id.org/jeswr/awp#model/mortgage-application"
+              },
+              {
+                "path": "terms.applicant",
+                "text": "https://sam.example/#me"
+              },
+              {
+                "path": "termsDigest",
+                "text": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59"
+              }
+            ]
+          },
+          "evidence": {
+            "present": true,
+            "summary": "17 statement(s) signed by their sources: income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider; income from The fictional payroll provider.",
+            "raw": [
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              },
+              {
+                "id": "urn:paywell:income",
+                "issuer": "https://paywell.example/#org",
+                "claimType": "income",
+                "method": "recorded-by-authority"
+              }
+            ],
+            "digest": "sha-256:e2a430e324bb89fc5c335dd3b29dd782d964641bbf1d0371b96dcf20f962a918"
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+              "propertyPrice": 450000,
+              "loanAmount": 380000,
+              "currency": "USD",
+              "applicant": "https://sam.example/#me",
+              "synthetic": true
+            },
+            "digest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59"
+          },
+          "provenance": {
+            "present": true,
+            "summary": "Opens or continues the conversation. The statements were issued by their sources and are relayed, not authored, by Sam’s agent; as of .",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0001",
+              "statements": [
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                },
+                {
+                  "id": "urn:paywell:income",
+                  "issuer": "https://paywell.example/#org",
+                  "issuedAt": null,
+                  "asOf": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "A propose message from Sam’s agent reaches the inbound gate.",
+      "gateRun": 1
+    },
+    {
+      "seq": 12,
+      "step": 5,
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-1"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-IN-1"
+        }
+      ],
+      "reason": "bounds-exceeded",
+      "caption": "Integrity fails: too many evidence items.",
+      "gateRun": 1
+    },
+    {
+      "seq": 13,
+      "step": 5,
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "fail",
+      "outcome": "refuse",
+      "messageId": "urn:awp:engine-mortgage-envelope-refusals-too-many-items:sam-agent:0002",
+      "reason": "bounds-exceeded",
+      "caption": "The message is refused (bounds-exceeded: too many evidence items); the core never sees it.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:7c054088a0a6946881f4e76efa963f095508b0cc77e6916e4dd81b4ca2c7f9d6"
+      ]
+    }
+  ],
+  "linkedTable": "linked/mortgage-envelope-refusals--baseline.json"
+}

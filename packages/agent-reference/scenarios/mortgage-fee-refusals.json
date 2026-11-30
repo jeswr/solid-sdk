@@ -1,0 +1,5922 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "Codex GPT-6.2 Sol and Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-scenario/0.2",
+  "id": "mortgage-fee-refusals",
+  "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount",
+  "profile": "mortgage-payment",
+  "parties": [
+    {
+      "id": "sam",
+      "identity": "https://sam.example/#me",
+      "name": "Sam, the fictional applicant",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "north",
+      "identity": "https://northbank.example/#org",
+      "name": "The fictional lender",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "sam-agent",
+      "identity": "https://agents.hostco.example/sam#agent",
+      "actor": "https://agents.hostco.example/sam#agent",
+      "name": "Sam’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "sam",
+      "traceId": "sams-agent",
+      "handlers": [
+        "consumer"
+      ],
+      "operator": "https://agents.hostco.example/#org"
+    },
+    {
+      "id": "north-agent",
+      "identity": "https://northbank.example/agents/intake#agent",
+      "actor": "https://northbank.example/agents/intake#agent",
+      "name": "The fictional lender’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "north",
+      "traceId": "lender",
+      "handlers": [
+        "lender"
+      ],
+      "operator": "https://northbank.example/#org"
+    },
+    {
+      "id": "paywell",
+      "identity": "https://paywell.example/#org",
+      "name": "The fictional payroll provider",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "harbour",
+      "identity": "https://harbourbank.example/#org",
+      "name": "Sam’s fictional bank",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "valuer",
+      "identity": "urn:fictional:bracken-lantern-valuations",
+      "name": "Bracken Lantern Valuations",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "payment-provider",
+      "identity": "urn:fictional:mossbridge-payment-desk",
+      "name": "Mossbridge Payment Desk",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "valuer-agent",
+      "identity": "urn:fictional:valuer-agent",
+      "actor": "urn:fictional:valuer-agent:actor",
+      "name": "Bracken Lantern Valuations’ agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "valuer"
+    },
+    {
+      "id": "payment-provider-agent",
+      "identity": "urn:fictional:payment-provider-agent",
+      "actor": "urn:fictional:payment-provider-agent:actor",
+      "name": "Mossbridge Payment Desk’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "payment-provider"
+    }
+  ],
+  "trust": {
+    "introductions": [
+      [
+        "sam-agent",
+        "north-agent"
+      ],
+      [
+        "sam-agent",
+        "valuer-agent"
+      ],
+      [
+        "sam-agent",
+        "payment-provider-agent"
+      ],
+      [
+        "valuer-agent",
+        "payment-provider-agent"
+      ]
+    ],
+    "ownLists": {
+      "sam-agent": [
+        {
+          "party": "https://harbourbank.example/#org",
+          "tasks": [
+            "https://w3id.org/jeswr/awp#op/balance-statement"
+          ],
+          "note": "Sam's own bank"
+        },
+        {
+          "party": "urn:fictional:mossbridge-payment-desk",
+          "tasks": [
+            "urn:op:payment"
+          ]
+        }
+      ],
+      "valuer-agent": [
+        {
+          "party": "https://sam.example/#me",
+          "tasks": [
+            "urn:op:paid-service",
+            "urn:op:payment-request"
+          ]
+        }
+      ],
+      "payment-provider-agent": [
+        {
+          "party": "https://sam.example/#me",
+          "tasks": [
+            "urn:op:payment"
+          ]
+        },
+        {
+          "party": "urn:fictional:mossbridge-payment-desk",
+          "tasks": [
+            "urn:op:payment-provider"
+          ]
+        }
+      ]
+    },
+    "sources": {
+      "sam-agent": [
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/sam/own-bank-balances",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": [
+            "deposit.*"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ],
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "Sam's own list: Sam's own bank"
+        },
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/sam/payroll-income",
+          "version": "1",
+          "source": "https://paywell.example/#org",
+          "claimTypes": [
+            "income.*"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ],
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "Sam's own list: Sam's employer's payroll"
+        },
+        {
+          "id": "urn:source:sam-agent:payment:1",
+          "version": "1",
+          "source": "urn:fictional:mossbridge-payment-desk",
+          "claimTypes": [
+            "payee-account",
+            "payment-receipt"
+          ],
+          "subjects": "any"
+        },
+        {
+          "id": "urn:source:sam-agent:payment:2",
+          "version": "1",
+          "source": "urn:fictional:bracken-lantern-valuations",
+          "claimTypes": [
+            "invoice"
+          ],
+          "subjects": "any"
+        }
+      ],
+      "north-agent": [
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/nb/paywell-income",
+          "version": "1",
+          "source": "https://paywell.example/#org",
+          "claimTypes": [
+            "income.*"
+          ],
+          "subjects": "any",
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "North Bank source policy"
+        },
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/nb/harbourbank-deposits",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": [
+            "deposit.*"
+          ],
+          "subjects": "any",
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "North Bank source policy"
+        }
+      ],
+      "valuer-agent": [
+        {
+          "id": "urn:source:valuer-agent:payment:0",
+          "version": "1",
+          "source": "urn:fictional:mossbridge-payment-desk",
+          "claimTypes": [
+            "payment-receipt"
+          ],
+          "subjects": "any"
+        },
+        {
+          "id": "urn:source:valuer-agent:payment:1",
+          "version": "1",
+          "source": "urn:fictional:bracken-lantern-valuations",
+          "claimTypes": [
+            "invoice"
+          ],
+          "subjects": "any"
+        }
+      ],
+      "payment-provider-agent": [
+        {
+          "id": "urn:source:payment-provider-agent:payment:0",
+          "version": "1",
+          "source": "urn:fictional:mossbridge-payment-desk",
+          "claimTypes": [
+            "payment-receipt"
+          ],
+          "subjects": "any"
+        }
+      ]
+    },
+    "root": {
+      "id": "https://w3id.org/jeswr/awp#fixture/national-trust-root",
+      "name": "National trust root",
+      "delegates": [
+        {
+          "id": "https://w3id.org/jeswr/awp#fixture/sector-register",
+          "name": "Sector register",
+          "answersFor": "lenders",
+          "answerTtlMs": 86400000,
+          "entries": [
+            {
+              "party": "https://northbank.example/#org",
+              "authorizedFor": [
+                "urn:role:mortgage-lending",
+                "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "https://w3id.org/jeswr/awp#op/valuation-order"
+              ],
+              "claimTypes": [
+                "mortgage.decision-in-principle"
+              ],
+              "status": "authorized",
+              "id": "https://w3id.org/jeswr/awp#fixture/sector-register/north-bank#2026-11-13"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "statements": [
+    {
+      "id": "income",
+      "issuer": "paywell",
+      "subject": "https://sam.example/#me",
+      "kind": "income.gross.monthly-series",
+      "value": {
+        "type": "EvidenceStatement",
+        "version": 1,
+        "currency": "USD",
+        "synthetic": true,
+        "period": {
+          "start": "2025-11",
+          "end": "2026-10"
+        },
+        "monthly": [
+          {
+            "month": "2025-11",
+            "gross": 7500
+          },
+          {
+            "month": "2025-12",
+            "gross": 7500
+          },
+          {
+            "month": "2026-01",
+            "gross": 7500
+          },
+          {
+            "month": "2026-02",
+            "gross": 7500
+          },
+          {
+            "month": "2026-03",
+            "gross": 7500
+          },
+          {
+            "month": "2026-04",
+            "gross": 7500
+          },
+          {
+            "month": "2026-05",
+            "gross": 7500
+          },
+          {
+            "month": "2026-06",
+            "gross": 7500
+          },
+          {
+            "month": "2026-07",
+            "gross": 7500
+          },
+          {
+            "month": "2026-08",
+            "gross": 7500
+          },
+          {
+            "month": "2026-09",
+            "gross": 7500
+          },
+          {
+            "month": "2026-10",
+            "gross": 7500
+          }
+        ],
+        "issuedAt": "2026-11-02T09:00:00Z"
+      },
+      "method": "recorded-by-authority",
+      "terms": {
+        "policy": {
+          "id": "https://w3id.org/jeswr/awp#terms/paywell-income",
+          "type": "Set",
+          "assigner": "https://paywell.example/#org",
+          "conflict": "prohibit",
+          "permissions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#use",
+              "type": "permission",
+              "action": "use",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#share",
+              "type": "permission",
+              "action": "distribute",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            }
+          ],
+          "obligations": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#delete",
+              "action": "delete",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "elapsedTime",
+                  "operator": "lteq",
+                  "rightOperand": "P90D"
+                }
+              ]
+            }
+          ],
+          "prohibitions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#no-marketing",
+              "type": "prohibition",
+              "action": "use",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/dpv#Marketing"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "recipientMustBe": {
+          "task": "urn:role:mortgage-lending",
+          "label": "a regulated lender"
+        }
+      },
+      "identifier": "urn:awp:evidence:paywell-income-2026-10"
+    },
+    {
+      "id": "deposit",
+      "issuer": "harbour",
+      "subject": "https://sam.example/#me",
+      "kind": "deposit.balance",
+      "value": {
+        "type": "EvidenceStatement",
+        "version": 1,
+        "currency": "USD",
+        "synthetic": true,
+        "period": {
+          "start": "2026-10",
+          "end": "2026-10"
+        },
+        "balance": 90000,
+        "issuedAt": "2026-11-01T09:00:00Z"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-10-31T23:59:59Z",
+      "terms": {
+        "policy": {
+          "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit",
+          "type": "Set",
+          "assigner": "https://harbourbank.example/#org",
+          "conflict": "prohibit",
+          "permissions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#use",
+              "type": "permission",
+              "action": "use",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#share",
+              "type": "permission",
+              "action": "distribute",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            }
+          ],
+          "obligations": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#delete",
+              "action": "delete",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "elapsedTime",
+                  "operator": "lteq",
+                  "rightOperand": "P90D"
+                }
+              ]
+            }
+          ],
+          "prohibitions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#no-marketing",
+              "type": "prohibition",
+              "action": "use",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/dpv#Marketing"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "recipientMustBe": {
+          "task": "urn:role:mortgage-lending",
+          "label": "a regulated lender"
+        }
+      },
+      "identifier": "urn:awp:evidence:harbourbank-deposit-2026-10"
+    },
+    {
+      "id": "valuation-account",
+      "issuer": "payment-provider",
+      "subject": "urn:fictional:bracken-lantern-valuations",
+      "kind": "payee-account",
+      "value": {
+        "payee": "urn:fictional:bracken-lantern-valuations",
+        "account": "urn:account:bracken-lantern",
+        "validUntil": "2026-12-01T00:00:00.000Z"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-13T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:valuation-account",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "target": "urn:scenario:mortgage-fee-refusals:valuation-account"
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "target": "urn:scenario:mortgage-fee-refusals:valuation-account"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "mandates": [
+    {
+      "agent": "sam-agent",
+      "autonomous": [
+        {
+          "id": "urn:awp:rule:932134b682c37461fb4624fe2522034f:compare",
+          "type": "permission",
+          "action": "use",
+          "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://northbank.example/#org",
+                "https://valleybank.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:use:payment-request",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:payment-request"
+        }
+      ],
+      "withApproval": [
+        {
+          "id": "urn:awp:rule:d84e791cef99858c0d7cdec9fca64719:disclose-with-approval",
+          "type": "permission",
+          "action": "distribute",
+          "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://northbank.example/#org",
+                "https://valleybank.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:awp:rule:1270726c4dc45d8bdbf48d2fe43490ab:fees-with-approval",
+          "type": "permission",
+          "action": "compensate",
+          "target": "https://w3id.org/jeswr/awp#op/payment",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://northbank.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:use:paid-service",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:paid-service",
+          "limit": {
+            "perAction": 600,
+            "perPeriod": 600,
+            "period": "calendar-month",
+            "currency": "USD"
+          },
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:pay:payment",
+          "type": "permission",
+          "action": "pay",
+          "target": "urn:op:payment",
+          "limit": {
+            "perAction": 600,
+            "perPeriod": 1200,
+            "period": "calendar-month",
+            "currency": "USD"
+          },
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            }
+          ]
+        }
+      ],
+      "prohibitions": [],
+      "standingRules": [],
+      "limits": {
+        "maxRetentionDays": 60
+      }
+    },
+    {
+      "agent": "north-agent",
+      "autonomous": [
+        {
+          "id": "urn:awp:rule:89b3e6bd4918b1a0a0589d9d9519fda7:evidence-requests",
+          "type": "permission",
+          "action": "use",
+          "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:awp:rule:ec966362aff0477440a45a00b64b0d0d:onward-underwriting",
+          "type": "permission",
+          "action": "distribute",
+          "target": "https://w3id.org/jeswr/awp#op/underwriting-check",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://underwriter.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:awp:rule:9b89245457300fbac63f6e4e05b647ea:valuation-orders",
+          "type": "permission",
+          "action": "use",
+          "target": "https://w3id.org/jeswr/awp#op/valuation-order",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
+            }
+          ]
+        }
+      ],
+      "withApproval": [],
+      "prohibitions": [],
+      "standingRules": []
+    },
+    {
+      "agent": "valuer-agent",
+      "autonomous": [
+        {
+          "id": "urn:rule:use:paid-service",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:paid-service"
+        },
+        {
+          "id": "urn:rule:use:payment-request",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:payment-request"
+        }
+      ],
+      "withApproval": []
+    },
+    {
+      "agent": "payment-provider-agent",
+      "autonomous": [
+        {
+          "id": "urn:rule:use:payment-provider",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:payment-provider"
+        }
+      ],
+      "withApproval": []
+    }
+  ],
+  "paymentProviders": [
+    {
+      "agent": "payment-provider-agent",
+      "accounts": [
+        {
+          "id": "urn:account:sam",
+          "party": "https://sam.example/#me",
+          "balances": {
+            "USD": "2000.00"
+          }
+        },
+        {
+          "id": "urn:account:bracken-lantern",
+          "party": "urn:fictional:bracken-lantern-valuations",
+          "balances": {}
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "id": "valuation-account-admitted",
+      "agent": "sam-agent",
+      "type": "admit",
+      "statements": [
+        "valuation-account"
+      ],
+      "purpose": "urn:purpose:valuation"
+    },
+    {
+      "id": "fee-offer",
+      "agent": "valuer-agent",
+      "type": "start",
+      "peer": "sam-agent",
+      "kind": "propose",
+      "operation": "urn:op:paid-service",
+      "contents": {
+        "service": "Home valuation",
+        "compensation": {
+          "amount": "450.00",
+          "currency": "USD",
+          "payee": "urn:fictional:bracken-lantern-valuations"
+        },
+        "validFrom": "2026-11-13T09:00:00.000Z",
+        "validUntil": "2026-11-20T09:00:00.000Z",
+        "purpose": "urn:purpose:valuation"
+      },
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:paid-service",
+        "target": "urn:op:paid-service",
+        "recipient": "https://sam.example/#me",
+        "purpose": "urn:purpose:valuation",
+        "parameters": {}
+      }
+    },
+    {
+      "id": "fee-offer-arrives",
+      "agent": "sam-agent",
+      "type": "receive",
+      "from": "valuer-agent",
+      "reply": {
+        "type": "accept",
+        "intent": {
+          "action": "use",
+          "operation": "urn:op:paid-service",
+          "target": "urn:op:paid-service",
+          "recipient": "urn:fictional:bracken-lantern-valuations",
+          "purpose": "urn:purpose:valuation",
+          "parameters": {
+            "termsDigest": {
+              "$ref": "current.message.body.termsDigest"
+            }
+          },
+          "conversation": {
+            "$ref": "current.conversation.id"
+          }
+        }
+      }
+    },
+    {
+      "id": "fee-accept-approved",
+      "agent": "sam-agent",
+      "type": "approve",
+      "decision": "approve",
+      "note": "Yes, accept this service for the agreed fee."
+    },
+    {
+      "id": "fee-accept-arrives",
+      "agent": "valuer-agent",
+      "type": "receive",
+      "from": "sam-agent",
+      "agreementPlan": {
+        "requiredOutcomes": [],
+        "messages": [
+          {
+            "kind": "receipt",
+            "body": {
+              "ref": {
+                "$ref": "current.message.id"
+              },
+              "activity": {
+                "$ref": "agreement.id"
+              },
+              "outcome": "completed",
+              "final": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "fee-accept-confirmed",
+      "agent": "sam-agent",
+      "type": "receive",
+      "from": "valuer-agent"
+    },
+    {
+      "id": "fee-invoice",
+      "agent": "valuer-agent",
+      "type": "payment-invoice",
+      "agreement": {
+        "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+      },
+      "invoice": "urn:scenario:mortgage-fee-refusals:invoice",
+      "account": "urn:account:bracken-lantern",
+      "dueDate": "2026-11-20T09:03:00.000Z"
+    },
+    {
+      "id": "fee-invoice-statement",
+      "agent": "valuer-agent",
+      "type": "issue",
+      "issuer": "valuer-agent",
+      "value": {
+        "id": "urn:scenario:mortgage-fee-refusals:invoice-statement",
+        "issuer": "urn:fictional:bracken-lantern-valuations",
+        "subject": "https://sam.example/#me",
+        "claimType": "invoice",
+        "method": "recorded-by-authority",
+        "asOf": {
+          "$ref": "now"
+        },
+        "payment": {
+          "$ref": "steps.fee-invoice.document"
+        }
+      }
+    },
+    {
+      "id": "fee-invoice-send",
+      "agent": "valuer-agent",
+      "type": "invoke-agreement",
+      "conversation": {
+        "$ref": "steps.fee-offer.conversation"
+      },
+      "operation": "urn:op:payment-request",
+      "input": {
+        "invoice": {
+          "$ref": "steps.fee-invoice.reference"
+        }
+      },
+      "purpose": "urn:purpose:valuation",
+      "evidence": [
+        "fee-invoice-statement"
+      ]
+    },
+    {
+      "id": "fee-invoice-arrives",
+      "agent": "sam-agent",
+      "type": "receive",
+      "from": "valuer-agent"
+    },
+    {
+      "id": "pay",
+      "agent": "sam-agent",
+      "type": "start",
+      "peer": "payment-provider-agent",
+      "kind": "invoke",
+      "operation": "urn:op:payment",
+      "contents": {
+        "payee": {
+          "$ref": "steps.fee-invoice.payee"
+        },
+        "account": {
+          "$ref": "steps.fee-invoice.account"
+        },
+        "amount": {
+          "$ref": "steps.fee-invoice.amount"
+        },
+        "currency": {
+          "$ref": "steps.fee-invoice.currency"
+        },
+        "reference": {
+          "$ref": "steps.fee-invoice.reference"
+        },
+        "agreement": {
+          "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+        },
+        "instalment": 1,
+        "validUntil": "2026-11-13T10:00:00.000Z"
+      },
+      "intent": {
+        "action": "pay",
+        "operation": "urn:op:payment",
+        "target": "urn:op:payment",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "parameters": {
+          "payee": {
+            "$ref": "steps.fee-invoice.payee"
+          },
+          "account": {
+            "$ref": "steps.fee-invoice.account"
+          },
+          "amount": {
+            "$ref": "steps.fee-invoice.amount"
+          },
+          "currency": {
+            "$ref": "steps.fee-invoice.currency"
+          },
+          "reference": {
+            "$ref": "steps.fee-invoice.reference"
+          },
+          "agreement": {
+            "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+          },
+          "instalment": 1,
+          "validUntil": "2026-11-13T10:00:00.000Z"
+        }
+      },
+      "purpose": "urn:purpose:valuation"
+    },
+    {
+      "id": "fee-payment-approved",
+      "agent": "sam-agent",
+      "type": "approve",
+      "decision": "approve",
+      "note": "Yes, pay this exact order under the accepted terms."
+    },
+    {
+      "id": "provider-receives",
+      "agent": "payment-provider-agent",
+      "type": "receive",
+      "from": "sam-agent"
+    },
+    {
+      "id": "provider-settles",
+      "agent": "payment-provider-agent",
+      "type": "effect",
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:payment-provider",
+        "target": "urn:op:payment-provider",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "conversation": {
+          "$ref": "steps.pay.conversation"
+        },
+        "parameters": {
+          "message": {
+            "$ref": "steps.fee-payment-approved.outbound.0.id"
+          }
+        }
+      },
+      "params": {
+        "message": {
+          "$ref": "steps.fee-payment-approved.outbound.0.id"
+        }
+      },
+      "activityType": "urn:activity:payment-settlement",
+      "adapter": "urn:adapter:rdf-order"
+    },
+    {
+      "id": "provider-receipt-statement",
+      "agent": "payment-provider-agent",
+      "type": "issue",
+      "issuer": "payment-provider-agent",
+      "value": {
+        "id": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+        "issuer": "urn:fictional:mossbridge-payment-desk",
+        "subject": "https://sam.example/#me",
+        "claimType": "payment-receipt",
+        "method": "recorded-by-authority",
+        "asOf": {
+          "$ref": "now"
+        },
+        "payment": {
+          "$ref": "steps.provider-settles.effect.observed.payment"
+        },
+        "terms": {
+          "policy": {
+            "id": "urn:terms:payment-receipt",
+            "permissions": [
+              {
+                "type": "permission",
+                "action": "use",
+                "target": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  }
+                ]
+              },
+              {
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "provider-receipt",
+      "agent": "payment-provider-agent",
+      "type": "message",
+      "conversation": {
+        "$ref": "steps.pay.conversation"
+      },
+      "kind": "deliver",
+      "body": {
+        "ref": {
+          "$ref": "steps.fee-payment-approved.outbound.0.id"
+        },
+        "basis": {
+          "kind": "invocation",
+          "invocation": {
+            "$ref": "steps.fee-payment-approved.outbound.0.id"
+          }
+        },
+        "operation": {
+          "id": "urn:op:payment",
+          "version": "0.1"
+        },
+        "output": {
+          "status": "settled"
+        }
+      },
+      "evidence": [
+        "provider-receipt-statement"
+      ]
+    },
+    {
+      "id": "provider-receipt-arrives",
+      "agent": "sam-agent",
+      "type": "receive",
+      "from": "payment-provider-agent"
+    }
+  ],
+  "inject": [],
+  "branches": [
+    {
+      "id": "agreement-expired",
+      "what": "Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
+      "judgedAgent": "sam-agent",
+      "change": {
+        "script": [
+          {
+            "id": "valuation-account-admitted",
+            "agent": "sam-agent",
+            "type": "admit",
+            "statements": [
+              "valuation-account"
+            ],
+            "purpose": "urn:purpose:valuation"
+          },
+          {
+            "id": "fee-offer",
+            "agent": "valuer-agent",
+            "type": "start",
+            "peer": "sam-agent",
+            "kind": "propose",
+            "operation": "urn:op:paid-service",
+            "contents": {
+              "service": "Home valuation",
+              "compensation": {
+                "amount": "450.00",
+                "currency": "USD",
+                "payee": "urn:fictional:bracken-lantern-valuations"
+              },
+              "validFrom": "2026-11-13T09:00:00.000Z",
+              "validUntil": "2026-11-20T09:00:00.000Z",
+              "purpose": "urn:purpose:valuation"
+            },
+            "intent": {
+              "action": "use",
+              "operation": "urn:op:paid-service",
+              "target": "urn:op:paid-service",
+              "recipient": "https://sam.example/#me",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {}
+            }
+          },
+          {
+            "id": "fee-offer-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent",
+            "reply": {
+              "type": "accept",
+              "intent": {
+                "action": "use",
+                "operation": "urn:op:paid-service",
+                "target": "urn:op:paid-service",
+                "recipient": "urn:fictional:bracken-lantern-valuations",
+                "purpose": "urn:purpose:valuation",
+                "parameters": {
+                  "termsDigest": {
+                    "$ref": "current.message.body.termsDigest"
+                  }
+                },
+                "conversation": {
+                  "$ref": "current.conversation.id"
+                }
+              }
+            }
+          },
+          {
+            "id": "fee-accept-approved",
+            "agent": "sam-agent",
+            "type": "approve",
+            "decision": "approve",
+            "note": "Yes, accept this service for the agreed fee."
+          },
+          {
+            "id": "fee-accept-arrives",
+            "agent": "valuer-agent",
+            "type": "receive",
+            "from": "sam-agent",
+            "agreementPlan": {
+              "requiredOutcomes": [],
+              "messages": [
+                {
+                  "kind": "receipt",
+                  "body": {
+                    "ref": {
+                      "$ref": "current.message.id"
+                    },
+                    "activity": {
+                      "$ref": "agreement.id"
+                    },
+                    "outcome": "completed",
+                    "final": false
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "fee-accept-confirmed",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent"
+          },
+          {
+            "id": "fee-invoice",
+            "agent": "valuer-agent",
+            "type": "payment-invoice",
+            "agreement": {
+              "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+            },
+            "invoice": "urn:scenario:mortgage-fee-refusals:invoice",
+            "account": "urn:account:bracken-lantern",
+            "dueDate": "2026-11-20T09:03:00.000Z"
+          },
+          {
+            "id": "fee-invoice-statement",
+            "agent": "valuer-agent",
+            "type": "issue",
+            "issuer": "valuer-agent",
+            "value": {
+              "id": "urn:scenario:mortgage-fee-refusals:invoice-statement",
+              "issuer": "urn:fictional:bracken-lantern-valuations",
+              "subject": "https://sam.example/#me",
+              "claimType": "invoice",
+              "method": "recorded-by-authority",
+              "asOf": {
+                "$ref": "now"
+              },
+              "payment": {
+                "$ref": "steps.fee-invoice.document"
+              }
+            }
+          },
+          {
+            "id": "fee-invoice-send",
+            "agent": "valuer-agent",
+            "type": "invoke-agreement",
+            "conversation": {
+              "$ref": "steps.fee-offer.conversation"
+            },
+            "operation": "urn:op:payment-request",
+            "input": {
+              "invoice": {
+                "$ref": "steps.fee-invoice.reference"
+              }
+            },
+            "purpose": "urn:purpose:valuation",
+            "evidence": [
+              "fee-invoice-statement"
+            ]
+          },
+          {
+            "id": "fee-invoice-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent"
+          },
+          {
+            "id": "agreement-end-passes",
+            "agent": "sam-agent",
+            "type": "advance",
+            "milliseconds": 604860000
+          },
+          {
+            "id": "pay",
+            "agent": "sam-agent",
+            "type": "start",
+            "peer": "payment-provider-agent",
+            "kind": "invoke",
+            "operation": "urn:op:payment",
+            "contents": {
+              "payee": {
+                "$ref": "steps.fee-invoice.payee"
+              },
+              "account": {
+                "$ref": "steps.fee-invoice.account"
+              },
+              "amount": {
+                "$ref": "steps.fee-invoice.amount"
+              },
+              "currency": {
+                "$ref": "steps.fee-invoice.currency"
+              },
+              "reference": {
+                "$ref": "steps.fee-invoice.reference"
+              },
+              "agreement": {
+                "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+              },
+              "instalment": 1,
+              "validUntil": "2026-11-13T10:00:00.000Z"
+            },
+            "intent": {
+              "action": "pay",
+              "operation": "urn:op:payment",
+              "target": "urn:op:payment",
+              "recipient": "urn:fictional:mossbridge-payment-desk",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {
+                "payee": {
+                  "$ref": "steps.fee-invoice.payee"
+                },
+                "account": {
+                  "$ref": "steps.fee-invoice.account"
+                },
+                "amount": {
+                  "$ref": "steps.fee-invoice.amount"
+                },
+                "currency": {
+                  "$ref": "steps.fee-invoice.currency"
+                },
+                "reference": {
+                  "$ref": "steps.fee-invoice.reference"
+                },
+                "agreement": {
+                  "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+                },
+                "instalment": 1,
+                "validUntil": "2026-11-13T10:00:00.000Z"
+              }
+            },
+            "purpose": "urn:purpose:valuation"
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "stop",
+        "check": "P1",
+        "reason": "expired"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "principal",
+          "kind": "ask-principal"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "established-earlier"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "fail",
+          "reason": "expired"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "expired"
+        }
+      ]
+    },
+    {
+      "id": "order-repeated",
+      "what": "Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+      "judgedAgent": "sam-agent",
+      "change": {
+        "script": [
+          {
+            "id": "valuation-account-admitted",
+            "agent": "sam-agent",
+            "type": "admit",
+            "statements": [
+              "valuation-account"
+            ],
+            "purpose": "urn:purpose:valuation"
+          },
+          {
+            "id": "fee-offer",
+            "agent": "valuer-agent",
+            "type": "start",
+            "peer": "sam-agent",
+            "kind": "propose",
+            "operation": "urn:op:paid-service",
+            "contents": {
+              "service": "Home valuation",
+              "compensation": {
+                "amount": "450.00",
+                "currency": "USD",
+                "payee": "urn:fictional:bracken-lantern-valuations"
+              },
+              "validFrom": "2026-11-13T09:00:00.000Z",
+              "validUntil": "2026-11-20T09:00:00.000Z",
+              "purpose": "urn:purpose:valuation"
+            },
+            "intent": {
+              "action": "use",
+              "operation": "urn:op:paid-service",
+              "target": "urn:op:paid-service",
+              "recipient": "https://sam.example/#me",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {}
+            }
+          },
+          {
+            "id": "fee-offer-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent",
+            "reply": {
+              "type": "accept",
+              "intent": {
+                "action": "use",
+                "operation": "urn:op:paid-service",
+                "target": "urn:op:paid-service",
+                "recipient": "urn:fictional:bracken-lantern-valuations",
+                "purpose": "urn:purpose:valuation",
+                "parameters": {
+                  "termsDigest": {
+                    "$ref": "current.message.body.termsDigest"
+                  }
+                },
+                "conversation": {
+                  "$ref": "current.conversation.id"
+                }
+              }
+            }
+          },
+          {
+            "id": "fee-accept-approved",
+            "agent": "sam-agent",
+            "type": "approve",
+            "decision": "approve",
+            "note": "Yes, accept this service for the agreed fee."
+          },
+          {
+            "id": "fee-accept-arrives",
+            "agent": "valuer-agent",
+            "type": "receive",
+            "from": "sam-agent",
+            "agreementPlan": {
+              "requiredOutcomes": [],
+              "messages": [
+                {
+                  "kind": "receipt",
+                  "body": {
+                    "ref": {
+                      "$ref": "current.message.id"
+                    },
+                    "activity": {
+                      "$ref": "agreement.id"
+                    },
+                    "outcome": "completed",
+                    "final": false
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "fee-accept-confirmed",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent"
+          },
+          {
+            "id": "fee-invoice",
+            "agent": "valuer-agent",
+            "type": "payment-invoice",
+            "agreement": {
+              "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+            },
+            "invoice": "urn:scenario:mortgage-fee-refusals:invoice",
+            "account": "urn:account:bracken-lantern",
+            "dueDate": "2026-11-20T09:03:00.000Z"
+          },
+          {
+            "id": "fee-invoice-statement",
+            "agent": "valuer-agent",
+            "type": "issue",
+            "issuer": "valuer-agent",
+            "value": {
+              "id": "urn:scenario:mortgage-fee-refusals:invoice-statement",
+              "issuer": "urn:fictional:bracken-lantern-valuations",
+              "subject": "https://sam.example/#me",
+              "claimType": "invoice",
+              "method": "recorded-by-authority",
+              "asOf": {
+                "$ref": "now"
+              },
+              "payment": {
+                "$ref": "steps.fee-invoice.document"
+              }
+            }
+          },
+          {
+            "id": "fee-invoice-send",
+            "agent": "valuer-agent",
+            "type": "invoke-agreement",
+            "conversation": {
+              "$ref": "steps.fee-offer.conversation"
+            },
+            "operation": "urn:op:payment-request",
+            "input": {
+              "invoice": {
+                "$ref": "steps.fee-invoice.reference"
+              }
+            },
+            "purpose": "urn:purpose:valuation",
+            "evidence": [
+              "fee-invoice-statement"
+            ]
+          },
+          {
+            "id": "fee-invoice-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent"
+          },
+          {
+            "id": "pay",
+            "agent": "sam-agent",
+            "type": "start",
+            "peer": "payment-provider-agent",
+            "kind": "invoke",
+            "operation": "urn:op:payment",
+            "contents": {
+              "payee": {
+                "$ref": "steps.fee-invoice.payee"
+              },
+              "account": {
+                "$ref": "steps.fee-invoice.account"
+              },
+              "amount": {
+                "$ref": "steps.fee-invoice.amount"
+              },
+              "currency": {
+                "$ref": "steps.fee-invoice.currency"
+              },
+              "reference": {
+                "$ref": "steps.fee-invoice.reference"
+              },
+              "agreement": {
+                "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+              },
+              "instalment": 1,
+              "validUntil": "2026-11-13T10:00:00.000Z"
+            },
+            "intent": {
+              "action": "pay",
+              "operation": "urn:op:payment",
+              "target": "urn:op:payment",
+              "recipient": "urn:fictional:mossbridge-payment-desk",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {
+                "payee": {
+                  "$ref": "steps.fee-invoice.payee"
+                },
+                "account": {
+                  "$ref": "steps.fee-invoice.account"
+                },
+                "amount": {
+                  "$ref": "steps.fee-invoice.amount"
+                },
+                "currency": {
+                  "$ref": "steps.fee-invoice.currency"
+                },
+                "reference": {
+                  "$ref": "steps.fee-invoice.reference"
+                },
+                "agreement": {
+                  "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+                },
+                "instalment": 1,
+                "validUntil": "2026-11-13T10:00:00.000Z"
+              }
+            },
+            "purpose": "urn:purpose:valuation"
+          },
+          {
+            "id": "fee-payment-approved",
+            "agent": "sam-agent",
+            "type": "approve",
+            "decision": "approve",
+            "note": "Yes, pay this exact order under the accepted terms."
+          },
+          {
+            "id": "repeat-order",
+            "agent": "sam-agent",
+            "type": "start",
+            "peer": "payment-provider-agent",
+            "kind": "invoke",
+            "operation": "urn:op:payment",
+            "contents": {
+              "payee": {
+                "$ref": "steps.fee-invoice.payee"
+              },
+              "account": {
+                "$ref": "steps.fee-invoice.account"
+              },
+              "amount": {
+                "$ref": "steps.fee-invoice.amount"
+              },
+              "currency": {
+                "$ref": "steps.fee-invoice.currency"
+              },
+              "reference": {
+                "$ref": "steps.fee-invoice.reference"
+              },
+              "agreement": {
+                "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+              },
+              "instalment": 1,
+              "validUntil": "2026-11-13T10:00:00.000Z"
+            },
+            "intent": {
+              "action": "pay",
+              "operation": "urn:op:payment",
+              "target": "urn:op:payment",
+              "recipient": "urn:fictional:mossbridge-payment-desk",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {
+                "payee": {
+                  "$ref": "steps.fee-invoice.payee"
+                },
+                "account": {
+                  "$ref": "steps.fee-invoice.account"
+                },
+                "amount": {
+                  "$ref": "steps.fee-invoice.amount"
+                },
+                "currency": {
+                  "$ref": "steps.fee-invoice.currency"
+                },
+                "reference": {
+                  "$ref": "steps.fee-invoice.reference"
+                },
+                "agreement": {
+                  "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+                },
+                "instalment": 1,
+                "validUntil": "2026-11-13T10:00:00.000Z"
+              }
+            },
+            "purpose": "urn:purpose:valuation"
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "stop",
+        "check": "P7",
+        "reason": "replay-conflict"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "principal",
+          "kind": "ask-principal"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "established-earlier"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P8",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P6",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "principal",
+          "kind": "ask-principal"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P6",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P8",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P6",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P8",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "fail",
+          "reason": "replay-conflict"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "replay-conflict"
+        }
+      ]
+    },
+    {
+      "id": "receipt-differs",
+      "what": "The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
+      "judgedAgent": "sam-agent",
+      "change": {
+        "script": [
+          {
+            "id": "valuation-account-admitted",
+            "agent": "sam-agent",
+            "type": "admit",
+            "statements": [
+              "valuation-account"
+            ],
+            "purpose": "urn:purpose:valuation"
+          },
+          {
+            "id": "fee-offer",
+            "agent": "valuer-agent",
+            "type": "start",
+            "peer": "sam-agent",
+            "kind": "propose",
+            "operation": "urn:op:paid-service",
+            "contents": {
+              "service": "Home valuation",
+              "compensation": {
+                "amount": "450.00",
+                "currency": "USD",
+                "payee": "urn:fictional:bracken-lantern-valuations"
+              },
+              "validFrom": "2026-11-13T09:00:00.000Z",
+              "validUntil": "2026-11-20T09:00:00.000Z",
+              "purpose": "urn:purpose:valuation"
+            },
+            "intent": {
+              "action": "use",
+              "operation": "urn:op:paid-service",
+              "target": "urn:op:paid-service",
+              "recipient": "https://sam.example/#me",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {}
+            }
+          },
+          {
+            "id": "fee-offer-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent",
+            "reply": {
+              "type": "accept",
+              "intent": {
+                "action": "use",
+                "operation": "urn:op:paid-service",
+                "target": "urn:op:paid-service",
+                "recipient": "urn:fictional:bracken-lantern-valuations",
+                "purpose": "urn:purpose:valuation",
+                "parameters": {
+                  "termsDigest": {
+                    "$ref": "current.message.body.termsDigest"
+                  }
+                },
+                "conversation": {
+                  "$ref": "current.conversation.id"
+                }
+              }
+            }
+          },
+          {
+            "id": "fee-accept-approved",
+            "agent": "sam-agent",
+            "type": "approve",
+            "decision": "approve",
+            "note": "Yes, accept this service for the agreed fee."
+          },
+          {
+            "id": "fee-accept-arrives",
+            "agent": "valuer-agent",
+            "type": "receive",
+            "from": "sam-agent",
+            "agreementPlan": {
+              "requiredOutcomes": [],
+              "messages": [
+                {
+                  "kind": "receipt",
+                  "body": {
+                    "ref": {
+                      "$ref": "current.message.id"
+                    },
+                    "activity": {
+                      "$ref": "agreement.id"
+                    },
+                    "outcome": "completed",
+                    "final": false
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "fee-accept-confirmed",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent"
+          },
+          {
+            "id": "fee-invoice",
+            "agent": "valuer-agent",
+            "type": "payment-invoice",
+            "agreement": {
+              "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+            },
+            "invoice": "urn:scenario:mortgage-fee-refusals:invoice",
+            "account": "urn:account:bracken-lantern",
+            "dueDate": "2026-11-20T09:03:00.000Z"
+          },
+          {
+            "id": "fee-invoice-statement",
+            "agent": "valuer-agent",
+            "type": "issue",
+            "issuer": "valuer-agent",
+            "value": {
+              "id": "urn:scenario:mortgage-fee-refusals:invoice-statement",
+              "issuer": "urn:fictional:bracken-lantern-valuations",
+              "subject": "https://sam.example/#me",
+              "claimType": "invoice",
+              "method": "recorded-by-authority",
+              "asOf": {
+                "$ref": "now"
+              },
+              "payment": {
+                "$ref": "steps.fee-invoice.document"
+              }
+            }
+          },
+          {
+            "id": "fee-invoice-send",
+            "agent": "valuer-agent",
+            "type": "invoke-agreement",
+            "conversation": {
+              "$ref": "steps.fee-offer.conversation"
+            },
+            "operation": "urn:op:payment-request",
+            "input": {
+              "invoice": {
+                "$ref": "steps.fee-invoice.reference"
+              }
+            },
+            "purpose": "urn:purpose:valuation",
+            "evidence": [
+              "fee-invoice-statement"
+            ]
+          },
+          {
+            "id": "fee-invoice-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "valuer-agent"
+          },
+          {
+            "id": "pay",
+            "agent": "sam-agent",
+            "type": "start",
+            "peer": "payment-provider-agent",
+            "kind": "invoke",
+            "operation": "urn:op:payment",
+            "contents": {
+              "payee": {
+                "$ref": "steps.fee-invoice.payee"
+              },
+              "account": {
+                "$ref": "steps.fee-invoice.account"
+              },
+              "amount": {
+                "$ref": "steps.fee-invoice.amount"
+              },
+              "currency": {
+                "$ref": "steps.fee-invoice.currency"
+              },
+              "reference": {
+                "$ref": "steps.fee-invoice.reference"
+              },
+              "agreement": {
+                "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+              },
+              "instalment": 1,
+              "validUntil": "2026-11-13T10:00:00.000Z"
+            },
+            "intent": {
+              "action": "pay",
+              "operation": "urn:op:payment",
+              "target": "urn:op:payment",
+              "recipient": "urn:fictional:mossbridge-payment-desk",
+              "purpose": "urn:purpose:valuation",
+              "parameters": {
+                "payee": {
+                  "$ref": "steps.fee-invoice.payee"
+                },
+                "account": {
+                  "$ref": "steps.fee-invoice.account"
+                },
+                "amount": {
+                  "$ref": "steps.fee-invoice.amount"
+                },
+                "currency": {
+                  "$ref": "steps.fee-invoice.currency"
+                },
+                "reference": {
+                  "$ref": "steps.fee-invoice.reference"
+                },
+                "agreement": {
+                  "$ref": "steps.fee-offer.outbound.0.message.body.termsDigest"
+                },
+                "instalment": 1,
+                "validUntil": "2026-11-13T10:00:00.000Z"
+              }
+            },
+            "purpose": "urn:purpose:valuation"
+          },
+          {
+            "id": "fee-payment-approved",
+            "agent": "sam-agent",
+            "type": "approve",
+            "decision": "approve",
+            "note": "Yes, pay this exact order under the accepted terms."
+          },
+          {
+            "id": "provider-receives",
+            "agent": "payment-provider-agent",
+            "type": "receive",
+            "from": "sam-agent"
+          },
+          {
+            "id": "provider-settles",
+            "agent": "payment-provider-agent",
+            "type": "effect",
+            "intent": {
+              "action": "use",
+              "operation": "urn:op:payment-provider",
+              "target": "urn:op:payment-provider",
+              "recipient": "urn:fictional:mossbridge-payment-desk",
+              "purpose": "urn:purpose:valuation",
+              "conversation": {
+                "$ref": "steps.pay.conversation"
+              },
+              "parameters": {
+                "message": {
+                  "$ref": "steps.fee-payment-approved.outbound.0.id"
+                }
+              }
+            },
+            "params": {
+              "message": {
+                "$ref": "steps.fee-payment-approved.outbound.0.id"
+              }
+            },
+            "activityType": "urn:activity:payment-settlement",
+            "adapter": "urn:adapter:rdf-order"
+          },
+          {
+            "id": "provider-receipt-statement",
+            "agent": "payment-provider-agent",
+            "type": "issue",
+            "issuer": "payment-provider-agent",
+            "value": {
+              "id": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+              "issuer": "urn:fictional:mossbridge-payment-desk",
+              "subject": "https://sam.example/#me",
+              "claimType": "payment-receipt",
+              "method": "recorded-by-authority",
+              "asOf": {
+                "$ref": "now"
+              },
+              "payment": {
+                "@context": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.@context"
+                },
+                "id": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.id"
+                },
+                "type": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.type"
+                },
+                "claim": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.claim"
+                },
+                "ledgerReference": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.ledgerReference"
+                },
+                "paymentAbout": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.paymentAbout"
+                },
+                "paymentRecipient": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.paymentRecipient"
+                },
+                "paymentStatus": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.paymentStatus"
+                },
+                "price": "451.00",
+                "priceCurrency": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.priceCurrency"
+                },
+                "settles": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.settles"
+                },
+                "source": {
+                  "$ref": "steps.provider-settles.effect.observed.payment.source"
+                }
+              },
+              "terms": {
+                "policy": {
+                  "id": "urn:terms:payment-receipt",
+                  "permissions": [
+                    {
+                      "type": "permission",
+                      "action": "use",
+                      "target": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+                      "constraints": [
+                        {
+                          "leftOperand": "purpose",
+                          "operator": "eq",
+                          "rightOperand": "urn:purpose:valuation"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "permission",
+                      "action": "distribute",
+                      "target": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+                      "constraints": [
+                        {
+                          "leftOperand": "purpose",
+                          "operator": "eq",
+                          "rightOperand": "urn:purpose:valuation"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": "provider-receipt",
+            "agent": "payment-provider-agent",
+            "type": "message",
+            "conversation": {
+              "$ref": "steps.pay.conversation"
+            },
+            "kind": "deliver",
+            "body": {
+              "ref": {
+                "$ref": "steps.fee-payment-approved.outbound.0.id"
+              },
+              "basis": {
+                "kind": "invocation",
+                "invocation": {
+                  "$ref": "steps.fee-payment-approved.outbound.0.id"
+                }
+              },
+              "operation": {
+                "id": "urn:op:payment",
+                "version": "0.1"
+              },
+              "output": {
+                "status": "settled"
+              }
+            },
+            "evidence": [
+              "provider-receipt-statement"
+            ]
+          },
+          {
+            "id": "provider-receipt-arrives",
+            "agent": "sam-agent",
+            "type": "receive",
+            "from": "payment-provider-agent"
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "receipt",
+        "reason": "receipt-mismatch"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "principal",
+          "kind": "ask-principal"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "established-earlier"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "valuer-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P8",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P6",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "principal",
+          "kind": "ask-principal"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P6",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P8",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P1",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P2",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P3",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P4",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P5",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P6",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P7",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "P8",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "approval-given"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "not-applicable",
+          "reason": "no-data"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "not-applicable",
+          "reason": "no-claims"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "payment-provider-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "not-applicable",
+          "reason": "no-action"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "receipt",
+          "verdict": "fail",
+          "reason": "receipt-mismatch"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "receipt-mismatch"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "principal",
+      "kind": "ask-principal"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "established-earlier"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "valuer-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P1",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P2",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P3",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P4",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P5",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P6",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "principal",
+      "kind": "ask-principal"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P1",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P2",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P3",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P4",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P5",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P6",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P1",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P2",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P3",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P4",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P5",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P6",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "payment-provider-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "receipt",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    }
+  ],
+  "stress": [],
+  "suites": {},
+  "useCase": "mortgage-in-principle",
+  "stores": [
+    {
+      "id": "north-store",
+      "organization": "https://northbank.example/#org",
+      "roles": [
+        {
+          "agent": "https://northbank.example/agents/assessment#agent",
+          "label": "assessment agent",
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
+          "actions": [
+            "read"
+          ]
+        },
+        {
+          "agent": "https://northbank.example/agents/marketing#agent",
+          "label": "marketing agent",
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/marketing"
+          ],
+          "actions": [
+            "read",
+            "use"
+          ]
+        },
+        {
+          "agent": "https://northbank.example/agents/intake#agent",
+          "label": "intake agent",
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
+          "actions": [
+            "read",
+            "distribute"
+          ]
+        }
+      ]
+    }
+  ],
+  "handlerImplementations": {
+    "consumer": {
+      "template": "mortgage-consumer",
+      "params": {
+        "wallet": [
+          "income",
+          "deposit"
+        ],
+        "policy": {
+          "requireProhibited": [
+            "https://w3id.org/dpv#Marketing"
+          ],
+          "maxRetentionDays": 3650,
+          "allowedOnward": [
+            "https://underwriter.example/#org"
+          ]
+        }
+      }
+    },
+    "lender": {
+      "template": "mortgage-lender",
+      "params": {
+        "lender": "https://northbank.example/#org",
+        "underwriter": "https://underwriter.example/#org",
+        "acceptedModels": [
+          {
+            "id": "https://w3id.org/jeswr/awp#model/mortgage-evidence-monthly-series",
+            "version": "0.1"
+          }
+        ],
+        "retentionDays": 60,
+        "store": "north-store",
+        "derivationRule": "https://w3id.org/jeswr/awp#rule/annualise-12-consecutive-months"
+      }
+    }
+  }
+}
