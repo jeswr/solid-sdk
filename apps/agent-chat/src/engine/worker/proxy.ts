@@ -35,6 +35,7 @@ export class WorkerHost {
   #view!: HostView;
   #catalogue!: Catalogue;
   #failure?: Error;
+  #flushBeforeYield?: () => Promise<void>;
 
   private constructor(
     private readonly endpoint: ClientEndpoint,
@@ -63,7 +64,7 @@ export class WorkerHost {
     }
   }
 
-  #request<T>(message: ToHost, authorize?: Authorize): Promise<T> {
+  #request<T>(message: Extract<ToHost, { id: number }>, authorize?: Authorize): Promise<T> {
     if (this.#failure) return Promise.reject(this.#failure);
     return new Promise((resolve, reject) => {
       const { id } = message;
@@ -89,7 +90,7 @@ export class WorkerHost {
       command,
       args,
       verify: !!authorize,
-    } as ToHost;
+    } as Extract<ToHost, { type: "call" }>;
     return this.#request(message, authorize);
   }
 
@@ -98,6 +99,16 @@ export class WorkerHost {
     if (message.type === "state") {
       this.#view = message.view;
       this.#notify();
+      return;
+    }
+    if (message.type === "flush-chat") {
+      const ok = await Promise.resolve()
+        .then(() => this.#flushBeforeYield?.())
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!this.#failure) this.endpoint.postMessage({ type: "chat-flushed", ok });
       return;
     }
     if (message.type === "verify") {
@@ -266,6 +277,15 @@ export class WorkerHost {
 
   stop() {
     return this.#call("stop", []);
+  }
+
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver = false): void {
+    if (!this.#failure)
+      this.endpoint.postMessage({ type: "tab", hidden, verificationOpen, takeOver });
+  }
+
+  beforeTabHandover(flush: () => Promise<void>): void {
+    this.#flushBeforeYield = flush;
   }
 
   resume(authorize = this.authorize) {

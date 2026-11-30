@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
 import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
@@ -37,6 +37,7 @@ export function App({
   const resume = useSigning(engine.demoMode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
+  const wantsTakeover = useRef(restoring === true);
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
   const pending = state.pending;
@@ -62,6 +63,32 @@ export function App({
 
   const starting = !opened && !state.startupError;
   const ready = opened && !state.startupError;
+  const verificationOpen = Boolean(
+    showSheet ||
+      (state.needsSetup && view === "chat") ||
+      resume.locked ||
+      state.working ||
+      state.resetting,
+  );
+
+  useLayoutEffect(() => {
+    const update = () => {
+      if (!ready) return;
+      engine.updateTab(document.hidden, verificationOpen, wantsTakeover.current);
+      wantsTakeover.current = false;
+    };
+    const focus = () => {
+      wantsTakeover.current = true;
+      update();
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("focus", focus);
+    return () => {
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("focus", focus);
+    };
+  }, [engine, ready, verificationOpen]);
 
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
@@ -165,8 +192,7 @@ export function App({
           <div className="column muted" role="status">
             {state.readOnly && (
               <div>
-                Errand is open in another tab. You can press Stop here. When the active tab closes,
-                the next tab in line takes over automatically.
+                Errand is open in another tab. This tab is read-only. You can still press Stop here.
               </div>
             )}
             {state.storageNotice && <div>{state.storageNotice}</div>}

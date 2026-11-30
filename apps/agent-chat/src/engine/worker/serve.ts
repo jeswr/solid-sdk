@@ -96,6 +96,8 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
   let closing = false;
   let trace: ReturnType<EngineHost["trace"]> | undefined;
   let verificationId = 0;
+  let pendingCalls = 0;
+  let finishChatFlush: ((ok: boolean) => void) | undefined;
   const verifications = new Map<number, (result: AuthorizationResult) => void>();
 
   const authorize =
@@ -111,15 +113,26 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
         endpoint.postMessage({ type: "verify", id, callId, args });
       });
 
-  async function dispatch(message: Exclude<ToHost, { type: "verification" }>) {
+  async function dispatch(message: Extract<ToHost, { type: "open" | "call" }>) {
     const { id } = message;
     const verify = message.type === "call" && message.verify ? authorize(id) : undefined;
+    pendingCalls++;
     try {
       if (closing) throw new Error("The shopping session is closed.");
       if (message.type === "open") {
         if (opening) throw new Error("The shopping session is already open.");
         opening = open(message.options);
         const host = await opening;
+        host.beforeTabHandover(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              finishChatFlush = (ok) => {
+                if (ok) resolve();
+                else reject(new Error("The outgoing tab could not save its chat."));
+              };
+              endpoint.postMessage({ type: "flush-chat" });
+            }),
+        );
         const publish = () => {
           trace = undefined;
           endpoint.postMessage({ type: "state", view: readHostView(host) });
@@ -140,6 +153,8 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
       if (command === "close") {
         closing = true;
         unsubscribe?.();
+        finishChatFlush?.(false);
+        finishChatFlush = undefined;
         for (const complete of verifications.values()) complete({ status: "cancelled" });
         verifications.clear();
       }
@@ -152,11 +167,22 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
           ? { name: failure.name, message: failure.message }
           : { name: "Error", message: String(failure) };
       endpoint.postMessage({ type: "error", id, error });
+    } finally {
+      pendingCalls--;
     }
   }
 
   endpoint.addEventListener("message", ({ data }) => {
-    if (data.type === "verification") {
+    if (data.type === "chat-flushed") {
+      finishChatFlush?.(data.ok);
+      finishChatFlush = undefined;
+    } else if (data.type === "tab") {
+      void opening?.then(
+        (host) =>
+          host.updateTab(data.hidden, data.verificationOpen, data.takeOver, () => pendingCalls > 0),
+        () => undefined,
+      );
+    } else if (data.type === "verification") {
       const complete = verifications.get(data.id);
       verifications.delete(data.id);
       complete?.(data.result);

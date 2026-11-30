@@ -37,7 +37,9 @@ function connectToDatabase(demoMode: boolean, factory?: Pick<IDBFactory, "open">
 export type PeerEvent = "stop" | "reset" | "save-failed";
 
 export interface SessionPeers {
-  acquire(onHandover?: () => void): Promise<boolean>;
+  acquire(onHandover?: () => void, onTakeover?: (yieldLock: () => void) => void): Promise<boolean>;
+  requestTakeover?(): void;
+  withOtherModeLock?(clear: () => Promise<void>): Promise<void>;
   listen(receive: (event: PeerEvent) => void): void;
   publish(event: PeerEvent, otherMode?: boolean): void;
   close?(): void;
@@ -46,7 +48,7 @@ export interface SessionPeers {
 export function browserPeers(demoMode: boolean): SessionPeers {
   const name = `${databaseName(demoMode)}-engine`;
   const pending = new AbortController();
-  let release = () => {};
+  let release: (() => void) | undefined;
   let channel: BroadcastChannel | undefined;
   try {
     channel = new BroadcastChannel("errand-engine-session");
@@ -54,35 +56,61 @@ export function browserPeers(demoMode: boolean): SessionPeers {
     // Generation checks still protect writes when the browser cannot broadcast.
   }
   return {
-    acquire: (onHandover) =>
+    acquire: (onHandover, onTakeover) =>
       new Promise<boolean>((resolve) => {
         const locks = globalThis.navigator?.locks;
         if (!locks) {
           resolve(false);
           return;
         }
+        const hold = () =>
+          new Promise<void>((done) => {
+            release = done;
+          });
+        const waitForLock = () => {
+          if (!onHandover || pending.signal.aborted) return;
+          void locks
+            .request(name, { mode: "exclusive", signal: pending.signal }, (lock) => {
+              if (!lock || pending.signal.aborted) return;
+              const held = hold();
+              onHandover();
+              return held;
+            })
+            .catch(() => undefined);
+        };
+        channel?.addEventListener("message", ({ data }) => {
+          const current = release;
+          if (!current || data?.demoMode !== demoMode || data.event !== "takeover") return;
+          onTakeover?.(() => {
+            if (current !== release) return;
+            release = undefined;
+            current();
+            waitForLock();
+          });
+        });
         void locks
           .request(name, { mode: "exclusive", ifAvailable: true }, (lock) => {
             resolve(lock !== null);
             // The browser releases the lock when this window or worker is destroyed.
             if (pending.signal.aborted) return;
-            if (lock)
-              return new Promise<void>((done) => {
-                release = done;
-              });
-            if (onHandover) {
-              void locks
-                .request(name, { mode: "exclusive", signal: pending.signal }, () => {
-                  onHandover();
-                  return new Promise<void>((done) => {
-                    release = done;
-                  });
-                })
-                .catch(() => undefined);
-            }
+            if (lock) return hold();
+            waitForLock();
           })
           .catch(() => resolve(false));
       }),
+    requestTakeover: () => {
+      if (!release && !pending.signal.aborted)
+        channel?.postMessage({ demoMode, event: "takeover" });
+    },
+    withOtherModeLock: (clear) =>
+      navigator.locks.request(
+        `${databaseName(!demoMode)}-engine`,
+        { mode: "exclusive", ifAvailable: true },
+        (lock) => {
+          if (!lock) throw new Error("Close Errand in the other mode to start over.");
+          return clear();
+        },
+      ),
     listen: (receive) => {
       channel?.addEventListener("message", ({ data }) => {
         if (data?.demoMode !== demoMode) return;
@@ -94,7 +122,8 @@ export function browserPeers(demoMode: boolean): SessionPeers {
       channel?.postMessage({ demoMode: otherMode ? !demoMode : demoMode, event }),
     close: () => {
       pending.abort();
-      release();
+      release?.();
+      release = undefined;
       channel?.close();
     },
   };

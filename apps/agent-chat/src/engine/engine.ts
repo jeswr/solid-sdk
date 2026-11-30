@@ -129,6 +129,14 @@ export class Engine {
         return;
       }
       this.#host = host;
+      host.beforeTabHandover(async () => {
+        // The window saves chat after receiving a checkpoint from the worker.
+        let writes: Promise<void>;
+        do {
+          writes = this.#writes;
+          await writes;
+        } while (writes !== this.#writes);
+      });
       this.#unsubscribe = host.subscribe(() => {
         this.#trace = undefined;
         this.#sync();
@@ -246,6 +254,10 @@ export class Engine {
     return this.#writes;
   }
 
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver = false): void {
+    this.#host?.updateTab(hidden, verificationOpen, takeOver);
+  }
+
   #sync() {
     if (this.#closed || this.#chatLoad) return;
     const host = this.#getHost();
@@ -270,8 +282,10 @@ export class Engine {
       void this.#refreshChat().then(() => this.#sync());
       return;
     }
+    const lostWriter = readOnly && !this.#chatReadOnly;
+    this.#chatReadOnly = readOnly;
     const stoppedNow = stopped && !this.#state.stopped;
-    if (stoppedNow) this.#cancelRun();
+    if (stoppedNow || lostWriter) this.#cancelRun();
     const previous = this.#current;
     const ask = host.pending()[0];
     clearTimeout(this.#expiry);
@@ -291,7 +305,7 @@ export class Engine {
     this.#current = ask ? { ask, chatId } : undefined;
     const pending = ask ? { chatId, request: this.#approval(ask) } : undefined;
     this.#update({
-      ...(stopped ? { working: false } : {}),
+      ...(stopped || lostWriter ? { working: false } : {}),
       stopped,
       readOnly,
       usedLive: host.usedLive || this.#state.usedLive,
@@ -501,6 +515,7 @@ export class Engine {
     this.#cancelRun();
     try {
       await this.#host.stop();
+      this.#actionError = undefined;
       this.#sync();
     } catch (error) {
       this.reportError(error);
@@ -522,24 +537,14 @@ export class Engine {
     clearTimeout(this.#expiry);
     try {
       await this.#writes;
-      this.#update({
-        ...initialState(),
-        traceRevision: this.#state.traceRevision + 1,
-        resetting: true,
-        pending: undefined,
-        deviceKid: undefined,
-        liveAvailable: this.#state.liveAvailable,
-      });
-      this.#current = undefined;
-      this.#trace = undefined;
-      this.#questionChat = undefined;
-      this.#actionError = undefined;
       await this.#host.startOver(true);
+      this.#actionError = undefined;
       await this.#refreshChat();
       this.#sync();
       this.#update({ resetting: false });
     } catch (error) {
       this.reportError(error);
+      this.#sync();
       this.#update({ resetting: false });
     }
   }

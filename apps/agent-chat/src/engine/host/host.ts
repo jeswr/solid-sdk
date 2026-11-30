@@ -162,6 +162,7 @@ const APPROVAL_DURATION = 5 * 60_000;
 const IN_MEMORY = "This session will not be kept.";
 const INTERRUPTED = "A task was interrupted when the page reloaded.";
 const READ_ONLY = "The shopping session is open in another tab.";
+const STOP_WRITE_BACKOFF = [25, 50, 100];
 const EMPTY_TRACE: TraceCheckpoint = { events: [], dropped: 0, step: 0, steps: {} };
 
 const { mortgageApplication, productSearch } = PROFILE_PURPOSE;
@@ -217,6 +218,14 @@ export class EngineHost {
   #principalRecords: string[] = [];
   #usedChallenges = new Set<string>();
   #writer = false;
+  #tabHidden = false;
+  #verificationOpen = false;
+  #hasPendingCall?: () => boolean;
+  #queued = 0;
+  #authorizing = 0;
+  #yielding = false;
+  #requestedYield?: () => void;
+  #flushBeforeYield?: () => Promise<void>;
   #ready = false;
   #halted = false;
   #stopped = false;
@@ -331,11 +340,14 @@ export class EngineHost {
       host.#peers.listen(() => {
         if (!host.#closed) void host.#serial(() => host.#refresh()).catch(() => undefined);
       });
-      const acquire = await host.#peers.acquire(() => {
-        if (host.#closed) return;
-        host.#writer = true;
-        void host.#serial(() => host.#refresh(true)).catch(() => undefined);
-      });
+      const acquire = await host.#peers.acquire(
+        () => {
+          if (host.#closed) return;
+          host.#writer = true;
+          void host.#serial(() => host.#refresh(true)).catch(() => undefined);
+        },
+        (yieldLock) => host.#yieldToPeer(yieldLock),
+      );
       // A queued handover can arrive before the initial acquisition promise resumes.
       host.#writer ||= acquire;
       if (host.#writer) await host.#serial(() => host.#refresh(true, true, true));
@@ -432,6 +444,64 @@ export class EngineHost {
     return () => this.#listeners.delete(listener);
   }
 
+  updateTab(
+    hidden: boolean,
+    verificationOpen: boolean,
+    takeOver = false,
+    hasPendingCall?: () => boolean,
+  ): void {
+    const becameHidden = hidden && !this.#tabHidden;
+    this.#tabHidden = hidden;
+    this.#verificationOpen = verificationOpen;
+    this.#hasPendingCall = hasPendingCall;
+    if (takeOver && !this.#writer) this.#peers?.requestTakeover?.();
+    if (becameHidden && this.#requestedYield) this.#yieldToPeer(this.#requestedYield);
+  }
+
+  beforeTabHandover(flush: () => Promise<void>): void {
+    this.#flushBeforeYield = flush;
+  }
+
+  #canYield(queued: number): boolean {
+    return (
+      this.#writer &&
+      !this.#closed &&
+      (this.#tabHidden ||
+        (!this.#verificationOpen &&
+          this.#queued === queued &&
+          !this.#authorizing &&
+          !this.#hasPendingCall?.()))
+    );
+  }
+
+  #yieldToPeer(yieldLock: () => void): void {
+    if (!this.#writer || this.#closed || this.#yielding) return;
+    if (!this.#canYield(0)) {
+      // A focus request can reach this worker before the window reports it is hidden.
+      this.#requestedYield = yieldLock;
+      return;
+    }
+    this.#requestedYield = undefined;
+    this.#yielding = true;
+    void this.#serial(async () => {
+      if (this.#canYield(1)) await this.#flushBeforeYield?.();
+      if (!this.#canYield(1)) {
+        if (!this.#closed) this.#requestedYield = yieldLock;
+        return;
+      }
+      this.#kid = this.deviceKid;
+      this.#writer = false;
+      this.#epoch++;
+      this.#discard();
+      this.#publish();
+      yieldLock();
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        this.#yielding = false;
+      });
+  }
+
   close(): Promise<void> {
     this.#closed = true;
     return this.#serial(async () => {
@@ -443,20 +513,26 @@ export class EngineHost {
 
   startOver(restart = false): Promise<void> {
     return this.#serial(async () => {
-      if (restart && !this.#writer) throw new Error(READ_ONLY);
-      this.#discard();
-      if (this.#storage) {
-        try {
-          this.#generation = await this.#storage.clear();
-          await this.#storage.clearOtherMode();
-        } catch (error) {
-          this.#kid = undefined;
-          this.#halted = this.#stopped = true;
-          this.#publish();
-          throw error;
-        }
+      if (this.#closed) throw new Error("The shopping session is closed.");
+      const storage = this.#storage;
+      if ((restart || storage) && !this.#writer) throw new Error(READ_ONLY);
+      if (storage) {
+        const clear = async () => {
+          this.#discard();
+          try {
+            this.#generation = await storage.clear();
+            await storage.clearOtherMode();
+          } catch (error) {
+            this.#kid = undefined;
+            this.#halted = this.#stopped = true;
+            this.#publish();
+            throw error;
+          }
+        };
+        if (this.#peers?.withOtherModeLock) await this.#peers.withOtherModeLock(clear);
+        else await clear();
         this.#peers?.publish("reset", true);
-      }
+      } else this.#discard();
       if (restart) {
         this.#halted = false;
         this.#stopped = false;
@@ -540,25 +616,39 @@ export class EngineHost {
       return;
     }
     if (jws !== undefined) throw new Error("Use the session stop for a saved host");
+    const retryWrites = !this.#writer;
+    let failures = 0;
     let kid: string | undefined;
+    let attempt: { instruction: string; generation: number } | undefined;
     for (;;) {
-      const current = await storage.loadControl();
-      if (current.halted) throw new Error(SAVE_FAILED);
-      const saved = readSnapshot(current);
-      if (!saved || (kid && kid !== saved.principal.kid))
-        throw new Error("The shopping session changed.");
-      kid = saved.principal.kid;
-      const principal = await sessionPrincipal(saved.principal);
-      const jws = await sign(
-        principal,
-        encodePayload(controlInstruction("stop", current.generation + 1, this.#now())),
-        "awp-principal-instruction+jws",
-      );
+      if (!attempt) {
+        const current = await storage.loadControl();
+        if (current.halted) throw new Error(SAVE_FAILED);
+        const saved = readSnapshot(current);
+        if (!saved || (kid && kid !== saved.principal.kid))
+          throw new Error("The shopping session changed.");
+        kid = saved.principal.kid;
+        const principal = await sessionPrincipal(saved.principal);
+        const instruction = await sign(
+          principal,
+          encodePayload(controlInstruction("stop", current.generation + 1, this.#now())),
+          "awp-principal-instruction+jws",
+        );
+        attempt = { instruction, generation: current.generation };
+      }
       try {
-        await storage.queueStop(jws, current.generation);
+        await storage.queueStop(attempt.instruction, attempt.generation);
         break;
       } catch (error) {
-        if (!(error instanceof GenerationConflict)) throw error;
+        if (error instanceof GenerationConflict) {
+          attempt = undefined;
+          continue;
+        }
+        if (!retryWrites) throw error;
+        const backoff = STOP_WRITE_BACKOFF[failures++];
+        if (backoff === undefined)
+          throw new Error("Stop could not be saved. Please try again.", { cause: error });
+        await new Promise((resolve) => setTimeout(resolve, backoff));
       }
     }
     this.#peers?.publish("stop");
@@ -1150,7 +1240,10 @@ export class EngineHost {
   }
 
   #serial<T>(run: () => Promise<T>): Promise<T> {
-    const result = this.#queue.then(run);
+    this.#queued++;
+    const result = this.#queue.then(run).finally(() => {
+      this.#queued--;
+    });
     this.#queue = result.catch(() => undefined);
     return result;
   }
@@ -1266,6 +1359,7 @@ export class EngineHost {
       throw new AuthorizationError("This change requires a passkey check.");
     }
     let failure: string | undefined;
+    this.#authorizing++;
     try {
       const result = await authorize(bytes.slice(), kind, challenge);
       if (typeof result === "object" && result !== null) {
@@ -1285,6 +1379,8 @@ export class EngineHost {
       }
     } catch (error) {
       throw new AuthorizationError("Passkey declined or could not be verified.", { cause: error });
+    } finally {
+      this.#authorizing--;
     }
     throw new AuthorizationError(
       failure === undefined
@@ -1376,7 +1472,7 @@ export class EngineHost {
         !saved.invalid &&
         !saved.stopped &&
         !saved.halted;
-      if (saved.legacy) {
+      if (saved.legacy && this.#writer) {
         await this.#storage.clearLegacy?.();
         this.#notices.add("Your saved session came from an earlier version and was cleared.");
       }
