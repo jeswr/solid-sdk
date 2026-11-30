@@ -123,7 +123,7 @@ const CONTENT: Readonly<Record<string, (block: Record<string, unknown>) => boole
   audio: (block) => isString(block.data) && isString(block.mimeType),
   resource: (block) => {
     const resource = record(block.resource);
-    return isString(resource.uri) && isString(resource.text) !== isString(resource.blob);
+    return isString(resource.uri) && (isString(resource.text) || isString(resource.blob));
   },
   resource_link: (block) => isString(block.uri) && isString(block.name),
 };

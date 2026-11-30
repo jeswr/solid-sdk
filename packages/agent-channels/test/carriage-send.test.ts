@@ -310,6 +310,7 @@ describe("A2A send carriage", () => {
       [parts([{ raw: "aGk=", filename: "f.txt" }]), "accepted"],
       [parts([{ url: 1 }]), "uncertain"],
       [parts([{ raw: 1 }]), "uncertain"],
+      [parts([{ raw: "!!!" }]), "uncertain"],
       [parts([{ url: "u", raw: "aGk=" }]), "uncertain"],
       [{ task: { ...task, status: { state: "TASK_STATE_AUTH_REQUIRED" } } }, "accepted"],
       [parts([null]), "uncertain"],
@@ -880,7 +881,7 @@ describe("MCP send carriage", () => {
       [content({ type: "resource", resource: { uri: "urn:example:r" } }), "uncertain"],
       [
         content({ type: "resource", resource: { uri: "urn:example:r", text: "r", blob: "aGk=" } }),
-        "uncertain",
+        "accepted",
       ],
       [content({ type: "resource", resource: { uri: "urn:example:r", blob: "aGk=" } }), "accepted"],
       [content({ type: ["text"], text: "x" }), "uncertain"],

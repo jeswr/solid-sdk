@@ -69,6 +69,9 @@ const PART_KEYS: readonly string[] = [
 const optional = (value: unknown, check: (value: unknown) => boolean) =>
   value === undefined || check(value);
 const isString = (value: unknown) => typeof value === "string";
+/** A2A 1.0 `raw` bytes are standard base64 (padding optional). */
+const isBase64 = (value: unknown) =>
+  typeof value === "string" && value.length % 4 !== 1 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
 const isObject = (value: unknown) => {
   try {
     return Boolean(record(value));
@@ -90,7 +93,7 @@ function validPart(value: unknown): boolean {
     Object.keys(part).every((key) => PART_KEYS.includes(key)) &&
     variants.length === 1 &&
     optional(part.text, isString) &&
-    optional(part.raw, isString) &&
+    optional(part.raw, isBase64) &&
     optional(part.url, isString) &&
     optional(part.data, isObject) &&
     (part.file === undefined ||

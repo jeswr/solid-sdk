@@ -727,7 +727,7 @@ of `text`, `raw` or `url` (string), `file` (a string `uri` or `bytes`) or `data`
 the A2A 1.0 `TaskState` enum, with any `status.message` itself valid); for MCP a completed
 tool result (`resultType: "complete"`, a `content` array in which `text` has a string
 `text`, `image` and `audio` have string `data` and `mimeType`, `resource` has a `resource`
-object with a string `uri` and exactly one of a string `text` or `blob`, `type` is a string, and `resource_link` has string `uri` and `name`, any other type
+object with a string `uri` and a string `text` or `blob`, `raw` parts are base64, `type` is a string, and `resource_link` has string `uri` and `name`, any other type
 refusing; `isError` absent or exactly `false`). Anything else, including `result: {}`, a partial result, a string `isError`, a
 JSON-RPC error, a body that is not JSON-RPC, another ID or a hook failure, is uncertain.
 The send grant is read once per attempt (`access`, `accessToken`, `resource`), and only
