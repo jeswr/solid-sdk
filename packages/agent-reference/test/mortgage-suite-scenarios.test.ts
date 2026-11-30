@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -20,6 +22,7 @@ import {
   type TraceFile,
 } from "../src/trace/types.js";
 import { clearDocumentCaches } from "../src/wire/document.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { missingAggregate } from "./helpers/sparq-paths.js";
 
 const root = join(import.meta.dirname, "..");
@@ -31,6 +34,13 @@ const harbour = "https://harbourbank.example/#org";
 const lantern = "https://lanternbank.example/#org";
 const paywell = "https://paywell.example/#org";
 const depositRule = "urn:rule:mortgage:deposit-total";
+const sam = "https://sam.example/#me";
+const oldestBalance = "2026-11-12T09:00:00.000Z";
+const jointScenarios = ["cohort-count", ...deposits, "platform-income", "salary-benchmark"];
+const protocolEvidence = (event: TraceEvent) =>
+  ((event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? []).filter(
+    ({ claimType }) => claimType === "joint.message",
+  );
 const depositParticipants = [
   harbour,
   lantern,
@@ -43,6 +53,15 @@ const jointClaims = ["message", "keys", "count", "sum"].map((kind) => ({
   methods: ["recorded-by-authority"],
   maxAgeDays: 30,
 }));
+// 60-28: holders attest their inputs, so the deposit scenarios also accept these from the banks.
+const attestationClaims = ["joint.input-attestation", "deposit.balance", "accounts.complete"].map(
+  (kind) => ({
+    kind,
+    sources: [harbour, lantern],
+    methods: ["recorded-by-authority"],
+    maxAgeDays: 31,
+  }),
+);
 const lenderEvidence = (events: readonly TraceEvent[]) =>
   events
     .filter((event) => event.agent === "north-agent" && event.kind === "message-in")
@@ -57,7 +76,7 @@ it.each([
   ...deposits.map((id) => ({
     id,
     specific: { kind: "deposit.total", sources: [], maxAgeDays: 30 },
-    extra: jointClaims,
+    extra: [...jointClaims, ...attestationClaims],
   })),
 ])("$id keeps the shared mortgage claim list with its own additions", ({ id, specific, extra }) => {
   const { profile, scenario } = loadCase(root, id);
@@ -161,9 +180,7 @@ it.each(deposits)("%s matches its outline on two verified reads and any live run
         check: "evidence",
         verdict: "fail",
         reason: "derivation-not-verified",
-        caption: expect.stringContaining(
-          "backend reason: input-not-attested; check: missing-contributor; roster index: 1",
-        ),
+        caption: expect.stringMatching(/Missing input attestation.*Lantern Bank/),
       }),
     );
     expect(
@@ -171,18 +188,30 @@ it.each(deposits)("%s matches its outline on two verified reads and any live run
     ).toBe(false);
   }
   const registry = await availableAdapters();
-  const [live] = await runScenario(profile, scenario, { registry });
+  const runs = await runScenario(profile, scenario, { registry });
+  expect(runs.map(({ path }) => path)).toEqual(
+    id === "mortgage-deposit" ? ["main", "wrong-subject", "missing-completeness"] : ["main"],
+  );
   if (registry.jointProtocols.has("sparq-aggregate/1")) {
-    expect(live?.actual).toEqual(first.actual);
-    if (!live?.trace) throw new Error(`Missing live aggregate trace: ${id}`);
-    compareOutline(first.trace, live.trace);
-    console.info(`${id}: verified recording and live sparq-aggregate/1 run checked`);
+    for (const live of runs) {
+      const saved = recordedJoint(root, paths, id, live.path);
+      expect(live.actual).toEqual(saved.actual);
+      expect(live.disagrees).toBe(false);
+      if (!live.trace) throw new Error(`Missing live aggregate trace: ${id}/${live.path}`);
+      compareOutline(saved.trace, live.trace);
+      if (live.path === "missing-completeness") expectPrivateDepositTotal(live.trace);
+    }
+    console.info(
+      `${id}: checked ${runs.length} live sparq-aggregate/1 paths against authenticated recordings`,
+    );
   } else {
-    expect(live?.blocked).toBe(missingAggregate);
-    expect(live?.trace).toBeUndefined();
+    for (const live of runs) {
+      expect(live.blocked).toBe(missingAggregate);
+      expect(live.trace).toBeUndefined();
+    }
     console.info(`${id}: verified recording checked. Live execution blocked: ${missingAggregate}`);
   }
-}, 30_000);
+}, 120_000);
 
 it("projects the deposit total and both contributors to the lender alone in the trace", () => {
   const { events } = readJson<TraceFile>("traces/mortgage-deposit--baseline.json");
@@ -196,9 +225,20 @@ it("projects the deposit total and both contributors to the lender alone in the 
   const total = lenderEvidence(events).find(({ claimType }) => claimType === "deposit.total");
   expect(total).toMatchObject({
     value: 56610,
+    subject: sam,
+    asOf: oldestBalance,
+    currency: "GBP",
     derivation: {
       assurance: "joint",
       rule: depositRule,
+      inputs: [
+        expect.objectContaining({ issuer: harbour, claimType: "deposit.balance", currency: "GBP" }),
+        expect.objectContaining({
+          issuer: lantern,
+          claimType: "deposit.balance",
+          asOf: oldestBalance,
+        }),
+      ],
       joint: {
         contributions: expect.arrayContaining(
           [harbour, lantern].map((party) =>
@@ -212,6 +252,24 @@ it("projects the deposit total and both contributors to the lender alone in the 
       },
     },
   });
+  for (const clause of ["DER-14", "DER-14c", "DER-14d"])
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        agent: "north-agent",
+        check: "source",
+        verdict: "pass",
+        rule: expect.objectContaining({ id: clause }),
+      }),
+    );
+  const joint = (total?.derivation as JsonObject)?.joint as JsonObject;
+  expect(joint.attestations).toHaveLength(2);
+  for (const token of joint.attestations as string[]) {
+    const body = decodeCompactPayload(token);
+    expect(body).toMatchObject({ subject: sam, claimType: "joint.input-attestation" });
+    expect(JSON.stringify(body)).not.toMatch(
+      /\b(?:24763|31847)\b|"(?:shares?|auditOpening|audit_opening)"/,
+    );
+  }
   for (const agent of ["harbour-agent", "lantern-agent"]) {
     const opening = events.find((event) => event.agent === agent && event.kind === "message-in");
     expect(opening?.packet?.layers.header.raw).toMatchObject({
@@ -225,7 +283,14 @@ it("projects the deposit total and both contributors to the lender alone in the 
         claimType: "joint.message",
         value: expect.objectContaining({
           sessionId: expect.any(String),
-          question: { rule: depositRule, receiver: north },
+          question: {
+            rule: depositRule,
+            receiver: north,
+            purpose: "urn:purpose:mortgage:deposit",
+            subject: sam,
+            item: "deposit.balance",
+            notBefore: "2026-11-01T00:00:00.000Z",
+          },
           session: expect.objectContaining({
             statistic: "sum",
             roster: expect.arrayContaining(
@@ -241,6 +306,119 @@ it("projects the deposit total and both contributors to the lender alone in the 
       verdict: "pass",
     });
   }
+});
+
+it("binds and integrity-checks every recorded joint opening", () => {
+  const { paths } = readJson<{
+    paths: { scenario: string; path: string; trace?: string; configuration?: string }[];
+  }>("scenario-runs.json");
+  let scanned = 0;
+  for (const row of paths.filter(
+    (row) => jointScenarios.includes(row.scenario) && !row.configuration,
+  )) {
+    const { events } = readJson<TraceFile>(`traces/${row.trace}`);
+    const openings = events.filter(
+      (event) =>
+        event.kind === "message-in" &&
+        protocolEvidence(event).some((claim) => !!(claim.value as JsonObject)?.session),
+    );
+    if (row.scenario === "platform-income" && row.path === "branch-1") {
+      expect(openings).toHaveLength(0);
+      continue;
+    }
+    expect(openings.length).toBeGreaterThan(0);
+    scanned++;
+    for (const opening of openings) {
+      const envelope = protocolEvidence(opening).find(
+        (claim) => !!(claim.value as JsonObject)?.session,
+      );
+      expect(envelope?.value).toMatchObject({
+        question: {
+          rule: expect.any(String),
+          receiver: expect.any(String),
+          purpose: expect.any(String),
+          subject: expect.any(String),
+          item: expect.any(String),
+          notBefore: expect.any(String),
+        },
+      });
+      expect(events.find((event) => event.seq === opening.seq + 1)).toMatchObject({
+        agent: opening.agent,
+        check: "integrity",
+        verdict: "pass",
+      });
+    }
+  }
+  expect(scanned).toBe(10);
+});
+
+it("records both banks refusing the wrong subject before anyone commits", () => {
+  const trace = readJson<TraceFile>("traces/mortgage-deposit--wrong-subject--baseline.json");
+  compareOutline("mortgage-deposit--wrong-subject--baseline.json", trace);
+  expect(
+    decisionsOf(trace.events)
+      .filter(({ outcome, reason }) => outcome === "refuse" && reason === "rule-not-accepted")
+      .map(({ agent }) => agent),
+  ).toEqual(["harbour-agent", "lantern-agent"]);
+  expect(
+    trace.events.some(
+      (event) => event.check === "disclosure" && event.caption.includes("joint contribution"),
+    ),
+  ).toBe(false);
+  expect(
+    trace.events
+      .flatMap(protocolEvidence)
+      .some(({ value }) => !!(value as JsonObject)?.contribution),
+  ).toBe(false);
+  expect(lenderEvidence(trace.events).some(({ claimType }) => claimType === "deposit.total")).toBe(
+    false,
+  );
+});
+
+function expectPrivateDepositTotal(trace: TraceFile) {
+  const outcomePackets = trace.events.filter((event) =>
+    protocolEvidence(event).some(({ value }) => (value as JsonObject)?.outcome !== undefined),
+  );
+  expect(outcomePackets.map(({ kind }) => kind)).toEqual(["message-out", "message-in"]);
+  for (const event of outcomePackets) {
+    const evidence = (event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? [];
+    const [outcome, total, ...rest] = evidence;
+    expect(outcome).toMatchObject({
+      claimType: "joint.message",
+      value: { outcome: { sum: 56610 } },
+    });
+    expect(total).toEqual({
+      privateJointMessage: true,
+      digest: expect.stringMatching(/^sha-256:[0-9a-f]{64}$/),
+    });
+    expect(rest).toEqual([]);
+  }
+  expect(
+    trace.events.some((event) =>
+      ((event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? []).some(
+        ({ claimType }) => claimType === "deposit.total",
+      ),
+    ),
+  ).toBe(false);
+}
+
+it("records the lender refusing a redacted total with no Lantern completeness attestation", () => {
+  const trace = readJson<TraceFile>("traces/mortgage-deposit--missing-completeness--baseline.json");
+  compareOutline("mortgage-deposit--missing-completeness--baseline.json", trace);
+  expectPrivateDepositTotal(trace);
+  expect(checkRefusal(trace, "completeness-not-established").agent).toBe("north-agent");
+  expect(trace.events).toContainEqual(
+    expect.objectContaining({
+      agent: "north-agent",
+      check: "source",
+      verdict: "fail",
+      rule: expect.objectContaining({ id: "DER-25" }),
+      reason: "completeness-not-established",
+    }),
+  );
+  expect(
+    trace.events.some(({ kind, fact }) => kind === "store" && fact?.claimType === "deposit.total"),
+  ).toBe(false);
 });
 
 it("decides the fee dispute on both records and rejects a gap in either chain", async () => {

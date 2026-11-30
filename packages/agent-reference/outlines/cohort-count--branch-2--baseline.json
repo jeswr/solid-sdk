@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "schema": "agent-outline/0.1",
   "entries": [
     {
@@ -618,6 +618,14 @@
       "agent": "contributor-1-agent",
       "part": "inbound-gate",
       "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "contributor-1-agent",
+      "part": "inbound-gate",
+      "kind": "check",
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid"
@@ -744,6 +752,14 @@
       "agent": "contributor-2-agent",
       "part": "inbound-gate",
       "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "contributor-2-agent",
+      "part": "inbound-gate",
+      "kind": "check",
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid"
@@ -849,6 +865,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "contributor-3-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "contributor-3-agent",
@@ -975,6 +999,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "contributor-4-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "contributor-4-agent",
@@ -1101,6 +1133,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "contributor-5-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "contributor-5-agent",
@@ -1227,6 +1267,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "computer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "computer-agent",
@@ -1286,6 +1334,14 @@
       "agent": "computer-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "computer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -1964,6 +2020,14 @@
       "agent": "contributor-1-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "contributor-1-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -2642,6 +2706,14 @@
       "agent": "contributor-2-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "contributor-2-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -3320,6 +3392,14 @@
       "agent": "contributor-3-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "contributor-3-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -3998,6 +4078,14 @@
       "agent": "contributor-4-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "contributor-4-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -4676,6 +4764,14 @@
       "agent": "contributor-5-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "contributor-5-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -5309,6 +5405,14 @@
       "part": "inbound-gate",
       "kind": "decision",
       "verdict": "pass"
+    },
+    {
+      "agent": "computer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "fail",
+      "reason": "derivation-not-verified"
     },
     {
       "agent": "computer-agent",
