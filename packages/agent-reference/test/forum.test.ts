@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
@@ -21,7 +22,7 @@ import { decodeCompactPayload } from "../src/wire/inspect.js";
 const AT = "2026-11-13T09:00:00.000Z";
 async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
   const keys = await Promise.all(
-    ["forum", "a", "b", "witness"].map((id) => testKey(`forum/${id}`)),
+    ["forum", "a", "b", "witness", "anchor-witness"].map((id) => testKey(`forum/${id}`)),
   );
   const trust = await TrustStore.load({
     version: 1,
@@ -181,7 +182,27 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
       }),
     });
     const terminal = await witnessed(head);
+    const anchorPoint =
+      actor === 2 && (attack === "conflicting-anchor" || attack === "reversed-anchor")
+        ? {
+            seq: head.seq + (attack === "conflicting-anchor" ? 1 : 2),
+            hash: digestOf("third witness anchor"),
+          }
+        : undefined;
+    const anchor = anchorPoint && {
+      ...anchorPoint,
+      receipt: await signStatement(required(keys[4]), "awp-record-anchor+jws", {
+        type: "RecordAnchorReceipt",
+        actor: "urn:actor:4",
+        party: "urn:party:4",
+        subject: "urn:actor:2",
+        subjectParty: "urn:party:2",
+        ...anchorPoint,
+        at: AT,
+      }),
+    };
     return {
+      anchor,
       terminal,
       witnessed,
       jws: await signStatement(required(keys[actor]), "awp-record-segment+jws", {
@@ -189,7 +210,7 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
         actor: `urn:actor:${actor}`,
         party: `urn:party:${actor}`,
         conversation: common.conversation,
-        ...(attack === "missing-terminal" ? {} : { terminal }),
+        ...(anchor ? { anchor } : attack === "missing-terminal" ? {} : { terminal }),
         entries,
         messages: archived,
       }),
@@ -198,7 +219,7 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
   const a = await segment(1),
     b = await segment(2);
   const requested =
-    attack === "unavailable-terminal"
+    attack === "unavailable-terminal" || b.anchor
       ? await b.witnessed({ seq: b.terminal.seq + 1, hash: digestOf("unavailable point") })
       : attack === "conflicting-terminal"
         ? await b.witnessed({ seq: b.terminal.seq, hash: digestOf("conflicting point") })
@@ -522,6 +543,23 @@ it("refuses conflicting requested and supplied receipts even with an independent
     point: { problem: "conflicting-witness-receipts", sequence: f.requested.seq },
   });
 });
+
+it.each([
+  ["conflicting-anchor", "conflicting-witness-receipts", 0],
+  ["reversed-anchor", "anchor-not-before-terminal", 1],
+] as const)("AC-11 refuses a third witness's %s against an independently witnessed endpoint", async (attack, problem, offset) => {
+  const f = await fixture(attack, 3);
+  expect(await f.forum.submit(f.claim)).toMatchObject({ ok: true });
+  const answer = await f.answer();
+  expect(await f.decision()).toMatchObject({
+    reason: "record-unavailable",
+    fault: "unsettled",
+    settled: false,
+    point: { problem, sequence: f.requested.seq + offset },
+  });
+  expect(answer).toMatchObject({ ok: false, reason: "record-unavailable" });
+});
+
 it("runs the fee and off-gate-copy claims with signed forum decisions and preserves the honest gate refusal", async () => {
   for (const id of ["fee-dispute", "onward-leak"]) {
     const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), id);

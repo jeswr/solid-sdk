@@ -43,3 +43,26 @@ Each probe ran once and the original source was restored immediately afterwards.
 | Vitest with `--maxWorkers=1` and a 2 GB heap | 100 tests passed across `forum-range` (40), `forum` (16), `conformance-matrix` (16), `mortgage-suite-scenarios` (9) and `implementation-statement` (19), one file at a time. |
 
 All requested checks are complete. The worktree changes are uncommitted.
+
+## Conflict order (60-40b)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40b) -->
+
+The forum checks verified receipts for sequence conflicts and checks the anchor against both
+the supplied and requested endpoints before applying the witness filter. AC-11 refusals
+leave fault unsettled. Two regressions cover a third witness's anchor at the requested
+sequence and after it, with the requested endpoint signed by a separate independent witness.
+Moving the witness filter back ahead of the AC-11 checks made both tests fail because the
+forum assigned fault to the respondent. Both passed after restoring the fix.
+
+- Compile (`npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`), typecheck,
+  lint and the agent-layer guard passed. Lint reported existing Biome diagnostics and zero
+  RDF pipeline failures.
+- `node scripts/check-no-trace-change.mjs` passed for both scenarios.
+- `NODE_OPTIONS=--max-old-space-size=3072 node scripts/generate-traces.mjs` exited 0 and
+  wrote five traces. The worktree index was read-only, so `git checkout -- traces
+  scenario-runs.json` used a temporary copy of the index. After `git clean -fdq traces`,
+  both paths were clean.
+- Vitest passed all 102 tests across `forum` (18), `forum-range` (40), `conformance-matrix`
+  (16), `mortgage-suite-scenarios` (9) and `implementation-statement` (19). Each file ran
+  separately with `--maxWorkers=1` and a 2 GB heap.

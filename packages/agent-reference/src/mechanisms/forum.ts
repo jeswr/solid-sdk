@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40b)
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -436,23 +437,10 @@ export class LocalForum {
     const confirmsEnd =
       expected && last?.seq === expected.point.seq && last.hash === expected.point.hash;
     const anchor = segment.anchor && (await this.readSegmentReceipt(segment.anchor, segment));
-    if (
-      segment.anchor &&
-      (!anchor || (anchor.party !== peer && anchor.party !== expected?.witness))
-    )
-      return {
-        ok: false,
-        reason: "evidence-invalid",
-        point: { problem: "anchor-not-attested", sequence: segment.anchor.seq },
-        missingRange: !confirmsEnd,
-      };
     const terminal = segment.terminal && (await this.readSegmentReceipt(segment.terminal, segment));
-    const from = anchor ? { seq: anchor.seq, hash: anchor.hash } : LEDGER_GENESIS;
-    const receipts = [
-      anchor && segment.anchor,
-      terminal && segment.terminal,
-      expected?.subject === segment.actor ? expected.point : undefined,
-    ];
+    const requested = expected?.subject === segment.actor ? expected.point : undefined;
+    // Every verified receipt counts for AC-11 before we check who may attest the range.
+    const receipts = [anchor && segment.anchor, terminal && segment.terminal, requested];
     const bySequence = new Map<number, string>();
     for (const point of receipts) {
       if (!point) continue;
@@ -466,20 +454,27 @@ export class LocalForum {
         };
       bySequence.set(point.seq, point.receipt);
     }
-    if (terminal && from.seq >= terminal.seq)
+    if (
+      anchor &&
+      ((terminal && anchor.seq >= terminal.seq) || (requested && anchor.seq >= requested.seq))
+    )
       return {
         ok: false,
         reason: "record-unavailable",
-        point: { problem: "anchor-not-before-terminal", sequence: from.seq },
+        point: { problem: "anchor-not-before-terminal", sequence: anchor.seq },
         unsettled: true,
       };
-    if (anchor?.interval)
+    if (
+      segment.anchor &&
+      (!anchor || (anchor.party !== peer && anchor.party !== expected?.witness) || anchor.interval)
+    )
       return {
         ok: false,
         reason: "evidence-invalid",
-        point: { problem: "anchor-not-attested", sequence: anchor.seq },
+        point: { problem: "anchor-not-attested", sequence: segment.anchor.seq },
         missingRange: !confirmsEnd,
       };
+    const from = anchor ? { seq: anchor.seq, hash: anchor.hash } : LEDGER_GENESIS;
     if (
       !terminal ||
       terminal.party !== (expected?.witness ?? peer) ||
