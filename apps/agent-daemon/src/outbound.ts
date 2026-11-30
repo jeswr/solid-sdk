@@ -5,6 +5,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import type { ProposalContext } from "@jeswr/agent-channels";
 import {
+  assertPreviewableText,
   composeApprovalPreview,
   createOutboxProjector,
   GATE_DECISION_HEADING,
@@ -238,6 +239,8 @@ export async function createOutboundGate(
       text,
     });
     try {
+      // The raw text, before JSON escaping, as the strictest human-text carriage shows it.
+      assertPreviewableText(text);
       composeApprovalPreview(summary, "");
     } catch {
       return { reason: "malformed" };

@@ -56,6 +56,25 @@ export function composeApprovalPreview(gateSummary: string, wirePreview: string)
   return preview;
 }
 
+/**
+ * Reject free text, as raw UTF-8 before any JSON escaping, that the strictest human-text
+ * carriage preview would reject: control, invisible or layout characters, and any preview
+ * heading. A host runs this before a reply is signed, when the carriage may not be known.
+ */
+export function assertPreviewableText(text: string): void {
+  try {
+    previewText(text);
+  } catch {
+    throw new Error("preview-mismatch");
+  }
+  if (
+    [SIGNED_MESSAGE_HEADING, HUMAN_TEXT_HEADING, GATE_DECISION_HEADING].some((heading) =>
+      text.includes(heading),
+    )
+  )
+    throw new Error("preview-mismatch");
+}
+
 /** Shared by projection and every transmission preflight. */
 export async function approvalPreview(
   gateSummary: string,
