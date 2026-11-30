@@ -156,7 +156,11 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
       if (operation === "status" && args.length === 1) {
         const status = await readGateStatus(directory);
         io.print(JSON.stringify(status));
-        return status.ledger.ok && !status.decisionMismatch ? 0 : 1;
+        return status.ledger.ok &&
+          !("decisionMismatch" in status) &&
+          !("malformedAttempt" in status)
+          ? 0
+          : 1;
       }
       if (operation === "init" && value === "--owner-dir" && ownerDir && args.length === 3) {
         const created = await initGate({ ...options, directory, ownerDir, confirm });
@@ -193,14 +197,17 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
         }
         io.print(JSON.stringify(mismatch));
         const prompt =
-          "Record the attempt above as the final decision and withdraw the result's proof?";
+          "Record the attempt above as the final decision and withdraw the proof of every result shown?";
         if (!(await confirm(prompt))) {
           io.print("cancelled");
           return 0;
         }
         const recorded = await resolveGateDecisionMismatch({
           directory,
-          expected: { attempt: mismatch.attempt.transaction, result: mismatch.result.transaction },
+          expected: {
+            attempt: mismatch.attempt.transaction,
+            results: mismatch.results.map(({ transaction }) => transaction),
+          },
         });
         io.print(
           `Gate decision recorded: ${recorded.direction} ${recorded.outcome} ${recorded.reason} (${recorded.transaction})`,

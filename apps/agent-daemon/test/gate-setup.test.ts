@@ -11,12 +11,29 @@ import { parseMatrixMessage } from "@jeswr/agent-channels/matrix";
 import { RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import { CredentialStore, noTransport } from "@jeswr/agent-credentials";
 import { digestBytes } from "@jeswr/agent-model";
-import { AgentRuntime, CONFIG_ED25519, PILOT_PROFILE, readAgent } from "@jeswr/agent-reference";
+import {
+  AgentRuntime,
+  CONFIG_ED25519,
+  FileLedger,
+  FileStateStore,
+  PILOT_PROFILE,
+  readAgent,
+} from "@jeswr/agent-reference";
 import { craftSigned } from "@jeswr/agent-reference/scenarios/common";
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { randomUUID } from "crypto";
-import { mkdtemp, open, readdir, readFile, rm, stat, unlink, writeFile } from "fs/promises";
+import {
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  truncate,
+  unlink,
+  writeFile,
+} from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -793,6 +810,7 @@ it("keeps the first decision fault when the check cannot record its refusal eith
 async function mismatchedAdmission(
   o: ReturnType<typeof options>,
   attempt: <T extends Record<string, unknown>>(record: T) => T = (record) => record,
+  earlier?: <T extends Record<string, unknown>>(record: T) => T,
 ) {
   const { peer, gate: memory } = await createTestGate();
   await memory.close();
@@ -808,6 +826,10 @@ async function mismatchedAdmission(
     .mockImplementation(function (this: AgentRuntime, record) {
       if (record.type === "suite-gate-decision") return Promise.reject(crash);
       if (record.type === "suite-gate-attempt") return commit.call(this, attempt({ ...record }));
+      if (record.type === "suite-gate-result" && earlier)
+        return commit
+          .call(this, earlier({ ...record, transaction: randomUUID() }))
+          .then(() => commit.call(this, { ...record, transaction }));
       if (record.type === "suite-gate-result" || record.type === "suite-gate-authorized")
         return commit.call(this, { ...record, transaction });
       return commit.call(this, record);
@@ -849,7 +871,7 @@ it("stops on a result from another transaction until the operator resolves it as
   const status = await readGateStatus(o.directory);
   expect(status.decisionMismatch).toMatchObject({
     attempt: { direction: "in", outcome: "refuse", reason: "indeterminate", messageDigest },
-    result: { direction: "in", outcome: "admit", messageDigest, proof: "verdict" },
+    results: [{ direction: "in", outcome: "admit", messageDigest, proof: "verdict" }],
   });
   expect(status.uncertainDigests).toContain(messageDigest);
   const host = cliHost();
@@ -864,7 +886,8 @@ it("stops on a result from another transaction until the operator resolves it as
   // Both records are shown before the operator is asked.
   const shown = JSON.parse(print.mock.calls[0]?.[0]);
   expect(shown).toEqual(status.decisionMismatch);
-  expect(shown.attempt.transaction).not.toBe(shown.result.transaction);
+  expect(shown.results).toHaveLength(1);
+  expect(shown.attempt.transaction).not.toBe(shown.results[0].transaction);
   expect(io.confirm).toHaveBeenCalledOnce();
   expect(print).toHaveBeenLastCalledWith("cancelled");
   expect(await readFile(ledgerPath, "utf8")).toBe(before);
@@ -930,7 +953,10 @@ it("refuses to resolve or open a malformed attempt that records a positive outco
   expect(io.print).toHaveBeenLastCalledWith("awp command failed; no authority granted");
   const mismatch = await inspectGateDecisionMismatch(o.directory);
   if (!mismatch) throw new Error("Expected a mismatch");
-  const expected = { attempt: mismatch.attempt.transaction, result: mismatch.result.transaction };
+  const expected = {
+    attempt: mismatch.attempt.transaction,
+    results: mismatch.results.map(({ transaction }) => transaction),
+  };
   await expect(resolveGateDecisionMismatch({ directory: o.directory, expected })).rejects.toThrow(
     "The attempt is not an indeterminate refusal or stop; restore from backup",
   );
@@ -948,12 +974,339 @@ it("refuses to resolve an attempt and result that name different operations", as
   expect(io.print).toHaveBeenLastCalledWith("awp command failed; no authority granted");
   const mismatch = await inspectGateDecisionMismatch(o.directory);
   if (!mismatch) throw new Error("Expected a mismatch");
-  const expected = { attempt: mismatch.attempt.transaction, result: mismatch.result.transaction };
+  const expected = {
+    attempt: mismatch.attempt.transaction,
+    results: mismatch.results.map(({ transaction }) => transaction),
+  };
   await expect(resolveGateDecisionMismatch({ directory: o.directory, expected })).rejects.toThrow(
     "The attempt and result name different operations; restore from backup",
   );
   expect(await readFile(ledgerPath, "utf8")).toBe(before);
   expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+});
+
+it("refuses to resolve when an earlier unfinished result names another operation", async () => {
+  const o = options();
+  const other = `sha-256:${"0".repeat(64)}`;
+  const { base } = await mismatchedAdmission(o, undefined, (record) => ({
+    ...record,
+    messageDigest: other,
+  }));
+  // Every result whose proof would be withdrawn is shown, not only the last one.
+  const mismatch = await inspectGateDecisionMismatch(o.directory);
+  if (!mismatch) throw new Error("Expected a mismatch");
+  expect(mismatch.results.map(({ messageDigest }) => messageDigest)).toEqual([
+    other,
+    mismatch.attempt.messageDigest,
+  ]);
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const before = await readFile(ledgerPath, "utf8");
+  const expected = {
+    attempt: mismatch.attempt.transaction,
+    results: mismatch.results.map(({ transaction }) => transaction),
+  };
+  await expect(resolveGateDecisionMismatch({ directory: o.directory, expected })).rejects.toThrow(
+    "The attempt and result name different operations; restore from backup",
+  );
+  // Confirmation covers the whole set: the last result alone is not enough.
+  await expect(
+    resolveGateDecisionMismatch({
+      directory: o.directory,
+      expected: { attempt: expected.attempt, results: expected.results.slice(-1) },
+    }),
+  ).rejects.toThrow("Gate ledger changed since it was inspected");
+  expect(await readFile(ledgerPath, "utf8")).toBe(before);
+  expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+});
+
+it("reports a malformed attempt in status and exits 1", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("interrupted after the attempt");
+  const interrupt = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(async function (this: AgentRuntime, record) {
+      if (record.type !== "suite-gate-attempt") return commit.call(this, record);
+      await commit.call(this, { ...record, outcome: "admit" });
+      throw crash;
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(crash);
+  } finally {
+    interrupt.mockRestore();
+    await gate.close();
+  }
+  await expect(daemon.openGate(o)).rejects.toThrow("Malformed gate decision attempt");
+  expect(await readGateStatus(o.directory)).toMatchObject({
+    malformedAttempt: { direction: "in", outcome: "admit", reason: "indeterminate" },
+  });
+  const io = { print: vi.fn(), signal: new AbortController().signal, confirm: approve };
+  expect(await daemon.runCli(["gate", "status"], cliHost(), io)).toBe(1);
+});
+
+it("reports a rolled-back gate ledger in status instead of throwing", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  try {
+    expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+  } finally {
+    await gate.close();
+  }
+  // Remove the last complete record block: the saved head no longer matches.
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const text = await readFile(ledgerPath, "utf8");
+  const ends = [...text.matchAll(/awp#entryHash>[^\n]*\n/g)].map(
+    (m) => (m.index ?? 0) + m[0].length,
+  );
+  await truncate(ledgerPath, Buffer.byteLength(text.slice(0, ends.at(-2))));
+  const status = await readGateStatus(o.directory);
+  expect(status.ledger).toMatchObject({
+    ok: false,
+    problem: "record does not match a trusted head",
+  });
+  const print = vi.fn();
+  const io = { print, signal: new AbortController().signal, confirm: approve };
+  expect(await daemon.runCli(["gate", "status"], cliHost(), io)).toBe(1);
+  expect(JSON.parse(print.mock.calls[0]?.[0]).ledger.ok).toBe(false);
+});
+
+it("appends nothing after an authorization whose checkpoint failed once, and recovers it", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const save = FileStateStore.prototype.save;
+  const failure = new Error("state save failed");
+  let failNext = false;
+  const writes = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(function (this: AgentRuntime, record) {
+      if (record.type === "suite-gate-authorized") failNext = true;
+      return commit.call(this, record);
+    });
+  const saves = vi.spyOn(FileStateStore.prototype, "save").mockImplementation(function (
+    this: FileStateStore,
+    state,
+  ) {
+    if (failNext) {
+      failNext = false;
+      throw failure;
+    }
+    return save.call(this, state);
+  });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(failure);
+    await expect(gate.check(input)).rejects.toThrow(failure);
+  } finally {
+    writes.mockRestore();
+    saves.mockRestore();
+    await gate.close();
+  }
+  const records = readLedgerSegment(join(o.directory, "ledger.jsonl")).map(({ record }) => record);
+  const authorized = records.findIndex(({ type }) => type === "suite-gate-authorized");
+  expect(authorized).toBeGreaterThan(-1);
+  expect(records.slice(authorized + 1).filter(({ type }) => type === "binding-rejection")).toEqual(
+    [],
+  );
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it("appends nothing after an authorization row whose sync failed once, and recovers it", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const append = FileLedger.prototype.append;
+  const failure = new Error("ledger fsync failed");
+  let failed = false;
+  const appends = vi.spyOn(FileLedger.prototype, "append").mockImplementation(function (
+    this: FileLedger,
+    record,
+    at,
+    statement,
+  ) {
+    if (failed || record.type !== "suite-gate-authorized")
+      return append.call(this, record, at, statement);
+    failed = true;
+    // The row reaches the file, but the fsync fails before the ledger advances its head.
+    const head = this as unknown as Record<"last" | "currentCount" | "statement", unknown>;
+    const before = { last: head.last, currentCount: head.currentCount, statement: head.statement };
+    append.call(this, record, at, statement);
+    Object.assign(head, before);
+    throw failure;
+  });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(failure);
+    await expect(gate.check(input)).rejects.toThrow(failure);
+  } finally {
+    appends.mockRestore();
+    await gate.close();
+  }
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it("drops a torn authorization block beyond the saved head and recovers the check", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("crashed during the authorization append");
+  let before = 0;
+  const writes = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(async function (this: AgentRuntime, record) {
+      if (record.type !== "suite-gate-authorized") return commit.call(this, record);
+      before = (await stat(ledgerPath)).size;
+      throw crash;
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(crash);
+  } finally {
+    writes.mockRestore();
+    await gate.close();
+  }
+  // Write the authorization block, then tear it as a crash mid-append would.
+  const saved = readRuntimeStateFile(join(o.directory, "state.json")).ledgerAuditHead;
+  const store = new FileStateStore(join(o.directory, "state.json"));
+  try {
+    const ledger = new FileLedger(ledgerPath);
+    expect(ledger.head()).toEqual(saved);
+    ledger.append({ type: "suite-gate-authorized", binding: "direct" }, now().toISOString());
+  } finally {
+    store.close();
+  }
+  const after = (await stat(ledgerPath)).size;
+  expect(after).toBeGreaterThan(before);
+  await truncate(ledgerPath, before + Math.floor((after - before) / 2));
+  expect(() => new FileLedger(ledgerPath)).toThrow();
+  const base = join(o.directory, `verdict-${input.message.rawSha256}`);
+  expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+  await expect(stat(`${base}.confirmed`)).rejects.toThrow();
+});
+
+it("fails closed when a torn block reaches the saved head", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  try {
+    expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+  } finally {
+    await gate.close();
+  }
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const before = await readFile(ledgerPath);
+  // Tear the last checkpointed block.
+  await truncate(ledgerPath, before.length - 40);
+  const torn = await readFile(ledgerPath);
+  await expect(daemon.openGate(o)).rejects.toThrow();
+  expect(await readFile(ledgerPath)).toEqual(torn);
+});
+
+it("faults when the fence may be gone and the proof cannot be withdrawn", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+  const base = join(o.directory, `verdict-${input.message.rawSha256}`);
+  vi.mocked(unlink).mockImplementation(async (path) => {
+    if (path === `${base}.prepared`) {
+      // The fence removal takes effect but reports an error.
+      await fs.unlink(path);
+      throw new Error("fence removal reported failure");
+    }
+    if (path === `${base}.confirmed`) throw new Error("confirmation cleanup failed");
+    await fs.unlink(path);
+  });
+  try {
+    await expect(gate.check(input)).rejects.toThrow("Gate proof durability is unknown");
+    await expect(gate.check(input)).rejects.toThrow("Gate proof durability is unknown");
+  } finally {
+    vi.mocked(unlink).mockReset();
+    await gate.close();
+  }
+  await expect(stat(`${base}.prepared`)).rejects.toThrow();
+  expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
 });
 
 it.each(["admit", "refuse"])("replays an inbound %s without suite staging", async (outcome) => {

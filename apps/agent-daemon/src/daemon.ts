@@ -17,7 +17,13 @@ import {
   type ProposalRelease,
   proposalApprovalTerms,
 } from "@jeswr/agent-executor";
-import { canonicalJson, digestBytes, digestOf, podRecordSchema } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  canonicalJson,
+  digestBytes,
+  digestOf,
+  podRecordSchema,
+} from "@jeswr/agent-model";
 import { GatewayError, type ModelCall } from "@jeswr/agent-model-gateway";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference";
 import { importInbound } from "@jeswr/agentic-legacy-bridge";
@@ -107,6 +113,12 @@ export async function composeDaemon(options: {
     await auth.logout();
     throw new Error("Daemon composition failed");
   }
+}
+
+/** The approval terms the gate released, without the terms digest the projector fills in. */
+function projectedTerms({ id, intent, validUntil }: ActionProposal) {
+  const { termsDigest: _digest, ...terms } = intent;
+  return { id, intent: terms, validUntil };
 }
 
 /** Serial account passes keep shared bindings and durable cursors ordered. */
@@ -515,6 +527,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
         let signed: ReturnType<Gate["release"]> | undefined;
         let audited: ReturnType<Gate["release"]> | undefined;
         let gateRelease: Extract<ProposalRelease, { ok: true }> | undefined;
+        // Private copies: the projector can mutate every object it is handed.
+        const draft = structuredClone(proposal);
+        let released: ProposalRelease | undefined;
+        const keep = (result: ProposalRelease) => {
+          released ??= structuredClone(result);
+        };
         const taskFields = { taskId: task.taskId, conversation: task.conversation };
         const recordRelease = (result: Awaited<ReturnType<Gate["release"]>>) =>
           recordGate(gate, { ...outboundAuditDecision(proposal, result), ...taskFields }).then(
@@ -525,6 +543,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
           task: taskFields,
           record(result) {
             if (audited) throw new Error("Outbox gate release mismatch");
+            keep(result);
             audited = recordRelease(result);
             return audited;
           },
@@ -532,16 +551,20 @@ export function createDaemon(o: DaemonOptions): Daemon {
         const sign = () => {
           signed ??= inGateOrder(async () => {
             const result = await gate.release(proposal);
+            keep(result);
             return audited ?? recordRelease(result);
-          });
+          }).then((result) => structuredClone(result));
           return signed;
         };
         try {
-          entry = await o.project(proposal, sign);
-          const released = (await signed) ?? (await audited);
-          if (!released?.ok || entry.renderable.compactJws !== released.renderable.compactJws)
+          // Snapshot the entry before any await lets the projector change it.
+          entry = structuredClone(await o.project(proposal, sign));
+          await signed;
+          await audited;
+          const release = released as ProposalRelease | undefined;
+          if (!release?.ok || entry.renderable.compactJws !== release.renderable.compactJws)
             throw new Error("Outbox gate release mismatch");
-          gateRelease = released;
+          gateRelease = release;
         } catch (error) {
           // Surface a failed audit even if a projector converts it to a typed refusal.
           await signed;
@@ -552,7 +575,10 @@ export function createDaemon(o: DaemonOptions): Daemon {
         } finally {
           gate.setReleaseAudit?.(undefined);
         }
-        if (entry.proposal.id !== proposal.id) throw new Error("Outbox proposal mismatch");
+        // The projector supplies only the preview and the terms digest. The intent (binding,
+        // target, recipient, amount, purpose) and validity are the ones the gate released.
+        if (canonicalJson(projectedTerms(entry.proposal)) !== canonicalJson(projectedTerms(draft)))
+          throw new Error("Outbox proposal mismatch");
         if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
           throw new Error("Outbox terms digest mismatch");
         // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview

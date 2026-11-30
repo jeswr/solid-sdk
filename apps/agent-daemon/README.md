@@ -202,19 +202,27 @@ match the configured WebIDs when the daemon starts.
   recovers the check as `indeterminate`. These verdicts appear as interrupted
   digests. When startup stops on a mismatched decision (below), status reports it
   as `decisionMismatch`, counts the result's verdict as interrupted rather than
-  admitted, and exits 1. The reference runtime checks replays across carriers.
+  admitted, and exits 1. A malformed attempt (one that is not an indeterminate refusal
+  or stop) is reported as `malformedAttempt` with exit 1; restore the gate directory
+  from backup. A ledger that fails verification, is rolled back or cannot be parsed is
+  reported as `ledger: { ok: false, problem }` with exit 1 and no verdict counts. After
+  any gate-ledger write fails, the gate writes nothing more until a restart. A crash
+  that tears the last record block is recovered at startup when every row through the
+  saved head is intact; damage that reaches the saved head stops startup. The
+  reference runtime checks replays across carriers.
 - `awp gate resolve-mismatch` is the operator recovery for a gate that refuses to
   start with `Gate decision does not match its attempt`. The serialized gate never
   writes a result and an attempt from different transactions, so treat it as a
   damaged or altered ledger: stop the daemon and keep a copy of the gate directory
-  for investigation first. The command prints both records (transaction, binding,
-  direction, outcome, reason, message digest, proof type) from the checkpointed
-  ledger and asks for confirmation. It then takes the process lease, recovers any
-  legacy decision journal as startup does, and checks again that the records are
-  the ones shown, that the attempt is an `indeterminate` refusal (inbound) or stop
-  (outbound), and that both name the same direction, binding, replay key and, for
-  inbound, message digest. Anything else is refused without writing (restore the
-  gate directory from backup). Otherwise it withdraws the result's proof on disk,
+  for investigation first. The command prints the attempt and every unfinished result
+  (transaction, binding, direction, outcome, reason, message digest, proof type) from
+  the checkpointed ledger and asks for confirmation. Before opening the runtime, and
+  again under the process lease after recovering any legacy decision journal as startup
+  does, it checks that the records are exactly the ones shown, that the attempt is an
+  `indeterminate` refusal (inbound) or stop (outbound), that an outbound attempt has a
+  replay key, and that every result names the same direction, binding, replay key and,
+  for inbound, message digest. Anything else is refused without writing (restore the
+  gate directory from backup). Otherwise it withdraws every result's proof on disk,
   records the attempt as the final decision and prints the outcome recorded, for
   example `Gate decision recorded: in refuse indeterminate (<transaction>)`. A retry
   of that message or proposal then returns `result-uncertain`. The command exits 1
