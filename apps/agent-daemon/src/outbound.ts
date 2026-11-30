@@ -104,26 +104,19 @@ function receiptName(proposalId: string): string {
   return `release-${digestOf(proposalId).slice(8)}.json`;
 }
 
-/**
- * `voided` holds receipt digests whose release the gate ledger closed with a different decision.
- * Such a receipt never authorizes a replay or a send.
- */
 export async function createOutboundGate(
   rt: Runtime,
   directory: string,
   mapping: OutboundMapping,
-  voided: ReadonlySet<string> = new Set(),
   admission: (messageId: string) => Admission | undefined = () => undefined,
 ) {
   const receipts = new Map<string, Receipt>();
-  const overridden = new Set<string>();
   for (const name of await readdir(directory)) {
     if (!/^release-[a-f0-9]{64}\.json$/.test(name)) continue;
     const text = await readPrivate(join(directory, name));
     if (text === undefined) throw new Error("Missing gate release receipt");
     const receipt = receiptSchema.parse(JSON.parse(text));
     receipts.set(name, receipt);
-    if (voided.has(digestBytes(text))) overridden.add(name);
   }
 
   function findMessage(receipt: Released): OutboundMessage {
@@ -142,8 +135,7 @@ export async function createOutboundGate(
   ): Promise<AnyMessage> {
     const signed = await rt.outboundVerifier().verifyOwnEnvelope(compactJws);
     if (!signed.ok) throw new Error("Invalid gate envelope signature");
-    const name = expected && receiptName(expected.proposalId);
-    const receipt = name && !overridden.has(name) ? receipts.get(name) : undefined;
+    const receipt = expected && receipts.get(receiptName(expected.proposalId));
     if (
       receipt?.state !== "released" ||
       receipt.conversation !== expected?.conversation ||
@@ -168,12 +160,15 @@ export async function createOutboundGate(
     name: string,
     receipt: Receipt,
     prepare?: (digest: string) => Promise<void> | undefined,
+    authorize?: (digest: string) => Promise<void> | undefined,
   ) {
     const text = canonicalJson(receipt);
     await prepare?.(digestBytes(text));
     await writePrivate(directory, name, text);
+    // The receipt is durable. Recovery finalizes only an authorized receipt, and this process
+    // honours it only after the authorization record is written.
+    await authorize?.(digestBytes(text));
     receipts.set(name, receipt);
-    overridden.delete(name);
   }
 
   /**
@@ -234,6 +229,7 @@ export async function createOutboundGate(
       proposal: ActionProposal,
       prepare?: (result: ProposalRelease, name: string, digest: string) => Promise<void>,
       begin?: () => Promise<void>,
+      authorize?: (result: ProposalRelease, name: string, digest: string) => Promise<void>,
     ): Promise<ProposalRelease> {
       const mapped = mapping.plan(proposal);
       const prose = mapping.reply?.(proposal);
@@ -279,8 +275,7 @@ export async function createOutboundGate(
       const previous = receipts.get(name);
       if (previous) {
         if (previous.proposal !== proposalDigest) return refused("proposal-conflict");
-        if (previous.state === "checking" || overridden.has(name))
-          return refused("result-uncertain");
+        if (previous.state === "checking") return refused("result-uncertain");
         if (previous.state === "refused") return refused(previous.reason);
         if (previous.mandate !== undefined && previous.mandate === rt.activeMandateDigest())
           return render(findMessage(previous), previous.approvalRule);
@@ -294,8 +289,11 @@ export async function createOutboundGate(
       const step = await rt.sendMessage(conversation, plan, { compactJws: true });
       async function recordRefusal(reason: string) {
         const result = refused(reason);
-        await writeReceipt(name, { state: "refused", proposal: proposalDigest, reason }, (digest) =>
-          prepare?.(result, name, digest),
+        await writeReceipt(
+          name,
+          { state: "refused", proposal: proposalDigest, reason },
+          (digest) => prepare?.(result, name, digest),
+          (digest) => authorize?.(result, name, digest),
         );
         return result;
       }
@@ -324,6 +322,7 @@ export async function createOutboundGate(
           mandate,
         },
         (digest) => prepare?.(result, name, digest),
+        (digest) => authorize?.(result, name, digest),
       );
       return result;
     },

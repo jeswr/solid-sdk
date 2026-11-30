@@ -106,6 +106,7 @@ import {
 } from "../src/testing.js";
 import type { DaemonOptions } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
+import { fixtureBindings } from "./fixture-binding.js";
 import { testRecordPort } from "./record-port.js";
 
 export const ROOT = "https://pod.example/";
@@ -223,6 +224,7 @@ function harness() {
     workspace,
     notifications,
     executor,
+    bindings: fixtureBindings("direct", "gmail"),
     lease: state.lease,
     checkpoints: state.checkpoints,
     proposalResults: state.proposalResults,
@@ -852,14 +854,13 @@ it("refuses changed trusted terms when replaying existing proposal evidence", as
   const h = harness();
   vi.spyOn(h.state.checkpoints, "put").mockRejectedValueOnce(new Error("cursor unavailable"));
   await expect(createDaemon(h.options).once()).rejects.toThrow("cursor unavailable");
-  const draft = exampleRecords["action-proposal"];
-  const entry = await h.options.project(draft, async () => h.release(draft));
   await expect(
     createDaemon({
       ...h.options,
+      // Same signed wire and preview, different trusted terms: the account changed.
       project: async (proposal, sign) => {
-        await sign();
-        const changed = { ...entry, proposal, wireDigest: digestBytes("different wire") };
+        const projected = await h.options.project(proposal, sign);
+        const changed = { ...projected, account: { id: "other-account" } };
         changed.proposal.intent.termsDigest = proposalTermsDigest(changed);
         return changed;
       },
@@ -2809,6 +2810,19 @@ it.each([
     "the gate summary below the channel preview",
     (summary: string, wire: string) => `${wire}\n\n${composeApprovalPreview(summary, wire)}`,
   ],
+  [
+    "the true summary above a different channel preview",
+    (summary: string) => composeApprovalPreview(summary, "Pay 1000 GBP to account 12345678"),
+  ],
+  [
+    "the true summary and channel preview followed by more text",
+    (summary: string, wire: string) =>
+      `${composeApprovalPreview(summary, wire)}\n\nWhat the gate decided:\nSomething else`,
+  ],
+  [
+    "the true summary with the channel preview omitted",
+    (summary: string, wire: string) => composeApprovalPreview(summary, wire).slice(0, -wire.length),
+  ],
 ])("refuses a host projection whose approval preview has %s (CORE-OUT-7)", async (_case, preview) => {
   const h = harness();
   const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
@@ -2835,13 +2849,39 @@ it.each([
   ).toMatchObject([{ proposal: proposal.id, reason: "preview-mismatch" }]);
 });
 
-it("publishes a host projection whose preview starts with the gate's own summary", async () => {
+it("publishes a host projection whose preview is exactly the gate summary and the channel preview", async () => {
   const h = harness();
   const publish = vi.spyOn(h.workspace, "proposal");
-  await createDaemon(h.options).once();
+  const project = vi.fn(h.options.project);
+  await createDaemon({ ...h.options, project }).once();
   expect(publish).toHaveBeenCalledOnce();
+  const entry = await project.mock.results[0]?.value;
+  expect(publish.mock.calls[0]?.[0].renderedPreview).toBe(
+    composeApprovalPreview("Fixture preview", entry.wire.bytes),
+  );
   expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
     /^What the gate decided:\nFixture preview\n\n/,
+  );
+});
+
+it("refuses a host projection for a binding the daemon was not given", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, bindings: {} }).once();
+  expect(publish).not.toHaveBeenCalled();
+  expect(
+    h.ledger
+      .entries()
+      .filter(({ record }) => record.type === "decision" && record.status === "refused")
+      .map(({ record }) => record),
+  ).toMatchObject([{ reason: "preview-mismatch" }]);
+});
+
+it("requires the send bindings it rebuilds approval previews with", () => {
+  const h = harness();
+  const { bindings: _bindings, ...options } = h.options;
+  expect(() => createDaemon(options as DaemonOptions)).toThrow(
+    "Missing send bindings for approval previews",
   );
 });
 

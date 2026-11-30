@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
-import type { createExecutor, OutboxEntry, ProposalRelease } from "@jeswr/agent-executor";
+import type {
+  createExecutor,
+  OutboxEntry,
+  ProposalRelease,
+  SendBinding,
+} from "@jeswr/agent-executor";
 import type { ActionProposal } from "@jeswr/agent-model";
 import type { Gateway, ModelCall, ProposerContext } from "@jeswr/agent-model-gateway";
 import type { AgentRuntimeOptions } from "@jeswr/agent-reference";
@@ -77,6 +83,12 @@ export interface DaemonOptions {
     proposal: ActionProposal,
     sign: () => Promise<ProposalRelease>,
   ) => Promise<OutboxEntry>;
+  /**
+   * The executor's send bindings, keyed by binding ID. Before publishing a projection, the
+   * daemon re-renders the released envelope and rebuilds the complete approval preview with
+   * the selected binding, exactly as the executor checks it before a send (CORE-OUT-7).
+   */
+  readonly bindings: Readonly<Record<string, SendBinding>>;
   readonly audit: {
     append(record: AuditRecord, at: string): Promise<unknown>;
     /** Read the same durable ledger used by append, including failed mirror writes. */
