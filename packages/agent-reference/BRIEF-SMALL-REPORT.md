@@ -130,3 +130,118 @@ Run in `packages/agent-reference` with `PATH=/opt/node24/bin:$PATH`:
   `git diff --check` are clean.
 - Not run, per the brief: the whole suite, `test/record-corpus.test.ts`, `pnpm build`, turbo
   and `scripts/run-scenarios.mjs`.
+
+## GPT review follow-up
+
+The cross-review of 056f5606b
+(`agent-architecture/reviews/728-small-fixes-gpt-review.md`) made four findings. I checked
+each against the code, and all four were real. Each fix has a test that fails when the fix is
+reverted to 056f5606b and passes with it.
+
+### 1. High: a stopped receipt release kept the removed-adapter effect open (sst-ans.98)
+
+**Confirmed.** `conclude` awaited `emit` for the peer receipt before it saved the effect or
+task. Under a principal stop the outbound gate refuses that release, so `emit` throws.
+`reconcile()` then returned `rejected` and the effect stayed `attempting`. Each later
+reconcile repeated the refusal.
+
+**Change** (`src/runtime/agent.ts`):
+- `conclude` saves the effect and task conclusion, and persists them, before releasing any
+  receipt.
+- Under a stop it does not release the receipt. The receipt stays owed (`receiptSent: false`).
+- The recovery branch that sends owed receipts now also waits while the agent is stopped, and
+  sends after resume.
+- A release that a gate refuses for any other reason still throws as before, but the effect is
+  already concluded. Any approval hold that the release creates is not discarded.
+- The non-stopped release path is unchanged, so traces are unaffected.
+
+**Test.** `test/implementation-statement.test.ts`, "concludes an unreconcilable conversation
+effect under a stop and sends its receipt after resume". It uses an attempting effect on an
+agreed conversation whose receipt is still owed, and an adapter that has been removed.
+- Under a stop, `reconcile()` is `local`, the effect is `concluded` / `uncertain` with
+  `receiptSent: false`, and a second stopped reconcile adds no ledger entry.
+- After resume, one reconcile releases exactly one receipt, and a further reconcile releases
+  nothing.
+- **Before the fix:** the test fails with `expected { disposition: 'rejected', … } to match
+  object { disposition: 'local', outbound: [] }`.
+
+### 2. Medium: certificate shortcuts skipped the timestamp check (sst-ans.113)
+
+**Confirmed.** On the main mortgage path's `reliance-quality-certificate` configuration, the
+index admitted a certified product claim whose `validUntil` had no offset, with
+`An accepted current certificate covers …`.
+
+**Change.**
+- `src/gates/quality.ts` exports `qualityTimesWellFormed`, which `fitnessOf` also uses.
+- In `src/gates/inbound.ts`, the claim fitness check runs that check before the certificate
+  shortcut. A malformed time fails fitness as `malformed`, and the certificate is not consulted.
+- The corroboration-candidate filter also requires `qualityTimesWellFormed` before its
+  certificate shortcut.
+- A well-formed certified claim keeps its exemption from per-record freshness.
+
+**Test.** `test/body-instants.test.ts`, "a certified product claim's quality validUntil". It
+runs `mortgage-main` under that configuration up to `index-admission`, with the base scenario's
+`north-product` statement carrying the value.
+- Without an offset, the index's fitness verdict is `fail` / `malformed`.
+- With `Z`, the certificate pass is unchanged and nothing is malformed.
+- **Before the fix:** the malformed test fails because the certified pass is recorded instead.
+- **Limitation:** no scenario combines income corroboration with a quality certificate, so the
+  corroboration-candidate guard is covered only through the shared helper. No test exercises
+  that call site directly.
+
+### 3. Medium: sub-millisecond payment validity (sst-ans.113)
+
+**Confirmed.** The readers accept up to nine fractional digits, as the envelope rule does.
+`Date.parse` in `src/gates/payment.ts` truncated those values to milliseconds.
+
+**Choice: exact comparison.** I did not reject more than three digits, because the envelope
+rule (`instantClockTick`, `iso`) accepts nine; rejecting them would contradict it.
+- `src/core/schema.ts` adds `instantNanoseconds`, an exact `bigint` built on
+  `instantClockTick`, and the comparators `instantBefore` and `instantAtOrBefore`. Both
+  comparators return false unless both values are valid offset instants.
+- `paymentAgreementStatus` and check P8 use these comparators. The `src/gates/payment.ts` diff is
+  one import and the two comparison expressions (6 lines added, 7 removed).
+- `verifyPaymentProofs` (`src/wire/payment.ts`) uses `instantBefore` for its two agreement
+  expiry comparisons, which had the same truncation.
+- For millisecond values the results are identical to before.
+
+**Test.** `test/body-instants.test.ts`, "payment validity compares exact instants":
+- Exact ordering of `.000001Z` and `.000002Z`, and offset equivalence.
+- An order ending 1 µs after its agreement fails P8 with `protocol-violation`; an order ending
+  exactly at it passes.
+- An agreement whose `validFrom` is 1 µs after now fails P1 with `expired`.
+- **Before the fix:** both `checkPayment` tests fail.
+
+### 4. Low: a receipt's linked order skipped the validity check (sst-ans.113)
+
+**Confirmed.** `readPaymentObjects` checked the root and the held agreement, but not the order
+that a receipt links through `schema:about`. The payee's `receiptOrder` (`src/runtime/agent.ts`)
+rebuilt that order from the receipt dataset without checking it.
+
+**Change.**
+- `readPaymentObjects` also checks the linked order's `validUntil`.
+- `receiptOrder` refuses an order whose `validUntil` lacks an offset. It uses the
+  `offsetInstants` helper, now exported from `src/wire/payment.ts`, and the change is a
+  one-line condition.
+
+**Test.** `test/body-instants.test.ts`, "a provider receipt's linked order validity":
+- Reading a receipt document whose linked order has no offset is refused as malformed; `Z` and
+  `+01:00` are read.
+- On the payee path, with the held agreement stubbed, `receiptOrder` returns no order for the
+  offset-less receipt and returns the order for `Z` and `+01:00`.
+- **Before the fix:** both tests fail.
+
+### Follow-up validation
+
+- Compiled with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
+  `npx tsc -p tsconfig.json --noEmit` is clean.
+- The `--maxWorkers=1` runs all passed:
+  - `test/body-instants.test.ts` (21 tests), `principal-stop`, `implementation-statement`,
+    `labels`, `fixtures-jsonld`, `runtime-graph-ingress`, `settlement/payment-checks`,
+    `settlement/receipt-admission`, `settlement/payment-journeys`, `durable-capabilities` and
+    `meaning-reliance-adversarial`: 150 tests in 11 files.
+  - `test/engine.test.ts -t "data contracts"`: 5 tests.
+  - `test/engine.test.ts -t "loads every declared case"`: every scenario matches its manifest.
+- `node scripts/check-no-trace-change.mjs` passed (295 runs, 0 disagree, 5 blocked; traces,
+  outlines and manifest rows preserved).
+- Biome at error level on the eight changed TypeScript files and `git diff --check` are clean.

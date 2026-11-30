@@ -403,6 +403,61 @@ it("records a refusal when reconciling an effect whose adapter was removed", asy
   expect(f.store.load().effects[id]?.status).toBe("concluded");
 });
 
+it("concludes an unreconcilable conversation effect under a stop and sends its receipt after resume", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:conversation-effect";
+  const taskId = "urn:test:conversation-task";
+  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }] });
+  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
+  const result = await runtime.runTask({
+    taskId,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: taskId,
+        parameters: {},
+      },
+    },
+  });
+  expect(result.effect?.status).toBe("attempting");
+  await runtime.close();
+  // The effect belongs to an agreed conversation that still owes the peer its receipt.
+  const state = f.store.load();
+  state.effects[id] = { ...required(state.effects[id]), conversation, receiptSent: false };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "agreed",
+  };
+  f.store.save(state);
+  const narrowed = await f.make({ effects: [] });
+  await narrowed.stop(await f.instruction("stop", 1));
+  // sst-ans.98 review: the stop refuses the receipt, but the local conclusion is saved.
+  expect(await narrowed.reconcile()).toMatchObject({ disposition: "local", outbound: [] });
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+    receiptSent: false,
+  });
+  const recorded = f.ledger.entries().length;
+  expect(await narrowed.reconcile()).toMatchObject({ disposition: "local", outbound: [] });
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  await narrowed.resume(await f.instruction("resume", 2));
+  const resumed = await narrowed.reconcile();
+  expect(resumed.outbound).toHaveLength(1);
+  expect(resumed.outbound[0]).toMatchObject({ kind: "receipt", conversation });
+  expect(f.store.load().effects[id]).toMatchObject({ status: "concluded", receiptSent: true });
+  expect((await narrowed.reconcile()).outbound).toEqual([]);
+  expect(execute).toHaveBeenCalledOnce();
+});
+
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {
   const f = await controlsFixture();
   const runtime = await f.make();

@@ -69,6 +69,14 @@ export interface Fitness {
   readonly ageDays?: number;
 }
 
+/**
+ * A stated quality `validUntil` must be an explicitly offset instant, or a comparison would
+ * read it as local time (sst-ans.113). Certified claims are checked too.
+ */
+export function qualityTimesWellFormed(c: StatementQualityNode): boolean {
+  return c.validUntil === undefined || Number.isFinite(instantClockTick(c.validUntil));
+}
+
 /** Is this claim fit for the task under the reliance profile? */
 export function fitnessOf(
   c: StatementQualityNode,
@@ -84,12 +92,9 @@ export function fitnessOf(
   const ruleRef = { id: rule.id, text: rule.text };
   if (!c.method || !rule.methods.includes(c.method))
     return { verdict: "fail", reason: "method-not-accepted", rule: ruleRef };
-  if (c.validUntil !== undefined) {
-    // A validity time without an explicit offset would be read as local time (sst-ans.113).
-    const until = instantClockTick(c.validUntil);
-    if (!Number.isFinite(until)) return { verdict: "fail", reason: "malformed", rule: ruleRef };
-    if (until <= Date.parse(at)) return { verdict: "fail", reason: "stale-data", rule: ruleRef };
-  }
+  if (!qualityTimesWellFormed(c)) return { verdict: "fail", reason: "malformed", rule: ruleRef };
+  if (c.validUntil !== undefined && instantClockTick(c.validUntil) <= Date.parse(at))
+    return { verdict: "fail", reason: "stale-data", rule: ruleRef };
   const when = claimTime(c);
   if (!when) return { verdict: "indeterminate", reason: "missing-context", rule: ruleRef };
   const ageDays = Math.floor((Date.parse(at) - Date.parse(when)) / DAY);

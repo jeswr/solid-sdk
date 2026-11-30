@@ -245,6 +245,7 @@ import {
 } from "../wire/message-packet.js";
 import {
   liftPaymentObjects,
+  offsetInstants,
   readPaymentObjects,
   readPaymentOffer,
   verifyPaymentProofs,
@@ -923,6 +924,7 @@ export class AgentRuntime {
         if (!agreement || receipt.payee !== this.identity.party || !receipt.order) return undefined;
         const order = new PaymentFacts(receipt.order, receipt.dataset);
         if (
+          !offsetInstants(order.validUntil) ||
           order.agreement !== agreement.digest ||
           order.payee !== agreement.duty?.payee ||
           !sameAmount(order.amount, agreement.duty?.constraint?.amount) ||
@@ -9205,9 +9207,23 @@ export class AgentRuntime {
       ...(result.conclusion === "completed" ? { observed: result.observed } : {}),
       ...(status === "concluded" ? { endedAt: at } : {}),
     };
+    // The local conclusion is saved before the receipt is released, so a refused or held
+    // release can never leave the effect open (sst-ans.98).
+    this.state.effects[effect.key] = updated;
+    const task = this.state.tasks[effect.conversation];
+    if (task) {
+      this.state.tasks[task.id] = {
+        ...task,
+        status: status === "concluded" ? "concluded" : "running",
+        conclusion: result.conclusion,
+        updatedAt: at,
+      };
+    }
+    this.persist();
     const out: OutboundMessage[] = [];
     const conv = this.state.conversations[effect.conversation];
-    if (!updated.receiptSent && conv && !isTerminal(conv.phase)) {
+    // Under a stop nothing leaves: the receipt stays owed and recovery sends it after resume.
+    if (!this.stopped && !updated.receiptSent && conv && !isTerminal(conv.phase)) {
       if (final || !updated.uncertainReported) {
         const body = {
           ref: effect.basis,
@@ -9220,19 +9236,10 @@ export class AgentRuntime {
         updated = final
           ? { ...updated, receiptSent: true }
           : { ...updated, uncertainReported: true };
+        this.state.effects[effect.key] = updated;
+        this.persist();
       }
     }
-    this.state.effects[effect.key] = updated;
-    const task = this.state.tasks[effect.conversation];
-    if (task) {
-      this.state.tasks[task.id] = {
-        ...task,
-        status: status === "concluded" ? "concluded" : "running",
-        conclusion: result.conclusion,
-        updatedAt: at,
-      };
-    }
-    this.persist();
     return out;
   }
 
@@ -9384,7 +9391,13 @@ export class AgentRuntime {
           outbound.push(...(await this.runEffect(effect.conversation, plan, effect.basis)));
         } else if (effect.status === "attempting") {
           outbound.push(...(await this.reconcileOne(effect)));
-        } else if (!effect.receiptSent && owner && !isTerminal(owner.phase) && effect.conclusion) {
+        } else if (
+          !this.stopped &&
+          !effect.receiptSent &&
+          owner &&
+          !isTerminal(owner.phase) &&
+          effect.conclusion
+        ) {
           const body = {
             ref: effect.basis,
             activity: effect.activity,

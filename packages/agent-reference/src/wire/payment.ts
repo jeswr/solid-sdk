@@ -46,7 +46,16 @@ export async function readPaymentObjects(value: unknown): Promise<ProtocolObject
   if (!result.ok) throw new TypeError(`Payment RDF refused: ${result.detail}`);
   const facts = new PaymentFacts(result.root, result.dataset);
   const agreement = facts.heldAgreement;
-  if (!offsetInstants(facts.validUntil, agreement?.validFrom, agreement?.validUntil))
+  // A receipt links its order through schema:about; that order's expiry is checked too.
+  const linked = facts.order ? new PaymentFacts(facts.order, result.dataset) : undefined;
+  if (
+    !offsetInstants(
+      facts.validUntil,
+      agreement?.validFrom,
+      agreement?.validUntil,
+      linked?.validUntil,
+    )
+  )
     throw new TypeError("Payment RDF refused: malformed validity time");
   return {
     suite: "rdf-order",
@@ -61,7 +70,7 @@ export async function readPaymentObjects(value: unknown): Promise<ProtocolObject
  * The envelope's time rule for payment validity (sst-ans.113): every stated time names
  * an explicit offset, or a later comparison would read it as local time.
  */
-function offsetInstants(...values: (string | undefined)[]): boolean {
+export function offsetInstants(...values: (string | undefined)[]): boolean {
   return values.every((value) => value === undefined || isIsoInstant(value));
 }
 export async function paymentTrace(facts: PaymentFacts): Promise<SettlementTrace> {
@@ -82,7 +91,7 @@ export async function paymentTrace(facts: PaymentFacts): Promise<SettlementTrace
 
 import { canonicalJson, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
-import { isIsoInstant, validateMessage } from "../core/schema.js";
+import { instantBefore, isIsoInstant, validateMessage } from "../core/schema.js";
 import type { ActionIntent, Agreement } from "../core/types.js";
 import { sameAmount } from "../gates/payment.js";
 import { actionDigest, mandateSchema, type OwnerMandate } from "../mechanisms/mandate.js";
@@ -183,8 +192,8 @@ export async function verifyPaymentProofs(
     original.duty?.constraint?.currency !== facts.currency ||
     original.validUntil !== agreement.validUntil ||
     original.validFrom !== agreement.validFrom ||
-    Date.parse(original.validUntil ?? "") <= Date.parse(now) ||
-    Date.parse(original.validUntil ?? "") <= Date.parse(acceptance.createdAt) ||
+    !instantBefore(now, original.validUntil) ||
+    !instantBefore(acceptance.createdAt, original.validUntil) ||
     original.instalment !== facts.instalment
   )
     return false;

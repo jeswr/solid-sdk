@@ -131,7 +131,13 @@ import {
   refsFor,
   resolutionTrace,
 } from "./common.js";
-import { acceptsOfferedTerms, evaluateItemTerms, fitnessOf, termsSummary } from "./quality.js";
+import {
+  acceptsOfferedTerms,
+  evaluateItemTerms,
+  fitnessOf,
+  qualityTimesWellFormed,
+  termsSummary,
+} from "./quality.js";
 
 const QUERY_CONDITION_FALSE =
   "The verified query released false. The requested condition is unmet.";
@@ -2222,14 +2228,15 @@ export class InboundGate {
         },
       });
     }
-    const certified = await this.qualityIsCertified(c, at, need.carriedBy);
-    const f = certified
-      ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
-      : fitnessOf(
-          StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method }),
-          this.deps.gate.reliance,
-          at,
-        );
+    const quality = StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method });
+    // A certificate exempts per-record freshness, never the timestamp syntax (sst-ans.113).
+    const wellFormed = qualityTimesWellFormed(quality);
+    const certified = wellFormed && (await this.qualityIsCertified(c, at, need.carriedBy));
+    const f = !wellFormed
+      ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
+      : certified
+        ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
+        : fitnessOf(quality, this.deps.gate.reliance, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
@@ -2576,6 +2583,7 @@ export class InboundGate {
           purpose: opts.purpose,
           at: this.deps.now(),
         }).verdict === "pass" &&
+        qualityTimesWellFormed(StatementQualityNode.from(c)) &&
         ((await this.qualityIsCertified(c, this.deps.now())) ||
           fitnessOf(StatementQualityNode.from(c), this.deps.gate.reliance, this.deps.now())
             .verdict === "pass")

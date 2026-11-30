@@ -2,10 +2,16 @@
 // sst-ans.113: body timestamps that the runtime compares as instants follow the envelope
 // rule. A value without an explicit offset would be read as local time, so it is refused
 // as malformed; the same value with `Z` or a numeric offset is still accepted.
-import { describe, expect, it } from "vitest";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { instantAtOrBefore, instantBefore, instantNanoseconds } from "../src/core/schema.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
+import { checkPayment, type PaymentRecord } from "../src/gates/payment.js";
 import { fitnessOf } from "../src/gates/quality.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -22,6 +28,7 @@ import {
   readPaymentOffer,
   withPaymentOffer,
 } from "../src/wire/payment.js";
+import { controlsFixture, principal } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const NO_OFFSET = "2026-11-13T11:30:00";
@@ -259,5 +266,189 @@ describe("a statement's quality validUntil", () => {
       verdict: "fail",
       reason: "stale-data",
     });
+  });
+});
+
+describe("a certified product claim's quality validUntil", () => {
+  // The certificate exempts per-record freshness, but not the timestamp syntax.
+  const run = async (validUntil: string) => {
+    const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "mortgage-main");
+    const product = scenario.statements.find((statement) => statement.id === "north-product");
+    if (!product) throw new Error("Expected the certified product fixture");
+    (product.value as Record<string, unknown>).validUntil = validUntil;
+    // Only the configuration's main path; its own branches replay the full journey.
+    const certificate = scenario.configurations.find(
+      (entry) => entry.id === "reliance-quality-certificate",
+    );
+    if (!certificate?.world) throw new Error("Expected the certificate configuration");
+    certificate.world.branches = [];
+    // Stop after the index admits the product statements under the certificate.
+    const admission = scenario.script.findIndex((step) => step.id === "index-admission");
+    const runs = await runScenario(
+      profile,
+      { ...scenario, branches: [], script: scenario.script.slice(0, admission + 1) },
+      { configuration: "reliance-quality-certificate", compare: false },
+    );
+    const main = runs.find((entry) => entry.path === "main");
+    return (main?.trace?.events ?? []).filter(
+      (event) => event.agent === "index" && event.check === "fitness",
+    );
+  };
+
+  it("fails fitness as malformed without an offset, before the certificate shortcut", async () => {
+    const fitness = await run("2026-12-31T00:00:00");
+    expect(fitness).toContainEqual(
+      expect.objectContaining({ verdict: "fail", reason: "malformed" }),
+    );
+  }, 120_000);
+
+  it("keeps the certificate's freshness exemption with an offset", async () => {
+    const fitness = await run("2026-12-31T00:00:00Z");
+    expect(fitness.some((event) => event.reason === "malformed")).toBe(false);
+    expect(fitness).toContainEqual(
+      expect.objectContaining({
+        verdict: "pass",
+        caption: expect.stringContaining("accepted current certificate"),
+      }),
+    );
+  }, 120_000);
+});
+
+describe("payment validity compares exact instants", () => {
+  // The readers accept up to nine fractional digits; a millisecond comparison would merge them.
+  const record = (validFrom: string, validUntil: string): PaymentRecord => ({
+    now: at,
+    payer: "urn:test:payer",
+    agreement: PaymentAgreementNode.create({
+      digest: "sha-256:terms",
+      service: "Fictional valuation",
+      payee: "urn:test:payee",
+      amount: "450.00",
+      currency: "GBP",
+      validFrom,
+      validUntil,
+      offerProof: "verified-offer",
+      acceptanceProof: "verified-acceptance",
+    }),
+    proofsVerified: true,
+    inEffect: true,
+    protocolScoped: true,
+    binding: () => undefined,
+    mandate: () => ({}),
+    approval: () => "approved",
+    ordered: () => false,
+  });
+  const order = (validUntil: string) =>
+    PaymentFacts.create({
+      id: "urn:test:order",
+      agreement: "sha-256:terms",
+      payer: "urn:test:payer",
+      payee: "urn:test:payee",
+      account: "urn:test:account",
+      amount: "450.00",
+      currency: "GBP",
+      invoice: "urn:test:invoice",
+      instalment: 1,
+      onceKey: paymentOnceKey("sha-256:terms", 1),
+      validUntil,
+    });
+
+  it("orders sub-millisecond instants exactly", () => {
+    expect(
+      instantNanoseconds("2026-11-20T09:00:00.000002Z")! -
+        instantNanoseconds("2026-11-20T09:00:00.000001Z")!,
+    ).toBe(1000n);
+    expect(instantNanoseconds("2026-11-20T10:00:00.5+01:00")).toBe(
+      instantNanoseconds("2026-11-20T09:00:00.500000000Z"),
+    );
+    expect(instantBefore("2026-11-20T09:00:00.000001Z", "2026-11-20T09:00:00.000002Z")).toBe(true);
+    expect(instantAtOrBefore("2026-11-20T09:00:00.000002Z", "2026-11-20T09:00:00.000001Z")).toBe(
+      false,
+    );
+    expect(instantAtOrBefore("2026-11-20T09:00:00.000001Z", "2026-11-20T09:00:00.000001Z")).toBe(
+      true,
+    );
+    expect(instantBefore("2026-11-20T09:00:00", "2026-11-21T09:00:00Z")).toBe(false);
+  });
+
+  it("refuses an order that ends a microsecond after its agreement", () => {
+    const agreement = record(at, "2026-11-20T09:00:00.000001Z");
+    expect(checkPayment(order("2026-11-20T09:00:00.000001Z"), agreement).ok).toBe(true);
+    expect(checkPayment(order("2026-11-20T09:00:00.000002Z"), agreement)).toMatchObject({
+      ok: false,
+      reason: "protocol-violation",
+    });
+  });
+
+  it("does not treat an agreement as current a microsecond before its validFrom", () => {
+    const early = record("2026-11-13T09:00:00.000001Z", "2026-11-20T09:00:00Z");
+    expect(checkPayment(order("2026-11-14T09:00:00Z"), early)).toMatchObject({
+      ok: false,
+      reason: "expired",
+    });
+    const started = record(at, "2026-11-20T09:00:00Z");
+    expect(checkPayment(order("2026-11-14T09:00:00Z"), started).ok).toBe(true);
+  });
+});
+
+describe("a provider receipt's linked order validity", () => {
+  // The receipt links its order through schema:about; the payee rebuilds that order.
+  const order = (validUntil: string) =>
+    PaymentFacts.create({
+      id: "urn:test:order",
+      agreement: "sha-256:terms",
+      payer: "urn:test:payer",
+      payee: principal.party,
+      account: "urn:test:account",
+      amount: "450.00",
+      currency: "GBP",
+      invoice: "urn:test:invoice",
+      instalment: 1,
+      onceKey: paymentOnceKey("sha-256:terms", 1),
+      validUntil,
+    });
+  const receipt = (validUntil: string) =>
+    PaymentFacts.receipt(order(validUntil), "urn:test:provider", "fictional-entry");
+
+  it("is checked when the receipt document is read", async () => {
+    await expect(readPaymentObjects(await paymentDocument(receipt(NO_OFFSET)))).rejects.toThrow(
+      "Payment RDF refused: malformed",
+    );
+    for (const offset of OFFSETS) {
+      const objects = await readPaymentObjects(
+        await paymentDocument(receipt(`${NO_OFFSET}${offset}`)),
+      );
+      expect((objects.native as { facts: PaymentFacts }).facts.order).toBe("urn:test:order");
+    }
+  });
+
+  it("is checked on the payee path before the receipt's order is accepted", async () => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    vi.spyOn(runtime, "heldPaymentAgreement").mockReturnValue(
+      PaymentAgreementNode.create({
+        digest: "sha-256:terms",
+        service: "Fictional valuation",
+        payee: principal.party,
+        amount: "450.00",
+        currency: "GBP",
+        validFrom: at,
+        validUntil: "2026-11-20T09:00:00Z",
+        offerProof: "verified-offer",
+        acceptanceProof: "verified-acceptance",
+      }),
+    );
+    const receiptOrder = (
+      runtime as unknown as {
+        inbound: {
+          deps: { receiptOrder(receipt: PaymentFacts): { order: PaymentFacts } | undefined };
+        };
+      }
+    ).inbound.deps.receiptOrder;
+    expect(receiptOrder(receipt(NO_OFFSET))).toBeUndefined();
+    for (const offset of OFFSETS)
+      expect(receiptOrder(receipt(`${NO_OFFSET}${offset}`))?.order.validUntil).toBe(
+        `${NO_OFFSET}${offset}`,
+      );
   });
 });

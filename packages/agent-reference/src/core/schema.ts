@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Structural validation of decoded messages. Strict: an unknown field anywhere in the
  * envelope or a core body is refused (`unsupported-term`), because an unrecognised
@@ -28,6 +29,36 @@ export function instantClockTick(value: string): number {
   if (!Number.isFinite(localAsUtc) || new Date(localAsUtc).toISOString() !== `${local}Z`)
     return NaN;
   return Date.parse(`${local}${offset}`) + Number(/[1-9]/.test(fraction.slice(3)));
+}
+
+/**
+ * Exact nanoseconds since the epoch of a valid, explicitly offset ISO instant, or undefined.
+ * Unlike a millisecond clock tick, it keeps two sub-millisecond instants distinct.
+ */
+export function instantNanoseconds(value: string): bigint | undefined {
+  const tick = instantClockTick(value);
+  if (!Number.isFinite(tick)) return undefined;
+  const fraction = /\.(\d{1,9})(?:Z|[+-]\d{2}:\d{2})$/.exec(value)?.[1] ?? "";
+  const below = BigInt(fraction.slice(3).padEnd(6, "0"));
+  // The clock tick rounds a sub-millisecond remainder up; take that rounding back.
+  return (BigInt(tick) - (below > 0n ? 1n : 0n)) * 1_000_000n + below;
+}
+
+/** Whether instant `a` is strictly before instant `b`; false unless both are valid. */
+export function instantBefore(a: string | undefined, b: string | undefined): boolean {
+  const x = a === undefined ? undefined : instantNanoseconds(a);
+  const y = b === undefined ? undefined : instantNanoseconds(b);
+  return x !== undefined && y !== undefined && x < y;
+}
+
+/** Whether instant `a` is at or before instant `b`; false unless both are valid. */
+export function instantAtOrBefore(a: string | undefined, b: string | undefined): boolean {
+  return instantBefore(a, b) || (a !== undefined && b !== undefined && sameInstant(a, b));
+}
+
+function sameInstant(a: string, b: string): boolean {
+  const x = instantNanoseconds(a);
+  return x !== undefined && x === instantNanoseconds(b);
 }
 
 export function isIsoInstant(value: string): boolean {

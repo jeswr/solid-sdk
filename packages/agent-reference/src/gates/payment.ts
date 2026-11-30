@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Claude Opus 5.5
 import { z } from "zod";
+import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
 import { evaluateItemTerms } from "./quality.js";
@@ -171,11 +173,9 @@ function paymentAgreementStatus(facts: PaymentFacts, record: AgreementRecord) {
     record.inEffect &&
     (!a.payer || a.payer === record.payer) &&
     (!a.purpose || a.purpose === record.purpose);
+  // Exact instants: sub-millisecond digits are never truncated (sst-ans.113).
   const current =
-    !!a?.validUntil &&
-    Date.parse(a.validUntil) > Date.parse(record.now) &&
-    !!a.validFrom &&
-    Date.parse(a.validFrom) <= Date.parse(record.now);
+    instantBefore(record.now, a?.validUntil) && instantAtOrBefore(a?.validFrom, record.now);
   return { held, current };
 }
 
@@ -318,9 +318,8 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         !!facts.amount &&
         decimalParts(facts.amount).value > 0n &&
         /^[A-Z]{3}$/.test(facts.currency ?? "") &&
-        !!facts.validUntil &&
-        Date.parse(facts.validUntil) > Date.parse(record.now) &&
-        Date.parse(facts.validUntil) <= Date.parse(a?.validUntil ?? ""),
+        instantBefore(record.now, facts.validUntil) &&
+        instantAtOrBefore(facts.validUntil, a?.validUntil),
       "Only this payee, account, amount and currency may be paid, before the stated expiry.",
       "protocol-violation",
     )
