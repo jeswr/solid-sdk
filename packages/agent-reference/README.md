@@ -434,11 +434,11 @@ The runtime batches inbound rate-limit refusals for the next checkpoint or norma
 The refusal list keeps the latest 64 entries, each with a timestamp and a wire digest
 when available. The batch also records the total and how many entries were dropped.
 
-When `AgentRuntime.create` finds a file ledger ahead of the saved state checkpoint, it
-verifies the saved prefix and removes the uncommitted suffix before returning. Startup
-records for the recovered runtime are deferred until its first record write. If the
-prefix cannot be verified, the runtime remains in prefix-only inspection mode and a
-write must first pass recovery.
+When `AgentRuntime.create` opens a file ledger with an uncommitted suffix, it leaves
+the file intact for inspection. A writer can call `runtime.recoverRecord()` at startup
+to verify the saved prefix and durably remove the suffix. The first record write
+performs the same recovery automatically. Recovery throws if the saved prefix fails
+verification. Deferred startup records are appended on the first record write.
 
 `FileLedger` writes new segments as N-Quads. Each entry occupies a named graph
 identified by its existing chain hash. The hash still seals canonical JSON.
@@ -447,7 +447,9 @@ current segment until its normal rotation. The configured file name can keep
 its `.jsonl` suffix. Use `readLedgerSegment(path)` for one file or
 `FileLedger.entries()` for the retained ledger. The `segmentFormat: "jsonl"`
 constructor option creates legacy segments for compatibility tests and hosts
-holding a rollout.
+holding a rollout. A torn append ending partway through a line in the active segment
+stays out of `FileLedger.entries()` until a writer recovers against the saved checkpoint.
+Malformed complete rows and incomplete archived segments still fail parsing.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned

@@ -306,9 +306,49 @@ it("rejects malformed and truncated final blocks", () =>
   temp((path) => {
     const ledger = new FileLedger(path);
     ledger.append({ type: "event" }, now);
-    appendFileSync(path, readFileSync(path, "utf8").split("\n")[0] + "\n");
+    const complete = readFileSync(path, "utf8");
+    appendFileSync(path, complete.split("\n")[0] + "\n");
     expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
     expect(() => new FileLedger(path)).toThrow();
+    writeFileSync(path, complete + "invalid quad\n<urn:interrupted");
+    expect(() => new FileLedger(path)).toThrow(/invalid N-Quads block/i);
+  }));
+
+it.each([
+  "jsonl",
+  "nquads",
+] as const)("recovers a torn %s append against the saved head", (segmentFormat) =>
+  temp((path) => {
+    const ledger = new FileLedger(path, { segmentFormat });
+    const first = ledger.append({ type: "retained" }, now);
+    const saved = ledger.head();
+    const committed = readFileSync(path);
+    ledger.append({ type: "torn", value: "évidence" }, now);
+    const unsaved = ledger.head();
+    const complete = readFileSync(path);
+    const cut = complete.indexOf(Buffer.from("évidence"), committed.length) + 1;
+    expect(cut).toBeGreaterThan(committed.length);
+    const torn = complete.subarray(0, cut);
+    writeFileSync(path, torn);
+
+    const reopened = new FileLedger(path);
+    expect(reopened.head()).toEqual(saved);
+    expect(reopened.entries()).toEqual([first]);
+    expect(() => reopened.append({ type: "unsafe" }, now)).toThrow(/incomplete/i);
+    expect(() => reopened.recoverUncommittedSuffix(unsaved)).toThrow(/invalid saved head/);
+    expect(readFileSync(path)).toEqual(torn);
+
+    reopened.recoverUncommittedSuffix(saved);
+    expect(readFileSync(path)).toEqual(committed);
+    const second = reopened.append({ type: "recovered" }, now);
+    expect(readLedgerSegment(path)).toEqual([first, second]);
+    expect(verifyLedgerAtHead(reopened.entries(), reopened.head()).ok).toBe(true);
+
+    const archive = `${path}.seg-000001`;
+    writeFileSync(archive, torn);
+    expect(() => reopened.entries()).toThrow(/utf-8/i);
+    expect(() => reopened.recoverUncommittedSuffix(saved)).toThrow(/utf-8/i);
+    expect(readFileSync(archive)).toEqual(torn);
   }));
 
 it("refuses an incomplete terminator, a malformed quad and a foreign graph", () =>

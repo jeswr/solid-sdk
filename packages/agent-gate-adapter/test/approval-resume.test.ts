@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80i)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
+import { digestOf } from "@jeswr/agent-reference/core/canonical";
+import type { ActionIntent } from "@jeswr/agent-reference/core/types";
+import { actionDigest } from "@jeswr/agent-reference/mechanisms/mandate";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
 import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
@@ -8,7 +11,8 @@ import type { OperationHandler } from "@jeswr/agent-reference/runtime/operations
 import { Cast, mandateOf, permit } from "@jeswr/agent-reference/scenarios/common";
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { snapshotApprovalRelease } from "@jeswr/agent-reference/wire/approval-release";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test, vi } from "vitest";
@@ -127,6 +131,8 @@ async function fixture(directory: string) {
     open,
     carry,
     approvals,
+    ownerKey: agent.ownerKey,
+    now,
     async answer(id: string, expiresOnResume = false) {
       const request = requests.approvalRequest(approvals, id);
       if (!request) throw new Error("Missing approval request");
@@ -136,7 +142,10 @@ async function fixture(directory: string) {
   };
 }
 
-test("submits an owner answer retained across a file-ledger restart", async () => {
+test.each([
+  "complete",
+  "torn",
+] as const)("submits a retained answer after a %s ledger append", async (tail) => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-crash-tail-"));
   const f = await fixture(directory);
   let gate = await f.open();
@@ -146,13 +155,17 @@ test("submits an owner answer retained across a file-ledger restart", async () =
     await f.answer(held.requestId);
     const head = gate.store.load().ledgerAuditHead;
     const committed = gate.ledger.entries();
+    const path = ledgerFile(directory);
+    const committedBytes = readFileSync(path);
     gate.runtime.recordObservation({ type: "uncommitted", observedBy: sender.actor });
     expect(gate.ledger.head()).not.toEqual(head);
+    if (tail === "torn") writeFileSync(path, readFileSync(path).subarray(0, -4));
     gate.store.close();
 
     gate = await f.open();
     expect(ledgerStatus(directory)).toMatchObject({ head, ledgerHead: head, ledger: { ok: true } });
     expect(gate.ledger.entries()).toEqual(committed);
+    expect(readFileSync(path)).toEqual(committedBytes);
     expect(f.carry).not.toHaveBeenCalled();
     const released = await gate.adapter.status(held.id);
     expect(released.outcome, JSON.stringify(released)).toBe("go");
@@ -164,7 +177,131 @@ test("submits an owner answer retained across a file-ledger restart", async () =
   }
 });
 
-test("publishes the renewed request when an answer expires during resume", async () => {
+test("refreshes a payment request with the saved task-budget scope on restart", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gate-adapter-payment-renewal-"));
+  const f = await fixture(directory);
+  let gate = await f.open();
+  try {
+    const { approvals } = f;
+    const conversation = "urn:fictional:payment-conversation";
+    const intent: ActionIntent = {
+      action: "pay",
+      operation: operation.id,
+      target: operation.id,
+      recipient: peer.party,
+      purpose,
+      conversation,
+      parameters: {
+        amount: 600,
+        currency: "GBP",
+        payee: "urn:fictional:merchant",
+        account: "urn:fictional:merchant-account",
+        reference: "urn:fictional:invoice",
+        agreement: digestOf({ invoice: "urn:fictional:invoice" }),
+        instalment: 1,
+        validUntil: "2026-11-14T09:00:00.000Z",
+      },
+    };
+    const id = actionDigest(intent);
+    const continuation = {
+      type: "invoke" as const,
+      operation,
+      input: intent.parameters,
+      basis: { kind: "public" },
+      purpose,
+    };
+    const releaseBinding = snapshotApprovalRelease(intent, continuation);
+    const pending = {
+      actionDigest: id,
+      intent,
+      conversation,
+      continuation,
+      releaseBinding,
+      createdAt: f.now().toISOString(),
+    };
+    const state = gate.store.load();
+    state.pending[id] = pending;
+    gate.store.save(state);
+    const prompt = join(directory, "gate-prompts", id);
+    writeFileSync(prompt, "May I pay the fictional invoice?");
+    gate.runtime.close();
+
+    gate = await f.open();
+    await gate.adapter.pollApprovals();
+    const original = requests.approvalRequest(approvals, id);
+    if (!original?.payment) throw new Error("Missing payment request");
+    expect(original.payment).not.toHaveProperty("taskBudget");
+    const sign = (request: requests.ApprovalRequest) =>
+      answerRequest(approvals, request, f.ownerKey, "approve", f.now());
+    await sign(original);
+
+    // Reproduce the crash boundary with the replacement saved under the same digest.
+    const taskBudget = {
+      task: "urn:fictional:payment-task",
+      maxSteps: 4,
+      maxActions: 3,
+      actionWindowMs: 60_000,
+    };
+    const renewed = gate.store.load();
+    renewed.pending[id] = {
+      ...pending,
+      releaseBinding: { ...releaseBinding, paymentBudget: taskBudget },
+    };
+    gate.store.save(renewed);
+    writeFileSync(prompt, "May I pay the fictional invoice and extend the task budget?");
+    expect(requests.approvalRequest(approvals, id)).toEqual(original);
+    gate.runtime.close();
+
+    gate = await f.open();
+    expect(requests.approvalRequest(approvals, id)).toMatchObject({
+      id,
+      payment: { ...original.payment, taskBudget },
+      text: expect.stringContaining("task budget"),
+    });
+    const submit = vi.spyOn(gate.runtime, "submitApproval");
+    const rejectStaleScope = async () => {
+      await gate.adapter.pollApprovals();
+      expect(await submit.mock.results.at(-1)?.value).toMatchObject({
+        disposition: "rejected",
+        reason: "approval-denied",
+        detail: expect.stringContaining("must match the task budget scope"),
+        outbound: [],
+      });
+      expect(gate.runtime.pendingApprovals()).toHaveLength(1);
+      expect(requests.readAnswer(approvals, id)).toBeUndefined();
+    };
+    await rejectStaleScope();
+    const refreshed = requests.approvalRequest(approvals, id);
+    if (!refreshed) throw new Error("Missing refreshed request");
+    for (const stale of [
+      { ...refreshed, text: original.text },
+      { ...refreshed, payment: original.payment },
+    ]) {
+      requests.writeRequest(approvals, stale, true);
+      await gate.adapter.pollApprovals();
+      expect(requests.approvalRequest(approvals, id)).toEqual(refreshed);
+    }
+
+    // A fresh signature on the old scope is refused as well.
+    await sign(original);
+    await rejectStaleScope();
+    await sign(refreshed);
+    await gate.adapter.pollApprovals();
+    expect(gate.ledger.entries()).toContainEqual(
+      expect.objectContaining({
+        record: expect.objectContaining({ type: "approval", actionDigest: id }),
+      }),
+    );
+    expect(gate.runtime.pendingApprovals()).toEqual([]);
+    expect(requests.listRequests(approvals)).toEqual([]);
+    expect(f.carry).not.toHaveBeenCalled();
+  } finally {
+    gate.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("keeps an identical renewed request answerable when an answer expires during resume", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-renewed-request-"));
   const f = await fixture(directory);
   const gate = await f.open();
@@ -172,15 +309,13 @@ test("publishes the renewed request when an answer expires during resume", async
   try {
     const held = await gate.adapter.propose("offer", {});
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
+    const before = requests.approvalRequest(f.approvals, held.requestId);
     publish.mockClear();
     await f.answer(held.requestId, true);
     expect(await gate.adapter.status(held.id)).toEqual(held);
     expect(f.carry).not.toHaveBeenCalled();
-    expect(publish).toHaveBeenCalledExactlyOnceWith(
-      f.approvals,
-      expect.objectContaining({ id: held.requestId }),
-      true,
-    );
+    expect(publish).not.toHaveBeenCalled();
+    expect(requests.approvalRequest(f.approvals, held.requestId)).toEqual(before);
     expect(requests.readAnswer(f.approvals, held.requestId)).toBeUndefined();
     await f.answer(held.requestId);
     const released = await gate.adapter.status(held.id);

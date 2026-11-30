@@ -12,6 +12,7 @@ import type { TraceSink } from "@jeswr/agent-reference/trace/recorder";
 import { randomUUID } from "crypto";
 import { mkdirSync, readdirSync } from "fs";
 import { join } from "path";
+import { isDeepStrictEqual } from "util";
 import {
   approvalRequest,
   readAnswer,
@@ -122,10 +123,12 @@ export class Adapter {
       newProposalId?: () => string;
     },
   ) {
+    options.runtime.recoverRecord();
     this.statuses = join(options.stateDir, "proposals");
     this.admissions = join(options.stateDir, "admissions");
     mkdirSync(this.statuses, { recursive: true, mode: 0o700 });
     mkdirSync(this.admissions, { recursive: true, mode: 0o700 });
+    this.publishApprovals();
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -145,33 +148,29 @@ export class Adapter {
     return result;
   }
 
-  private publishApprovals(renewedId?: string) {
+  private publishApprovals() {
     const { runtime, approvals, prompts } = this.options;
+    const waiting = new Set<string>();
     for (const pending of runtime.pendingApprovals()) {
-      const renew = pending.actionDigest === renewedId;
-      if (!renew && approvalRequest(approvals, pending.actionDigest)) continue;
+      waiting.add(pending.actionDigest);
+      const existing = approvalRequest(approvals, pending.actionDigest);
       const text =
         prompts.get(pending.actionDigest) ??
-        (requestIdPattern.test(pending.actionDigest)
-          ? readOptional(promptFile(this.options.stateDir, pending.actionDigest))
-          : undefined);
+        readOptional(promptFile(this.options.stateDir, pending.actionDigest));
       const issuer = runtime.identity.party;
       if (!text || !issuer) throw new Error("The gate did not provide an approval prompt");
       const payment = runtime.paymentApprovalBinding(pending.actionDigest);
-      writeRequest(
-        approvals,
-        {
-          id: pending.actionDigest,
-          actor: runtime.identity.actor,
-          issuer,
-          conversation: pending.conversation,
-          text,
-          ...(payment ? { payment } : {}),
-        },
-        renew,
-      );
+      const request = {
+        id: pending.actionDigest,
+        actor: runtime.identity.actor,
+        issuer,
+        conversation: pending.conversation,
+        text,
+        ...(payment ? { payment } : {}),
+      };
+      if (!isDeepStrictEqual(existing, request)) writeRequest(approvals, request, !!existing);
     }
-    prompts.clear();
+    for (const id of prompts.keys()) if (!waiting.has(id)) prompts.delete(id);
   }
 
   private async accept(delivery: Delivery): Promise<StepResult> {
@@ -307,7 +306,7 @@ export class Adapter {
       );
       if (!released) continue;
       const { actionDigest: releasedId, conversation } = released;
-      this.publishApprovals(renewedId);
+      this.publishApprovals();
       if (!awaiting.has(releasedId)) removeRequest(approvals, releasedId);
       const handoff = await this.dispatch(step.outbound);
       this.publishApprovals();

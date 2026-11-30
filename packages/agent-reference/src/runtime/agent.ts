@@ -583,7 +583,6 @@ export class AgentRuntime {
   private readonly clock: () => Date;
   /** The writer may advance the checkpoint only when it opened at the saved head. */
   private ledgerAuditTrusted: boolean;
-  private ledgerTailRecovered = false;
   private readonly deferredMandateRecords: Array<{
     record: LedgerRecord;
     at: string;
@@ -774,6 +773,7 @@ export class AgentRuntime {
       (!this.ledger.requiresTrustedCheckpoint ||
         (head.seq === checkpoint.seq &&
           head.hash === checkpoint.hash &&
+          !this.ledger.hasIncompleteTail &&
           verifyLedgerAtHead(this.ledger.entries(), checkpoint).ok));
     this.state.domain.derivedRequests ??= {};
     this.state.domain.fixedJointSessions ??= {};
@@ -1345,14 +1345,6 @@ export class AgentRuntime {
     rt.protocolVocabulary = rt.descriptionVocabulary(rt.#implementation.statement.description);
     rt.#implementationPending = true;
     const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
-    if (deferRecords) {
-      try {
-        rt.recoverLedgerTail();
-      } catch {
-        // Keep prefix-only inspection available. A subsequent write retries recovery and
-        // surfaces the error if the ledger still cannot be recovered.
-      }
-    }
     if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
     if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
       // Persist only the migration without changing the ledger's recovery anchor.
@@ -12563,20 +12555,29 @@ export class AgentRuntime {
     this.#implementationPending = false;
   }
 
-  private recoverLedgerTail(): void {
+  /**
+   * Perform the ledger recovery normally done on the first record write. Writer hosts
+   * can call this after opening the runtime to settle the ledger before accepting work.
+   * Recovery verifies the saved prefix before removing the uncommitted suffix. It throws
+   * if the prefix cannot be recovered and leaves startup records for the next write.
+   */
+  recoverRecord(): void {
+    if (this.ledgerAuditTrusted || !this.ledger.recoverUncommittedSuffix) return;
     const head = this.ledger.head?.();
     const saved = this.state.ledgerAuditHead;
-    if (!saved || !head || head.seq <= saved.seq || !this.ledger.recoverUncommittedSuffix)
+    if (
+      !saved ||
+      !head ||
+      head.seq < saved.seq ||
+      (head.seq === saved.seq && !this.ledger.hasIncompleteTail)
+    )
       throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
     this.ledger.recoverUncommittedSuffix(saved);
-    this.ledgerTailRecovered = true;
+    this.ledgerAuditTrusted = true;
   }
 
   private ensureRecordWritable(): void {
-    if (!this.ledgerAuditTrusted && this.ledger.recoverUncommittedSuffix) {
-      if (!this.ledgerTailRecovered) this.recoverLedgerTail();
-      this.ledgerAuditTrusted = true;
-    }
+    this.recoverRecord();
     this.writeImplementation();
     for (
       let pending = this.deferredMandateRecords[0];

@@ -96,10 +96,10 @@ to read the gate's requests. Then run
 or substitute `deny`. The command signs a short-lived answer bound to the exact action.
 The adapter checks the answers in the background. The assistant can observe the outcome
 with `status`. The assistant's MCP connection has no approval method.
-On restart the runtime recovers the ledger to its saved checkpoint, and the adapter can
-process a retained answer immediately. If the gate asks again while resuming a proposal,
-the adapter publishes the current request and reports `ask-principal` with its request ID.
-An exact action can keep the same request ID even when the gate renews the request.
+On startup the adapter recovers the ledger to its saved checkpoint before processing
+retained answers. It also refreshes request files whose prompt or payment scope has
+changed, using the same request ID for the exact action. If the gate asks again while
+resuming a proposal, `status` reports `ask-principal` with the current request ID.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the ledger chain and display its
 saved head and the observed file head. These can differ while the engine is writing.

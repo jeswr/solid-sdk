@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
+import type { PaymentApprovalBinding } from "@jeswr/agent-reference/settlement/types";
 import { lstatSync, readdirSync, unlinkSync } from "fs";
 import { join, resolve } from "path";
 import { readOptional, writeLocal } from "./files.js";
@@ -21,7 +22,7 @@ export interface ApprovalRequest {
   readonly issuer: string;
   readonly conversation: string;
   readonly text: string;
-  readonly payment?: { readonly termsDigest: string; readonly orderDigest: string };
+  readonly payment?: Readonly<PaymentApprovalBinding>;
 }
 
 function path(directory: string, id: string, suffix: string) {

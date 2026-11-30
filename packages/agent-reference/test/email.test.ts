@@ -786,7 +786,7 @@ it("uses the durable file checkpoint and treats a missing historical approval ke
 it.each([
   "jsonl",
   "nquads",
-] as const)("recovers the %s checkpoint before the first write", async (segmentFormat) => {
+] as const)("preserves the %s ledger until the writer explicitly recovers", async (segmentFormat) => {
   const dir = mkdtempSync(join(tmpdir(), "agent-binding-checkpoint-"));
   const f = await fixture({ stateDir: dir, ledgerBounds: { segmentFormat } });
   try {
@@ -796,11 +796,20 @@ it.each([
     const committed = f.ledger.entries();
     const head = f.ledger.head();
     f.runtime.recordBindingEvent({ type, binding, disposition: "uncommitted" });
-    expect(f.ledger.head().seq).toBeGreaterThan(head.seq);
+    const tail = f.ledger.head();
+    expect(tail.seq).toBeGreaterThan(head.seq);
+    const path = join(dir, "record.jsonl");
+    const before = readFileSync(path);
     await f.reopen();
+    expect(f.runtime.recordHead()).toEqual(head);
+    expect(f.ledger.head()).toEqual(tail);
+    expect(readFileSync(path)).toEqual(before);
+    f.runtime.recoverRecord();
     expect(f.ledger.head()).toEqual(head);
     expect(f.ledger.entries()).toEqual(committed);
-    expect(new FileLedger(join(dir, "record.jsonl")).entries()).toEqual(committed);
+    expect(new FileLedger(path).entries()).toEqual(committed);
+    f.runtime.recoverRecord();
+    expect(f.ledger.entries()).toEqual(committed);
     await f.runtime.commitBindingEvent({ type, binding, disposition: "processed" });
     expect(
       f.ledger
@@ -836,8 +845,8 @@ it.each([
         );
       await f.reopen();
       expect(f.runtime.recordHead()).toEqual(checkpoint);
-      expect(f.ledger.head()).toEqual(checkpoint);
-      expect(f.ledger.entries()).toEqual(committed);
+      expect(f.ledger.head().seq).toBeGreaterThan(checkpoint.seq);
+      expect(f.ledger.entries().slice(0, committed.length)).toEqual(committed);
       const { jws } = await f.runtime.exportRecord("urn:unrelated");
       const { entries } = decodeCompactPayload(jws);
       expect(entries).toHaveLength(checkpoint.seq);
@@ -846,6 +855,7 @@ it.each([
       expect(report.released).toContainEqual(expect.objectContaining({ verdict: "inside" }));
       expect(report.entry).toBeUndefined();
     }
+    f.runtime.recoverRecord();
     f.runtime.close();
     const store = new FileStateStore(join(dir, "state.json"));
     try {
@@ -897,8 +907,7 @@ it("recovers the saved audit head after interrupted rotation at the retention bo
       if (restart > 0) f.runtime.recordObservation({ type, observedBy: "urn:test:observer" });
       await f.reopen();
       expect(f.runtime.recordHead()).toEqual(checkpoint);
-      expect(f.ledger.head()).toEqual(checkpoint);
-      expect(f.ledger.entries()).toEqual(before);
+      expect(f.ledger.head().seq).toBeGreaterThan(checkpoint.seq);
       const { jws } = await f.runtime.exportRecord("urn:unrelated");
       expect(decodeCompactPayload(jws).entries).toEqual(
         before.map(({ seq, hash }) =>
@@ -908,6 +917,9 @@ it("recovers the saved audit head after interrupted rotation at the retention bo
       const report = await f.runtime.auditRecord();
       expect(report.released).toContainEqual(expect.objectContaining({ verdict: "inside" }));
       expect(report.entry).toBeUndefined();
+      f.runtime.recoverRecord();
+      expect(f.ledger.head()).toEqual(checkpoint);
+      expect(f.ledger.entries()).toEqual(before);
     }
   } finally {
     f.runtime.close();
@@ -1052,6 +1064,9 @@ it("refuses to resume writes when the saved ledger prefix fails verification", a
     tamperLedgerEntry(path, first, { ...first, record: { type: "altered" } });
     const corrupted = readFileSync(path, "utf8");
     await f.reopen();
+    expect(() => f.runtime.recoverRecord()).toThrow(
+      "Cannot resume the evidence ledger at an invalid saved head",
+    );
     expect(() =>
       f.runtime.recordObservation({ type: "after-recovery", observedBy: "urn:test" }),
     ).toThrow("Cannot resume the evidence ledger at an invalid saved head");
