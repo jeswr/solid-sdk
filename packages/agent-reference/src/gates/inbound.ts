@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 
 import {
   type AccessPointer,
@@ -121,6 +122,7 @@ import type { Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
+  type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
   checkRefs,
   claimRequest,
@@ -1808,6 +1810,8 @@ export class InboundGate {
       carriedBy?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
+      /** The task a content statement admitted without a task id may later be relayed in. */
+      contentTask?: string;
     },
     phase: "source" | "terms" | "fitness",
     cache: Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>,
@@ -2435,10 +2439,7 @@ export class InboundGate {
       }),
       admittedPurpose: need.purpose,
       ...(typeof c.contentDigest === "string" && {
-        contentAdmission: {
-          task: this.deps.gate.taskId ?? need.taskId ?? "*",
-          ...(!c.subject && subject ? { sourceSubject: subject } : {}),
-        },
+        contentAdmission: { scopes: this.contentScopes(c, subject, need) },
       }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
@@ -2467,6 +2468,28 @@ export class InboundGate {
       `${this.deps.gate.taskId ?? need.taskId ?? need.task}|${fact.id}`
     ];
     return true;
+  }
+
+  /**
+   * The scopes a content statement may be relayed under: one per real admission, never a
+   * wildcard. A re-admission of the same statement bytes adds its own scope and keeps the
+   * earlier ones; an admission with no task (a host admission without a task id) adds none.
+   */
+  private contentScopes(
+    c: Claim,
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string; contentTask?: string },
+  ): ContentAdmissionScope[] {
+    const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const scopes = prior?.digest === digestOf(c) ? [...(prior.contentAdmission?.scopes ?? [])] : [];
+    const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
+    if (!task) return scopes;
+    const scope: ContentAdmissionScope = {
+      task,
+      ...(need.purpose ? { purpose: need.purpose } : {}),
+      ...(!c.subject && subject ? { sourceSubject: subject } : {}),
+    };
+    return scopes.some((s) => digestOf(s) === digestOf(scope)) ? scopes : [...scopes, scope];
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
@@ -2530,6 +2553,7 @@ export class InboundGate {
       readonly taskId?: Iri;
       readonly operation?: Iri;
       readonly policyMetadata?: boolean;
+      readonly contentTask?: Iri;
       readonly reference?: {
         pointer: AccessPointer;
         conversation: string;

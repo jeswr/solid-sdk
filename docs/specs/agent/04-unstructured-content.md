@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
 # Content that does not fit
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix UNS.
@@ -48,11 +49,17 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   and the authorship mark establish who wrote it. A relayed part still needs its author's
   statement.
 
-  The reference runtime checks each relayed part against a credential verified in the same
-  release. The signed statement must match the admitted statement by identifier and digest,
-  bind the actual content bytes, remain fit and authoritative, and allow distribution to
-  the actual recipient for the release purpose. The release also respects the purpose and
-  task scope recorded at admission.
+  A sender MUST NOT release a relayed part unless a credential attached to the same message
+  was verified during that release and its statement is the admitted statement (same
+  identifier and digest), binds the digest of the bytes sent, is still fit for use and from
+  an authoritative source, and has terms that allow distribution to the actual recipient for
+  the release purpose. The release purpose is the one purpose the message is signed under: a
+  message whose action and body name different purposes MUST be refused. The release MUST
+  fall within a purpose and task recorded at a real admission of that statement. An admission
+  without a task records no scope, and a later admission adds its own scope without widening
+  an earlier one. The sender MUST recheck the statement's fitness after every wait and before
+  the message is published. A part the sender presents as its own MUST NOT carry the bytes of
+  relayed content it holds.
 - **UNS-2. It is data.** The inbound gate MUST label unstructured content as such before the
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
   (CORE-IN-16).

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 
 import {
   accessRequests,
@@ -210,6 +211,25 @@ const OUTCOME_VERDICT: Record<OutboundOutcome, Verdict> = {
   "ask-principal": "ask-principal",
   stop: "fail",
 };
+
+/**
+ * The one purpose a message is signed and checked under (UNS-1). The action intent and the
+ * message body must name the same purpose when both name one: disagreeing purposes refuse the
+ * release instead of choosing one. Without either, the conversation's purpose applies.
+ */
+export function releasePurpose(
+  intentPurpose: unknown,
+  conversationPurpose: unknown,
+  bodyPurpose: unknown,
+): { readonly ok: true; readonly purpose?: Iri } | { readonly ok: false } {
+  const named = (purpose: unknown) => (typeof purpose === "string" ? purpose : undefined);
+  const intended = named(intentPurpose);
+  const declared = named(bodyPurpose);
+  if (intended !== undefined && declared !== undefined && intended !== declared)
+    return { ok: false };
+  const purpose = intended ?? declared ?? named(conversationPurpose);
+  return purpose === undefined ? { ok: true } : { ok: true, purpose };
+}
 
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
@@ -2758,6 +2778,23 @@ export class OutboundGate {
     return !!claims?.length && !claims.includes("unstructured-content");
   }
 
+  /** The message, its action intent and its conversation name different purposes. */
+  stopPurposeConflict(subject: string, verdicts: CheckVerdict[] = []): void {
+    this.verdict(
+      verdicts,
+      subject,
+      "disclosure",
+      "fail",
+      "The message and its action name different purposes.",
+      { reason: "purpose-not-permitted" },
+    );
+    this.decide(
+      "stop",
+      "A release is checked under one purpose; conflicting purposes cannot leave.",
+      "purpose-not-permitted",
+    );
+  }
+
   stopEvidence(subject: string, reason = "evidence-invalid", verdicts: CheckVerdict[] = []): void {
     const structured = reason === "structured-form-required";
     this.verdict(
@@ -2905,10 +2942,12 @@ export class OutboundGate {
     };
     const digest = opts.documentDigest ?? digestOf(message);
     const body = message.body as unknown as JsonObject;
-    const purpose =
-      opts.intent?.purpose ??
-      this.deps.conversationPurpose?.(envelope.conversationId) ??
-      (typeof body.purpose === "string" ? body.purpose : undefined);
+    const released = releasePurpose(
+      opts.intent?.purpose,
+      this.deps.conversationPurpose?.(envelope.conversationId),
+      body.purpose,
+    );
+    const purpose = released.ok ? released.purpose : undefined;
     const retentionDays =
       typeof opts.intent?.parameters.retentionDays === "number"
         ? opts.intent.parameters.retentionDays
@@ -2933,6 +2972,10 @@ export class OutboundGate {
       digest,
       intent,
     });
+    if (!released.ok) {
+      this.stopPurposeConflict(digest, verdicts);
+      return finish("stop", "purpose-not-permitted");
+    }
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
