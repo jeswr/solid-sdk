@@ -4,6 +4,7 @@
 
 export { DirectBus, type Interceptor, type TraceEntry } from "./bindings/direct.js";
 export { digestContent, digestOf } from "./core/canonical.js";
+export { useStrictCspValidation } from "./csp.js";
 export {
   applicationTermsFor,
   CLAIM,
@@ -103,5 +104,3 @@ export { TraceRecorder, type TraceSink } from "./trace/recorder.js";
 export type * from "./trace/types.js";
 export { TrustResolver, type TrustResolverOptions } from "./trust/resolver.js";
 export { carriageBytes } from "./wire/carriage.js";
-
-export { useStrictCspValidation } from "./csp.js";
