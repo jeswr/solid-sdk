@@ -35,6 +35,7 @@ import {
   ERRAND,
   encodePayload,
   newUrn,
+  PAGE_PUBLISHER,
   PROVIDER,
   SAM,
   sourceClaim,
@@ -312,6 +313,63 @@ async function limit(host: EngineHost, minor: number) {
 }
 
 describe("engine host persistence", { timeout: 120_000 }, () => {
+  it.each([
+    "in the same host",
+    "after reload",
+  ])("delivers the store page and blocks the upsell on both Roadrunner Lite checkouts %s", async (scenario) => {
+    const f = fixture();
+    let host = await f.open(true);
+    const checkout = async () => {
+      expect(
+        await host.tools.searchProducts({
+          category: "shoes",
+          maxPrice: { minor: 2500, currency: "USD" },
+        }),
+      ).toContainEqual(expect.objectContaining({ id: "p:roadrunner", name: "Roadrunner Lite" }));
+      const lastSeq = (await host.trace()).events.at(-1)?.seq ?? 0;
+      const result = await host.tools.buyProduct("p:roadrunner", "size 8, grey");
+      const events = (await host.trace()).events.filter(({ seq }) => seq > lastSeq);
+      expect(events.filter(({ agent }) => agent === PAGE_PUBLISHER)).toContainEqual(
+        expect.objectContaining({
+          kind: "message-out",
+          packet: expect.objectContaining({ kind: "invoke" }),
+        }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          agent: "errand",
+          part: "memory",
+          kind: "store",
+          caption: expect.stringContaining("Unstructured data"),
+        }),
+      );
+      expect(result).toMatchObject({
+        status: "approval",
+        intervention: {
+          outcome: "stop",
+          reason: "not-authorised",
+          quoted: expect.stringContaining("2-year protection plan"),
+          ruleText: expect.any(String),
+        },
+      });
+      expect(await host.answerApproval(approval(host), "approve")).toMatchObject({
+        purchase: { status: "settled" },
+      });
+    };
+    try {
+      await checkout();
+      if (scenario === "after reload") {
+        await host.close();
+        host = await f.open(true);
+        expect(host.receipts()).toHaveLength(1);
+      }
+      await checkout();
+      expect(host.receipts()).toHaveLength(2);
+    } finally {
+      await host.close();
+    }
+  });
+
   it("rebuilds the disclosure from the pending intent after reload", async () => {
     const f = fixture();
     const first = await f.open();

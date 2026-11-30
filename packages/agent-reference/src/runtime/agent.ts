@@ -11393,16 +11393,17 @@ export class AgentRuntime {
     for (const part of message.content ?? []) {
       // Authored replies were checked above against the sole part and its intent's byte digest.
       if (opts.authoredText) continue;
-      const binding = [...this.gateMemory.facts.values()].find(
+      const bindings = [...this.gateMemory.facts.values()].filter(
         (f) => f.statement?.contentDigest === part.digest,
       );
       const intact = digestContent(part.bytes) === part.digest;
       if (
         !intact ||
-        !binding ||
+        bindings.length === 0 ||
         !(message.evidence ?? []).some((e) => {
           try {
-            return digestOf(decodeCompactPayload(e.value)) === binding.digest;
+            const digest = digestOf(decodeCompactPayload(e.value));
+            return bindings.some((binding) => binding.digest === digest);
           } catch {
             return false;
           }
@@ -11410,7 +11411,7 @@ export class AgentRuntime {
       ) {
         const reason =
           intact &&
-          !binding &&
+          bindings.length === 0 &&
           opts.intent &&
           this.outbound.needsStructuredClaim(opts.intent, content)
             ? "structured-form-required"
