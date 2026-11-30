@@ -221,6 +221,76 @@ Runs (one vitest process, `--maxWorkers=1`, 2048 MB):
 - `check-no-trace-change.mjs` passed after `tsc -p tsconfig.build.json` and
   `copy-generated.mjs`. Typecheck passes, and Biome has no new findings.
 
+## Round 2 review fixes (PR #746, targeted)
+
+The coordinator limited this round to six items. Vetoes on certifiers, registries, rating
+services, federation intermediaries and register delegates, and settlement ingress, go to a
+follow-up bead. Nine new tests in `test/trust-own-list-block-boundaries.test.ts` cover the
+round. Eight of them failed against the dd984487 source. The ninth (a queued message with no
+saved intent) was added after the mutation run, and its mutation fails it. Each item has a
+mutation check.
+
+1. **Shared actor over-blocking (introduced in round 1).**
+   - `resolveBlock` now checks exactly the party it is given; it no longer maps an actor to the
+     parties of its keys.
+   - A new method, `resolveAddressBlock`, handles outgoing addresses:
+     - When the address names a party, that party is the selected binding.
+     - When it names only an actor, with a single bound party, that party is checked.
+     - With several bound parties and any of them blocked, the address is refused as ambiguous
+       (`unresolved`, "Ambiguous recipient.", recorded as `not-authorised` with the own-list
+       step) instead of guessing.
+   - Inbound, `senderBlock` checks the claimed party, the actor, and the verified `signedBy`
+     subject and party exactly.
+   - Tests use two keys for one actor, bound to different parties, with one party blocked:
+     - The resolver cases.
+     - A runtime admission through the unblocked binding: admitted.
+     - An outbound release to the named party (`go`) and to the actor only (refused as
+       ambiguous).
+   - Mutation: guessing the blocked candidate fails 2 tests.
+2. **Oracle against gate across expiry (introduced in round 1).**
+   - `ComparisonStep` now carries `at`, the engine clock while the step ran, which is the
+     gate's decision clock.
+   - `scenarioAcceptsRecipient` reads a block at that time, not at the envelope's `createdAt`.
+     A missing time keeps the block.
+   - Test: an envelope created before the expiry and released after it is accepted by both the
+     oracle and the resolver at the same times. A release before the expiry is blocked in both.
+   - Mutation: going back to `createdAt` fails 1 test.
+3. **Sub-millisecond expiry.** The resolver and the oracle use the exact comparator
+   `instantAtOrBefore` from `core/schema.ts`. Tested with an expiry at `.000500Z`: live at
+   `.000Z` and `.000499Z`, lapsed at `.000500Z` and `.001Z`. Mutation: millisecond truncation
+   fails 1 test.
+4. **Queued handoffs and duplicates.**
+   - (a) `transmissionRefusal`, used by `checkTransmission`, `transmit` and every resend,
+     rechecks the stored envelope's recipient against current blocks before the intent branch.
+     `undeliveredOutbound` withholds blocked entries. A stored general-duty message is not
+     handed off again to a blocked recipient.
+   - Tests: a queued invocation is withheld once its recipient is blocked, and its transmission
+     is refused. The same holds for a queued message whose stored entry has no intent.
+   - Mutations: removing the recheck fails the no-intent test (with an intent, the existing
+     authorisation already refuses). Removing the withholding filter fails 1 test.
+   - (b) For a duplicate delivery, the verified sender's block is checked before the cached
+     reply is returned. Test: a delivery whose sender is blocked after the first receipt gets
+     `rejected` / `not-authorised` with no outbound messages. Mutation: 1 test fails.
+5. **Discovered key binding.** `senderBlock` takes the verified `signedBy` binding directly, so
+   a WebID-discovered key's party is checked even though the local store does not hold the key.
+   - The test calls the private `senderBlock` with a discovered binding. A full WebID runtime
+     fixture is outside this contained change.
+   - Mutation: dropping `signedBy.party` fails 1 test.
+6. **Engine pins built once.** Left as is, because it fails closed. Documented below.
+
+Test changes and runs:
+
+- The round-1 oracle expiry tests now pass the decision time as well, which is the new
+  contract. Without a decision time the block stays.
+- The two block test files: 44 tests passed.
+- The two block test files with the trust tests, `register-freshness`, `conformance-matrix`,
+  `labels`, `oracle`, `oracle-snapshot`, `anonymous` and `principal-stop`: 17 files, 100
+  tests passed.
+- `engine.test.ts -t "data contracts"`: 7 passed (7 skipped by the filter).
+- `compare.ts` importers: 4 files, 192 tests passed.
+- `check-no-trace-change.mjs` passed after `tsc -p tsconfig.build.json` and
+  `copy-generated.mjs`. Typecheck passes, and Biome has no new findings.
+
 ## Remaining limits
 
 - No published scenario or trace demonstrates CORE-K-3. Under this brief, new scenarios belong
@@ -231,8 +301,14 @@ Runs (one vitest process, `--maxWorkers=1`, 2048 MB):
   source in claim and handler source checks is `source-not-authoritative`, which is what the
   existing source-check code gives every non-accepted source. Recommend one reason code for a
   block in a follow-up bead, with a trace review.
-- The engine builds gate pins once, at setup time. A block that lapses later still removes the
-  pin for that run, which fails closed. The runtime's own check reads the block at the time of
-  each message.
+- The engine builds gate pins and retained registrations once, at setup time. A block that
+  lapses later still removes them for that run, which fails closed. The runtime's own checks
+  read the block at the time of each message.
+- Not covered in this PR (the coordinator is filing a follow-up bead):
+  - vetoes on authorities that supply evidence: certifiers, registries and signed mappings,
+    rating services, federation anchors and intermediaries, and register delegates;
+  - settlement ingress, which does not run the sender block check.
+- `outboxMessages` (correlation listing) still lists a blocked entry, because it is not a
+  handoff. The duty loop skips a blocked stored message without marking the duty.
 - The handler adapter applies only the block. Otherwise it still reads the trust store's source
   rules, not the register (unchanged behaviour, so no trace changes).

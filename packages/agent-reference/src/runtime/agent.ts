@@ -3275,19 +3275,24 @@ export class AgentRuntime {
 
   /**
    * CORE-K-3: the own-list block of a signed message's sender. The claimed party, the actor and
-   * the party the verifying actor key is bound to are each checked, so neither a pin nor an
-   * address that names only the actor passes a block.
+   * the verified binding of the key that verified the message (its subject and party, also for
+   * a discovered key the local store does not hold) are each checked exactly. No other party
+   * that merely shares the actor is consulted.
    */
   private senderBlock(
     message: AnyMessage,
-    kid: string,
+    signedBy: { readonly subject: Iri; readonly party?: Iri },
     at: string,
   ): import("../trust/resolver.js").Resolution | undefined {
     const resolver = this.options.gates?.resolver;
     if (!resolver) return undefined;
-    const keyParty = this.trust.resolver("actor")(kid)?.party;
     const question = `Is ${message.from.onBehalfOf ?? message.from.actor ?? "this sender"} allowed to send me this message?`;
-    for (const party of new Set([message.from.onBehalfOf, message.from.actor, keyParty])) {
+    for (const party of new Set([
+      message.from.onBehalfOf,
+      message.from.actor,
+      signedBy.subject,
+      signedBy.party,
+    ])) {
       if (!party) continue;
       const blocked = resolver.resolveBlock({ party, at, question });
       if (blocked) return blocked;
@@ -6163,6 +6168,29 @@ export class AgentRuntime {
     }
     this.current = { id: msg.id, ...(checked.signedBy ? { kid: checked.signedBy.kid } : {}) };
     this.pruneSeen(now);
+    // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
+    // registration, register answer and unknown-sender prompt, in every configuration, and is
+    // read before a redelivery is answered from the record.
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(msg, checked.signedBy, at)
+      : undefined;
+    const refuseBlockedSender = (blocked: import("../trust/resolver.js").Resolution) => {
+      this.inbound.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
+        ...resolutionTrace(blocked, this.options.gates ?? {}),
+        reason: "not-authorised",
+      });
+      this.inbound.decisionEvent(
+        "refuse",
+        "The principal blocked this sender; the message remains outside the core.",
+        "not-authorised",
+      );
+      return this.result("rejected", { reason: "not-authorised", outbound: [] });
+    };
+    if (seen && senderBlocked) {
+      this.admission = undefined;
+      this.persist();
+      return refuseBlockedSender(senderBlocked);
+    }
     if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
@@ -6193,28 +6221,7 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     admission.passIntegrity(checked);
-    // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
-    // registration, register answer and unknown-sender prompt, in every configuration.
-    const senderBlocked = checked.signedBy
-      ? this.senderBlock(msg, checked.signedBy.kid, at)
-      : undefined;
-    if (senderBlocked) {
-      this.inbound.verdictEvent(
-        "source",
-        "fail",
-        senderBlocked.path[0]?.says ?? senderBlocked.answer,
-        {
-          ...resolutionTrace(senderBlocked, this.options.gates ?? {}),
-          reason: "not-authorised",
-        },
-      );
-      this.inbound.decisionEvent(
-        "refuse",
-        "The principal blocked this sender; the message remains outside the core.",
-        "not-authorised",
-      );
-      return this.result("rejected", { reason: "not-authorised", outbound: [] });
-    }
+    if (senderBlocked) return refuseBlockedSender(senderBlocked);
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
@@ -8888,6 +8895,8 @@ export class AgentRuntime {
         if (previous) {
           if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
           const message = peekWire(previous.wire);
+          // CORE-K-3: a stored duty message is not handed off again to a blocked recipient.
+          if (message && this.recipientBlocked(message)) continue;
           if (message) {
             this.dutyExecutor().sent(duty.id, previous.id, conversation);
             outbound.push(this.outboundFromEntry(previous, message));
@@ -9742,13 +9751,30 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- hand-off & retention
 
-  /** Outbox entries a binding has not yet confirmed taking (hand-off tracking only). */
+  /**
+   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only). An entry
+   * whose recipient the principal now blocks is withheld (CORE-K-3).
+   */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
       .filter((e) => !e.handedOff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((e) => this.outboundFromEntry(e));
+      .map((e) => this.outboundFromEntry(e))
+      .filter((out) => !this.recipientBlocked(out.message));
+  }
+
+  /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
+  private recipientBlocked(
+    message: AnyMessage,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    const to = message.to;
+    if (!to?.party && !to?.actor) return undefined;
+    return this.options.gates?.resolver?.resolveAddressBlock({
+      ...(to.party ? { party: to.party } : {}),
+      ...(to.actor ? { actor: to.actor } : {}),
+      at: this.now(),
+    });
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -10186,6 +10212,10 @@ export class AgentRuntime {
     if (unlisted) return unlisted;
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
+    // CORE-K-3: every handoff or resend rechecks the stored envelope's recipient against the
+    // blocks in force now, also when no saved intent exists.
+    const blocked = this.recipientBlocked(message);
+    if (blocked) return ["not-authorised", blocked.path[0]?.says ?? blocked.answer];
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {

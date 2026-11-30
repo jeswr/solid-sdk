@@ -979,7 +979,7 @@
       ],
       "traces": [],
       "reasons": [],
-      "note": "Unit and runtime tests show a live own-list block prevailing at the resolver (source rules, registers, signed answers, retained registrations, federation, reputation), at signed inbound sender admission, inbound federation admission, the outbound release boundary including actor-only addresses, and handler source assessments, and lapsing at its expiry; no committed trace demonstrates it."
+      "note": "Unit and runtime tests show a live own-list block, read at the decision time with exact expiry, prevailing at the resolver (source rules, registers, signed answers, retained registrations, the federation subject, reputation), at signed inbound sender admission including duplicates, inbound federation admission, the outbound release boundary and queued transmissions, with ambiguous actor-only addresses refused, and handler source assessments; vetoes on supplying authorities and settlement ingress are not covered and no committed trace demonstrates it."
     },
     {
       "id": "CORE-K-4",

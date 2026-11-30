@@ -342,12 +342,14 @@ describe("a block with an expiry (TF-2)", () => {
         op,
         after,
         {} as unknown as TraceEvent,
+        after,
       ),
     ).toBe(false);
   });
 
   it("is read the same way by the comparison oracle", () => {
     const check = { rule: { id: registerEntry.id } } as unknown as TraceEvent;
+    // The oracle reads the block at the gate's decision time (here the same instant).
     const oracle = (ownList: readonly OwnListEntry[], at: unknown) =>
       scenarioAcceptsRecipient(
         { trust: { ownLists: { a: ownList }, root } } as unknown as Scenario,
@@ -356,6 +358,7 @@ describe("a block with an expiry (TF-2)", () => {
         op,
         at,
         check,
+        at,
       );
     expect(oracle([expiring], before)).toBe(false);
     expect(oracle([expiring], expiresAt)).toBe(true);

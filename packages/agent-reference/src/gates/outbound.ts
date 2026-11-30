@@ -2207,18 +2207,24 @@ export class OutboundGate {
     return { outcome: "go", verdicts, decision };
   }
 
-  /** CORE-K-3: the own-list block of a recipient named by party, by actor, or both. */
+  /**
+   * CORE-K-3: the own-list block of a recipient named by party, by actor, or both. A named
+   * party is the selected binding; an actor-only address with several bound parties, one of
+   * them blocked, is refused as ambiguous (see `TrustResolver.resolveAddressBlock`).
+   */
   private recipientBlock(
-    ...addresses: readonly (Iri | undefined)[]
+    party: Iri | undefined,
+    actor?: Iri,
   ): { party: Iri; resolution: Resolution } | undefined {
     const resolver = this.deps.gate.resolver;
-    if (!resolver) return undefined;
-    for (const party of addresses) {
-      if (!party) continue;
-      const resolution = resolver.resolveBlock({ party, at: this.deps.now() });
-      if (resolution) return { party, resolution };
-    }
-    return undefined;
+    const label = party ?? actor;
+    if (!resolver || !label) return undefined;
+    const resolution = resolver.resolveAddressBlock({
+      ...(party ? { party } : {}),
+      ...(actor ? { actor } : {}),
+      at: this.deps.now(),
+    });
+    return resolution ? { party: label, resolution } : undefined;
   }
 
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */

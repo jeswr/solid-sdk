@@ -4717,6 +4717,7 @@ async function runPath(
       steps.set(event.seq, {
         id: step.id,
         descriptor: event.part === "inbound-gate" ? inboundDescriptor : descriptor,
+        at: new Date(clock).toISOString(),
       });
     if (step.type === "admit") {
       const decisions = events.filter(

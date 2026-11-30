@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, AnyMessage, SourceAuthorityAssessment } from "../src/core/types.js";
+import { scenarioAcceptsRecipient } from "../src/engine/compare.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
@@ -17,6 +18,7 @@ import { CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import { presentFederation } from "../src/standins/federation.js";
 import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
@@ -28,7 +30,13 @@ import {
   type TrustRoot,
   unblockedEntries,
 } from "../src/trust/resolver.js";
-import { controlsFixture, operation, principal, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const purpose = "urn:purpose:fictional-catalogue";
 const future = "2027-01-01T00:00:00.000Z";
@@ -414,5 +422,279 @@ describe("outbound release boundary", () => {
     expect(result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
     expect(checks).toHaveLength(1);
     expectOwnListBlock(checks[0], "not-authorised");
+  });
+});
+
+describe("round 2: a shared actor, decision time, exact expiry and queued traffic", () => {
+  const other = "urn:party:fictional-other";
+  const otherBlock: OwnListEntry = { party: other, tasks: [], block: true };
+
+  /** The receiver's trust store, plus a second key for the sender's actor bound to `other`. */
+  async function sharedActorTrust(f: Awaited<ReturnType<typeof controlsFixture>>) {
+    const data = required(f.cast.trust.get(principal.name));
+    const second = await testKey("round2/shared-actor");
+    return TrustStore.load({
+      ...data,
+      keys: [
+        ...data.keys,
+        {
+          kid: second.kid,
+          alg: second.alg,
+          publicJwk: second.publicJwk,
+          role: "actor",
+          subject: sender.actor,
+          party: other,
+        },
+      ],
+    });
+  }
+
+  it("blocks only the selected binding of a shared actor, and refuses an ambiguous actor-only address", async () => {
+    const f = await controlsFixture();
+    const trust = await sharedActorTrust(f);
+    const resolver = resolverFor(trust, [otherBlock]);
+    const at = f.now().toISOString();
+    expect(resolver.resolveBlock({ party: sender.party, at })).toBeUndefined();
+    expect(resolver.resolveBlock({ party: sender.actor, at })).toBeUndefined();
+    expect(
+      resolver.resolveAddressBlock({ party: sender.party, actor: sender.actor, at }),
+    ).toBeUndefined();
+    expect(resolver.resolveAddressBlock({ party: other, actor: sender.actor, at })?.outcome).toBe(
+      "blocked",
+    );
+    const ambiguous = resolver.resolveAddressBlock({ actor: sender.actor, at });
+    expect(ambiguous).toMatchObject({ outcome: "unresolved", answer: "Ambiguous recipient." });
+    expect(ambiguous?.path).toHaveLength(1);
+    expect(ambiguous?.path[0]?.kind).toBe("own-list");
+    expect(resolver.traceBasis(required(ambiguous))?.entry).toBe(otherBlock);
+    // No candidate blocked: an actor-only address is not refused.
+    expect(resolverFor(trust, []).resolveAddressBlock({ actor: sender.actor, at })).toBeUndefined();
+    // One candidate: it is the binding.
+    const single = await TrustStore.load(f.cast.trust.get(principal.name));
+    expect(
+      resolverFor(single, [block]).resolveAddressBlock({ actor: sender.actor, at })?.outcome,
+    ).toBe("blocked");
+  });
+
+  it("admits a sender whose verified key is bound to an unblocked party of a shared actor", async () => {
+    const f = await controlsFixture();
+    const trust = await sharedActorTrust(f);
+    const runtime = await f.make({
+      trust,
+      gates: { sink: f.trace.sink("receiver"), resolver: resolverFor(trust, [otherBlock]) },
+    });
+    const result = await runtime.receive(await f.signed(11));
+    expect(result.disposition).not.toBe("rejected");
+    expect(f.trace.events().some((e) => e.resolution?.answer === "Blocked.")).toBe(false);
+  });
+
+  it("releases to the named party of a shared actor and refuses the ambiguous actor-only address", async () => {
+    const run = async (actorOnly: boolean) => {
+      const f = await controlsFixture();
+      const trust = await sharedActorTrust(f);
+      const recorder = new TraceRecorder();
+      const at = f.now().toISOString();
+      const conversation = "urn:fictional:shared-actor-conversation";
+      const gate = new OutboundGate({
+        identity: { actor: principal.actor, party: principal.party },
+        now: () => at,
+        mandate: () =>
+          mandateOf(
+            "public",
+            [],
+          )({ owner: principal.party, actor: principal.actor, validFrom: at, validUntil: future }),
+        gate: {
+          sink: recorder.sink("receiver"),
+          vocabulary: { "input.query": { type: "code" as const, values: ["catalogue"] } },
+          identifiers: [operation.id, conversation, "urn:fictional:shared-actor-message"],
+          resolver: resolverFor(trust, [otherBlock]),
+        },
+        memory: new GateMemory(),
+        isReplyTo: () => false,
+        offerTerms: () => undefined,
+      });
+      return {
+        result: gate.checkMessage(
+          {
+            profile: PILOT_PROFILE,
+            configuration: CONFIG_PUBLIC,
+            id: "urn:fictional:shared-actor-message",
+            conversation,
+            kind: "invoke",
+            from: {},
+            to: actorOnly ? { actor: sender.actor } : { actor: sender.actor, party: sender.party },
+            createdAt: at,
+            expiresAt: "2026-11-13T10:00:00Z",
+            body: {
+              operation: { id: operation.id, version: "0.1" },
+              basis: { kind: "public" },
+              input: { query: "catalogue" },
+            },
+          } as AnyMessage,
+          {},
+        ),
+        checks: recorder.events().filter((e) => e.check === "recipient"),
+      };
+    };
+    expect((await run(false)).result.outcome).toBe("go");
+    const ambiguous = await run(true);
+    expect(ambiguous.result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+    expect(ambiguous.checks[0]).toMatchObject({ verdict: "fail", reason: "not-authorised" });
+    expect(ambiguous.checks[0]?.resolution?.answer).toBe("Ambiguous recipient.");
+  });
+
+  it("reads a block at the gate's decision time in the oracle, across the expiry", () => {
+    const expiresAt = "2026-11-13T09:00:00.000Z";
+    const expiring = { party: sender.party, tasks: [operation.id], block: true, expiresAt };
+    const scenario = {
+      trust: { ownLists: { a: [expiring, { party: sender.party, tasks: [operation.id] }] } },
+    } as unknown as import("../src/engine/schema.js").Scenario;
+    const accepts = (createdAt: string, decidedAt: string | undefined) =>
+      scenarioAcceptsRecipient(
+        scenario,
+        "a",
+        sender.party,
+        operation.id,
+        createdAt,
+        {} as TraceEvent,
+        decidedAt,
+      );
+    // Created before the expiry, released after it: the gate allows, and so does the oracle.
+    expect(accepts("2026-11-13T08:59:00.000Z", "2026-11-13T09:00:00.000Z")).toBe(true);
+    // Created after nothing changes; released before the expiry: blocked in both.
+    expect(accepts("2026-11-13T08:59:00.000Z", "2026-11-13T08:59:59.999Z")).toBe(false);
+    // No decision time: the block stays (fail closed).
+    expect(accepts("2026-11-13T09:30:00.000Z", undefined)).toBe(false);
+    // The gate agrees at the same decision times.
+    const resolver = resolverFor(TrustStore.empty(principal.party), [expiring]);
+    expect(resolver.resolveBlock({ party: sender.party, at: "2026-11-13T09:00:00.000Z" })).toBe(
+      undefined,
+    );
+    expect(
+      resolver.resolveBlock({ party: sender.party, at: "2026-11-13T08:59:59.999Z" })?.outcome,
+    ).toBe("blocked");
+  });
+
+  it("compares a sub-millisecond expiry exactly in the resolver and the oracle", () => {
+    const expiresAt = "2026-11-13T09:00:00.000500Z";
+    const expiring = { party: sender.party, tasks: [operation.id], block: true, expiresAt };
+    const resolver = resolverFor(TrustStore.empty(principal.party), [expiring]);
+    const scenario = {
+      trust: { ownLists: { a: [expiring, { party: sender.party, tasks: [operation.id] }] } },
+    } as unknown as import("../src/engine/schema.js").Scenario;
+    const oracle = (at: string) =>
+      scenarioAcceptsRecipient(scenario, "a", sender.party, operation.id, at, {} as TraceEvent, at);
+    for (const [at, live] of [
+      ["2026-11-13T09:00:00.000Z", true],
+      ["2026-11-13T09:00:00.000499Z", true],
+      ["2026-11-13T09:00:00.000500Z", false],
+      ["2026-11-13T09:00:00.001Z", false],
+    ] as const) {
+      expect(resolver.resolveBlock({ party: sender.party, at })?.outcome, at).toBe(
+        live ? "blocked" : undefined,
+      );
+      expect(oracle(at), at).toBe(!live);
+    }
+  });
+
+  it("withholds a queued message and refuses its transmission once its recipient is blocked", async () => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    // The own list accepts the sender for the operation, so the invocation is released.
+    const ownList: OwnListEntry[] = [accepting];
+    const runtime = await f.make({
+      gates: { sink: f.trace.sink("receiver"), resolver: resolverFor(trust, ownList) },
+    });
+    const started = await f.start(runtime);
+    const queued = required(runtime.undeliveredOutbound()[0]);
+    expect(queued.message.to?.party).toBe(sender.party);
+    const request = {
+      messageId: queued.id,
+      binding: "fictional-binding",
+      externalId: "fictional-external-id",
+      wireDigest: wireDigest(queued.wire),
+    };
+    expect(started.outbound).toHaveLength(1);
+    expect(await runtime.checkTransmission(request)).toEqual({ ok: true });
+    ownList.push(block);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    expect(await runtime.checkTransmission(request)).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+    });
+  });
+
+  it("refuses the transmission of a queued message that has no saved intent", async () => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const ownList: OwnListEntry[] = [accepting];
+    const gates = { sink: f.trace.sink("receiver"), resolver: resolverFor(trust, ownList) };
+    const first = await f.make({ gates });
+    await f.start(first);
+    const queued = required(first.undeliveredOutbound()[0]);
+    // A protocol message queued without an intent (the stored entry keeps no action).
+    const state = f.store.load();
+    const { intent: _intent, ...entry } = required(state.outbox[queued.id]);
+    expect(_intent).toBeDefined();
+    f.store.save({ ...state, outbox: { ...state.outbox, [queued.id]: entry } });
+    const runtime = await f.make({ gates });
+    expect(f.store.load().outbox[queued.id]?.intent).toBeUndefined();
+    const request = {
+      messageId: queued.id,
+      binding: "fictional-binding",
+      externalId: "fictional-external-id",
+      wireDigest: wireDigest(queued.wire),
+    };
+    expect(await runtime.checkTransmission(request)).toEqual({ ok: true });
+    ownList.push(block);
+    expect(await runtime.checkTransmission(request)).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+    });
+  });
+
+  it("refuses a duplicate delivery from a blocked sender instead of returning the cached reply", async () => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const ownList: OwnListEntry[] = [];
+    const runtime = await f.make({
+      gates: { sink: f.trace.sink("receiver"), resolver: resolverFor(trust, ownList) },
+    });
+    const wire = await f.signed(12);
+    const first = await runtime.receive(wire);
+    expect(first.outbound.length).toBeGreaterThan(0);
+    expect((await runtime.receive(wire)).disposition).toBe("duplicate");
+    ownList.push(block);
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: "not-authorised",
+      outbound: [],
+    });
+  });
+
+  it("checks the verified binding of a discovered key, not only the local store", async () => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const discovered = "urn:party:fictional-discovered";
+    const runtime = await f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        resolver: resolverFor(trust, [{ party: discovered, tasks: [], block: true }]),
+      },
+    });
+    const senderBlock = (
+      runtime as unknown as {
+        senderBlock(
+          message: AnyMessage,
+          signedBy: { subject: string; party?: string; kid: string },
+          at: string,
+        ): { outcome: string } | undefined;
+      }
+    ).senderBlock.bind(runtime);
+    const message = { from: { actor: "https://agent.example/profile#agent" } } as AnyMessage;
+    const at = f.now().toISOString();
+    const signedBy = { subject: "https://agent.example/profile#agent", kid: "discovered-kid" };
+    expect(senderBlock(message, { ...signedBy, party: discovered }, at)?.outcome).toBe("blocked");
+    expect(senderBlock(message, signedBy, at)).toBeUndefined();
   });
 });

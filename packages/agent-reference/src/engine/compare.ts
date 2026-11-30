@@ -6,6 +6,7 @@ import { bitstringStatusListEntry } from "@jeswr/solid-vc";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
 import { BoundsError } from "../core/limits.js";
+import { instantAtOrBefore } from "../core/schema.js";
 import { mandateSchema } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
@@ -158,6 +159,8 @@ export function describeStep(
 export interface ComparisonStep {
   readonly id: string;
   readonly descriptor: StepDescriptor;
+  /** The engine clock while the step ran: the gate's decision time for its events. */
+  readonly at?: string;
 }
 
 export type { RefusedStatement } from "./refused-values.js";
@@ -675,17 +678,19 @@ export function scenarioAcceptsRecipient(
   operation: string,
   createdAt: unknown,
   check: TraceEvent,
+  decidedAt?: unknown,
 ): boolean {
   const ownList = scenario.trust.ownLists[agent] ?? [];
   // CORE-K-3, as the engine reads it: any live blocking entry for the party prevails. A block
-  // lapses at its expiry (exclusive); a time or expiry that does not parse keeps it.
-  const at = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
+  // is read at the gate's decision time, not the envelope's creation; it lapses at its expiry
+  // (exclusive, exact instants), and a missing or unparsable time or expiry keeps it.
   if (
-    ownList.some((entry) => {
-      if (entry.party !== recipient || entry.block !== true) return false;
-      const until = entry.expiresAt === undefined ? Number.NaN : Date.parse(entry.expiresAt);
-      return !(Number.isFinite(at) && Number.isFinite(until) && at >= until);
-    })
+    ownList.some(
+      (entry) =>
+        entry.party === recipient &&
+        entry.block === true &&
+        !(entry.expiresAt !== undefined && instantAtOrBefore(entry.expiresAt, decidedAt)),
+    )
   )
     return false;
   // A block entry is never an acceptance, also after it lapses.
@@ -784,6 +789,7 @@ function gateEstablishedSlots(
       scope.operation,
       message.createdAt,
       recipientCheck,
+      run.steps?.get(recipientCheck.seq)?.at,
     ) &&
     replyRecipientEstablished(run, go, message, recipient)
   )

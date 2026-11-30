@@ -18,6 +18,7 @@
  * the pilot's domain handlers read the same rules. Roots and registers here are synthetic
  * in-memory fixtures.
  */
+import { instantAtOrBefore } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
 
@@ -64,13 +65,17 @@ export function ownListBlock(
   party: string,
   at?: string,
 ): OwnListEntry | undefined {
-  return (ownList ?? []).find((entry) => {
-    if (entry.party !== party || entry.block !== true) return false;
-    if (entry.expiresAt === undefined || at === undefined) return true;
-    const now = Date.parse(at),
-      until = Date.parse(entry.expiresAt);
-    return !(Number.isFinite(now) && Number.isFinite(until) && now >= until);
-  });
+  return (ownList ?? []).find(
+    (entry) =>
+      entry.party === party &&
+      entry.block === true &&
+      // Exact instants (sub-millisecond precision); invalid either side keeps the block.
+      !(
+        entry.expiresAt !== undefined &&
+        at !== undefined &&
+        instantAtOrBefore(entry.expiresAt, at)
+      ),
+  );
 }
 
 /**
@@ -247,23 +252,72 @@ export class TrustResolver {
   }
 
   /**
-   * CORE-K-3: the principal's block of `party` for a check that names no task (a release or an
-   * admission that does not go through `resolveRecipient`). An actor IRI also stands for every
-   * party its pinned actor keys are bound to, so an address that names only the actor cannot
-   * pass a block on its party. Undefined when no live own-list entry blocks it.
+   * CORE-K-3: the principal's block of exactly `party` (or an actor IRI the own list names
+   * directly), for a check that does not go through `resolveRecipient`: an admission, a release
+   * or a handler question. The caller passes the verified or selected binding; no other party
+   * is looked up, so a block never spills over to a party that merely shares an actor.
    */
   resolveBlock(input: { party: Iri; at: string; question?: string }): Resolution | undefined {
-    const question =
-      input.question ?? `Is ${this.opts.name(input.party)} a party I can send this message to?`;
-    const direct = this.blockedBy(input.party, question, input.at);
-    if (direct) return direct;
-    for (const key of this.opts.trust.data.keys) {
-      if (key.role !== "actor" || key.subject !== input.party || !key.party) continue;
-      if (key.party === input.party) continue;
-      const bound = this.blockedBy(key.party, question, input.at);
-      if (bound) return bound;
+    return this.blockedBy(
+      input.party,
+      input.question ?? `Is ${this.opts.name(input.party)} a party I can send this message to?`,
+      input.at,
+    );
+  }
+
+  /**
+   * CORE-K-3 for an outgoing address. With a party, the party is the selected binding and only
+   * it (and the actor IRI itself) is checked. With an actor only (or an IRI that is a pinned
+   * actor key's subject), the parties its pinned keys are bound to are the candidates: one
+   * candidate is checked as the binding; with more than one candidate and any of them blocked,
+   * the address is refused as ambiguous instead of guessing (outcome `unresolved`).
+   */
+  resolveAddressBlock(input: {
+    party?: Iri;
+    actor?: Iri;
+    at: string;
+    question?: string;
+  }): Resolution | undefined {
+    const keys = this.opts.trust.data.keys.filter((key) => key.role === "actor");
+    let { party, actor } = input;
+    if (party && !actor && keys.some((key) => key.subject === party)) {
+      actor = party;
+      party = undefined;
     }
-    return undefined;
+    const label = party ?? actor;
+    if (!label) return undefined;
+    const question =
+      input.question ?? `Is ${this.opts.name(label)} a party I can send this message to?`;
+    for (const iri of [party, actor]) {
+      const blocked = iri ? this.blockedBy(iri, question, input.at) : undefined;
+      if (blocked) return blocked;
+    }
+    if (party || !actor) return undefined;
+    const candidates = [
+      ...new Set(keys.flatMap((key) => (key.subject === actor && key.party ? [key.party] : []))),
+    ];
+    const blockedEntry = candidates
+      .map((candidate) => ownListBlock(this.opts.ownList, candidate, input.at))
+      .find((entry) => entry !== undefined);
+    if (!blockedEntry) return undefined;
+    const [only] = candidates;
+    if (candidates.length === 1 && only) return this.blockedBy(only, question, input.at);
+    return this.traced(
+      {
+        question,
+        path: [
+          {
+            at: this.ownListName,
+            kind: "own-list",
+            says: `${this.opts.name(actor)} is bound to more than one party and one of them is blocked; the address must name the party.`,
+          },
+        ],
+        answer: "Ambiguous recipient.",
+        outcome: "unresolved",
+        checkedAt: input.at,
+      },
+      blockedEntry,
+    );
   }
 
   /**
