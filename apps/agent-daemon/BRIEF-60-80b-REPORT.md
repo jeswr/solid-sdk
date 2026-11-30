@@ -297,3 +297,10 @@ as guards.
 
 `packages/agent-reference` is unchanged. Verification: gate-setup and outbound passed (2 files, 97 tests),
 and the full daemon suite passed (`--maxWorkers=2`, D-2 included: 20 files, 402 tests, 0 failed, 0 skipped). Biome and tsc passed.
+
+## Final check (lead)
+
+GPT's final check of d4cda876 found two more torn-segment cases. Both are handled fail-closed:
+
+- **No saved checkpoint.** If `state.json` is missing, the repair no longer treats the head as genesis, because that could erase committed rows. It refuses whenever the segment holds any complete block or any archive exists. The only case it still repairs is a lone torn first block in an empty, unrotated ledger. Two tests cover this.
+- **Rotation past the saved head.** If an uncheckpointed row fills a segment, rotation archives it, and the next append tears, the archive ends past the saved head. In that case the repair refuses and startup stops with the restore-from-backup message. This is accepted as a fail-closed limit.

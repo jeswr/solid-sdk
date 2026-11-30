@@ -1342,6 +1342,27 @@ it("accepts an empty prefix when the saved head is genesis", async () => {
   expect(new FileLedger(path).head()).toEqual(LEDGER_GENESIS);
 });
 
+it("never repairs committed rows when no checkpoint was saved", async () => {
+  const directory = await mkdtemp(join(root, "no-checkpoint-"));
+  const path = join(directory, "ledger.jsonl");
+  new FileLedger(path).append({ type: "note", binding: "direct" }, now().toISOString());
+  await tearAppend(path, { type: "note", binding: "direct" });
+  const original = await readFile(path);
+  await expect(repairTornGateSegment(directory, undefined)).rejects.toThrow(
+    "Gate ledger has a damaged or torn record that cannot be repaired automatically",
+  );
+  expect(await readFile(path)).toEqual(original);
+});
+
+it("repairs a lone torn first block when no checkpoint was saved", async () => {
+  const directory = await mkdtemp(join(root, "no-checkpoint-empty-"));
+  const path = join(directory, "ledger.jsonl");
+  await writeFile(path, "", { mode: 0o600 });
+  await tearAppend(path, { type: "note", binding: "direct" });
+  await repairTornGateSegment(directory, undefined);
+  expect(new FileLedger(path).head()).toEqual(LEDGER_GENESIS);
+});
+
 it("repairs the current segment when the saved head is in an archived segment", async () => {
   const directory = await mkdtemp(join(root, "rotated-"));
   const path = join(directory, "ledger.jsonl");

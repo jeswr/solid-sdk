@@ -1245,6 +1245,10 @@ export async function repairTornGateSegment(
   const archived = (await readdir(directory))
     .filter((name) => name.startsWith("ledger.jsonl.seg-"))
     .sort();
+  // With no saved checkpoint, only a lone torn first block (nothing complete, nothing
+  // archived) is known to be uncommitted; anything else might erase committed rows.
+  if (saved === undefined && (ends.length > 0 || archived.length > 0))
+    throw new Error(tornLedger, { cause });
   const temporary = join(directory, tornLedgerName);
   let prefix: string | undefined;
   try {
