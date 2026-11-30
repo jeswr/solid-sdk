@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import {
@@ -12,12 +13,13 @@ import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
 import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import { provisionAgent } from "@jeswr/agent-reference/setup";
-import { FileLedger } from "@jeswr/agent-reference/store/ledger";
-import { FileStateStore } from "@jeswr/agent-reference/store/state";
+import { FileLedger, MemoryLedger } from "@jeswr/agent-reference/store/ledger";
+import { FileStateStore, MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test } from "vitest";
+import { Adapter } from "../src/adapter.js";
 import { loadPrincipalKey } from "../src/approve.js";
 import {
   denyAll,
@@ -30,6 +32,53 @@ import {
   stateFile,
   storedGate,
 } from "../src/setup.js";
+
+test.each([
+  true,
+  false,
+])("uses the public mirror flag at adapter startup when configured is %s", async (configured) => {
+  const root = mkdtempSync(join(tmpdir(), "adapter-mirror-"));
+  const actor = "https://applicant.example/#gate";
+  const party = "https://applicant.example/#principal";
+  const runtime = await AgentRuntime.create({
+    identity: { actor, party },
+    accepted: [CONFIG_ED25519],
+    trust: await TrustStore.load({ version: 1, owner: party, keys: [], sourceAuthority: [] }),
+    handlers: [],
+    ledger: new MemoryLedger(),
+    store: new MemoryStateStore(),
+    ...(configured ? { gates: { recordMirror: { flush: async () => true } } } : {}),
+  });
+  try {
+    const reads: PropertyKey[] = [];
+    const exposed = new Proxy(runtime, {
+      get(target, property) {
+        reads.push(property);
+        return Reflect.get(target, property, target);
+      },
+    });
+    const create = () =>
+      new Adapter({
+        runtime: exposed,
+        stateDir: root,
+        approvals: join(root, "approvals"),
+        prompts: new Map(),
+        operations: new Map(),
+        carry: async () => [],
+      });
+    if (configured) {
+      expect(() => create()).toThrow(/record mirror/);
+      expect(existsSync(join(root, "proposals"))).toBe(false);
+    } else {
+      expect(create()).toBeInstanceOf(Adapter);
+    }
+    expect(reads).toEqual(["hasRecordMirror"]);
+    expect(runtime).toHaveProperty("hasRecordMirror", configured);
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("provisions separate key files, checks both pin thumbprints and verifies the saved ledger", async () => {
   const root = mkdtempSync(join(tmpdir(), "adapter-setup-"));

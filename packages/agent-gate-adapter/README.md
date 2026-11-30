@@ -25,6 +25,7 @@ pnpm --filter @jeswr/agent-gate-adapter run build
 
 The commands below refer to the package's `bin/adapter.mjs` and `bin/approve.mjs`. Invoke
 them directly from the checkout, or put them on the appropriate account's command path.
+The adapter refuses runtimes with a configured independent record mirror at startup.
 
 ## Provision
 

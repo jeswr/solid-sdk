@@ -311,10 +311,16 @@ Each executable main path passes confinement and has a configuration-only failur
 | Configuration | Execution | Failure |
 |---|---|---|
 | `transport-solid-inbox` | Receiver-description discovery, authenticated POST, receiver listing and read of the original signed bytes. | Changed stored signature: `integrity` / `bad-signature`. |
-| `accountability-pod-mirror` | Sam's signed ledger entries reach independent, principal-controlled storage before release. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
+| `accountability-pod-mirror` | Sam's signed release evidence reaches independent, principal-controlled storage before outbox publication. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
 | `identity-webid` | Safely fetched Controlled Identifier Multikey profiles, bound to independently signed register thumbprints and key lifetimes. | Changed profile key: `integrity` / `sender-key-mismatch`. |
 | `data-access-by-reference-solid` | Sam grants Read on the balance statement and releases a signed pointer. The lender admits the delivery, then reads and checks the statement. | Folder grant: `disclosure` / `excessive-scope`. Read after withdrawal: `source` / `not-authorised`. |
 | `usage-control-solid-access-control` | Builds on reference access. The signed evidence terms and agreement govern the translated WAC grant, which records its permission provenance. | Write mode in the translation: `data-terms` / `prohibited`. |
+
+Hosts can read `runtime.hasRecordMirror` to check whether a mirror is configured.
+For a non-pointer release with a mirror, the gate flushes `message-release-intended`
+and other staged evidence before inserting the outbox entry and recording `message-out`.
+A refusal at the final check can retain the staged intent as evidence of the attempt.
+The local release record reaches the mirror on a subsequent flush.
 
 The shared storage is a fictional provider with its own signing key, WAC on each supported
 HTTP operation, guarded in-process fetches and an operator-visible read log. Its request

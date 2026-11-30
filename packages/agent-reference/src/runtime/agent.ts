@@ -17,6 +17,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -4346,6 +4347,11 @@ export class AgentRuntime {
     if (!agreement || !offer || !acceptance)
       throw Error(`no recorded agreement in ${conversation}`);
     return { digest: agreement.termsDigest, offer: offer.jws, acceptance: acceptance.jws };
+  }
+
+  /** Whether this runtime is configured to check an independent record mirror. */
+  get hasRecordMirror(): boolean {
+    return this.options.gates?.recordMirror !== undefined;
   }
 
   /** This agent's record head: the sequence and chain hash of its last entry. */
@@ -11890,11 +11896,14 @@ export class AgentRuntime {
         // The payload-free authorisation basis of a protected disclosure (kind + reference).
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
-      if (pointers) {
+      const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      const mirroredRelease = !pointers && this.hasRecordMirror;
+      if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
+      if (pointers) {
         if (!(await this.outbound.ensureRecord(message.id)))
           throw new Error("The reference delivery record is unavailable");
-      } else this.record({ type: "message-out", ...deliveryRecord });
+      } else if (!mirroredRelease) recordDelivery();
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
       this.countAction(conversationId);
       const announce = this.outbound.seal(message, wire, {
@@ -11910,10 +11919,10 @@ export class AgentRuntime {
           wireDigest: digestOf(wire),
         });
         announceReference = () => {
-          this.record({ type: "message-out", ...deliveryRecord });
+          recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else announce();
+      } else if (!mirroredRelease) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -11958,22 +11967,36 @@ export class AgentRuntime {
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      return entry;
+      return { entry, release: mirroredRelease ? { recordDelivery, announce } : undefined };
     };
 
-    const publish = (entry: OutboxEntry) => {
-      this.state.outbox[message.id] = entry;
+    const publish = (
+      entry: OutboxEntry,
+      release?: { recordDelivery: () => void; announce: () => void },
+    ) => {
+      const out = this.outboundFromEntry(entry, message);
+      this.state.outbox[entry.id] = entry;
+      try {
+        // The state checkpoint pairs the outbox entry with the resulting ledger head.
+        release?.recordDelivery();
+      } catch (error) {
+        delete this.state.outbox[entry.id];
+        throw error;
+      }
       // Associate the response with the inbound message being processed NOW, so any
       // mid-dispatch snapshot already links them (a replay then returns this response).
       const seen = this.current ? this.state.seen[this.current.id] : undefined;
       if (this.current && seen && !seen.responses.includes(message.id)) {
         this.state.seen[this.current.id] = { ...seen, responses: [...seen.responses, message.id] };
       }
-      return this.outboundFromEntry(entry, message);
+      release?.announce();
+      return out;
     };
 
-    if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined)
-      return publish(await prepareRelease());
+    if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined) {
+      const { entry, release } = await prepareRelease();
+      return publish(entry, release);
+    }
 
     const grants = copyData(this.outbound.accessGrants(opts.intent));
     let out: OutboundMessage;
@@ -11993,7 +12016,7 @@ export class AgentRuntime {
         )
       )
         throw new Error("The delivery does not match the authorized pod grants");
-      const entry = await pod.grantAndRelease(
+      const { entry } = await pod.grantAndRelease(
         grants,
         actionDigest(opts.intent),
         (event) => this.record(event),

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { CORE_REASON_CODES, type JsonObject } from "@jeswr/agent-reference";
@@ -122,6 +123,8 @@ export class Adapter {
       newProposalId?: () => string;
     },
   ) {
+    if (options.runtime.hasRecordMirror)
+      throw new Error("The gate adapter cannot use a runtime with a record mirror");
     this.statuses = join(options.stateDir, "proposals");
     this.admissions = join(options.stateDir, "admissions");
     mkdirSync(this.statuses, { recursive: true, mode: 0o700 });

@@ -1,7 +1,14 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 
 import { readContainerMembers } from "@jeswr/ldp-container";
-import { expect, it } from "vitest";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { mkdtempSync, rmSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import { expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
@@ -10,7 +17,9 @@ import { verifyCompact } from "../src/mechanisms/jws.js";
 import { testKey } from "../src/reference/keys.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
-import { MemoryLedger } from "../src/store/ledger.js";
+import { FileLedger, type LedgerRecord, MemoryLedger } from "../src/store/ledger.js";
+import { FileStateStore } from "../src/store/state.js";
+import { controlsFixture } from "./helpers/runtime-controls.js";
 
 it("Sam reads exact signed entries independently; changed stored copies cannot silently verify", async () => {
   const [provider, actor, principal] = await Promise.all([
@@ -112,6 +121,130 @@ it("serializes simultaneous flushes so each ledger entry advances the cursor exa
   });
   expect(checked.outcome).toBe("valid");
   if (checked.outcome === "valid") expect(checked.payload).toEqual(ledger.entries()[2]);
+});
+
+it.each([
+  false,
+  true,
+])("commits the outbox and release record together when the final mirror check returns %s", async (available) => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "record-mirror-release-"));
+  const statePath = join(dir, "state.nq");
+  const ledgerPath = join(dir, "record.nq");
+  let store = new FileStateStore(statePath);
+  let ledger = new FileLedger(ledgerPath);
+  const flushed: LedgerRecord[][] = [];
+  const flush = vi.fn(async () => {
+    flushed.push(ledger.entries().map(({ record }) => record));
+    return flushed.length === 1 || available;
+  });
+  const gates = { recordMirror: { flush }, sink: f.trace.sink("receiver") };
+  let runtime = await f.make({ store, ledger, gates });
+  try {
+    const outboxAtAppend: string[][] = [];
+    const append = ledger.append.bind(ledger);
+    vi.spyOn(ledger, "append").mockImplementation((record, ...args) => {
+      if (record.type === "message-out")
+        outboxAtAppend.push(runtime.undeliveredOutbound().map(({ id }) => id));
+      return append(record, ...args);
+    });
+    const step = await f.start(runtime);
+    if (available) {
+      expect(step).toMatchObject({ disposition: "local", outbound: [{ id: expect.any(String) }] });
+    } else {
+      expect(step).toMatchObject({
+        disposition: "rejected",
+        reason: "record-unavailable",
+        outbound: [],
+      });
+    }
+    const ids = step.outbound.map(({ id }) => id);
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(flushed[1]?.slice(flushed[0]?.length)).toContainEqual(
+      expect.objectContaining({
+        type: "gate-check",
+        gate: "outbound-gate",
+        check: "evidence",
+        verdict: "pass",
+      }),
+    );
+    expect.soft(flushed[1]?.some(({ type }) => type === "message-out")).toBe(false);
+    expect
+      .soft(flushed[1])
+      .toContainEqual(
+        expect.objectContaining({ type: "message-release-intended", digest: expect.any(String) }),
+      );
+    expect.soft(outboxAtAppend).toEqual(available ? [ids] : []);
+    expect.soft(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
+    expect
+      .soft(
+        f.trace
+          .events()
+          .filter(({ kind }) => kind === "message-out")
+          .map(({ messageId }) => messageId),
+      )
+      .toEqual(ids);
+    const assertSavedRelease = () => {
+      const state = store.load();
+      expect.soft(Object.keys(state.outbox)).toEqual(ids);
+      expect
+        .soft(
+          ledger
+            .entries()
+            .flatMap(({ record }) => (record.type === "message-out" ? [record.id] : [])),
+        )
+        .toEqual(ids);
+      expect(state.ledgerAuditHead).toEqual(ledger.head());
+    };
+    assertSavedRelease();
+    runtime.close();
+    store = new FileStateStore(statePath);
+    ledger = new FileLedger(ledgerPath);
+    runtime = await f.make({ store, ledger, gates });
+    assertSavedRelease();
+    expect(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
+  } finally {
+    runtime.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  "mirror refusal",
+  "ledger failure",
+] as const)("leaves no in-memory release after %s", async (failure) => {
+  const f = await controlsFixture();
+  const flush = vi.fn(async () => failure !== "mirror refusal").mockResolvedValueOnce(true);
+  const runtime = await f.make({ gates: { recordMirror: { flush } } });
+  const append = f.ledger.append.bind(f.ledger);
+  const ledgerFailure = new Error("Fictional ledger append failure");
+  const outboxSizesAtAppend: number[] = [];
+  vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (record.type === "message-out") {
+      outboxSizesAtAppend.push(runtime.undeliveredOutbound().length);
+      if (failure === "ledger failure") throw ledgerFailure;
+    }
+    return append(record, ...args);
+  });
+  try {
+    if (failure === "ledger failure") {
+      await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
+      expect(outboxSizesAtAppend).toEqual([1]);
+    } else {
+      await expect(f.start(runtime)).resolves.toMatchObject({
+        reason: "record-unavailable",
+        outbound: [],
+      });
+      expect(outboxSizesAtAppend).toEqual([]);
+    }
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    await runtime.checkpoint();
+    expect(f.store.load().outbox).toEqual({});
+    expect(f.ledger.entries().some(({ record }) => record.type === "message-out")).toBe(false);
+  } finally {
+    runtime.close();
+  }
 });
 
 it("the real evidence gate holds on mirror failure, then releases after recovery with baseline confinement", async () => {
