@@ -158,6 +158,15 @@ const evictionFields = Object.fromEntries(
 );
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
+  derivation: {
+    className: "DerivationRecord",
+    fields: {
+      rule: text("derivationRule"),
+      outcome: enumeration("outcome", "derivation-outcome", ["completed", "refused"]),
+      reason: { ...reason, optional: false },
+      at,
+    },
+  },
   duplicate: {
     className: "DuplicateRecord",
     fields: {

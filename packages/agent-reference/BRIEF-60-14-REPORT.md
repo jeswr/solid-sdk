@@ -36,3 +36,34 @@ The missing-attestation result agrees with section 11’s requirement to verify 
 - Explorer import is with the lead. The two proof scenarios remain pending the Sparq engine work.
 - Proposed DER-14 follow-up. Bind the named item, subject and observation time to each holder’s signed commitment, and carry the mortgage profile’s per-bank account completeness, currency and oldest-balance timestamp into verified aggregate evidence.
 - Proposed data access follow-up. Add a subject-scoped dataset-query grant for represented source queries such as Sam’s payroll answer, keeping the cohort route’s minimum-people safeguard.
+
+## CI fixes (60-14-b)
+
+- The schema contract test expected the previous scenario authorship string. The test and
+  exporter now read the same value from `scripts/schema-authorship.mjs`. The exact schema
+  comparison failed before the fix on `x-authored-by`. The published schemas retain their
+  existing bytes.
+- The mortgage income paths exposed `derivation` records in the untyped ratchet. New entries
+  use `awp:DerivationRecord` with the requested rule as text, the `completed` or `refused`
+  outcome, the reason and the timestamp. The existing legacy decoding path accepts the
+  canonical untyped RDF encoding, and the untyped baseline stayed intact.
+- The two new RDF round-trip tests failed before the fix because both outcomes were emitted
+  as `awp:UntypedRecord`. The compatibility test passed before typing. It reads a frozen
+  N-Quads segment from the previous writer and verifies it against the original sealed head.
+- The package codegen command completed for its configured entities. Full-model admission
+  reported two projection errors for the new shape's optional `recordFieldOrder` link to
+  `StoreOrderedValuesShape`. The SHACL constraint and the shared typed-ledger codec remain in
+  use. Projection of that field is unresolved.
+
+### Verification
+
+- With `--maxWorkers=1`, the four selected engine data-contract tests passed. All 70 tests
+  across the mortgage scenarios, labels, JSON-LD fixtures, conformance matrix, record RDF,
+  store vocabulary and byte-for-byte codegen suites passed.
+- The record corpus passed with `--maxWorkers=1` in 10 minutes 56 seconds.
+- The TypeScript compile and generated-file copy, package typecheck, schema export check,
+  error-level Biome check and `git diff --check` passed. The RDF pipeline check passed
+  with zero failures and 216 existing allowances.
+- The trace guard passed for mortgage-core and pay-an-invoice. A scan of 417 committed
+  trace JSON files found no RDF views of a `derivation` ledger payload. No trace, outline
+  or manifest file needs regeneration for this change.

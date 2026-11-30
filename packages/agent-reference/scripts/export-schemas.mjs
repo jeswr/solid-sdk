@@ -8,6 +8,7 @@ import { z } from "zod";
 import { domainProfileSchema, scenarioSchema } from "../dist/engine/schema.js";
 import { traceFileShapeSchema } from "../dist/trace/schema.js";
 import { SCENARIO_CONTEXT } from "../dist/wire/store-contexts.js";
+import { schemaAuthorship } from "./schema-authorship.mjs";
 
 // Keep the runtime schemas on 0.1. The authoring files add a pinned JSON-LD envelope.
 const authoringSchema = (schema, kind) =>
@@ -37,10 +38,7 @@ for (const [name, schema, version] of [
   const value = {
     ...z.toJSONSchema(schema, { target: "draft-2020-12" }),
     ...(name === "agent-trace" ? { not: { required: ["linked", "linkedTable"] } } : {}),
-    "x-authored-by":
-      name === "agent-scenario"
-        ? "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)"
-        : "Codex GPT-6",
+    "x-authored-by": schemaAuthorship(name),
     ["$id"]: `urn:agent-reference:schema:${name}:${version}`,
   };
   const text = `${JSON.stringify(value, null, 2)}\n`;

@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 // @ts-expect-error Standalone artifact writer is deliberately JavaScript.
 import { recordedJoint } from "../scripts/recorded-joint.mjs";
+// @ts-expect-error Schema export metadata is shared with the JavaScript CLI.
+import { schemaAuthorship } from "../scripts/schema-authorship.mjs";
 import { CORE_REASON_CODES } from "../src/core/types.js";
 import { availableAdapters } from "../src/derive/adapters/index.js";
 import { SPARQ_AGGREGATE } from "../src/derive/adapters/sparq-aggregate.js";
@@ -228,10 +230,7 @@ describe("data contracts", () => {
           "@context": { type: "string", const: SCENARIO_CONTEXT },
         },
         required: [...(runtime.required ?? []), "@context"],
-        "x-authored-by":
-          name === "agent-scenario"
-            ? "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)"
-            : "Codex GPT-6",
+        "x-authored-by": schemaAuthorship(name),
         ["$id"]: `urn:agent-reference:schema:${name}:0.2`,
       });
       expect(validator.shape.schema.value).toBe(`${schemaName}/0.1`);

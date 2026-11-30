@@ -592,6 +592,16 @@ awp:ConfigurationRefusalShape a sh:NodeShape;
 awp:ConfigurationDecisionExpiryShape a sh:PropertyShape;
     sh:path awp:effectiveUntil; sh:name "expiresAt"; sh:maxCount 1; sh:minCount 1;
     sh:datatype xsd:dateTime .
+
+awp:DerivationRecordShape a sh:NodeShape;
+    sh:targetClass awp:DerivationRecord;
+    sh:name "DerivationRecord";
+    sh:property [ sh:path awp:derivationRule; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:outcome; sh:minCount 1; sh:maxCount 1; sh:in ( <https://w3id.org/jeswr/awp#derivation-outcome/completed> <https://w3id.org/jeswr/awp#derivation-outcome/refused> ) ];
+    sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
 awp:DuplicateRecordShape a sh:NodeShape;
     sh:targetClass awp:DuplicateRecord;
     sh:name "DuplicateRecord";

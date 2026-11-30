@@ -43,6 +43,10 @@ awp:ApprovalRecord a owl:Class;
     rdfs:label "Approval record";
     rdfs:comment "A request for approval or a principal’s answer.".
 
+awp:DerivationRecord a owl:Class;
+    rdfs:label "Derivation record";
+    rdfs:comment "The result of evaluating a requested derivation rule.".
+
 awp:DuplicateRecord a owl:Class;
     rdfs:label "Duplicate message record";
     rdfs:comment "A redelivery recognized as a message that was already received.".
@@ -134,6 +138,12 @@ awp:recordIdentifier a rdf:Property;
     rdfs:comment "The original identifier of the grant, message or approval described by the payload.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
+
+awp:derivationRule a rdf:Property;
+    rdfs:label "Requested derivation rule";
+    rdfs:comment "The rule identifier or output name supplied for derivation.";
+    rdfs:domain awp:DerivationRecord;
+    rdfs:range xsd:string.
 
 awp:recordInterrupted a rdf:Property;
     rdfs:label "Processing interrupted";
@@ -399,6 +409,14 @@ awp:checkpointNote a rdf:Property;
 <https://w3id.org/jeswr/awp#reason/within-mandate> a awp:ReasonCode;
     rdfs:label "Within mandate";
     rdfs:comment "The owner mandate permits the action.".
+
+<https://w3id.org/jeswr/awp#derivation-outcome/completed> a awp:OutcomeConclusion;
+    rdfs:label "Derivation completed";
+    rdfs:comment "Evaluation produced a derived statement.".
+
+<https://w3id.org/jeswr/awp#derivation-outcome/refused> a awp:OutcomeConclusion;
+    rdfs:label "Derivation refused";
+    rdfs:comment "Evaluation refused to produce a derived statement.".
 
 <https://w3id.org/jeswr/awp#verification-outcome/valid> a owl:NamedIndividual;
     rdfs:label "Valid";
