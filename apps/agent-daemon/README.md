@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 
 # @jeswr/app-agent-daemon
 
@@ -267,6 +268,55 @@ deviation** for outbound check 5. The executor decides approval and limits after
 the gate seals the message and records those verdicts in agent-audit. The
 `gate-decision` links the gate outcome to its reference ledger head.
 
+### A2A and MCP send carriage
+
+The executor-only `@jeswr/agent-channels/a2a/send` and `…/mcp/send` halves carry a
+gate-released compact JWS to a peer's A2A endpoint or a remote MCP tool server. Nothing
+sends over A2A or MCP by default: a trusted preload that composes the executor
+(daemon source cannot import send subpaths) adds them explicitly, with endpoints
+from operator configuration only:
+
+```ts
+import { createA2aSend } from "@jeswr/agent-channels/a2a/send";
+import { createMcpSend } from "@jeswr/agent-channels/mcp/send";
+import { createCarriageReplies } from "@jeswr/app-agent-daemon";
+
+const replies = createCarriageReplies(gate);
+const a2a = createA2aSend({
+  account,
+  verify: gate.verifyOwn,
+  receiveReply: replies.a2a,
+  peers: [{ actor: "https://peer.example/#agent", endpoint: "https://peer.example/a2a" }],
+});
+const mcp = createMcpSend({
+  account: toolAccount, // TokenProvider.send returns the channel token for this server only
+  verify: gate.verifyOwn,
+  receiveReply: replies.mcp,
+  peer: { actor: "https://tools.example/#agent", endpoint: "https://tools.example/mcp" },
+});
+// Register them as executor bindings, for example "a2a" and "mcp-http".
+```
+
+The peer is chosen by the signed `to.actor`; content, agent cards and responses never
+supply an endpoint. Responses are read under a byte bound (64 KiB by default).
+HTTP status, A2A task state and MCP `isError` carry no verdict (TR-8).
+`createCarriageReplies` passes a response that declares a signed copy to
+`gate.receiveCarriage` as `a2a-result` or `mcp-result` carriage, with
+`replyTo` set to the sent message ID. The gate's runtime admits it only if it is signed
+by the peer, its signed `inReplyTo` names that sent outbox message, it stays in the same
+conversation, and it comes from the sent message's recipient (TR-4); otherwise it is
+refused (`wrong-audience`, `bad-signature`, `not-authorised` for an MCP result naming
+another server's token, or `malformed`). A response without a signed copy, such as a
+peer gate's unsigned receipt, is never treated as a reply and never reaches the gate.
+Only an admitted reply counts as a reply. The executor records the send as
+accepted when the reply is admitted or the status is 2xx, and as uncertain otherwise.
+
+The reference bindings make no idempotency guarantee, so neither send half offers
+lookup or idempotent resend: an unresolved attempt stays uncertain for the operator,
+and a retry resends identical bytes under the same message ID. In the cloud host, list
+the remote MCP binding as `mcp-http`; `mcp` stays reserved for local subprocess tools
+and is refused there.
+
 ### Verify the linked audit ledgers
 
 Every completed check and release leaves a body-free decision in the reference
@@ -450,7 +500,8 @@ from the credential mount.
 
 `bindings` must enumerate **all** ingest and executor binding IDs. The cloud host
 allows only explicit network-capable binding IDs; iMessage, linked-device Signal
-and WhatsApp, MCP subprocesses and unknown bindings are refused. The host must
+and WhatsApp, MCP subprocesses (`mcp`) and unknown bindings are refused; the remote
+MCP send carriage is allowed as `mcp-http`. The host must
 include `a2a`. With a gate supplied, the listener uses `createGateReceiver(gate)`
 for `CloudComposition.a2a` by default. A trusted preload can supply its own
 receive-only `a2a({ body, headers, signal })` adapter. It must honor cancellation

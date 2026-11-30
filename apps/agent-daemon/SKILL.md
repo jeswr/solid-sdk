@@ -97,6 +97,16 @@ storage, Key Vault/UAMI secret references, and complete shutdown drain. The norm
 CLI still has no inbound server. The A2A protocol remains a trusted host seam.
 The GitOps files are an undeployed handoff; never deploy or enable without Jesse's go.
 
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+Brief 60-80d adds `createCarriageReplies(gate)` (in `src/cloud-receivers.ts`), the reply
+intake for the channels A2A and MCP send halves, and the `a2a-result`/`mcp-result`
+gate carriage with `replyTo`. Keep TR-8: never derive a verdict from HTTP status, task
+state or `isError`, and never pass unsigned content to the gate as a reply. Keep TR-4:
+`replyTo` must reach the runtime as `directHttp.replyTo`, so a reply correlates with the
+sent outbox message and its conversation. Daemon code must not import send subpaths;
+operators compose them in the trusted preload. `mcp-http` is the cloud ID for remote MCP;
+`mcp` stays local-only.
+
 Installer confirmation precedes all filesystem writes. Refuse existing plist files
 and symlinks; never load launchd automatically. Logs exclude bodies and secret or
 provider exception text, and redact paths and WebIDs. No runtime 1Password calls.
