@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
 # Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
@@ -181,6 +182,9 @@ treats them.
   request MUST belong to the same conversation as the delivery. An answered request can receive
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
   challenge. Binding structured deliveries is tracked in sst-ans.119.
+- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
+  the recipient sent in the same conversation. If the reference fails this check, the recipient
+  MUST reject the notice as `protocol-violation` and leave the conversation unchanged.
 
 ## 5. The checks
 
@@ -520,6 +524,9 @@ come from a domain profile.
 - **CORE-L-13.** An agent MUST have a signed statement of what it runs: its configurations,
   the tools its core can call, and the model or program that is its core. Record entries
   MUST name the statement in force. A tool that is not in the statement MUST NOT be callable.
+  An entry that names a statement shows which statement its writer attributed the entry to.
+  It does not show that the statement was signed or is true; the accountability layer says
+  what a reader of the record may conclude (AC-10 to AC-16).
 
 ## 9. Reason codes
 

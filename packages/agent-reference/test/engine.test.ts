@@ -215,7 +215,33 @@ describe("data contracts", () => {
         branches: [{ ...branch, change: { ...branch.change, profileChange } }],
       }),
     );
-    expect(() => loadScenario(path)).toThrow("Set profileChange on the branch, outside change");
+    expect(() => loadScenario(path)).toThrow(`${scenario.id}: branches[0].change.profileChange`);
+  });
+  it.each([
+    "change",
+    "world",
+  ] as const)("rejects profileChange inside a configuration's %s when loading the scenario", (field) => {
+    const { scenario } = loadCase(root, "mortgage-main");
+    const configuration = required(scenario.configurations[0]);
+    const profileChange = { claims: [] };
+    const directory = mkdtempSync(join(tmpdir(), "agent-scenario-"));
+    const path = join(directory, "scenario.json");
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    writeFileSync(
+      path,
+      JSON.stringify({ ...scenario, configurations: [{ ...configuration, profileChange }] }),
+    );
+    expect(loadScenario(path).configurations[0]?.profileChange).toEqual(profileChange);
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...scenario,
+        configurations: [{ ...configuration, [field]: { ...configuration[field], profileChange } }],
+      }),
+    );
+    expect(() => loadScenario(path)).toThrow(
+      `${scenario.id}: configurations[0].${field}.profileChange`,
+    );
   });
   it("rejects malformed inputs, duplicate references and undeclared keys", () => {
     const { profile, scenario } = loaded();

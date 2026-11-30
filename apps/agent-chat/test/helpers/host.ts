@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import type { CompactTraceFile } from "@jeswr/agent-reference/host";
 import { CompactSign, calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
 import { expect, vi } from "vitest";
 import {
@@ -37,7 +38,7 @@ export async function session() {
   };
 }
 
-export function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
+export function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>> | CompactTraceFile) {
   const require = createRequire(
     new URL("../../../../packages/solid-mcp/package.json", import.meta.url),
   );
@@ -45,7 +46,9 @@ export function validateTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
   const schema = JSON.parse(
     readFileSync(
       new URL(
-        "../../../../packages/agent-reference/schemas/agent-trace.schema.json",
+        trace.schema === "agent-trace/0.2"
+          ? "../../../../packages/agent-reference/schemas/agent-trace-0.2.schema.json"
+          : "../../../../packages/agent-reference/schemas/agent-trace.schema.json",
         import.meta.url,
       ),
       "utf8",

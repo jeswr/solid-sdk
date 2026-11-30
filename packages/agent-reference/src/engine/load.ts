@@ -31,7 +31,9 @@ export function loadProfile(path: string): DomainProfile {
   return parseDomainProfile(readFixture(path), path);
 }
 export function loadScenario(path: string): Scenario {
-  return scenarioSchema.parse(fixtureEnvelope(readFixture(path), "scenario", path));
+  const document = fixtureEnvelope(readFixture(path), "scenario", path);
+  checkProfileChangePlacement(document, path);
+  return scenarioSchema.parse(document);
 }
 
 function typeTrustEntries(trust: Scenario["trust"]): void {
@@ -54,6 +56,28 @@ function typeTrustEntries(trust: Scenario["trust"]): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function checkProfileChangePlacement(document: Record<string, unknown>, path: string): void {
+  for (const [group, fields] of [
+    ["branches", ["change"]],
+    ["configurations", ["change", "world"]],
+  ] as const) {
+    const entries = document[group];
+    if (!Array.isArray(entries)) continue;
+    for (const [index, entry] of entries.entries()) {
+      if (!isRecord(entry)) continue;
+      for (const field of fields) {
+        const change = entry[field];
+        if (isRecord(change) && Object.hasOwn(change, "profileChange")) {
+          const scenario = typeof document.id === "string" ? document.id : path;
+          throw new Error(
+            `${scenario}: ${group}[${index}].${field}.profileChange is misplaced. Set it on ${group}[${index}] directly.`,
+          );
+        }
+      }
+    }
+  }
 }
 
 function fixtureRecords(value: unknown): Record<string, unknown>[] {
@@ -111,6 +135,7 @@ export async function readCaseGraph(path: string) {
       linkActionClaimReferences(document);
       linkRuleInputs(document.rules);
     } else {
+      checkProfileChangePlacement(document, path);
       // Check the trust shape before adding RDF types to the authored nodes.
       scenarioSchema.shape.trust.parse(document.trust);
       typeTrustEntries(document.trust as Scenario["trust"]);
