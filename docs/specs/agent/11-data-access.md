@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
@@ -141,26 +142,46 @@ request-admission failures for either kind.
   stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
   outside the consent's own purpose or sharing beyond the reader. The source's signature
   covers the terms (DER-22).
-- **DA-16. Mixing the two.** An *input record* is one record of one person that a
-  rule reads, including records read through its dependencies. For the same person
-  and input kind, two records are the same when the fields the calculation uses
-  are equal, including the value, unit, period or as-of instant, and validity.
-  Rule names and unrelated record metadata do not affect identity. For each reader,
-  across all its datasets, the holder MUST durably record the set of input records
-  read by each rule evaluated in a population answer, with the answer's minimum.
-  When releasing a subject-scoped answer, it MUST record the input records read
-  by every rule in that answer as *known* to that reader.
+- **DA-16. Mixing the two.** An *input record* is one occurrence of a record of
+  one person that a rule reads, including records read through its dependencies.
+  Each rule evaluation compares records under its own projection. The projection
+  contains the aggregated field when read, the time used to filter the record, and
+  the fields read by other filters or validity checks. The inputs to a count need
+  no value field unless the calculation checks that field. Rule names and unread
+  fields do not affect identity. An occurrence key contains the person, input
+  kind, named field digests for the projection, and a stable ordinal starting at
+  one among identical projected records of that person and kind. Duplicate records
+  count separately. For each reader across all its datasets, the holder MUST
+  durably record the population evaluations, their input occurrences with
+  per-field digests, and their minimums. The current records carry digests for
+  fields used by the current or earlier releases for that input kind, so that
+  the holder can compare them under those projections. When releasing a
+  subject-scoped answer, it MUST record the person, the set of occurrence keys,
+  the aggregate and its field for the released value.
 
-  A *group* is a largest set of input records such that every recorded population
-  rule evaluation read all of them or read none of them, and at least one read them.
-  A group's people are the distinct people among its records. Its minimum is the
-  largest minimum of the evaluations that read it. A person is countable in a
-  group if they have at least one record in that group that the reader does not
-  know and the holder has not excluded that person for the reader. After recording
-  a candidate, every group MUST have all its records known or at least its minimum
-  of countable people. The holder MUST refuse with `rule-not-accepted` when a group
-  fails this check, subject to the co-consent procedure below. Sum, count, min, max
-  and scaling decompose over the record groups and use this same check.
+  Before grouping, the holder MUST merge keys of the same person and kind that
+  have matching field digests and ordinals under a projection of an earlier or
+  candidate release. It MUST take the transitive closure of these matches. Each
+  class belongs to one person. The holder MUST preserve differences visible to
+  evaluations sharing a projection when a narrower projection links distinct
+  keys under that shared projection.
+
+  A *group* is a largest set of occurrence classes with the same membership
+  pattern across population evaluations. At least one evaluation reads each
+  group. The group's minimum is the largest minimum of the evaluations that read
+  it. For each evaluation reading a group, knowledge of one person's value
+  requires a recorded subject release to the reader covering exactly that
+  person's contributing record-key set, with the same aggregate and field.
+  Scaling a sum uses the same aggregate. A single record released by sum, min,
+  max or a direct value read establishes its value for any aggregate on that
+  field. The holder may factor out whole known subgroups under the same check.
+  A person is countable if their contribution to the evaluation's group is still
+  unknown and the holder has not excluded them for this reader. After recording a
+  candidate, every group MUST be fully known or meet its countable-person minimum
+  for every evaluation reading it. The holder MUST refuse with
+  `rule-not-accepted` when a group fails, subject to the co-consent procedure
+  below. Sum, count, min, max and scaling use each group's contributing
+  occurrences with their multiplicities.
 
   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
@@ -172,10 +193,13 @@ request-admission failures for either kind.
   records of the input kinds read by the candidate's rules. The holder MUST refuse
   if any relied-on co-consent's terms differ from the subject consent's terms.
 
-  When the unknown records in a failing group belong to a single countable
-  co-consenter, the holder MUST record those records as known. If the release
-  exposes a joint value, the holder MUST exclude the relied-on co-consenters from
-  the reader's countable people for later releases, leaving those records unknown.
+  When the unknown contribution in a failing group exposes one aggregate of a
+  single countable co-consenter, the holder MUST record that aggregate, field
+  and its exact record-key set as a known release. When co-consent clears the
+  check but the answer does not establish the exact individual aggregate, the
+  holder MUST exclude the relied-on co-consenters from the reader's countable
+  people for later releases. This includes joint values and bounds on an
+  individual contribution.
   The holder MUST apply these exclusions when checking the other groups for this
   release as well. It MUST spend one answer from each relied-on co-consent's cap in
   the same atomic step as the release check and record. The holder MUST recheck
@@ -204,11 +228,15 @@ request-admission failures for either kind.
   no known record. The holder MUST refuse subject-scoped answers to a reader until it has
   population release history for that reader if the old registry lacked release
   history. If any earlier population release to a reader may be missing or lacks its
-  individual input records, the holder MUST refuse both population and subject-scoped answers
-  to that reader.
+  input occurrences with their field digests, the holder MUST refuse both population and
+  subject-scoped answers to that reader.
 
   Two readers who pool their answers can difference them. A value the reader learns
-  elsewhere is outside the history. The group rule addresses isolation through differences
+  elsewhere is outside the history. A reader who knows an exact transformation the
+  holder applied to values between exports, such as adding one to every value, can
+  cancel it. A changed value is treated as a new record under projections that
+  read it. The holder does not model the reader's external knowledge of how the
+  values were transformed. The group rule addresses isolation through differences
   in which records the answers read. Aggregate values can still constrain individual values.
   A sum and maximum can reveal that two values are equal and what that value is. A
   maximum at a known domain's minimum fixes every value read by that rule. A refusal after

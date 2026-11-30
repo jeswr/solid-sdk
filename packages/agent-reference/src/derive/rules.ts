@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -182,12 +183,39 @@ function monthIndex(value: string): number {
   return Number(value.slice(0, 4)) * 12 + Number(value.slice(5)) - 1;
 }
 
-const timeOf = (row: unknown) =>
-  row && typeof row === "object" && !Array.isArray(row)
-    ? String(
-        (row as JsonObject).month ?? (row as JsonObject).date ?? (row as JsonObject).asOf ?? "",
-      )
-    : "";
+function inputRow(row: unknown): Readonly<Record<string, unknown>> {
+  return row && typeof row === "object" && !Array.isArray(row)
+    ? (row as Record<string, unknown>)
+    : {};
+}
+
+const timeOf = (row: unknown) => {
+  const { month, date, asOf } = inputRow(row);
+  return String(month ?? date ?? asOf ?? "");
+};
+
+/** Fields that affect a dataset calculation, with claim and row fields kept distinct. */
+export function ruleInputProjection(rule: DerivationRule): string[] {
+  const fields = ["claim.currency", "claim.validUntil"];
+  const { params } = rule;
+  if (!("field" in params)) fields.push("row.value");
+  else {
+    if (rule.template !== "count") fields.push(`row.${params.field}`);
+    fields.push("period-time");
+  }
+  return [...new Set(fields)].sort();
+}
+
+export function ruleInputField(
+  statement: Readonly<Record<string, unknown>>,
+  input: unknown,
+  field: string,
+): unknown {
+  if (field === "period-time") return timeOf(input);
+  if (field.startsWith("claim.")) return statement[field.slice("claim.".length)];
+  return inputRow(input)[field.slice("row.".length)];
+}
+
 const periodTime = (value: string, end = false) =>
   month.safeParse(value).success
     ? Date.UTC(
@@ -367,11 +395,8 @@ export function evaluateRule(options: {
         "months" in p
           ? allRows
           : statements?.flatMap((statement) => ruleInputRecords(statement, r));
-      const numeric = rows?.map((row) =>
-        row && typeof row === "object" && !Array.isArray(row)
-          ? (row as Record<string, unknown>)[p.field]
-          : undefined,
-      );
+      const numeric =
+        r.template === "count" ? undefined : rows?.map((row) => inputRow(row)[p.field]);
       const currency = new Set(statements?.map((s) => s.currency).filter((c) => c !== undefined));
       const dates = rows?.map((row) =>
         row && typeof row === "object" && !Array.isArray(row)
@@ -404,12 +429,12 @@ export function evaluateRule(options: {
       if (
         complete &&
         currency.size <= 1 &&
-        numeric !== undefined &&
-        (r.template === "count" ||
-          numeric.every((v) => typeof v === "number" && Number.isFinite(v)))
+        (r.template === "count"
+          ? rows !== undefined
+          : numeric?.every((v) => typeof v === "number" && Number.isFinite(v)))
       ) {
         const ns = numeric as number[];
-        if (r.template === "count") value = ns.length;
+        if (r.template === "count") value = rows?.length;
         else if (r.template === "min") value = Math.min(...ns);
         else if (r.template === "max") value = Math.max(...ns);
         else value = ns.reduce((a, b) => a + b, 0) * ("months" in p ? 12 / p.months : 1);

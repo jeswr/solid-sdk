@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g); AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g); AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)",
   "schema": "agent-conformance/0.1",
   "document": "11-data-access.md",
   "requirements": [
@@ -201,14 +201,14 @@
     {
       "id": "DA-16",
       "status": "met",
-      "code": ["src/mechanisms/dataset-query.ts", "src/engine/run.ts"],
+      "code": ["src/mechanisms/dataset-query.ts", "src/derive/rules.ts", "src/engine/run.ts"],
       "tests": ["test/dataset-query.test.ts", "test/dataset-query-release.test.ts"],
       "traces": [
         "research-data-access--baseline.json",
         "mortgage-income-answer--query-about-second-person--baseline.json"
       ],
       "reasons": ["rule-not-accepted"],
-      "note": "One durable registry spans the holder's datasets. Both grants use groups of individual input records shared by evaluated rules across all population releases. The signed tests exercise renamed rules, overlapping periods, metadata changes and multiple co-consenters. Independent sum and max oracles check generated record histories. Joint co-consent excludes the relied-on people and leaves their records unknown. Only relied-on co-consents spend their caps, in the same save as the release, exclusions and cap checks. Both grant kinds refuse queries when earlier population records are unavailable. DA-16 specifies the limits of per-reader history and what refusals can signal."
+      "note": "The holder keeps one durable reader history across its datasets, with distinct occurrence ordinals and per-field digests under each evaluation's projection. It merges projected keys transitively before grouping, retaining differences visible to releases with a shared projection. Subject and single co-consenter knowledge applies to the released aggregate, field and exact occurrence set, with a single-value exception. Co-consent excludes its signers when the individual aggregate remains unknown. Only relied-on co-consents spend their caps in the atomic release save. Earlier population history without recoverable projected occurrences fails closed. Signed and generated tests cover duplicate claims, unread fields, mixed projections and aggregate-specific consent. DA-16 documents the limits of reader history, including external knowledge of exact value transformations."
     }
   ]
 }

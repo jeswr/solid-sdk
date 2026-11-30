@@ -1058,9 +1058,7 @@ all assignments on a six-value domain for max in mixed sum and max histories. Th
 random histories use distinct actual values and include subject answers. A separate
 test shows that an allowed maximum at a known domain floor can fix individual input
 values. A sum and maximum over two equal values can also reveal both values.
-DA-16 describes these limits. The check records sets. If a dataset contains multiple
-physical copies of one logical record, the evaluator can count those copies and the
-history cannot distinguish a change in their multiplicity.
+DA-16 describes these limits.
 
 ### Earlier dataset-query expectations revised
 
@@ -1266,4 +1264,110 @@ after each run.
 | Vitest | 379 tests passed across 13 files, run one file at a time with one worker and a 2 GB heap. This included 119 signed dataset-query tests, three record-oracle tests, and the mortgage, conformance, label, JSON-LD, derivation, branch-comparison, origin-proof, catalogue, embedded-asset and browser-platform suites. |
 
 The full Turbo gate invokes the package build that regenerates traces and was skipped
+under the brief's build restriction.
+
+
+## Multiplicity and projection (60-29h)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h) -->
+
+### DA-16 input-record text
+
+**Previous**
+
+> - **DA-16. Mixing the two.** An *input record* is one record of one person that a
+> rule reads, including records read through its dependencies. For the same person
+> and input kind, two records are the same when the fields the calculation uses
+> are equal, including the value, unit, period or as-of instant, and validity.
+> Rule names and unrelated record metadata do not affect identity. For each reader,
+> across all its datasets, the holder MUST durably record the set of input records
+> read by each rule evaluated in a population answer, with the answer's minimum.
+> When releasing a subject-scoped answer, it MUST record the input records read
+> by every rule in that answer as *known* to that reader.
+
+**Updated**
+
+> - **DA-16. Mixing the two.** An *input record* is one occurrence of a record of
+>   one person that a rule reads, including records read through its dependencies.
+>   Each rule evaluation compares records under its own projection. The projection
+>   contains the aggregated field when read, the time used to filter the record, and
+>   the fields read by other filters or validity checks. The inputs to a count need
+>   no value field unless the calculation checks that field. Rule names and unread
+>   fields do not affect identity. An occurrence key contains the person, input
+>   kind, named field digests for the projection, and a stable ordinal starting at
+>   one among identical projected records of that person and kind. Duplicate records
+>   count separately. For each reader across all its datasets, the holder MUST
+>   durably record the population evaluations, their input occurrences with
+>   per-field digests, and their minimums. The current records carry digests for
+>   fields used by the current or earlier releases for that input kind, so that
+>   the holder can compare them under those projections. When releasing a
+>   subject-scoped answer, it MUST record the person, the set of occurrence keys,
+>   the aggregate and its field for the released value.
+>
+>   Before grouping, the holder MUST merge keys of the same person and kind that
+>   have matching field digests and ordinals under a projection of an earlier or
+>   candidate release. It MUST take the transitive closure of these matches. Each
+>   class belongs to one person. The holder MUST preserve differences visible to
+>   evaluations sharing a projection when a narrower projection links distinct
+>   keys under that shared projection.
+
+Each evaluation retains its physical occurrences. A record-key class belongs to one
+person, and the population membership pattern assigns each class to one group. Each
+evaluation's occurrences therefore partition into disjoint bags by group, including
+multiple occurrences from the same class if present. Summing the group sums or counts,
+or taking the least group minimum or greatest group maximum, gives the aggregate.
+Annualisation scales the sum by the same factor. A compound calculation consumes its
+dependency results, each reconstructed from its own groups. The evaluator keeps its
+existing floating-point order.
+
+The ledger checks knowledge against the population evaluation's aggregate, field and
+whole released record set. A subject release of a compound result stores that result's
+coverage without granting knowledge of intermediate aggregates. A single co-consenter's
+entry records the exact residual aggregate established by a direct additive answer.
+Joint values and non-additive answers that establish only a bound leave the
+co-consenters excluded from the minimum. The holder retains older
+history on upgrade to version 5 and fails closed when older population entries lack
+occurrence ordinals and field digests. Older subject entries confer exclusions.
+
+DA-16 now states that a reader with external knowledge of an exact value transformation
+can cancel it, including a uniform increment between exports.
+
+
+### Barrier mutations
+
+Each mutation ran the signed dataset-query test file once. The original source was
+restored after each run.
+
+| Mutated behavior | Regression coverage | Failures |
+|---|---|---|
+| Drop the occurrence ordinal | Duplicate sum and count in both export orders | 5 |
+| Digest all fields | Unit relabel plus an extra record under sum, count, minimum and maximum | 13 |
+| Skip the class merge | Count and numeric projections over overlapping cohorts, and mixed value and unit sums | 2 |
+
+The generated oracle assigns a separate unknown to each physical occurrence and varies
+the number of occurrences and unread unit labels between exports. It treats each
+subject sum as one equation, checks linear isolation by exact rational rank, and
+enumerates value assignments for maximum-only histories. The signed probes cover
+mixed calculations where subject knowledge is scoped by field, aggregate and record set.
+
+### Remaining limit of the per-group check
+
+A subject sum can span distinct population groups without matching the person's
+complete record set in any one group. The compiled check admits A's combined
+January–February subject sum after separate January and February population sums
+over A and B. Adding those population sums and subtracting A's sum yields B's
+combined sum. Checking additive combinations of groups would extend the specified
+exact-set check.
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Package compile, typecheck and lint | Passed. The RDF pipeline reported zero failures and 215 allowlisted findings. |
+| Agent layer guard, schema export check and `git diff --check` | Passed. |
+| No-trace-change replay | Passed. Both runs preserved traces, outlines and manifest rows. Each reported 298 runs, zero disagreements and five blocked paths. |
+| Trace generation | Exited zero with the 3 GB heap and wrote five traces. The requested checkout used a temporary copy of the read-only index. The checkout and trace cleanup restored both published paths. |
+| Vitest | 399 tests passed across 14 files, run one file at a time with one worker and a 2 GB heap. The signed dataset-query file passed 136 tests and the multiset oracle passed three. |
+
+The full workspace gate invokes the trace-generating package build and was skipped
 under the brief's build restriction.
