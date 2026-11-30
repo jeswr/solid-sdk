@@ -5,12 +5,14 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { type DatasetRow, LocalDatasetHolder } from "../src/mechanisms/dataset-query.js";
 import { representationSchema, signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { recordEntryDataset, recordGraphIri } from "../src/model/store/record.js";
 import { testKey } from "../src/reference/keys.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
@@ -19,7 +21,10 @@ async function fixture(store: StateStore = new MemoryStateStore(), rows?: Datase
   const { scenario } = loadCase(join(import.meta.dirname, ".."), "research-data-access");
   const holder = await testKey("query/holder"),
     owner = await testKey("query/owner"),
-    actor = await testKey("query/actor");
+    actor = await testKey("query/actor"),
+    subjects = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => testKey(`query/subject/${i}`)),
+    );
   const pin = (
     key: typeof holder,
     role: "party" | "actor" | "issuer",
@@ -41,11 +46,13 @@ async function fixture(store: StateStore = new MemoryStateStore(), rows?: Datase
       pin(holder, "issuer", "urn:holder"),
       pin(owner, "party", "urn:reader"),
       pin(actor, "actor", "urn:reader:actor", "urn:reader"),
+      ...subjects.map((key, i) => pin(key, "party", person(i))),
     ],
   });
   let at = "2026-11-13T09:00:00.000Z",
     n = 0;
   const protocol = structuredClone(required(required(scenario.queryGrants[0]).value.protocol[0]));
+  if (!("cohort" in protocol)) throw new Error("missing population protocol");
   protocol.rules.forEach((r) => {
     r.inputsFrom = ["urn:holder"];
   });
@@ -109,6 +116,9 @@ async function fixture(store: StateStore = new MemoryStateStore(), rows?: Datase
     service,
     options,
     protocol,
+    holder,
+    owner,
+    subjects,
     request,
     grant,
     advance: (v: string) => {
@@ -238,6 +248,395 @@ it("runs the research main and both catalogue branches through their real gates"
       (e) => e.agent === "reader-agent" && e.outcome === "admit",
     ),
   ).toBe(true);
+});
+
+const subjectGrantTyp = "awp-subject-query-grant+jws";
+const consentTyp = "awp-subject-query-consent+jws";
+const expiry = "2026-12-01T00:00:00.000Z";
+const person = (i: number) => `urn:fictional:research-data-access:person-${i}`;
+const terms = {
+  policy: {
+    id: "urn:consent:terms",
+    permissions: [
+      {
+        type: "permission",
+        action: "use",
+        constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: "urn:purpose" }],
+      },
+    ],
+  },
+};
+const ruleNotAccepted = { ok: false, reason: "rule-not-accepted" };
+
+function payload(jws: string) {
+  return JSON.parse(Buffer.from(required(jws.split(".")[1]), "base64url").toString());
+}
+
+async function subjectFixture(store?: StateStore, rows?: DatasetRow[]) {
+  const f = await fixture(store, rows);
+  const protocol = { rules: f.protocol.rules, rule: f.protocol.rule };
+  async function consent(patch: Record<string, unknown> = {}, key = required(f.subjects[0])) {
+    return signStatement(key, consentTyp, {
+      type: "SubjectQueryConsent",
+      id: "urn:consent",
+      subject: person(0),
+      holder: "urn:holder",
+      reader: { party: "urn:reader" },
+      purpose: "urn:purpose",
+      rules: protocol.rules.map(digestOf),
+      terms,
+      maxAnswers: 1,
+      validUntil: expiry,
+      ...patch,
+    });
+  }
+  async function declaration(patch: Record<string, unknown> = {}) {
+    return {
+      type: "SubjectQueryGrant" as const,
+      id: "urn:subject-grant",
+      issuer: "urn:holder",
+      dataset: "urn:dataset",
+      reader: { actor: "urn:reader:actor", party: "urn:reader" },
+      purpose: "urn:purpose",
+      subject: person(0),
+      consent: await consent(),
+      protocol: [protocol],
+      relatedQueryCap: 1,
+      validUntil: expiry,
+      ...patch,
+    };
+  }
+  async function query(patch: Record<string, unknown> = {}, service = f.service) {
+    return service.query(
+      await f.request({
+        protocol,
+        subject: person(0),
+        grant: patch.grant ?? (await service.issueSubjectGrant(await declaration())),
+        ...patch,
+      }),
+    );
+  }
+  return { ...f, protocol, consent, declaration, query };
+}
+
+it("answers a subject query with a signed subject, consent, grant and terms", async () => {
+  const f = await subjectFixture();
+  const declaration = await f.declaration({
+    consent: await f.consent({ approvalLevel: "user-verified" }),
+  });
+  const grant = await f.service.issueSubjectGrant(declaration);
+  const answer = await f.query({ grant });
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) throw new Error("missing answer");
+  expect(payload(answer.jws)).toMatchObject({
+    subject: person(0),
+    value: 1,
+    terms,
+    derivation: {
+      assurance: "by-source",
+      queryGrant: digestOf(declaration),
+      subjectConsent: digestBytes(String(declaration.consent)),
+    },
+  });
+  const audits = f.options.ledger
+    .entries()
+    .filter(({ record }) => record.type === "subject-query-consent");
+  expect(audits).toHaveLength(2);
+  for (const entry of audits) {
+    expect(entry.record.approvalLevel).toBe("user-verified");
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    expect(
+      dataset.countQuads(
+        null,
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+        "https://w3id.org/jeswr/awp#SubjectQueryRecord",
+        graph,
+      ),
+    ).toBe(1);
+  }
+});
+
+it("requires the requested subject and rejects selectors and unknown request or grant keys", async () => {
+  const f = await subjectFixture();
+  for (const patch of [
+    { subject: person(1) },
+    { subject: null },
+    { cohort: f.options.rows[0]?.labels },
+    { unknown: true },
+    { protocol: { ...f.protocol, cohort: { field: "group", equals: "approved" } } },
+  ]) {
+    expect(await f.query(patch)).toEqual(ruleNotAccepted);
+  }
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  const jws = await f.request({ protocol: f.protocol, grant });
+  expect(await f.service.query(jws)).toEqual(ruleNotAccepted);
+  expect(
+    await f.query({
+      grant: await signStatement(f.holder, subjectGrantTyp, await f.declaration({ unknown: true })),
+    }),
+  ).toEqual(ruleNotAccepted);
+  expect(f.service.count("urn:consent")).toBe(0);
+});
+
+it("requires an existing pin for the exact subject's consent signature", async () => {
+  const f = await subjectFixture();
+  const foreign = await testKey("query/unpinned");
+  for (const declaration of [
+    await f.declaration({ subject: person(1) }),
+    await f.declaration({ consent: await f.consent({}, f.owner) }),
+    await f.declaration({ consent: await f.consent({}, required(f.subjects[1])) }),
+    await f.declaration({ consent: await f.consent({}, foreign) }),
+  ]) {
+    await expect(f.service.issueSubjectGrant(declaration)).rejects.toThrow();
+    expect(
+      await f.query({
+        subject: declaration.subject,
+        grant: await signStatement(f.holder, subjectGrantTyp, declaration),
+      }),
+    ).toEqual(ruleNotAccepted);
+  }
+});
+
+it("binds the consent to the holder, reader, purpose, rules, expiry, and cap", async () => {
+  const f = await subjectFixture();
+  for (const patch of [
+    { holder: "urn:other" },
+    { reader: { party: "urn:other" } },
+    { purpose: "urn:other" },
+    { rules: [digestOf("other rule")] },
+    { validUntil: "2026-11-13T08:59:00.000Z" },
+    { key: { kid: "urn:foreign" } },
+  ]) {
+    const declaration = await f.declaration({ consent: await f.consent(patch) });
+    await expect(f.service.issueSubjectGrant(declaration)).rejects.toThrow();
+    expect(
+      await f.query({ grant: await signStatement(f.holder, subjectGrantTyp, declaration) }),
+    ).toEqual(ruleNotAccepted);
+  }
+  for (const patch of [{ validUntil: "2026-12-02T00:00:00.000Z" }, { relatedQueryCap: 2 }]) {
+    const declaration = await f.declaration(patch);
+    await expect(f.service.issueSubjectGrant(declaration)).rejects.toThrow();
+    expect(
+      await f.query({ grant: await signStatement(f.holder, subjectGrantTyp, declaration) }),
+    ).toEqual(ruleNotAccepted);
+  }
+});
+
+it("rechecks withdrawal and leaves a released answer intact", async () => {
+  const f = await subjectFixture();
+  const withdrawals = new Set<string>();
+  const service = new LocalDatasetHolder({ ...f.options, withdrawnConsents: withdrawals });
+  const grant = await service.issueSubjectGrant(
+    await f.declaration({ consent: await f.consent({ maxAnswers: 2 }), relatedQueryCap: 2 }),
+  );
+  const answer = await f.query({ grant }, service);
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) throw new Error("missing answer");
+  const published = payload(answer.jws);
+  withdrawals.add("urn:consent");
+  expect(await f.query({ grant }, service)).toEqual(ruleNotAccepted);
+  expect(service.count("urn:consent")).toBe(1);
+  expect(payload(answer.jws)).toEqual(published);
+  expect(published.terms).toEqual(terms);
+});
+
+it("saves the shared consent cap before release and preserves it across a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "subject-query-"));
+  const path = join(dir, "state.nq");
+  const store = new FileStateStore(path);
+  try {
+    const f = await subjectFixture(store);
+    const a = await f.service.issueSubjectGrant(await f.declaration());
+    const b = await f.service.issueSubjectGrant(await f.declaration({ id: "urn:grant:second" }));
+    const service = new LocalDatasetHolder({
+      ...f.options,
+      sink: (event) => {
+        if (event.outcome === "go") expect(service.count("urn:consent")).toBe(1);
+      },
+    });
+    expect((await f.query({ grant: a }, service)).ok).toBe(true);
+    store.close();
+    const reopened = new FileStateStore(path);
+    try {
+      const resumed = new LocalDatasetHolder({ ...f.options, store: reopened });
+      expect(resumed.count("urn:consent")).toBe(1);
+      expect(await f.query({ grant: b }, resumed)).toEqual(ruleNotAccepted);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("reads and commits only the rows tied to the named subject's identity", async () => {
+  const original = await subjectFixture();
+  const rows = original.options.rows.slice(0, 5);
+  for (const row of rows.slice(1)) {
+    row.labels = { subject: person(0) };
+    row.claims = row.claims.map((claim) => ({ ...claim, value: { invalid: true } }));
+  }
+  const f = await subjectFixture(undefined, rows);
+  required(f.protocol.rules[0]).template = "sum";
+  const nonce = "test-snapshot-nonce";
+  const service = new LocalDatasetHolder({ ...f.options, nonce });
+  const answer = await f.query({}, service);
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) throw new Error("missing answer");
+  expect(payload(answer.jws)).toMatchObject({
+    value: 0,
+    derivation: {
+      inputs: [
+        expect.objectContaining({
+          digest: digestOf({ rows: rows.slice(0, 1), kind: "research.measurement", nonce }),
+        }),
+      ],
+    },
+  });
+});
+
+it("refuses without falling back when the named subject has no rows", async () => {
+  const original = await subjectFixture();
+  const f = await subjectFixture(undefined, original.options.rows.slice(1));
+  expect(await f.query()).toEqual(ruleNotAccepted);
+  expect(f.service.count("urn:consent")).toBe(1);
+  expect(f.options.ledger.entries().map((entry) => entry.record)).toContainEqual(
+    expect.objectContaining({ type: "query-release-decision", reason: "prohibited" }),
+  );
+});
+
+it("keeps population grants above one and keeps both grant kinds and signature types distinct", async () => {
+  const f = await subjectFixture();
+  for (const grant of [
+    await f.grant({ minimumPeople: 1 }),
+    await f.grant({ subject: person(0) }),
+    await f.grant({ type: "SubjectQueryGrant" }),
+  ]) {
+    expect((await f.service.query(await f.request({ grant }))).ok).toBe(false);
+  }
+  expect((await f.service.query(await f.request({ subject: person(0) }))).ok).toBe(false);
+  expect(
+    await f.query({
+      grant: await signStatement(f.holder, subjectGrantTyp, payload(await f.grant())),
+    }),
+  ).toEqual(ruleNotAccepted);
+});
+
+it("excludes people covered by live subject grants from the same reader's minimum", async () => {
+  const original = await subjectFixture();
+  const rows = original.options.rows.slice(0, 5);
+  const f = await subjectFixture(undefined, rows);
+  const withdrawals = new Set<string>();
+  const service = new LocalDatasetHolder({ ...f.options, withdrawnConsents: withdrawals });
+  for (let i = 0; i < 4; i++) {
+    const consent = await f.consent(
+      { id: `urn:consent:${i}`, subject: person(i) },
+      required(f.subjects[i]),
+    );
+    await service.issueSubjectGrant(
+      await f.declaration({ id: `urn:grant:${i}`, subject: person(i), consent }),
+    );
+  }
+  const population = async (id: string) =>
+    f.request({ grant: await f.grant({ id, minimumPeople: 2 }) });
+  expect(await service.query(await population("urn:blocked"))).toMatchObject({
+    reason: "prohibited",
+  });
+  const unregistered = await f.declaration({ id: "urn:grant:unregistered" });
+  expect(
+    await f.query({ grant: await signStatement(f.holder, subjectGrantTyp, unregistered) }, service),
+  ).toEqual(ruleNotAccepted);
+  const control = new LocalDatasetHolder({ ...f.options, store: new MemoryStateStore() });
+  expect((await control.query(await population("urn:control"))).ok).toBe(true);
+  withdrawals.add("urn:consent:0");
+  expect((await service.query(await population("urn:after-withdrawal"))).ok).toBe(true);
+});
+
+it("checks the requested subject at the reader even when the source accepts both subjects", async () => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "mortgage-income-answer");
+  const intake = required(scenario.trust.sources["north-agent"]);
+  const source = required(intake.find((r) => r.source === "https://paywell.example/#org"));
+  source.subjects = "any";
+  scenario.branches = [];
+  scenario.expect = [];
+  scenario.result = { outcome: "refuse", check: "source", reason: "source-not-authoritative" };
+  const query = LocalDatasetHolder.prototype.query;
+  const holder = vi.spyOn(LocalDatasetHolder.prototype, "query").mockImplementation(async function (
+    this: LocalDatasetHolder,
+    request: string,
+  ) {
+    const answer = await query.call(this, request);
+    if (!answer.ok) throw new Error("the fixture should reach Paywell's answer");
+    const wrong = { ...payload(answer.jws), subject: "https://alex.example/#me" };
+    return { ok: true, jws: await signStatement(this.options.key, TYP.statement, wrong) };
+  });
+  const main = await (async () => {
+    try {
+      return required((await runScenario(profile, scenario, { compare: false }))[0]);
+    } finally {
+      holder.mockRestore();
+    }
+  })();
+  expect(required(main.trace).events).toContainEqual(
+    expect.objectContaining({
+      agent: "north-agent",
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      rule: expect.objectContaining({ id: "DA-13" }),
+    }),
+  );
+  expect(
+    required(main.trace).events.some(
+      (event) =>
+        event.outcome === "admit" && event.agent === "north-agent" && event.part === "inbound-gate",
+    ),
+  ).toBe(false);
+});
+
+it("refuses consent terms that allow another purpose or wider sharing", async () => {
+  const f = await subjectFixture();
+  for (const permission of [
+    { ...terms.policy.permissions[0], constraints: [] },
+    {
+      type: "permission",
+      action: "distribute",
+      constraints: terms.policy.permissions[0]?.constraints,
+    },
+    {
+      type: "permission",
+      action: "distribute",
+      constraints: [
+        ...required(terms.policy.permissions[0]).constraints,
+        {
+          leftOperand: "recipient",
+          operator: "isAnyOf",
+          rightOperand: ["urn:reader", "urn:other"],
+        },
+      ],
+    },
+  ]) {
+    const broad = { policy: { ...terms.policy, permissions: [permission] } };
+    const declaration = await f.declaration({ consent: await f.consent({ terms: broad }) });
+    await expect(f.service.issueSubjectGrant(declaration)).rejects.toThrow();
+    expect(
+      await f.query({ grant: await signStatement(f.holder, subjectGrantTyp, declaration) }),
+    ).toEqual(ruleNotAccepted);
+  }
+});
+
+it("releases just one answer for simultaneous queries using the same consent", async () => {
+  const f = await subjectFixture();
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  const results = await Promise.all([
+    f.query({ grant }),
+    f.query({ grant }, new LocalDatasetHolder(f.options)),
+  ]);
+  expect(results.filter((r) => r.ok)).toHaveLength(1);
+  expect(results.find((r) => !r.ok)).toEqual(ruleNotAccepted);
+  expect(f.service.count("urn:consent")).toBe(1);
 });
 
 function required<T>(value: T | undefined | null): T {

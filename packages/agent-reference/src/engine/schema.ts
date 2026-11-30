@@ -13,7 +13,14 @@ import { ruleSchema, validateRules } from "../derive/rules.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
-import { datasetRowSchema, protocolSchema, queryGrantSchema } from "../mechanisms/dataset-query.js";
+import {
+  datasetRowSchema,
+  protocolSchema,
+  queryGrantSchema,
+  subjectQueryConsentSchema,
+  subjectQueryGrantSchema,
+  subjectQueryProtocolSchema,
+} from "../mechanisms/dataset-query.js";
 import { TRANSPORT_DIRECT_HTTP_LIVE } from "../profile/configurations.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import { negotiatedMeaningSchema } from "../standins/deliberation.js";
@@ -426,12 +433,14 @@ const step = z.discriminatedUnion("type", [
     holder: slug,
     grant: slug,
     purpose: iri,
-    protocol: protocolSchema,
+    protocol: z.union([protocolSchema, subjectQueryProtocolSchema]),
+    subject: iri.optional(),
   }),
   z.strictObject({
     ...base,
     type: z.literal("admit-derived"),
     jws: json,
+    subject: iri.optional(),
     purpose: iri,
     operation: iri.optional(),
   }),
@@ -1009,16 +1018,37 @@ export const scenarioSchema = z.strictObject({
     )
     .default([]),
   datasets: z
-    .array(z.strictObject({ holder: slug, id: iri, rows: z.array(datasetRowSchema) }))
+    .array(
+      z.strictObject({
+        holder: slug,
+        id: iri,
+        rows: z.array(datasetRowSchema),
+        subjectPins: z.array(slug).optional(),
+      }),
+    )
     .default([]),
+  subjectConsents: z
+    .array(
+      z.strictObject({
+        id: slug,
+        signer: slug,
+        value: subjectQueryConsentSchema.omit({ type: true }),
+      }),
+    )
+    .optional(),
   queryGrants: z
     .array(
       z.strictObject({
         id: slug,
         holder: slug,
-        value: queryGrantSchema
-          .omit({ type: true, issuer: true, reader: true })
-          .extend({ reader: slug }),
+        value: z.union([
+          queryGrantSchema
+            .omit({ type: true, issuer: true, reader: true })
+            .extend({ reader: slug }),
+          subjectQueryGrantSchema
+            .omit({ type: true, issuer: true, reader: true, consent: true })
+            .extend({ reader: slug, consent: slug }),
+        ]),
       }),
     )
     .default([]),

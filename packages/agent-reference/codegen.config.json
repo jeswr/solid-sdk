@@ -68,6 +68,13 @@
       "subject": {
         "convention": "self"
       }
+    },
+    {
+      "targetClass": "https://w3id.org/jeswr/awp#SubjectQueryRecord",
+      "name": "SubjectQueryRecord",
+      "subject": {
+        "convention": "self"
+      }
     }
   ]
 }

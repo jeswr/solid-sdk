@@ -2494,3 +2494,57 @@ awps:redeliver a rdf:Property;
 
 awps:sequence a rdf:Property;
   rdfs:label "Principal instruction sequence".
+
+awps:subjectPins a rdf:Property;
+    rdfs:label "subject pins";
+    rdfs:comment "Lists the party keys the dataset holder already pins for subject consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
+
+awps:subjectConsents a rdf:Property;
+    rdfs:label "subject consents";
+    rdfs:comment "Lists the authoring entries for subject-scoped query consents.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
+
+awps:subjectConsent a rdf:Property;
+    rdfs:label "subject consent";
+    rdfs:comment "Describes the value the subject signs as their consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awps:consentReference a rdf:Property;
+    rdfs:label "consent reference";
+    rdfs:comment "Names the authored consent embedded in the holder’s subject-scoped grant.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awps:consentHolder a rdf:Property;
+    rdfs:label "consent holder";
+    rdfs:comment "Identifies the dataset holder to whom the subject gives consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awps:consentReaderParty a rdf:Property;
+    rdfs:label "consent reader party";
+    rdfs:comment "Identifies the party the subject permits to query.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awps:consentedRuleDigests a rdf:Property;
+    rdfs:label "consented rule digests";
+    rdfs:comment "Lists the digests of the closed rules the subject authorizes.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
+
+awps:maxAnswers a rdf:Property;
+    rdfs:label "maximum answers";
+    rdfs:comment "Caps releases across every grant that embeds the same subject consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awps:consentApprovalLevel a rdf:Property;
+    rdfs:label "consent approval level";
+    rdfs:comment "Records the approval level stated in the signed consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.

@@ -28,7 +28,7 @@
         "mortgage-deposit-missing-attestation--baseline.json"
       ],
       "reasons": [],
-      "note": "The named aggregate-mpc mortgage paths run with the documented research-grade aggregation assumptions. The named by-query income path runs as a plain invocation with a scripted source derivation, not the dataset-query capability and its minimum-cohort safeguard (bead sst-ans.123). The two proved deposits still await sparq."
+      "note": "The named aggregate-mpc mortgage paths run with the documented research-grade aggregation assumptions. The two proved deposits still await sparq."
     },
     {
       "id": "DA-2",
@@ -140,6 +140,109 @@
       ],
       "reasons": ["derivation-not-verified"],
       "note": "Computing parties check the entire attestation set before partial release. The receiver independently verifies the set."
+    },
+    {
+      "id": "DA-11",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts"
+      ],
+      "traces": [
+        "research-data-access--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The population grant requires a minimum of at least two distinct people and rejects a subject."
+    },
+    {
+      "id": "DA-12",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts",
+        "src/mechanisms/statements.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-income-answer--baseline.json"
+      ],
+      "reasons": [],
+      "note": "A distinct holder-signed grant and subject-signed consent authorize a closed by-source rule."
+    },
+    {
+      "id": "DA-13",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts",
+        "src/gates/inbound.ts",
+        "src/engine/run.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-income-answer--query-about-second-person--baseline.json"
+      ],
+      "reasons": [
+        "rule-not-accepted",
+        "deriver-not-accepted"
+      ],
+      "note": "The holder selects rows by their recorded person key and signs the result and both digests. The reader checks the requested subject and source."
+    },
+    {
+      "id": "DA-14",
+      "status": "partly",
+      "code": [
+        "src/mechanisms/dataset-query.ts",
+        "src/model/store/record.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts"
+      ],
+      "traces": [
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--query-about-second-person--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The holder verifies the subject’s own pinned key at issuance and query time. Expiry, withdrawal and the shared consent cap apply. Agent signing under a mandate is a follow-up."
+    },
+    {
+      "id": "DA-15",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts",
+        "src/gates/quality.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts"
+      ],
+      "traces": [
+        "mortgage-income-answer--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The signed answer carries the consent’s policy with use constrained to its purpose and distribution constrained to its reader."
+    },
+    {
+      "id": "DA-16",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts"
+      ],
+      "tests": [
+        "test/dataset-query.test.ts"
+      ],
+      "traces": [
+        "research-data-access--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The holder records issued subject grants before handing them out. People covered by a live grant to the same reader party do not contribute to a population minimum."
     }
   ]
 }

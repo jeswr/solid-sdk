@@ -266,6 +266,33 @@ export function validateReferences(
     "mandate for agent",
   );
   for (const mandate of scenario.mandates) requireParty(mandate.agent);
+  const subjectConsents = scenario.subjectConsents ?? [];
+  unique(
+    subjectConsents.map((consent) => consent.id),
+    "subject consent",
+  );
+  unique(
+    scenario.datasets.map((dataset) => dataset.holder),
+    "dataset holder",
+  );
+  unique(
+    scenario.queryGrants.map((grant) => grant.id),
+    "query grant",
+  );
+  for (const consent of subjectConsents) requireParty(consent.signer);
+  for (const dataset of scenario.datasets) {
+    requireParty(dataset.holder);
+    for (const subject of dataset.subjectPins ?? []) requireParty(subject);
+  }
+  for (const grant of scenario.queryGrants) {
+    requireParty(grant.holder);
+    requireParty(grant.value.reader);
+    if ("consent" in grant.value) {
+      const consent = grant.value.consent;
+      if (!subjectConsents.some((entry) => entry.id === consent))
+        throw new Error(`unknown subject consent ${consent}`);
+    }
+  }
   for (const step of scenario.script) {
     requireParty(step.agent);
     if (step.type === "start") {

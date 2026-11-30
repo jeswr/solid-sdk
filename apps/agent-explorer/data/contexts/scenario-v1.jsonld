@@ -584,6 +584,10 @@
       "@container": "@list",
       "@context": {
         "id": "@id",
+        "subjectPins": {
+          "@id": "awps:subjectPins",
+          "@container": "@list"
+        },
         "rows": {
           "@id": "awps:rows",
           "@container": "@list",
@@ -1225,6 +1229,7 @@
           "@id": "awps:queryGrant",
           "@context": {
             "id": "@id",
+            "consent": "awps:consentReference",
             "protocol": {
               "@id": "awps:queryProtocol",
               "@context": {
@@ -1726,6 +1731,28 @@
     "structuredReply": {
       "@id": "awps:structuredReply",
       "@type": "@id"
+    },
+    "subjectConsents": {
+      "@id": "awps:subjectConsents",
+      "@container": "@list",
+      "@context": {
+        "id": "awps:slug",
+        "signer": "awps:signer",
+        "value": {
+          "@id": "awps:subjectConsent",
+          "@context": {
+            "id": "@id",
+            "holder": { "@id": "awps:consentHolder", "@type": "@id" },
+            "reader": {
+              "@id": "awps:reader",
+              "@context": { "party": { "@id": "awps:consentReaderParty", "@type": "@id" } }
+            },
+            "rules": { "@id": "awps:consentedRuleDigests", "@container": "@list", "@type": "@id" },
+            "maxAnswers": "awps:maxAnswers",
+            "approvalLevel": "awps:consentApprovalLevel"
+          }
+        }
+      }
     },
     "subject": {
       "@id": "awp:subject",

@@ -9,14 +9,14 @@
     "major": 0
   },
   "inputs": {
-    "ontology.ttl": "4730ee8ee115b25e5760cf0938ce78a5f6a57a7fab02f5aeb460bbc08751b12c",
-    "shapes.shacl.ttl": "441905f1063fea0abc3d448429f8adc3cd3aa69f7dd55f57d27b2b1cd17004ac",
-    "codegen.config.json": "7625ef74b2163171807d945bc03f1ee560089b4fb0fb1e2086d8cb29fd4e2aa3"
+    "ontology.ttl": "4853e180d5ca8988546a8c2a6de19d1ad9a36a1430701eca3f1b2d19fc12c7d4",
+    "shapes.shacl.ttl": "973bda619b24c98356fb8e1fd6175a96175b81def746bffda4f24393a000eb07",
+    "codegen.config.json": "ef7d180698cb3d6687d3b38efd5680375946b247f43c9b24bd4618d683b41262"
   },
   "outputs": {
-    "model.d.ts": "1639d7f485ce0e2afee0da7aadab8076656753d05469a9b71bc42b3db31a62f2",
-    "model.js": "e58f6268ac303d2be58e8514fecc8517b198f87942202c319e83ec8814ac0dab",
-    "model.json": "30d21b6c68effc56a16db6d885c1b0d7a4a0bb740c3111a1c1cd21c75b5df4ff",
-    "shapes.ttl": "eba8be6996cd6bc30ab21567d3e661272e3e05985fd7eec25e2afb2c814f876f"
+    "model.d.ts": "5cf4c625f40764acf1e84526668ceebf7e54637c31f773273b6542214318becb",
+    "model.js": "50eea94db38b201be32cb04483a9d309822cd383616c1a6a28beda7c0a4b046f",
+    "model.json": "631a12c432c1981ad6907675d484f2c2002dd259bdeea26bfa07fc8dd98cf564",
+    "shapes.ttl": "dd6d04a9eced6a3d9d250498bd77c8c2402111abf6e452f45615931a5dd914b9"
   }
 }

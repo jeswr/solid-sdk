@@ -31,6 +31,7 @@ const isStoreEntity = (entity) =>
     "TrustPin",
     "MandateRevocation",
     "PaymentReservation",
+    "SubjectQueryRecord",
   ].includes(entity.name);
 function admission(ontologyTtl, shapesTtl, entities) {
   try {

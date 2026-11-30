@@ -85,6 +85,49 @@ derivation record. The rule is a query in the rule language of DER-5.
   `proved` when the configuration's authenticity suite can prove it, and `attested`
   otherwise.
 
+A holder answers a query only under a grant it has signed. There are two kinds, and a
+grant is one or the other.
+
+- **DA-11. Population grant.** A population grant names the dataset, the reader, the
+  purpose, the rules, a way of selecting rows, a minimum number of people of at least
+  two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+  covers fewer distinct people than the minimum. A population grant MUST NOT name a
+  subject, and its minimum MUST NOT be set below two by any party.
+- **DA-12. Subject-scoped grant.** A subject-scoped grant lets a named reader ask a
+  source about one named subject whom the source holds records about. It names the
+  dataset, the reader, the purpose, the subject, the rules, a cap on related queries and
+  an expiry, and it carries the subject's consent (DA-14). It has no way of selecting
+  rows and no minimum. It is for represented source queries only: each rule MUST read
+  only the holder's own records and be answered `by-source`.
+- **DA-13. One subject, fixed by the holder and the subject.** Under a subject-scoped
+  grant: the request MUST name the subject and the holder MUST refuse when it differs
+  from the grant's; the request MUST NOT carry a selector, and the holder MUST refuse a
+  request or a grant with any field it does not know; the holder selects the rows that
+  its own records tie to the subject's identity, and no others; before release it MUST
+  check that every row read is about that subject; and the answer is a statement about
+  that subject which names the grant and the consent by digest. The reader's inbound
+  gate MUST refuse an answer about any other subject. A holder with no rows for the
+  subject refuses; it never answers from other rows. On the wire, the holder MUST use
+  `rule-not-accepted` for every subject-scoped query refusal. It records the specific
+  reason in its own ledger.
+- **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
+  the subject's agent under a mandate that allows it, with a key the holder already
+  holds for that subject. It names the subject, the holder, the reader, the purpose, the
+  rules by digest, the terms the answer must carry, the most answers allowed and an
+  expiry. The holder MUST verify it when it signs the grant and again at each query, and
+  MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
+  the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
+  outlast the consent or allow more answers than it. Answers are counted against the
+  consent, so two grants under one consent share one cap.
+- **DA-15. Terms of the answer.** The answer carries the terms stated in the consent, or
+  stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
+  outside the consent's own purpose or sharing beyond the reader. The source's signature
+  covers the terms (DER-22).
+- **DA-16. Mixing the two.** When a holder answers a population query, people about whom
+  the same reader holds a live subject-scoped grant from that holder do not count toward
+  the minimum. The holder MUST record each subject-scoped grant before issuing it and
+  accept queries only under grants it has recorded.
+
 The question itself can reveal things about the asker. A query to a public service MUST
 carry no personal data, and the asker filters on its own side. The holder's outbound gate
 treats an incoming rule as a request for the rule's declared outputs, and checks the actual

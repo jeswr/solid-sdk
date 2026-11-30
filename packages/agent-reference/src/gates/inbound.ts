@@ -2201,11 +2201,13 @@ export class InboundGate {
       this.verdictEvent(
         "source",
         r.verdict,
-        r.reason === "evidence-invalid"
-          ? `${label} does not verify against its issuer's pinned key.`
-          : r.verdict === "pass"
-            ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
-            : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
+        r.rule?.id === "DA-13" && r.verdict === "fail"
+          ? "The signed query answer is about a different subject from the request."
+          : r.reason === "evidence-invalid"
+            ? `${label} does not verify against its issuer's pinned key.`
+            : r.verdict === "pass"
+              ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
+              : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
         {
           ...(r.reason ? { reason: r.reason } : {}),
           ...(r.rule ? { rule: r.rule } : {}),
@@ -2591,13 +2593,17 @@ export class InboundGate {
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
-  storeEvent(c: Claim, chat?: string): void {
+  storeEvent(c: Claim, chat?: string, includeAnswer = false): void {
     const terms = c.terms as ItemTerms | undefined;
-    const method = this.deps.memory.facts.get(c.id ?? digestOf(c))?.method ?? c.method;
+    const stored = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const method = stored?.method ?? c.method;
     this.emit(
       {
         part: "memory",
         kind: "store",
+        ...(includeAnswer && stored && this.deps.gate.sink?.linked
+          ? { linkedInputs: [memoryLink(stored)] }
+          : {}),
         fact: {
           id: c.id ?? digestOf(c),
           label: this.labelOf(c),
@@ -2606,12 +2612,14 @@ export class InboundGate {
           value:
             ((c as JsonObject).derivation as JsonObject | undefined)?.type === "code-mapping"
               ? { codeList: c.codeList, code: c.code, derivation: c.derivation }
-              : ((c as JsonObject).balance ??
-                (c as JsonObject).monthly ??
-                (c as JsonObject).decision ??
-                (c as JsonObject).product ??
-                (c as JsonObject).level ??
-                null),
+              : includeAnswer && (typeof c.value === "number" || typeof c.value === "boolean")
+                ? c.value
+                : ((c as JsonObject).balance ??
+                  (c as JsonObject).monthly ??
+                  (c as JsonObject).decision ??
+                  (c as JsonObject).product ??
+                  (c as JsonObject).level ??
+                  null),
           source: c.issuer,
           ...(method ? { method } : {}),
           ...(c.asOf ? { asOf: c.asOf } : {}),
@@ -2646,6 +2654,7 @@ export class InboundGate {
     items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
+      readonly expectedSubject?: Iri;
       readonly task: string;
       readonly purpose?: Iri;
       readonly taskId?: Iri;
@@ -2705,12 +2714,28 @@ export class InboundGate {
         );
       }
     }
+    const assess = async (item: EvidenceItem) => {
+      const checked = await this.assessClaim(item, opts.expectedSubject ?? opts.subject);
+      if (
+        checked.verdict === "pass" &&
+        opts.expectedSubject !== undefined &&
+        checked.claim?.subject !== opts.expectedSubject
+      )
+        return {
+          ...checked,
+          verdict: "fail" as const,
+          reason: "source-not-authoritative",
+          rule: { id: "DA-13", text: "A query answer must be about the requested subject." },
+        };
+      return checked;
+    };
     const candidates: Claim[] = [];
     for (const item of reference ? [] : items) {
-      const checked = await this.assessClaim(
-        { role: "credential", format: item.format ?? "jws-compact", value: item.jws },
-        opts.subject,
-      );
+      const checked = await assess({
+        role: "credential",
+        format: item.format ?? "jws-compact",
+        value: item.jws,
+      });
       if (checked.verdict !== "pass" || !checked.claim) continue;
       const c = checked.claim;
       if (
@@ -2738,7 +2763,7 @@ export class InboundGate {
         value: item.jws,
       };
       const cache = new Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>();
-      const r = await this.assessClaim(ev, opts.subject);
+      const r = await assess(ev);
       const refusedStatement = { kind: "refused-statement" as const, evidence: ev, claim: r.claim };
       cache.set(item.jws, r);
       const label = r.claim ? this.labelOf(r.claim) : "A statement";
@@ -2902,7 +2927,7 @@ export class InboundGate {
         undefined,
         this.admissionObservation([claim]),
       );
-      this.storeEvent(claim);
+      this.storeEvent(claim, undefined, opts.expectedSubject !== undefined);
       const fact = this.deps.memory.facts.get(claim.id ?? digestOf(claim));
       if (fact && !opts.policyMetadata) {
         const granted = reference ? { ...fact, dataUseGrant: reference.pointer.terms.grant } : fact;

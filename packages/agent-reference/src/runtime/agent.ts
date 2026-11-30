@@ -2973,6 +2973,7 @@ export class AgentRuntime {
     items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
+      readonly expectedSubject?: Iri;
       readonly task: string;
       readonly purpose?: Iri;
       readonly taskId?: Iri;

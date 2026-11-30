@@ -800,8 +800,8 @@
     },
     {
       "file": "src/mechanisms/dataset-query.ts",
-      "function": "LocalDatasetHolder.query.enter",
-      "line": 253,
+      "function": "LocalDatasetHolder.answer.enter",
+      "line": 566,
       "rule": "json-signature",
       "detail": "signature contains Json/JsonObject (including aliases)"
     },

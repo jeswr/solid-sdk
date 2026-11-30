@@ -1719,7 +1719,7 @@ async function runPath(
       subjectKey: agent ? agent.actorKey.kid : required(sourceKeys.get(link.subject)).kid,
     });
   }
-  const capabilityTrust = async (identity: string) =>
+  const capabilityTrust = async (identity: string, subjectPins: readonly string[] = []) =>
     TrustStore.load({
       version: 1,
       owner: identity,
@@ -1739,7 +1739,10 @@ async function runPath(
           kid: k.kid,
           alg: k.alg,
           publicJwk: k.publicJwk,
-          role: agents.some((a) => a.actsFor === id) ? ("party" as const) : ("issuer" as const),
+          role:
+            subjectPins.includes(id) || agents.some((a) => a.actsFor === id)
+              ? ("party" as const)
+              : ("issuer" as const),
           subject: required(parties.get(id)).identity,
         })),
       ],
@@ -1803,6 +1806,7 @@ async function runPath(
   const emailChallenges = new Map<string, string>();
   let fixtureEmailNonce: string | undefined;
   const datasets = new Map<string, LocalDatasetHolder>();
+  const querySubjects = new Map<string, string>();
   for (const d of scenario.datasets) {
     const identity = required(parties.get(d.holder)).identity;
     datasets.set(
@@ -1810,7 +1814,7 @@ async function runPath(
       new LocalDatasetHolder({
         identity,
         key: required(sourceKeys.get(d.holder)),
-        trust: await capabilityTrust(identity),
+        trust: await capabilityTrust(identity, d.subjectPins),
         store: new MemoryStateStore(),
         ledger: new MemoryLedger(),
         dataset: d.id,
@@ -1821,19 +1825,37 @@ async function runPath(
       }),
     );
   }
+  const subjectConsents = new Map<string, string>();
+  for (const consent of scenario.subjectConsents ?? []) {
+    subjectConsents.set(
+      consent.id,
+      await signStatement(required(sourceKeys.get(consent.signer)), TYP.subjectQueryConsent, {
+        ...consent.value,
+        type: "SubjectQueryConsent",
+      }),
+    );
+  }
   const queryGrants: Record<string, string> = {};
   for (const grant of scenario.queryGrants) {
-    const reader = cast.get(grant.value.reader);
-    queryGrants[grant.id] = await signStatement(
-      required(sourceKeys.get(grant.holder)),
-      "awp-query-grant+jws",
-      {
-        ...grant.value,
-        type: "QueryGrant",
-        issuer: required(parties.get(grant.holder)).identity,
-        reader: { actor: reader.identity.actor, party: reader.identity.party },
-      },
-    );
+    const value = grant.value;
+    const reader = cast.get(value.reader);
+    const common = {
+      issuer: required(parties.get(grant.holder)).identity,
+      reader: { actor: reader.identity.actor, party: reader.identity.party },
+    };
+    queryGrants[grant.id] =
+      "consent" in value
+        ? await required(datasets.get(grant.holder)).issueSubjectGrant({
+            ...value,
+            ...common,
+            type: "SubjectQueryGrant",
+            consent: required(subjectConsents.get(value.consent)),
+          })
+        : await signStatement(required(sourceKeys.get(grant.holder)), "awp-query-grant+jws", {
+            ...value,
+            type: "QueryGrant",
+            ...common,
+          });
   }
   const singleUseRegisters: Record<string, LocalSingleUseRegister> = {};
   const escrowAcceptances: string[] = [];
@@ -3538,8 +3560,13 @@ async function runPath(
           grant: required(queryGrants[step.grant]),
           purpose: step.purpose,
           protocol: step.protocol,
+          ...(step.subject === undefined ? {} : { subject: step.subject }),
         });
-        const params = { holder: step.holder, request };
+        const params = {
+          holder: step.holder,
+          request,
+          ...(step.subject === undefined ? {} : { subject: step.subject }),
+        };
         await runtime.runTask({
           taskId: `urn:scenario:${scenario.id}:${step.id}`,
           kind: "dataset-query",
@@ -3559,7 +3586,13 @@ async function runPath(
             },
           },
         });
-        result = capabilityAnswers[request] ?? null;
+        const answer = capabilityAnswers[request] as
+          | Awaited<ReturnType<LocalDatasetHolder["query"]>>
+          | undefined;
+        if (answer?.ok && step.subject !== undefined) {
+          querySubjects.set(step.id, step.subject);
+          result = { ...answer, statement: decodeCompactPayload(answer.jws) };
+        } else result = answer ?? null;
         break;
       }
       case "proof-request":
@@ -3702,14 +3735,22 @@ async function runPath(
         enqueue(step.agent, result as StepResult);
         break;
       }
-      case "admit-derived":
-        result = await runtime.admitStatements([{ jws: template<string>(step.jws) }], {
+      case "admit-derived": {
+        const jws = template<string>(step.jws);
+        const ref =
+          step.jws && typeof step.jws === "object" && !Array.isArray(step.jws)
+            ? step.jws.$ref
+            : undefined;
+        const query = typeof ref === "string" ? /^steps\.([^.]+)\.jws$/.exec(ref)?.[1] : undefined;
+        result = await runtime.admitStatements([{ jws }], {
           task,
           taskId: task,
           purpose: step.purpose,
           operation: step.operation,
+          expectedSubject: (query ? querySubjects.get(query) : undefined) ?? step.subject,
         });
         break;
+      }
       case "agreement-request": {
         const service = required(agreementServices.get(step.service)),
           actor = cast.get(step.agent);
