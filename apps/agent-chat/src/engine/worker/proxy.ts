@@ -95,6 +95,15 @@ export class WorkerHost {
 
   async #receive(message: FromHost) {
     if (this.#failure) return;
+    if (message.type === "diagnostic") {
+      console.error(
+        message.diagnostic,
+        message.effectiveDirective,
+        message.blockedURI,
+        message.disposition,
+      );
+      return;
+    }
     if (message.type === "state") {
       this.#view = message.view;
       this.#notify();

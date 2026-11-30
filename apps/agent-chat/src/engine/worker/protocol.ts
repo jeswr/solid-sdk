@@ -32,6 +32,13 @@ export interface Failure {
 
 export type FromHost =
   | { type: "state"; view: HostView }
+  | {
+      type: "diagnostic";
+      diagnostic: "securitypolicyviolation";
+      effectiveDirective: string;
+      blockedURI: string;
+      disposition: SecurityPolicyViolationEvent["disposition"];
+    }
   | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> }
   | { type: "result"; id: number; value: unknown }
   | { type: "error"; id: number; error: Failure };

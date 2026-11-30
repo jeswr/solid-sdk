@@ -91,7 +91,20 @@ function commands(
 
 export type HostCommands = ReturnType<typeof commands>;
 
-export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open): void {
+export function serveEngineHost(
+  endpoint: HostEndpoint & Pick<EventTarget, "addEventListener">,
+  open = EngineHost.open,
+): void {
+  endpoint.addEventListener("securitypolicyviolation", (event) => {
+    const { effectiveDirective, blockedURI, disposition } = event as SecurityPolicyViolationEvent;
+    endpoint.postMessage({
+      type: "diagnostic",
+      diagnostic: "securitypolicyviolation",
+      effectiveDirective,
+      blockedURI,
+      disposition,
+    });
+  });
   let opening: Promise<EngineHost> | undefined;
   let unsubscribe: (() => void) | undefined;
   let closing = false;
