@@ -452,7 +452,10 @@ constructor option creates legacy segments for compatibility tests and hosts
 holding a rollout. An incomplete append in the active segment stays out of
 `FileLedger.entries()` until a writer recovers against the saved checkpoint. This
 includes N-Quads blocks interrupted at a quad newline before the final hash line.
-Malformed complete rows and incomplete archived segments still fail parsing.
+Malformed complete rows and incomplete archived segments still fail parsing. A
+terminated quad with the entry's own hash and a damaged terminator is corruption.
+Integrity inspectors can use `FileLedger.entries({ allowIncompleteTail: false })`
+to require a complete active segment as well.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned

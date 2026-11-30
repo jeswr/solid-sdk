@@ -2446,10 +2446,10 @@ export class AgentRuntime {
     ];
   }
 
-  /** The question from the saved checkpoint, if it still belongs to the current hold. */
-  approvalPrompt(digest: string): string | undefined {
+  /** The saved question, or a host-verified legacy question for the same saved hold. */
+  approvalPrompt(digest: string, legacy?: () => string | undefined): string | undefined {
     const pending = this.state.pending[digest];
-    return pending === this.savedPending?.[digest] ? pending?.prompt : undefined;
+    if (pending && pending === this.savedPending?.[digest]) return pending.prompt ?? legacy?.();
   }
 
   domainState(key: string): Json | undefined {

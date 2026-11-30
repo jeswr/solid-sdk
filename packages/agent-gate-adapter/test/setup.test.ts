@@ -14,7 +14,15 @@ import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import { provisionAgent } from "@jeswr/agent-reference/setup";
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
-import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test } from "vitest";
@@ -128,5 +136,40 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     expect(() => ledgerStatus(directory)).toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses to verify a damaged append after the saved ledger head", () => {
+  const directory = mkdtempSync(join(tmpdir(), "adapter-ledger-status-"));
+  const path = ledgerFile(directory);
+  const store = new FileStateStore(stateFile(directory));
+  try {
+    const ledger = new FileLedger(path);
+    const at = "2026-11-13T09:00:00.000Z";
+    ledger.append({ type: "fictional-checkpoint" }, at);
+    const head = ledger.head();
+    store.save({ ...store.load(), ledgerAuditHead: head });
+    ledger.append({ type: "fictional-append" }, at);
+    expect(ledgerStatus(directory)).toMatchObject({
+      head,
+      ledgerHead: ledger.head(),
+      ledger: { ok: true },
+    });
+
+    const complete = readFileSync(path, "utf8");
+    const damaged = complete.replace(/#entryHash>(?=[^\n]*\n$)/, "#entryHashDamaged>");
+    expect(damaged).not.toBe(complete);
+    writeFileSync(path, damaged);
+    expect(() => ledgerStatus(directory)).toThrow(/record block/i);
+    expect(readFileSync(path, "utf8")).toBe(damaged);
+
+    const torn = complete.slice(0, complete.lastIndexOf("\n", complete.length - 2) + 1);
+    writeFileSync(path, torn);
+    expect(new FileLedger(path).hasIncompleteTail).toBe(true);
+    expect(() => ledgerStatus(directory)).toThrow(/incomplete record block/i);
+    expect(readFileSync(path, "utf8")).toBe(torn);
+  } finally {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });

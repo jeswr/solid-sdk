@@ -205,7 +205,7 @@ export function ledgerStatus(directory: string) {
   const head = state.ledgerAuditHead ?? LEDGER_GENESIS;
   const ledger = new FileLedger(ledgerFile(directory));
   const ledgerHead = ledger.head();
-  const rows = ledger.entries();
+  const rows = ledger.entries({ allowIncompleteTail: false });
   const check = verifyLedgerAtHead(rows, ledgerHead);
   const committed = verifyLedgerAtHead(
     rows.filter(({ seq }) => seq <= head.seq),

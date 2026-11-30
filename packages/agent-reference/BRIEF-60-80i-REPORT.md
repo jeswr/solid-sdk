@@ -184,3 +184,45 @@ the conformance matrix, and the ledger and payment regressions. Vitest ran one
 process at a time with two workers. The oracle snapshot and conformance matrix
 also passed a 17-test rerun after trace restoration. The focused policy re-pin
 regression passed again with the rebuilt engine.
+
+## Review fixes (round 4)
+
+- **Legacy approval upgrade.** On `334d6836e` the restart regression failed
+  because the published request disappeared. A separate run used the adapter
+  from `b8b5eba8a` to park the proposal and queue a signed answer. It confirmed
+  that round 3 deleted both files and returned `approval-required`. The adapter
+  now reuses a legacy request when the private `gate-prompts` question matches
+  the published question and the request matches the saved action's identity,
+  conversation and signing scope. The runtime permits that lookup only for the
+  same saved hold. The tests cover answers queued before and after upgrade and
+  check that each releases the proposal once. A missing or mismatched question
+  or scope leaves `status` at `approval-required` and preserves the request and
+  answer files. New holds still use the question in the checkpoint.
+- **Corrupted ledger append.** The adapter status and file ledger regressions
+  both failed on `334d6836e`. A full append whose last predicate was changed
+  still parsed as N-Quads. The reader treated it as a torn tail and status
+  verified the saved prefix successfully. The reader now rejects a complete
+  quad carrying the entry's own hash outside its terminator. The adapter's
+  read-only status also requires a complete active segment. Writer recovery
+  still accepts a genuine tear against a verified saved prefix. Tests cover an
+  intact append ahead of the checkpoint, the damaged predicate, and a real cut
+  before the final hash line. Status and failed recovery preserve the file bytes.
+
+### Trace verification
+
+`check-no-trace-change.mjs` passed for `mortgage-core` and `pay-an-invoice`.
+Each run reported 295 manifest runs, zero disagreements and five blocked paths.
+`generate-traces.mjs` changed provenance metadata in five mortgage traces and
+rebuilt the index from 295 rows to the five identical rows it generated. Trace
+content matched and `scenario-runs.json` was byte-for-byte identical. All six
+changed files were restored with path-scoped `git checkout --` and a temporary
+copy of the read-only Git index.
+
+### Validation
+
+Direct builds and typechecks passed for both packages. Biome passed at error
+level on the changed code. All 21 adapter tests passed across three files. The
+13 selected engine files passed all 294 tests after trace restoration, including
+`engine.test.ts`, both oracle files, the conformance matrix and the earlier
+approval, payment and ledger regressions. The focused policy re-pin test passed.
+Vitest ran one process at a time with two workers. The changes remain uncommitted.

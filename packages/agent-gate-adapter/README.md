@@ -102,11 +102,14 @@ each question with the pending action and its signing scope in the private check
 The adapter refreshes the shared request atomically from that checkpoint, using the
 same request ID for the exact action. If the gate asks again while resuming a
 proposal, `status` reports `ask-principal` with the current request ID.
-If a checkpoint lacks the question, as with legacy holds or holds that emitted no
-question, the adapter starts and leaves the action parked. It withdraws the request
-and any queued answer. `status` reports `stop` with reason `approval-required`.
+For a legacy checkpoint, the adapter can resume an already published request if its
+question matches the private `gate-prompts` file and its signing scope matches the
+saved action. An unmatched request and any queued answer stay on disk. The action
+remains parked and `status` reports `stop` with reason `approval-required`.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the ledger chain and display its
 saved head and the observed file head. These can differ while the engine is writing.
+Status fails if the active ledger contains an incomplete append. Startup recovery can
+still remove a torn append after verifying the saved checkpoint.
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

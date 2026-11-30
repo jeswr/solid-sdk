@@ -13,6 +13,7 @@ import { mkdirSync, readdirSync } from "fs";
 import { join } from "path";
 import { isDeepStrictEqual } from "util";
 import {
+  type ApprovalRequest,
   approvalRequest,
   readAnswer,
   removeAnswer,
@@ -42,6 +43,7 @@ type Outcome = { id: string } & (
   | { outcome: "stop"; reason: string }
 );
 type Status = { conversation: string; result: Outcome };
+type PendingApproval = ReturnType<AgentRuntime["pendingApprovals"]>[number];
 const proposalId = /^urn:uuid:[0-9a-f-]{36}$/;
 const reasons = new Set<string>(CORE_REASON_CODES);
 
@@ -118,30 +120,48 @@ export class Adapter {
     return result;
   }
 
-  private publishApprovals() {
+  private requestFor(
+    pending: PendingApproval,
+    existing: ApprovalRequest | undefined,
+  ): ApprovalRequest | undefined {
+    const { runtime, stateDir } = this.options;
+    const id = pending.actionDigest;
+    const issuer = runtime.identity.party;
+    if (!issuer) return;
+    const payment = runtime.paymentApprovalBinding(id);
+    if (pending.intent.action === "pay" && !payment) return;
+    const scope = {
+      id,
+      actor: runtime.identity.actor,
+      issuer,
+      conversation: pending.conversation,
+      ...(payment ? { payment } : {}),
+    };
+    const text = runtime.approvalPrompt(id, () => {
+      // Earlier versions wrote the question before saving the hold. Reuse only a
+      // request they also published with the same question and current binding.
+      if (
+        existing?.text &&
+        isDeepStrictEqual(existing, { ...scope, text: existing.text }) &&
+        readOptional(join(stateDir, "gate-prompts", id)) === existing.text
+      )
+        return existing.text;
+    });
+    return text ? { ...scope, text } : undefined;
+  }
+
+  private publishApprovals(): ReadonlySet<string> {
     const { runtime, approvals } = this.options;
+    const published = new Set<string>();
     for (const pending of runtime.pendingApprovals()) {
       const id = pending.actionDigest;
-      const text = runtime.approvalPrompt(id);
-      const issuer = runtime.identity.party;
-      const payment = text && issuer ? runtime.paymentApprovalBinding(id) : undefined;
-      if (!text || !issuer || (pending.intent.action === "pay" && !payment)) {
-        // A legacy request or sidecar cannot establish which question the saved hold asked.
-        removeRequest(approvals, id);
-        removeAnswer(approvals, id);
-        continue;
-      }
       const existing = approvalRequest(approvals, id);
-      const request = {
-        id,
-        actor: runtime.identity.actor,
-        issuer,
-        conversation: pending.conversation,
-        text,
-        ...(payment ? { payment } : {}),
-      };
+      const request = this.requestFor(pending, existing);
+      if (!request) continue;
       if (!isDeepStrictEqual(existing, request)) writeRequest(approvals, request, !!existing);
+      published.add(id);
     }
+    return published;
   }
 
   private async accept(delivery: Delivery): Promise<StepResult> {
@@ -173,7 +193,13 @@ export class Adapter {
     return { messages, delivery: "completed" };
   }
 
-  private outcome(id: string, conversation: string, step: StepResult, handoff: Handoff): Outcome {
+  private outcome(
+    id: string,
+    conversation: string,
+    step: StepResult,
+    handoff: Handoff,
+    published: ReadonlySet<string>,
+  ): Outcome {
     const { runtime } = this.options;
     const pending = runtime
       .pendingApprovals()
@@ -182,7 +208,7 @@ export class Adapter {
       pending.find(({ actionDigest }) => actionDigest === step.pendingApproval?.actionDigest) ??
       pending[0];
     if (request)
-      return approvalRequest(this.options.approvals, request.actionDigest)
+      return published.has(request.actionDigest)
         ? { id, outcome: "ask-principal", requestId: request.actionDigest }
         : { id, outcome: "stop", reason: "approval-required" };
     if (handoff.messages.length > 0)
@@ -210,8 +236,11 @@ export class Adapter {
         const conversation = step.conversation ?? id;
         this.publishApprovals();
         const handoff = await this.dispatch(step.outbound);
-        this.publishApprovals();
-        return this.saveStatus(conversation, this.outcome(id, conversation, step, handoff));
+        const published = this.publishApprovals();
+        return this.saveStatus(
+          conversation,
+          this.outcome(id, conversation, step, handoff, published),
+        );
       } catch {
         return this.saveStatus(id, { id, outcome: "stop", reason: "adapter-error" });
       }
@@ -220,12 +249,9 @@ export class Adapter {
 
   status(id: string): Promise<Outcome> {
     return this.serial(async () => {
-      await this.consumeAnswers();
+      const published = await this.consumeAnswers();
       const result = this.readStatus(id)?.result;
-      if (
-        result?.outcome === "ask-principal" &&
-        !approvalRequest(this.options.approvals, result.requestId)
-      )
+      if (result?.outcome === "ask-principal" && !published.has(result.requestId))
         return { id, outcome: "stop", reason: "approval-required" };
       return result ?? { id, outcome: "stop", reason: "proposal-not-found" };
     });
@@ -263,16 +289,17 @@ export class Adapter {
   }
 
   pollApprovals(): Promise<void> {
-    return this.serial(() => this.consumeAnswers());
+    return this.serial(async () => {
+      await this.consumeAnswers();
+    });
   }
 
   private async consumeAnswers() {
     const { runtime, approvals } = this.options;
-    this.publishApprovals();
+    let published = this.publishApprovals();
     const before = runtime.pendingApprovals();
     for (const { actionDigest } of before) {
-      if (!runtime.approvalPrompt(actionDigest) || !approvalRequest(approvals, actionDigest))
-        continue;
+      if (!published.has(actionDigest)) continue;
       const answer = readAnswer(approvals, actionDigest);
       if (answer === undefined) continue;
       const step = await runtime.submitApproval(answer);
@@ -282,19 +309,20 @@ export class Adapter {
       const released = before.find(
         (pending) =>
           (!awaiting.has(pending.actionDigest) || pending.actionDigest === renewedId) &&
-          approvalRequest(approvals, pending.actionDigest),
+          published.has(pending.actionDigest),
       );
       if (!released) continue;
       const { actionDigest: releasedId, conversation } = released;
       this.publishApprovals();
       if (!awaiting.has(releasedId)) removeRequest(approvals, releasedId);
       const handoff = await this.dispatch(step.outbound);
-      this.publishApprovals();
+      published = this.publishApprovals();
       for (const id of readdirSync(this.statuses)) {
         const status = this.readStatus(id);
         if (status?.result.outcome === "ask-principal" && status.result.requestId === releasedId)
-          this.saveStatus(conversation, this.outcome(id, conversation, step, handoff));
+          this.saveStatus(conversation, this.outcome(id, conversation, step, handoff, published));
       }
     }
+    return published;
   }
 }

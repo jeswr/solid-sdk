@@ -205,7 +205,69 @@ test("reopens a pending approval captured without a prompt directory", async () 
   }
 });
 
-test("withholds a legacy request and queued answer when the saved hold has no prompt", async () => {
+function writeLegacyCheckpoint(
+  store: FileStateStore,
+  directory: string,
+  id: string,
+  sidecar: "saved" | "different" | "missing",
+) {
+  const state = store.load();
+  const pending = state.pending[id];
+  if (!pending?.prompt) throw new Error("Missing saved approval prompt");
+  const { prompt, ...legacy } = pending;
+  state.pending[id] = legacy;
+  store.save(state);
+  if (sidecar === "missing") return;
+  const sidecars = join(directory, "gate-prompts");
+  mkdirSync(sidecars, { mode: 0o700 });
+  writeFileSync(
+    join(sidecars, id),
+    sidecar === "saved" ? prompt : "A question from another revision.",
+    {
+      mode: 0o600,
+    },
+  );
+}
+
+test.each([
+  "queued",
+  "later",
+] as const)("resumes a legacy disk-backed request with a %s answer after upgrading", async (when) => {
+  const directory = mkdtempSync(join(tmpdir(), "gate-adapter-upgrade-"));
+  const f = await fixture(directory);
+  let gate = await f.open();
+  try {
+    const held = await gate.adapter.propose("offer", {});
+    if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
+    const id = held.requestId;
+    const original = requests.approvalRequest(f.approvals, id);
+    if (!original?.text) throw new Error("Missing approval request");
+    if (when === "queued") await f.answer(id);
+    const answer = requests.readAnswer(f.approvals, id);
+    if (when === "queued") expect(answer).toBeTruthy();
+    writeLegacyCheckpoint(gate.store, directory, id, "saved");
+    gate.runtime.close();
+
+    gate = await f.open();
+    expect(requests.approvalRequest(f.approvals, id)).toEqual(original);
+    expect(requests.readAnswer(f.approvals, id)).toBe(answer);
+    if (when === "later") {
+      expect(await gate.adapter.status(held.id)).toEqual(held);
+      await f.answer(id);
+    }
+    expect(await gate.adapter.status(held.id)).toMatchObject({ outcome: "go" });
+    expect(f.carry).toHaveBeenCalledOnce();
+  } finally {
+    gate.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["different prompt", "different"],
+  ["missing prompt", "missing"],
+  ["different scope", "saved"],
+] as const)("withholds legacy approvals with a %s and preserves their files", async (mismatch, sidecar) => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-legacy-prompts-"));
   const f = await fixture(directory);
   let gate = await f.open();
@@ -214,25 +276,25 @@ test("withholds a legacy request and queued answer when the saved hold has no pr
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
     const id = held.requestId;
     await f.answer(id);
-    const state = gate.store.load();
-    const pending = state.pending[id];
-    if (!pending) throw new Error("Missing pending approval");
-    const { prompt: _prompt, ...legacy } = pending;
-    state.pending[id] = legacy;
-    gate.store.save(state);
-    const sidecars = join(directory, "gate-prompts");
-    mkdirSync(sidecars);
-    writeFileSync(join(sidecars, id), "An unverified question from a different revision.");
+    const answer = requests.readAnswer(f.approvals, id);
+    const original = requests.approvalRequest(f.approvals, id);
+    if (!answer || !original) throw new Error("Missing approval files");
+    const request =
+      mismatch === "different scope"
+        ? { ...original, conversation: "urn:fictional:other" }
+        : original;
+    if (request !== original) requests.writeRequest(f.approvals, request, true);
+    writeLegacyCheckpoint(gate.store, directory, id, sidecar);
     gate.runtime.close();
 
     gate = await f.open();
-    expect(requests.listRequests(f.approvals)).toEqual([]);
-    expect(requests.readAnswer(f.approvals, id)).toBeUndefined();
     expect(await gate.adapter.status(held.id)).toEqual({
       id: held.id,
       outcome: "stop",
       reason: "approval-required",
     });
+    expect(requests.listRequests(f.approvals)).toEqual([request]);
+    expect(requests.readAnswer(f.approvals, id)).toBe(answer);
     expect(gate.runtime.pendingApprovals()).toHaveLength(1);
     expect(f.carry).not.toHaveBeenCalled();
   } finally {

@@ -488,6 +488,13 @@ function readSegment(path: string, allowIncompleteTail = false) {
           rows.some(({ entry }) => recordGraphIri(entry.hash) === graph.value)))
     )
       throw new LedgerRowError(rows.length, "Record block contains another graph");
+    // The entry's own hash belongs in the terminator. A complete quad carrying
+    // that hash outside the boundary marks a damaged block.
+    if (graph) {
+      const hash = DataFactory.literal(`sha-256:${graph.value.slice("urn:awp:record:".length)}`);
+      if (quads.countQuads(graph, null, hash, graph))
+        throw new LedgerRowError(rows.length, "invalid record block terminator");
+    }
     incompleteTail = true;
   }
   // A saved prefix must end at a block boundary so an append can resume parsing there.
@@ -721,11 +728,11 @@ export class FileLedger implements EvidenceLedger {
     };
   }
 
-  /** All retained entries (archived segments + current), oldest first. Bounded by policy. */
-  entries(): readonly LedgerEntry[] {
+  /** All retained entries, oldest first. Use a strict read for integrity inspection. */
+  entries(options?: { allowIncompleteTail?: boolean }): readonly LedgerEntry[] {
     return [
       ...this.segments().flatMap(readLedgerSegment),
-      ...segmentEntries(readSegment(this.path, true)),
+      ...segmentEntries(readSegment(this.path, options?.allowIncompleteTail ?? true)),
     ];
   }
 }

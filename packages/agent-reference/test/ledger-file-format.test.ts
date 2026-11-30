@@ -399,6 +399,22 @@ it("refuses an incomplete terminator, a malformed quad and a foreign graph", () 
     expect(() => readLedgerSegment(path)).toThrow("another graph");
   }));
 
+it("refuses to recover a complete append with a damaged entry hash predicate", () =>
+  temp((path) => {
+    const ledger = new FileLedger(path);
+    ledger.append({ type: "retained" }, now);
+    const saved = ledger.head();
+    ledger.append({ type: "next" }, now);
+    const complete = readFileSync(path, "utf8");
+    const damaged = complete.replace(/#entryHash>(?=[^\n]*\n$)/, "#entryHashDamaged>");
+    expect(damaged).not.toBe(complete);
+    writeFileSync(path, damaged);
+
+    expect(() => new FileLedger(path)).toThrow(/record block/i);
+    expect(() => ledger.recoverUncommittedSuffix(saved)).toThrow(/record block/i);
+    expect(readFileSync(path, "utf8")).toBe(damaged);
+  }));
+
 it("recovers JSONL by filtering sequence numbers and rewriting the retained rows", () =>
   temp((path) => {
     const ledger = new FileLedger(path, { segmentFormat: "jsonl" });
