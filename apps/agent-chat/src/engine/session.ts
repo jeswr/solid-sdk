@@ -38,7 +38,9 @@ export class Session {
         });
         signal.addEventListener("abort", complete, { once: true });
         try {
-          await Promise.race([task(engine.tools(chatId, signal, takeInstruction)), stopped]);
+          // Let the core apply each tool result before yielding to IndexedDB. The turn
+          // drains persistence below, and the handover can flush the whole projection.
+          await Promise.race([task(engine.tools(chatId, signal, takeInstruction, false)), stopped]);
         } finally {
           signal.removeEventListener("abort", complete);
         }

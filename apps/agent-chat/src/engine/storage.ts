@@ -6,6 +6,7 @@ export class GenerationConflict extends Error {}
 const STORE = "session";
 const LEGACY_KEY = "current";
 const CHAT_KEY = "engine-chat";
+const OWNER_KEY = "engine-owner";
 const CHAT_SAVE_TIMEOUT_MS = 5_000;
 const TAKEOVER_RETRY_MS = 250;
 const TAKEOVER_LEASE_MS = 2_000;
@@ -247,6 +248,7 @@ function readEngineControl(raw: Record<string, unknown> | undefined): EngineCont
 
 export interface StoredEngine {
   readonly generation: number;
+  readonly ownerGeneration?: number;
   readonly principalKid?: string;
   readonly legacy?: boolean;
   readonly snapshot?: unknown;
@@ -275,20 +277,41 @@ export interface SavedChat {
 }
 
 export interface EngineStorage {
+  acquireOwnership(): Promise<number>;
   load(): Promise<StoredEngine>;
   /** Read control and checkpoint metadata without loading the history. */
   loadControl(): Promise<StoredEngine>;
   /** Read the control generation without cloning the checkpoint after a commit. */
   loadGeneration?(): Promise<number>;
-  begin(expected: number): Promise<void>;
-  commit<T extends Checkpoint>(checkpoint: T, expected: number): Promise<number>;
-  halt(expected: number): Promise<number>;
+  begin(expected: number, owner: number | undefined): Promise<void>;
+  commit<T extends Checkpoint>(
+    checkpoint: T,
+    expected: number,
+    owner: number | undefined,
+  ): Promise<number>;
+  halt(expected: number, owner: number | undefined): Promise<number>;
   queueStop(instruction: string, expected: number): Promise<number>;
-  clear(expected?: number, control?: { halted?: boolean; stopped?: boolean }): Promise<number>;
+  clear(
+    expected: number | undefined,
+    control: { halted?: boolean; stopped?: boolean } | undefined,
+    owner: number | undefined,
+  ): Promise<number>;
   clearOtherMode(): Promise<void>;
-  clearLegacy?(): Promise<void>;
-  loadChat?(kid: string): Promise<SavedChat | undefined>;
-  saveChat?(kid: string, chat: SavedChat, signal?: AbortSignal): Promise<void>;
+  clearLegacy?(owner: number | undefined): Promise<void>;
+  loadChat?(kid: string, owner?: number): Promise<SavedChat | undefined>;
+  saveChat?(
+    kid: string,
+    chat: SavedChat,
+    signal: AbortSignal | undefined,
+    owner: number,
+  ): Promise<void>;
+}
+
+function readOwner(value: unknown): number | undefined {
+  if (value === undefined) return;
+  if (typeof value !== "number" || !count(value) || value === 0)
+    throw new Error("Invalid Errand owner generation");
+  return value;
 }
 
 function nextGeneration(generation: number): number {
@@ -348,10 +371,10 @@ export function indexedDbEngineStorage(
     });
   }
 
-  async function transaction<T>(
+  async function transact<T, Reads extends readonly IDBRequest[]>(
     mode: IDBTransactionMode,
-    use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
-    includeLedger = false,
+    read: (store: IDBObjectStore) => Reads,
+    use: (reads: Reads, store: IDBObjectStore) => T,
     signal?: AbortSignal,
   ): Promise<T> {
     const db = await connect();
@@ -371,63 +394,13 @@ export function indexedDbEngineStorage(
         }
       };
       signal?.addEventListener("abort", abort, { once: true });
-      const checkpointRead = store.get(ENGINE_KEY);
-      const controlRead = store.get(CONTROL_KEY);
-      const old = includeLedger ? store.get(LEGACY_KEY) : undefined;
-      const keys = includeLedger ? store.getAllKeys(ledgerRange()) : undefined;
-      const entries = includeLedger ? store.getAll(ledgerRange()) : undefined;
-      const reads = [
-        checkpointRead,
-        controlRead,
-        ...(old ? [old] : []),
-        ...(keys && entries ? [keys, entries] : []),
-      ];
+      const reads = read(store);
       let remaining = reads.length;
       let result: T;
       const ready = () => {
         if (--remaining) return;
         try {
-          const row = fields(checkpointRead.result);
-          const raw = fields(controlRead.result);
-          const parsed = readEngineControl(raw);
-          const control = parsed ?? { generation: 0 };
-          const snapshot = fields(row?.snapshot);
-          let invalid =
-            (parsed === undefined && controlRead.result !== undefined) ||
-            (checkpointRead.result === undefined
-              ? control.checkpoint !== undefined
-              : !snapshot ||
-                control.checkpoint === undefined ||
-                snapshot.generation !== control.checkpoint ||
-                fields(snapshot.principal)?.kid !== control.principalKid);
-          let restored = row?.snapshot;
-          if (!invalid && keys && entries) {
-            if (snapshot?.version === 3) {
-              try {
-                restored = restoreLedgerRows(snapshot, keys.result, entries.result);
-              } catch {
-                restored = undefined;
-              }
-              invalid = restored === undefined;
-            } else if (keys.result.length !== 0) {
-              invalid = true;
-            }
-          }
-          result = use(
-            {
-              generation: control.generation,
-              principalKid: control.principalKid,
-              legacy: old?.result !== undefined,
-              snapshot: restored,
-              invalid,
-              halted: control.halted === true,
-              stopped: raw?.stopped === true,
-              interrupted: control.interrupted === true,
-              stops: control.stops ?? [],
-            },
-            control,
-            store,
-          );
+          result = use(reads, store);
         } catch (error) {
           reject(error);
           tx.abort();
@@ -445,26 +418,127 @@ export function indexedDbEngineStorage(
     });
   }
 
+  function transaction<T>(
+    mode: IDBTransactionMode,
+    use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
+    includeLedger = false,
+    fence?: { owner: number | undefined },
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return transact(
+      mode,
+      (store) =>
+        [
+          store.get(OWNER_KEY),
+          store.get(ENGINE_KEY),
+          store.get(CONTROL_KEY),
+          ...(includeLedger
+            ? ([
+                store.get(LEGACY_KEY),
+                store.getAllKeys(ledgerRange()),
+                store.getAll(ledgerRange()),
+              ] as const)
+            : ([] as const)),
+        ] as const,
+      ([ownerRead, checkpointRead, controlRead, old, keys, entries], store) => {
+        const ownerGeneration = readOwner(ownerRead.result);
+        if (fence && (fence.owner === undefined || ownerGeneration !== fence.owner))
+          throw new GenerationConflict();
+        const row = fields(checkpointRead.result);
+        const raw = fields(controlRead.result);
+        const parsed = readEngineControl(raw);
+        const control = parsed ?? { generation: 0 };
+        const snapshot = fields(row?.snapshot);
+        let invalid =
+          (parsed === undefined && controlRead.result !== undefined) ||
+          (checkpointRead.result === undefined
+            ? control.checkpoint !== undefined
+            : !snapshot ||
+              control.checkpoint === undefined ||
+              snapshot.generation !== control.checkpoint ||
+              fields(snapshot.principal)?.kid !== control.principalKid);
+        let restored = row?.snapshot;
+        if (!invalid && keys && entries) {
+          if (snapshot?.version === 3) {
+            try {
+              restored = restoreLedgerRows(snapshot, keys.result, entries.result);
+            } catch {
+              restored = undefined;
+            }
+            invalid = restored === undefined;
+          } else if (keys.result.length !== 0) {
+            invalid = true;
+          }
+        }
+        return use(
+          {
+            generation: control.generation,
+            ownerGeneration,
+            principalKid: control.principalKid,
+            legacy: old?.result !== undefined,
+            snapshot: restored,
+            invalid,
+            halted: control.halted === true,
+            stopped: raw?.stopped === true,
+            interrupted: control.interrupted === true,
+            stops: control.stops ?? [],
+          },
+          control,
+          store,
+        );
+      },
+      signal,
+    );
+  }
+
   function write<T>(
     expected: number | undefined,
     use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
+    fence?: { owner: number | undefined },
   ): Promise<T> {
-    return transaction("readwrite", (saved, control, store) => {
-      if (expected !== undefined && expected !== control.generation) throw new GenerationConflict();
-      return use(saved, control, store);
-    });
+    return transaction(
+      "readwrite",
+      (saved, control, store) => {
+        if (expected !== undefined && expected !== control.generation)
+          throw new GenerationConflict();
+        return use(saved, control, store);
+      },
+      false,
+      fence,
+    );
   }
 
   return {
-    clearLegacy: () =>
-      write(undefined, (_saved, _control, store) => {
-        store.delete(LEGACY_KEY);
-      }),
-    loadChat: async (kid) => {
-      const row = fields(await readRow(CHAT_KEY));
-      return row?.kid === kid ? (row.chat as SavedChat | undefined) : undefined;
-    },
-    saveChat: (kid, chat, signal) =>
+    acquireOwnership: () =>
+      transact(
+        "readwrite",
+        (store) => [store.get(OWNER_KEY)] as const,
+        ([ownerRead], store) => {
+          const owner = nextGeneration(readOwner(ownerRead.result) ?? 0);
+          store.put(owner, OWNER_KEY);
+          return owner;
+        },
+      ),
+    clearLegacy: (owner) =>
+      write(
+        undefined,
+        (_saved, _control, store) => {
+          store.delete(LEGACY_KEY);
+        },
+        { owner },
+      ),
+    loadChat: (kid, owner) =>
+      transact(
+        "readonly",
+        (store) => [store.get(OWNER_KEY), store.get(CHAT_KEY)] as const,
+        ([ownerRead, chatRead]) => {
+          if (owner !== undefined && readOwner(ownerRead.result) !== owner)
+            throw new GenerationConflict();
+          const row = fields(chatRead.result);
+          return row?.kid === kid ? (row.chat as SavedChat | undefined) : undefined;
+        },
+      ),
+    saveChat: (kid, chat, signal, owner) =>
       transaction(
         "readwrite",
         (saved, _control, store) => {
@@ -473,50 +547,64 @@ export function indexedDbEngineStorage(
           store.put({ kid, chat }, CHAT_KEY);
         },
         false,
+        { owner },
         signal,
       ),
     load: () => transaction("readonly", (saved) => saved, true),
     loadControl: () => transaction("readonly", (saved) => saved),
     loadGeneration: async () =>
       readEngineControl(fields(await readRow(CONTROL_KEY)))?.generation ?? 0,
-    begin: (expected) =>
-      write(expected, (saved, control, store) => {
-        if (saved.halted || saved.invalid || saved.stops.length) throw new GenerationConflict();
-        store.put({ ...control, interrupted: true }, CONTROL_KEY);
-      }),
-    commit: (checkpoint, expected) =>
-      write(expected, (saved, _control, store) => {
-        if (saved.halted || saved.invalid) throw new GenerationConflict();
-        const previous = saved.snapshot as (Checkpoint & { version: number }) | undefined;
-        const generation = nextGeneration(expected);
-        const runtimes = Object.fromEntries(
-          Object.entries(checkpoint.runtimes).map(([id, { entries, ...delta }]) => {
-            const prior = previous?.runtimes[id];
-            const state = delta.state ?? prior?.state;
-            if (state === undefined) throw new Error("Missing runtime state at checkpoint");
-            // Older engine checkpoints stored their history inline. Move it once, atomically.
-            if (previous?.version === 2) {
-              for (const entry of prior?.entries ?? []) store.add(entry, ledgerKey(id, entry.seq));
-            }
-            for (const entry of entries) store.add(entry, ledgerKey(id, entry.seq));
-            return [id, { ...delta, state }];
-          }),
-        );
-        const { stopped, ...data } = checkpoint;
-        const snapshot = { ...data, runtimes, version: 3, generation };
-        store.put({ snapshot }, ENGINE_KEY);
-        store.put(
-          { generation, checkpoint: generation, principalKid: snapshot.principal.kid, stopped },
-          CONTROL_KEY,
-        );
-        return generation;
-      }),
-    halt: (expected) =>
-      write(expected, (_saved, control, store) => {
-        const generation = nextGeneration(control.generation);
-        store.put({ ...control, generation, halted: true, interrupted: false }, CONTROL_KEY);
-        return generation;
-      }),
+    begin: (expected, owner) =>
+      write(
+        expected,
+        (saved, control, store) => {
+          if (saved.halted || saved.invalid || saved.stops.length) throw new GenerationConflict();
+          store.put({ ...control, interrupted: true }, CONTROL_KEY);
+        },
+        { owner },
+      ),
+    commit: (checkpoint, expected, owner) =>
+      write(
+        expected,
+        (saved, _control, store) => {
+          if (saved.halted || saved.invalid) throw new GenerationConflict();
+          const previous = saved.snapshot as (Checkpoint & { version: number }) | undefined;
+          const generation = nextGeneration(expected);
+          const runtimes = Object.fromEntries(
+            Object.entries(checkpoint.runtimes).map(([id, { entries, ...delta }]) => {
+              const prior = previous?.runtimes[id];
+              const state = delta.state ?? prior?.state;
+              if (state === undefined) throw new Error("Missing runtime state at checkpoint");
+              // Older engine checkpoints stored their history inline. Move it once, atomically.
+              if (previous?.version === 2) {
+                for (const entry of prior?.entries ?? [])
+                  store.add(entry, ledgerKey(id, entry.seq));
+              }
+              for (const entry of entries) store.add(entry, ledgerKey(id, entry.seq));
+              return [id, { ...delta, state }];
+            }),
+          );
+          const { stopped, ...data } = checkpoint;
+          const snapshot = { ...data, runtimes, version: 3, generation };
+          store.put({ snapshot }, ENGINE_KEY);
+          store.put(
+            { generation, checkpoint: generation, principalKid: snapshot.principal.kid, stopped },
+            CONTROL_KEY,
+          );
+          return generation;
+        },
+        { owner },
+      ),
+    halt: (expected, owner) =>
+      write(
+        expected,
+        (_saved, control, store) => {
+          const generation = nextGeneration(control.generation);
+          store.put({ ...control, generation, halted: true, interrupted: false }, CONTROL_KEY);
+          return generation;
+        },
+        { owner },
+      ),
     queueStop: (instruction, expected) =>
       write(expected, (saved, control, store) => {
         if (saved.invalid || saved.halted || !saved.snapshot) throw new GenerationConflict();
@@ -524,18 +612,24 @@ export function indexedDbEngineStorage(
         store.put({ ...control, generation, stops: [...saved.stops, instruction] }, CONTROL_KEY);
         return generation;
       }),
-    clear: (expected, { halted = false, stopped = false } = {}) =>
-      write(expected, (_saved, control, store) => {
-        const generation = nextGeneration(control.generation);
-        store.delete(ENGINE_KEY);
-        store.delete(CHAT_KEY);
-        store.delete(LEGACY_KEY);
-        store.delete(ledgerRange());
-        store.put({ generation, halted, stopped }, CONTROL_KEY);
-        return generation;
-      }),
+    clear: (expected, { halted = false, stopped = false } = {}, owner) =>
+      write(
+        expected,
+        (_saved, control, store) => {
+          const generation = nextGeneration(control.generation);
+          store.delete(ENGINE_KEY);
+          store.delete(CHAT_KEY);
+          store.delete(LEGACY_KEY);
+          store.delete(ledgerRange());
+          store.put({ generation, halted, stopped }, CONTROL_KEY);
+          return generation;
+        },
+        { owner },
+      ),
     clearOtherMode: async () => {
-      await indexedDbEngineStorage(!demoMode, factory).clear();
+      const other = indexedDbEngineStorage(!demoMode, factory);
+      const owner = await other.acquireOwnership();
+      await other.clear(undefined, undefined, owner);
     },
   };
 }

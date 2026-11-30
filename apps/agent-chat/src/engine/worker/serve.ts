@@ -4,7 +4,14 @@ import type { AuthorizationResult, Authorize } from "../host/persist.js";
 import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
 import { lenders, PRODUCTS } from "../host/world.js";
 import { CHAT_HANDOVER_FAILED } from "../storage.js";
-import type { Catalogue, Command, CommandArgs, HostEndpoint, ToHost } from "./protocol.js";
+import type {
+  Catalogue,
+  Command,
+  CommandArgs,
+  HostEndpoint,
+  HostOutput,
+  ToHost,
+} from "./protocol.js";
 
 export function readHostView(host: EngineHost) {
   const pending = host.pending();
@@ -30,6 +37,7 @@ export function readHostView(host: EngineHost) {
   }
   return {
     deviceKid: host.deviceKid,
+    ownerGeneration: host.ownerGeneration,
     hasMandate: host.hasMandate,
     readOnly: host.readOnly,
     usedLive: host.usedLive,
@@ -99,8 +107,16 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
   let verificationId = 0;
   let pendingCalls = 0;
   let flushId = 0;
-  let chatFlush: { id: number; finish: (ok: boolean) => void } | undefined;
+  let sequence = 0;
+  let chatFlush:
+    | {
+        id: number;
+        through: number;
+        finish: (ok: boolean) => void;
+      }
+    | undefined;
   const verifications = new Map<number, (result: AuthorizationResult) => void>();
+  const send = (message: HostOutput) => endpoint.postMessage({ ...message, sequence: ++sequence });
 
   const authorize =
     (callId: number): Authorize =>
@@ -129,8 +145,10 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
           (signal) =>
             new Promise<void>((resolve, reject) => {
               const id = ++flushId;
+              const through = sequence;
               chatFlush = {
                 id,
+                through,
                 finish: (ok) => {
                   if (ok) resolve();
                   else reject(new Error(CHAT_HANDOVER_FAILED));
@@ -147,20 +165,22 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
                 },
                 { once: true },
               );
-              endpoint.postMessage({ type: "flush-chat", id });
+              endpoint.postMessage({ type: "flush-chat", id, through });
             }),
-          () => pendingCalls > 0,
+          (suspendedVerifications) =>
+            pendingCalls > suspendedVerifications ||
+            (chatFlush !== undefined && sequence !== chatFlush.through),
         );
         const publish = () => {
           trace = undefined;
-          endpoint.postMessage({ type: "state", view: readHostView(host) });
+          send({ type: "state", view: readHostView(host) });
         };
         unsubscribe = host.subscribe(publish);
         publish();
         const catalogue: Catalogue = Object.fromEntries(
           PRODUCTS.map(({ id }) => [id, host.describeProduct(id)]),
         );
-        endpoint.postMessage({ type: "result", id, value: catalogue });
+        send({ type: "result", id, value: catalogue });
         return;
       }
       if (!opening) throw new Error("The agent is not ready");
@@ -178,20 +198,19 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
       }
       // The discriminated call pairs each command with that command's parameter tuple.
       const execute = allowed[command] as (...args: CommandArgs<Command>) => unknown;
-      endpoint.postMessage({ type: "result", id, value: await execute(...args) });
+      send({ type: "result", id, value: await execute(...args) });
     } catch (failure) {
       const error =
         failure instanceof Error
           ? { name: failure.name, message: failure.message }
           : { name: "Error", message: String(failure) };
-      endpoint.postMessage({ type: "error", id, error });
+      send({ type: "error", id, error });
     } finally {
       pendingCalls--;
-      if (!pendingCalls)
-        void opening?.then(
-          (host) => host.reconsiderTabHandover(),
-          () => undefined,
-        );
+      void opening?.then(
+        (host) => host.reconsiderTabHandover(),
+        () => undefined,
+      );
     }
   }
 
@@ -199,7 +218,6 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
     if (data.type === "chat-flushed") {
       if (chatFlush?.id === data.id) {
         chatFlush.finish(data.ok);
-        chatFlush = undefined;
       }
     } else if (data.type === "tab") {
       void opening?.then(

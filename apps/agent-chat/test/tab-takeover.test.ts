@@ -373,14 +373,150 @@ it("keeps the saved chat and Activity when the new owner's chat read fails", asy
   }
 });
 
-it("saves search results when a hidden owner flushes during the completed progress save", async () => {
+it("discards the first grant's chat read after another owner saves and yields back", async () => {
+  const storage = sessionStorage();
+  const loadChat = vi.fn(storage.loadChat);
+  const started = deferred();
+  const finish = deferred();
+  const f = fixture({ ...storage, loadChat });
+  const owner = f.session();
+  const followerView = vi.fn();
+  let follower: Session | undefined;
+  try {
+    await owner.engine.ready;
+    follower = f.session(undefined, (message) => {
+      if (message.type === "state" && !message.view.readOnly) followerView();
+    });
+    await follower.engine.ready;
+    expect(owner.engine.getState().readOnly).toBe(false);
+    expect(follower.engine.getState().readOnly).toBe(true);
+    owner.engine.push(owner.engine.getState().activeChat, {
+      type: "text",
+      role: "user",
+      text: "Saved before the first takeover",
+    });
+    await owner.engine.flushPersistence();
+    loadChat.mockImplementationOnce(async (...args) => {
+      const snapshot = await storage.loadChat?.(...args);
+      expect(snapshot).toBeDefined();
+      started.resolve();
+      await finish.promise;
+      return snapshot;
+    });
+
+    follower.engine.updateTab(false, false, true);
+    await started.promise;
+    expect(followerView).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(owner.engine.getState().readOnly).toBe(true));
+    owner.engine.updateTab(false, false, true);
+    await vi.waitFor(() => expect(owner.engine.getState().readOnly).toBe(false));
+    owner.engine.push(owner.engine.getState().activeChat, {
+      type: "text",
+      role: "user",
+      text: "Saved during the second grant",
+    });
+    await owner.engine.flushPersistence();
+
+    follower.engine.updateTab(false, false, true);
+    await vi.waitFor(() => expect(followerView).toHaveBeenCalledTimes(2));
+    finish.resolve();
+    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    follower.engine.newChat();
+    await follower.engine.flushPersistence();
+    const { deviceKid, activeChat } = follower.engine.getState();
+    if (!deviceKid) throw new Error("Expected the saved principal key");
+    const saved = await storage.loadChat?.(deviceKid);
+    expect(saved?.activeChat).toBe(activeChat);
+    expect(saved?.chats.flatMap(({ messages }) => messages)).toContainEqual(
+      expect.objectContaining({ text: "Saved during the second grant" }),
+    );
+  } finally {
+    finish.resolve();
+    await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
+  }
+});
+
+it("commits the denial to chat when a hidden owner yields after the approval checkpoint", async () => {
+  const checkpointed = deferred();
+  const finish = deferred();
+  const answer = EngineHost.prototype.answerApproval;
+  const delay = vi
+    .spyOn(EngineHost.prototype, "answerApproval")
+    .mockImplementationOnce(async function (this: EngineHost, ...args) {
+      const decision = await answer.apply(this, args);
+      expect(decision.signedDecision).toBe("deny");
+      checkpointed.resolve();
+      await finish.promise;
+      return decision;
+    });
+  const f = fixture();
+  const owner = f.session();
+  const granted = deferred();
+  let follower: Session | undefined;
+  let denial: Promise<void> | undefined;
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), authorize);
+    await owner.send("Buy socks");
+    const pending = owner.engine.getState().pending;
+    if (!pending) throw new Error("Expected a pending purchase");
+    follower = f.session(undefined, (message) => {
+      if (message.type === "state" && !message.view.readOnly) granted.resolve();
+    });
+    await follower.engine.ready;
+    owner.engine.updateTab(true, true);
+    denial = owner.engine.respond(pending.request.id, { kind: "deny" }, authorize);
+    await checkpointed.promise;
+
+    follower.engine.updateTab(false, false, true);
+    await vi.waitFor(() => expect(f.post).toHaveBeenCalledWith(takeover));
+    // A queue barrier after the takeover request lets the old worker start its flush.
+    await owner.engine.exportRecords();
+    finish.resolve();
+    await denial;
+    await granted.promise;
+    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    const restored = follower.engine.getState();
+    expect(restored.pending).toBeUndefined();
+    expect(restored.chats.flatMap(({ messages }) => messages)).toContainEqual(
+      expect.objectContaining({ type: "approval", requestId: pending.request.id, state: "denied" }),
+    );
+  } finally {
+    finish.resolve();
+    await denial;
+    delay.mockRestore();
+    await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
+  }
+});
+
+it.each([
+  [
+    "Find shoes",
+    expect.objectContaining({
+      type: "products",
+      items: expect.arrayContaining([expect.objectContaining({ id: "p:roadrunner" })]),
+    }),
+  ],
+  [
+    "Find shoes under $1",
+    expect.objectContaining({
+      type: "text",
+      role: "agent",
+      text: "I could not find any that fit. Try a higher price.",
+    }),
+  ],
+])("saves the reply to %s when a hidden owner flushes during the completed progress save", async (prompt, reply) => {
   const storage = sessionStorage();
   const started = deferred();
   const finish = deferred();
   const flushRequested = deferred();
   const f = fixture({
     ...storage,
-    async saveChat(kid, chat, signal) {
+    async saveChat(kid, chat, signal, owner) {
       if (
         chat.chats.some(({ messages }) =>
           messages.some(
@@ -392,7 +528,7 @@ it("saves search results when a hidden owner flushes during the completed progre
         started.resolve();
         await finish.promise;
       }
-      await storage.saveChat?.(kid, chat, signal);
+      await storage.saveChat?.(kid, chat, signal, owner);
     },
   });
   const owner = f.session(undefined, (message) => {
@@ -405,7 +541,7 @@ it("saves search results when a hidden owner flushes during the completed progre
     follower = f.session();
     await follower.engine.ready;
     owner.engine.updateTab(true, true);
-    const turn = owner.send("Find shoes");
+    const turn = owner.send(prompt);
     await started.promise;
     try {
       follower.engine.updateTab(false, false, true);
@@ -425,10 +561,7 @@ it("saves search results when a hidden owner flushes during the completed progre
           title: "Finding products",
           steps: [expect.objectContaining({ state: "done" })],
         }),
-        expect.objectContaining({
-          type: "products",
-          items: expect.arrayContaining([expect.objectContaining({ id: "p:roadrunner" })]),
-        }),
+        reply,
       ]),
     );
   } finally {
@@ -592,7 +725,7 @@ it("only deletes the other mode's session after acquiring that mode's lock", asy
   const standard = sessionStorage();
   const clear = vi.fn(demo.clear);
   const clearOtherMode = vi.fn(async () => {
-    await standard.clear();
+    await standard.clear(undefined, undefined, await standard.acquireOwnership());
   });
   const f = fixture({ ...demo, clear, clearOtherMode });
   try {

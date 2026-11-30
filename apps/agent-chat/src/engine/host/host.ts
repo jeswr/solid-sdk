@@ -217,16 +217,18 @@ export class EngineHost {
   #peers?: SessionPeers;
   #options?: EngineOpenOptions;
   #generation = 0;
+  #ownerGeneration?: number;
   #kid?: string;
   #principalRecords: string[] = [];
   #usedChallenges = new Set<string>();
   #writer = false;
   #tabHidden = false;
   #verificationOpen = false;
-  #hasPendingCall?: () => boolean;
+  #hasPendingCall?: (suspendedVerifications: number) => boolean;
   #queued = 0;
   #authorizing = 0;
   #yielding = false;
+  #handoverSignal?: AbortSignal;
   #requestedYield?: TakeoverRequest;
   #flushBeforeYield?: (signal: AbortSignal) => Promise<void>;
   #ready = false;
@@ -340,23 +342,30 @@ export class EngineHost {
     host.#observe(saved);
     host.#peers = options.peers ?? browserPeers(demo);
     try {
+      const restoreOwner = (opening = false) =>
+        host.#serial(async () => {
+          if (host.#closed) return;
+          host.#ownerGeneration = await host.#storage?.acquireOwnership();
+          host.#writer = true;
+          await host.#refresh(true, true, opening);
+        });
       host.#peers.listen(() => {
         if (!host.#closed) void host.#serial(() => host.#refresh()).catch(() => undefined);
       });
       const acquire = await host.#peers.acquire(
         () => {
-          if (host.#closed) return;
-          host.#writer = true;
-          void host.#serial(() => host.#refresh(true)).catch(() => undefined);
+          void restoreOwner().catch(() => {
+            void host.#halt();
+            host.#peers?.close?.();
+            host.#publish();
+          });
         },
         (request) => {
           host.#requestedYield = request;
           host.reconsiderTabHandover();
         },
       );
-      // A queued handover can arrive before the initial acquisition promise resumes.
-      host.#writer ||= acquire;
-      if (host.#writer) await host.#serial(() => host.#refresh(true, true, true));
+      if (acquire) await restoreOwner(true);
       return host;
     } catch (error) {
       await host.close();
@@ -366,6 +375,10 @@ export class EngineHost {
 
   get deviceKid(): string | undefined {
     return this.#principal?.kid ?? this.#kid;
+  }
+
+  get ownerGeneration(): number | undefined {
+    return this.#ownerGeneration;
   }
 
   get hasMandate(): boolean {
@@ -459,7 +472,7 @@ export class EngineHost {
 
   beforeTabHandover(
     flush: (signal: AbortSignal) => Promise<void>,
-    hasPendingCall?: () => boolean,
+    hasPendingCall?: (suspendedVerifications: number) => boolean,
   ): void {
     this.#flushBeforeYield = flush;
     this.#hasPendingCall = hasPendingCall;
@@ -469,11 +482,9 @@ export class EngineHost {
     return (
       this.#writer &&
       !this.#closed &&
-      (this.#tabHidden ||
-        (!this.#verificationOpen &&
-          this.#queued === queued &&
-          !this.#authorizing &&
-          !this.#hasPendingCall?.()))
+      this.#queued === queued &&
+      !this.#hasPendingCall?.(this.#tabHidden ? this.#authorizing : 0) &&
+      (this.#tabHidden || (!this.#verificationOpen && !this.#authorizing))
     );
   }
 
@@ -488,6 +499,7 @@ export class EngineHost {
     void this.#serial(async () => {
       if (!request.isCurrent() || !this.#canYield(1)) return;
       const controller = new AbortController();
+      this.#handoverSignal = controller.signal;
       try {
         if (this.#flushBeforeYield) await withChatSaveDeadline(this.#flushBeforeYield, controller);
         if (!request.isCurrent() || !this.#canYield(1)) return;
@@ -495,6 +507,7 @@ export class EngineHost {
         this.#notices.delete(CHAT_HANDOVER_FAILED);
         this.#kid = this.deviceKid;
         this.#writer = false;
+        this.#ownerGeneration = undefined;
         this.#epoch++;
         this.#discard();
         this.#publish();
@@ -507,6 +520,7 @@ export class EngineHost {
         }
       } finally {
         // The window may resume chat writes after it receives the outcome of the handover.
+        this.#handoverSignal = undefined;
         controller.abort();
       }
     }).finally(() => {
@@ -533,7 +547,7 @@ export class EngineHost {
         const clear = async () => {
           this.#discard();
           try {
-            this.#generation = await storage.clear();
+            this.#generation = await storage.clear(undefined, undefined, this.#ownerGeneration);
             await storage.clearOtherMode();
           } catch (error) {
             this.#kid = undefined;
@@ -1285,7 +1299,7 @@ export class EngineHost {
       try {
         if (this.#storage) {
           try {
-            await this.#storage.begin(this.#generation);
+            await this.#storage.begin(this.#generation, this.#ownerGeneration);
           } catch (error) {
             return await this.#writeError(error);
           }
@@ -1376,7 +1390,16 @@ export class EngineHost {
     let failure: string | undefined;
     this.#authorizing++;
     try {
+      this.reconsiderTabHandover();
       const result = await authorize(bytes.slice(), kind, challenge);
+      const handover = this.#handoverSignal;
+      if (handover && !handover.aborted) {
+        // A hidden tab can yield during a passkey prompt. An arriving verdict waits
+        // for the ownership decision, then the caller rechecks its epoch before signing.
+        await new Promise<void>((resolve) => {
+          handover.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
       if (typeof result === "object" && result !== null) {
         const status = result.status;
         if (
@@ -1473,14 +1496,24 @@ export class EngineHost {
           saved = await this.#storage.load();
         } else {
           saved = await this.#storage.loadControl();
-          if (!force && saved.generation === this.#generation) return;
+          if (
+            !force &&
+            saved.generation === this.#generation &&
+            (!this.#writer || saved.ownerGeneration === this.#ownerGeneration)
+          )
+            return;
           if (this.#writer) saved = await this.#storage.load();
         }
       } catch {
         await this.#halt();
         return;
       }
-      if (!force && saved.generation === this.#generation) return;
+      if (this.#writer && saved.ownerGeneration !== this.#ownerGeneration) {
+        this.#writer = false;
+        this.#ownerGeneration = undefined;
+        this.#epoch++;
+        this.#peers?.close?.();
+      } else if (!force && saved.generation === this.#generation) return;
       const reset =
         !opening &&
         saved.generation > 0 &&
@@ -1489,7 +1522,7 @@ export class EngineHost {
         !saved.stopped &&
         !saved.halted;
       if (saved.legacy && this.#writer) {
-        await this.#storage.clearLegacy?.();
+        await this.#storage.clearLegacy?.(this.#ownerGeneration);
         this.#notices.add("Your saved session came from an earlier version and was cleared.");
       }
       this.#discard();
@@ -1552,10 +1585,11 @@ export class EngineHost {
       this.#notices.add(DISCARDED);
       if (!this.#storage) throw error;
       const stopPending = saved.stops.length > 0;
-      this.#generation = await this.#storage.clear(this.#generation, {
-        halted: stopPending,
-        stopped: stoppedOnReload || stopPending,
-      });
+      this.#generation = await this.#storage.clear(
+        this.#generation,
+        { halted: stopPending, stopped: stoppedOnReload || stopPending },
+        this.#ownerGeneration,
+      );
       if (stopPending) {
         this.#halted = true;
         this.#stopped = true;
@@ -1723,6 +1757,7 @@ export class EngineHost {
             : {}),
         } satisfies EngineCheckpoint,
         this.#generation,
+        this.#ownerGeneration,
       );
       const current = this.#storage.loadGeneration
         ? await this.#storage.loadGeneration()
@@ -1761,12 +1796,12 @@ export class EngineHost {
     if (!storage || !this.#writer) return;
     try {
       try {
-        this.#generation = await storage.halt(this.#generation);
+        this.#generation = await storage.halt(this.#generation, this.#ownerGeneration);
       } catch (error) {
         if (!(error instanceof GenerationConflict) || !kid) throw error;
         const latest = await storage.loadControl();
         if (readSnapshot(latest)?.principal.kid !== kid) return;
-        this.#generation = await storage.halt(latest.generation);
+        this.#generation = await storage.halt(latest.generation, this.#ownerGeneration);
       }
       this.#peers?.publish("save-failed");
     } catch {

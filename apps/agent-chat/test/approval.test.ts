@@ -47,8 +47,8 @@ function hold(name: string) {
 it.each([
   true,
   false,
-])("requests takeover when the focused app is ready (restoring: %s)", async (restoring) => {
-  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+])("requests takeover on startup using reload or focus (restoring: %s)", async (restoring) => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(!restoring);
   const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const scrollTo = window.HTMLElement.prototype.scrollTo;
   window.HTMLElement.prototype.scrollTo = vi.fn();

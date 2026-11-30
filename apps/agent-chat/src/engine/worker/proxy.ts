@@ -32,6 +32,7 @@ export class WorkerHost {
   #calls = new Map<number, PendingCall>();
   #listeners = new Set<() => void>();
   #id = 0;
+  #sequence = 0;
   #view!: HostView;
   #catalogue!: Catalogue;
   #failure?: Error;
@@ -96,7 +97,8 @@ export class WorkerHost {
   }
 
   async #receive(message: FromHost) {
-    if (this.#failure) return;
+    if (this.#failure || message === null || typeof message !== "object") return;
+    if ("sequence" in message) this.#sequence = message.sequence;
     if (message.type === "state") {
       this.#view = message.view;
       this.#notify();
@@ -107,11 +109,14 @@ export class WorkerHost {
       const controller = new AbortController();
       this.#chatFlush = { id: message.id, controller };
       const ok = await Promise.resolve()
-        .then(() => this.#flushBeforeYield?.(controller.signal))
-        .then(
-          () => true,
-          () => false,
-        );
+        .then(async () => {
+          if (this.#sequence !== message.through) return false;
+          // FIFO delivery lets preceding command continuations enqueue their projections
+          // before this handler. The window drains those writes before acknowledging.
+          await this.#flushBeforeYield?.(controller.signal);
+          return this.#sequence === message.through;
+        })
+        .catch(() => false);
       if (!controller.signal.aborted)
         this.endpoint.postMessage({ type: "chat-flushed", id: message.id, ok });
       return;
@@ -163,6 +168,10 @@ export class WorkerHost {
 
   get deviceKid() {
     return this.#view.deviceKid;
+  }
+
+  get ownerGeneration() {
+    return this.#view.ownerGeneration;
   }
 
   get hasMandate() {

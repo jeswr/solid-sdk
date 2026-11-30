@@ -255,3 +255,105 @@ Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
 - `git diff --check` passed.
 
 Playwright remains for the lead.
+
+## Review round 3
+
+### Ownership and handover
+
+Each Web Lock grant increments a dedicated owner generation in a strict IndexedDB
+readwrite transaction before restoring the host. The generation survives Start over
+and travels from the worker to the window. Chat and Activity share one row. Their
+writes, checkpoint commits, and other owner-only mutations check the generation in
+the same transaction before making any changes. A writable chat read checks its
+grant in the read transaction, and the window applies the snapshot only while the
+captured grant is current. Read-only Stop can still queue a signed instruction
+against the checkpoint revision. [Owner storage](src/engine/storage.ts#L421) ·
+[Lock grant](src/engine/host/host.ts#L345) · [Chat read](src/engine/engine.ts#L199)
+
+The worker sends state, command results, and errors in order with increasing
+sequence numbers. It waits for active calls to publish their results before it
+requests a flush through the latest sequence. The tab applies the preceding
+messages and their continuations, drains the chat write queue, and acknowledges
+that flush. If worker output advances during the flush, the worker keeps the lock
+and reevaluates the takeover request. A hidden tab can yield during an outstanding
+passkey prompt. A verdict arriving during handover waits for the ownership decision
+and the signing path rechecks the session epoch. [Worker flush](src/engine/worker/serve.ts#L143) ·
+[Window acknowledgement](src/engine/worker/proxy.ts#L106) ·
+[Passkey scheduling](src/engine/host/host.ts#L1391)
+
+### sst-ans.66
+
+- **Delayed chat read across two grants (high).** Open at
+  `src/engine/engine.ts:292` on the starting checkout. The pending read suppressed
+  ownership updates, so a subsequent New chat saved a snapshot from the first
+  grant over a message saved by the intervening owner. The window now records each
+  ownership change as it happens. The test delays the first read through a full
+  handover and back, clicks New chat, and checks the saved row. It failed before
+  the change because the intervening owner's message was missing.
+  [Regression](test/tab-takeover.test.ts#L376)
+- **Denial checkpoint committed before the window received the result (medium).**
+  Open at `src/engine/host/host.ts:488` on the starting checkout. The hidden-owner
+  path could flush while the decision call was still returning. The regression
+  holds the real worker call after it has committed the signed denial, requests
+  takeover, and checks the restored card. It failed before the change with a
+  pending card and no pending engine request. [Regression](test/tab-takeover.test.ts#L441)
+- **Empty-search text missed the progress flush (medium).** Open at
+  `src/engine/core.ts:57` on the starting checkout. The tool awaited the progress
+  save before its caller could apply the follow-up text. Session turns now let
+  the core consume a tool result as soon as the projection is queued and await
+  persistence at the turn boundary. The regression pauses the completed progress
+  save for “Find shoes under $1” and checks both the saved progress and reply.
+  It failed before the change because the reply was missing.
+  [Turn boundary](src/engine/session.ts#L40) · [Regression](test/tab-takeover.test.ts#L512)
+- **Reload test also had initial focus (low).** The coverage gap was open at
+  `test/approval.test.ts:51`. The reload case now starts without document focus,
+  and the fresh-navigation case still covers initial focus. Both pass on the
+  existing App. Removing the reload-specific request failed only the reload case.
+  [Regression](test/approval.test.ts#L50)
+- The additional IndexedDB regression checks that an old grant cannot read as
+  owner, overwrite chat and Activity, or commit a checkpoint using the current
+  checkpoint revision. Removing the transaction's owner check failed the stale
+  save assertion. [Storage regression](test/host-persist.test.ts#L322)
+- The bundle test exposed a transport compatibility regression in the first
+  full run. The sequence check threw on two empty-string startup messages. The
+  proxy now ignores non-object messages before examining the protocol envelope.
+  [Worker receive](src/engine/worker/proxy.ts#L99)
+
+### sst-ans.67
+
+The Stop retry and failure notice were already fixed on this checkout. The new
+owner-generation check covers session deletion and checkpoint writes. The signed
+Stop queue retains its checkpoint-revision check so a read-only tab can still
+request Stop. [Stop retry regressions](test/stop-write-retry.test.ts) ·
+[Stop queue](src/engine/storage.ts#L608)
+
+### Cross-lane edits
+
+- `src/engine/host/host.ts` claims and carries the owner generation, passes it to
+  the existing storage calls, and coordinates the checkpoint, verification, and
+  window flush boundary.
+- `src/engine/worker/{protocol,proxy,serve}.ts` carry the owner generation and
+  flush sequence. `src/engine/session.ts` moves the chat wait to the existing
+  turn boundary for tool calls made by the core.
+- `test/host-persist.test.ts` reuses its staged IndexedDB fixture for the storage
+  regression. The existing storage doubles forward the generation, the restore
+  timing fixture supplies its captured generation, and the optimistic-checkpoint
+  test fixes the fixture owner generation to isolate its existing assertions.
+- `test/approval.test.ts` exercises the reload path with focus absent.
+
+### Round 3 verification
+
+Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+Playwright remains for the lead.
+
+- `pnpm run lint` exited 0. Biome checked 62 files and reported zero errors and
+  seven existing warnings, six in `src/styles.css` and one in `test/trace.test.ts`.
+  The error-level check passed on all 11 changed TypeScript files.
+- `pnpm run typecheck` exited 0 with zero diagnostics.
+- `git diff --check` passed.
+- The first completed full run passed all 283 assertions and exited 1 after two
+  unhandled bundled-worker startup messages. After the proxy fix,
+  `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` exited 0.
+  All 283 tests in 16 files passed in 836.80 seconds. V8 reported 92.31% statements
+  (2836/3072), 87.18% branches (2020/2317), 96.54% functions (754/781), and
+  95.77% lines (2564/2677). All configured thresholds passed.

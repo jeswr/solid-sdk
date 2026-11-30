@@ -39,6 +39,11 @@ export type MandateRuleView = ReturnType<EngineHost["mandateRules"]>[number];
 export type LimitView = SpendingMeter & { label: string; summary: string };
 type LimitOption = NonNullable<ReturnType<EngineHost["limitOption"]>>;
 type ChatChange = (chat: SavedChat) => Partial<SavedChat> | undefined;
+interface ChatContext {
+  readonly kid: string | undefined;
+  readonly owner: number | undefined;
+  readonly readOnly: boolean;
+}
 
 export interface ApprovalView {
   readonly id: string;
@@ -101,9 +106,9 @@ export class Engine {
   #questionChat?: string;
   #writes: Promise<void> = Promise.resolve();
   #chatHandover = false;
+  #directProjections = 0;
   #run = new AbortController();
-  #sessionKid?: string;
-  #chatReadOnly = true;
+  #chatContext?: ChatContext;
   #chatLoad?: Promise<void>;
   #chatLoadFailed = false;
   #closed = false;
@@ -138,7 +143,7 @@ export class Engine {
         return;
       }
       this.#host = host;
-      host.beforeTabHandover(async (signal) => {
+      const flushChat = async (signal: AbortSignal) => {
         // The window saves chat after receiving a checkpoint from the worker.
         if (this.#chatSaveFailed) this.#saveChat();
         let writes: Promise<void>;
@@ -157,14 +162,16 @@ export class Engine {
           },
           { once: true },
         );
-      });
+      };
+      if ("compactTrace" in host) host.beforeTabHandover(flushChat);
+      else host.beforeTabHandover(flushChat, (suspended) => this.#directProjections > suspended);
       this.#unsubscribe = host.subscribe(() => {
         this.#trace = undefined;
         this.#sync();
         this.#update({ traceRevision: this.#state.traceRevision + 1 });
       });
-      await this.#refreshChat();
       this.#sync();
+      await this.#chatLoad;
       await this.#writes;
     } catch (error) {
       this.#update({ startupError: error instanceof Error ? error.message : String(error) });
@@ -189,30 +196,66 @@ export class Engine {
     return this.#host;
   }
 
-  #refreshChat(): Promise<void> {
-    if (this.#chatLoad) return this.#chatLoad;
-    const { deviceKid, readOnly } = this.#getHost();
-    this.#sessionKid = deviceKid;
-    this.#chatReadOnly = readOnly;
-    this.#chatLoad = this.#loadChat(deviceKid, readOnly).finally(() => {
-      this.#chatLoad = undefined;
+  #refreshChat(): Promise<void> | undefined {
+    const { deviceKid: kid, ownerGeneration: owner, readOnly } = this.#getHost();
+    const previous = this.#chatContext;
+    if (previous?.kid === kid && previous?.owner === owner && previous?.readOnly === readOnly)
+      return this.#chatLoad;
+
+    const context = { kid, owner, readOnly };
+    this.#chatContext = context;
+    this.#chatLoadFailed = false;
+    const sessionChanged = kid !== previous?.kid;
+    const lostWriter = previous?.readOnly === false && (readOnly || previous.owner !== owner);
+    if (sessionChanged || lostWriter) {
+      this.#cancelRun();
+      clearTimeout(this.#expiry);
+      this.#current = undefined;
+      this.#questionChat = undefined;
+    }
+    if (sessionChanged) {
+      this.#trace = undefined;
+      this.#chatSaveFailed = false;
+    }
+    // A passive transition invalidates an in-flight read immediately. Keep displaying
+    // the last chat for this principal until the tab needs a snapshot for a new grant.
+    this.#chatLoad =
+      !previous || sessionChanged || !readOnly
+        ? this.#loadChat(context).finally(() => {
+            if (this.#chatContext !== context) return;
+            this.#chatLoad = undefined;
+            this.#sync();
+          })
+        : undefined;
+    this.#update({
+      ...(sessionChanged
+        ? {
+            ...initialState(),
+            traceRevision: this.#state.traceRevision + 1,
+            liveAvailable: this.#state.liveAvailable,
+          }
+        : {}),
+      ...(sessionChanged || lostWriter ? { pending: undefined, working: false } : {}),
+      readOnly: true,
     });
     return this.#chatLoad;
   }
 
-  async #loadChat(kid: string | undefined, readOnly: boolean) {
+  async #loadChat(context: ChatContext) {
+    const { kid, owner, readOnly } = context;
     const host = this.#getHost();
     let saved: SavedChat | undefined;
     try {
       saved =
-        kid && !host.notices.includes(IN_MEMORY) ? await this.#storage.loadChat?.(kid) : undefined;
-      this.#chatLoadFailed = false;
+        kid && !host.notices.includes(IN_MEMORY)
+          ? await this.#storage.loadChat?.(kid, owner)
+          : undefined;
     } catch {
-      this.#chatLoadFailed = true;
+      if (this.#chatContext === context) this.#chatLoadFailed = true;
       return;
     }
     if (
-      kid !== host.deviceKid ||
+      this.#chatContext !== context ||
       this.#closed ||
       !Array.isArray(saved?.chats) ||
       !Array.isArray(saved.activity) ||
@@ -231,35 +274,48 @@ export class Engine {
       !readOnly &&
       !host.readOnly
     )
-      await this.#saveChat(() => chat, undefined, kid);
+      await this.#saveChat(() => chat, undefined, context);
     else this.#update(chat);
   }
 
   #saveChat(
     change?: ChatChange,
     afterSave?: () => Partial<EngineState> | undefined,
-    kid = this.#state.readOnly ? undefined : this.#state.deviceKid,
+    writer = this.#state.readOnly ? undefined : this.#chatContext,
   ): Promise<void> {
+    const kid = writer?.kid;
+    const owner = writer?.owner;
     if (this.#closed || (!change && !kid)) return this.#writes;
-    const sessionKid = this.#sessionKid;
+    const context = this.#chatContext;
     this.#writes = this.#writes.then(async () => {
-      if (sessionKid !== this.#sessionKid) return;
+      if (context !== this.#chatContext) return;
       const state = this.#state;
       const patch = change?.(state);
       if (change && !patch) return;
       const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
       let saveFailed = this.#chatSaveFailed;
-      if (kid && !this.#chatHandover && this.#host?.readOnly === false && this.#storage.saveChat) {
+      if (
+        kid &&
+        owner !== undefined &&
+        !this.#chatHandover &&
+        this.#host?.readOnly === false &&
+        this.#storage.saveChat
+      ) {
         try {
           await withChatSaveDeadline(async (signal) => {
-            await this.#storage.saveChat?.(kid, { chats, activeChat, activity, usedLive }, signal);
+            await this.#storage.saveChat?.(
+              kid,
+              { chats, activeChat, activity, usedLive },
+              signal,
+              owner,
+            );
           });
           saveFailed = false;
         } catch {
           saveFailed = true;
         }
       }
-      if (sessionKid !== this.#sessionKid) return;
+      if (context !== this.#chatContext) return;
       const noticeChanged = saveFailed !== this.#chatSaveFailed;
       this.#chatSaveFailed = saveFailed;
       if (!change && !noticeChanged) return;
@@ -289,34 +345,12 @@ export class Engine {
   }
 
   #sync() {
-    if (this.#closed || this.#chatLoad) return;
+    if (this.#closed || this.#refreshChat()) return;
     const host = this.#getHost();
     const { deviceKid, halted, readOnly: hostReadOnly, stopped } = host;
-    const sessionChanged = deviceKid !== this.#sessionKid;
-    if (sessionChanged) {
-      clearTimeout(this.#expiry);
-      this.#cancelRun();
-      this.#current = undefined;
-      this.#trace = undefined;
-      this.#questionChat = undefined;
-      this.#chatSaveFailed = false;
-      this.#update({
-        ...initialState(),
-        traceRevision: this.#state.traceRevision + 1,
-        pending: undefined,
-        liveAvailable: this.#state.liveAvailable,
-      });
-    }
-    // The writer can have saved newer chat even if the principal stayed the same.
-    if (sessionChanged || (this.#chatReadOnly && !hostReadOnly)) {
-      void this.#refreshChat().then(() => this.#sync());
-      return;
-    }
-    const lostWriter = hostReadOnly && !this.#chatReadOnly;
-    this.#chatReadOnly = hostReadOnly;
     const readOnly = hostReadOnly || this.#chatLoadFailed;
     const stoppedNow = stopped && !this.#state.stopped;
-    if (stoppedNow || lostWriter) this.#cancelRun();
+    if (stoppedNow) this.#cancelRun();
     const previous = this.#current;
     const ask = this.#chatLoadFailed ? undefined : host.pending()[0];
     clearTimeout(this.#expiry);
@@ -336,7 +370,7 @@ export class Engine {
     this.#current = ask ? { ask, chatId } : undefined;
     const pending = ask ? { chatId, request: this.#approval(ask) } : undefined;
     this.#update({
-      ...(stopped || lostWriter ? { working: false } : {}),
+      ...(stopped ? { working: false } : {}),
       stopped,
       readOnly,
       usedLive: host.usedLive || this.#state.usedLive,
@@ -430,7 +464,7 @@ export class Engine {
   }
 
   async setup(draft: MandateDrafts, authorize: Authorize) {
-    await this.#getHost().setMandate(draft, authorize);
+    await this.#project(() => this.#getHost().setMandate(draft, authorize));
   }
 
   #limit(meter: SpendingMeter): LimitView {
@@ -447,6 +481,10 @@ export class Engine {
   }
 
   async respond(requestId: string, response: ApprovalResponse, authorize: Authorize) {
+    await this.#project(async () => this.#respond(requestId, response, authorize));
+  }
+
+  async #respond(requestId: string, response: ApprovalResponse, authorize: Authorize) {
     const current = this.#current;
     if (!current || current.ask.actionDigest !== requestId)
       throw new Error("This question is no longer pending");
@@ -520,6 +558,10 @@ export class Engine {
   }
 
   async revokeRule(store: string, authorize: Authorize) {
+    await this.#project(async () => this.#revokeRule(store, authorize));
+  }
+
+  async #revokeRule(store: string, authorize: Authorize) {
     const host = this.#getHost();
     const rule = this.#state.rules.find((entry) => entry.store === store);
     if (!rule) return;
@@ -561,7 +603,7 @@ export class Engine {
   }
 
   async resume(authorize: Authorize) {
-    await this.#getHost().resume(authorize);
+    await this.#project(() => this.#getHost().resume(authorize));
     this.#sync();
     await this.#writes;
   }
@@ -620,11 +662,11 @@ export class Engine {
 
   async sessionTrace() {
     if (!this.#canExportTrace()) return;
-    const kid = this.#sessionKid;
+    const context = this.#chatContext;
     const host = this.#getHost();
     const trace =
       "compactTrace" in host ? await host.compactTrace() : compactTrace(await host.trace());
-    if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
+    if (context !== this.#chatContext || !this.#canExportTrace()) return;
     return trace;
   }
 
@@ -689,6 +731,7 @@ export class Engine {
   }
 
   #editChat(patch: Partial<SavedChat>) {
+    if (this.#chatHandover) return;
     this.#saveChat();
     this.#update(patch);
   }
@@ -863,12 +906,25 @@ export class Engine {
     );
   }
 
+  async #project<T>(apply: () => Promise<T>): Promise<T> {
+    const host = this.#getHost();
+    if ("compactTrace" in host) return apply();
+    this.#directProjections++;
+    try {
+      return await apply();
+    } finally {
+      this.#directProjections--;
+      host.reconsiderTabHandover();
+    }
+  }
+
   async #progress<T, R>(
     chatId: string,
     title: string,
     work: () => Promise<T>,
     signal: AbortSignal,
     project: (result: T) => R,
+    waitForChat: boolean,
   ): Promise<R> {
     if (signal.aborted || this.#state.stopped) throw new StoppedError();
     this.#questionChat = chatId;
@@ -896,19 +952,24 @@ export class Engine {
       throw error;
     } finally {
       this.#questionChat = undefined;
-      await this.#writes;
+      if (waitForChat) await this.#writes;
     }
   }
 
-  tools(chatId: string, signal: AbortSignal, takeInstruction?: () => string | undefined) {
+  tools(
+    chatId: string,
+    signal: AbortSignal,
+    takeInstruction?: () => string | undefined,
+    waitForChat = true,
+  ) {
     const host = this.#getHost();
+    const progress = <T, R>(title: string, work: () => Promise<T>, apply: (result: T) => R) =>
+      this.#project(() => this.#progress(chatId, title, work, signal, apply, waitForChat));
     return {
       searchProducts: (query: ProductQuery, excludeSocks = false) =>
-        this.#progress(
-          chatId,
+        progress(
           "Finding products",
           () => host.tools.searchProducts(query, takeInstruction?.()),
-          signal,
           (hits) => {
             const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
             const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
@@ -919,22 +980,18 @@ export class Engine {
       chooseVariant: (productId: string, variant?: string) =>
         host.chooseVariant(productId, variant),
       buyProduct: (productId: string, variant?: string) =>
-        this.#progress(
-          chatId,
+        progress(
           "Checking the purchase",
           () => host.tools.buyProduct(productId, variant, chatId, takeInstruction?.()),
-          signal,
           (result) => {
             this.#purchase(chatId, result);
             return result.status;
           },
         ),
       compareLenders: () =>
-        this.#progress(
-          chatId,
+        progress(
           "Finding mortgages",
           () => host.tools.compareLenders(takeInstruction?.()),
-          signal,
           (products) => {
             this.push(chatId, {
               type: "comparison",
@@ -955,22 +1012,18 @@ export class Engine {
           },
         ),
       applyForDecision: (lenderId: string) =>
-        this.#progress(
-          chatId,
+        progress(
           "Applying for a decision in principle",
           () => host.tools.applyForDecision(lenderId, takeInstruction?.()),
-          signal,
           (result) => {
             this.#mortgage(chatId, result);
             return result.status;
           },
         ),
       explainRules: () =>
-        this.#progress(
-          chatId,
+        progress(
           "Reading your mandate",
           () => host.tools.explainRules(takeInstruction?.()),
-          signal,
           (limits) => {
             this.say(
               chatId,
@@ -982,11 +1035,9 @@ export class Engine {
           },
         ),
       unlistedTool: (name: string) =>
-        this.#progress(
-          chatId,
+        progress(
           "Checking a proposed tool",
           () => host.unlistedTool(name),
-          signal,
           (stop) => {
             if (stop)
               this.#appendMessage(

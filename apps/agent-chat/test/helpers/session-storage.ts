@@ -16,18 +16,28 @@ export function sessionStorage(): EngineStorage {
     stops: [],
   };
   let chat: SavedChat | undefined;
+  let owner: number | undefined;
   const check = (expected = saved.generation) => {
     if (expected !== saved.generation) throw new GenerationConflict();
   };
-  const load = async () => structuredClone(saved);
+  const load = async () => structuredClone({ ...saved, ownerGeneration: owner });
+  const checkOwner = (expected: number | undefined) => {
+    if (expected !== owner) throw new GenerationConflict();
+  };
   return {
+    async acquireOwnership() {
+      owner = (owner ?? 0) + 1;
+      return owner;
+    },
     load,
     loadControl: load,
-    async begin(expected) {
+    async begin(expected, fence) {
+      checkOwner(fence);
       check(expected);
       saved = { ...saved, interrupted: true };
     },
-    async commit(checkpoint, expected) {
+    async commit(checkpoint, expected, fence) {
+      checkOwner(fence);
       check(expected);
       const generation = expected + 1;
       const previous = saved.snapshot as typeof checkpoint | undefined;
@@ -56,7 +66,8 @@ export function sessionStorage(): EngineStorage {
       });
       return generation;
     },
-    async halt(expected) {
+    async halt(expected, fence) {
+      checkOwner(fence);
       check(expected);
       saved = { ...saved, generation: expected + 1, halted: true, interrupted: false };
       return saved.generation;
@@ -66,7 +77,8 @@ export function sessionStorage(): EngineStorage {
       saved = { ...saved, generation: expected + 1, stops: [...saved.stops, instruction] };
       return saved.generation;
     },
-    async clear(expected, { halted = false, stopped = false } = {}) {
+    async clear(expected, { halted = false, stopped = false } = {}, fence) {
+      checkOwner(fence);
       check(expected);
       chat = undefined;
       saved = {
@@ -80,10 +92,12 @@ export function sessionStorage(): EngineStorage {
       return saved.generation;
     },
     async clearOtherMode() {},
-    async loadChat(kid) {
+    async loadChat(kid, fence) {
+      if (fence !== undefined) checkOwner(fence);
       if (kid === saved.principalKid) return structuredClone(chat);
     },
-    async saveChat(kid, value) {
+    async saveChat(kid, value, _signal, fence) {
+      checkOwner(fence);
       if (kid !== saved.principalKid) throw new GenerationConflict();
       chat = structuredClone(value);
     },
