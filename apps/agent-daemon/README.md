@@ -159,6 +159,9 @@ Set `DaemonOptions.proposerImplementation` to the Proposer's trusted `id`,
 `version`, and `kind` (`model` or `program`). With `composeDaemon`, return the
 declaration from `prepare`. The reference gate signs that declaration as its
 core. When the host supplies no declaration, the gate signs `{ kind: "undeclared" }`.
+Only a gate the daemon opens (one with `open`, such as `createInboundGate`) can
+sign it. `createDaemon` refuses a declaration with a pre-opened gate; pass `core`
+to `openGate` instead.
 
 For CLI composition, give `createCliHost` a `gate` object with `stateDirectory`,
 `agentWebId` and `ownerWebId`. The gate verifies that its stored actor and party
@@ -176,15 +179,60 @@ match the configured WebIDs when the daemon starts.
   its `awp-mandate+jws` proof against the pinned owner key and checking the actor,
   validity and revocation. Stop the daemon first so the command can acquire its
   process lease. The owner signs the file independently with the separately held
-  owner key. The command only verifies and installs that signed file.
+  owner key. The command only verifies and installs that signed file. Installing
+  the mandate that is already active opens no runtime and records nothing. The
+  command first checks that file as startup would (owner proof, actor, the saved
+  version floor, revocation and validity window), then prints `Gate mandate already
+  active`; a file that no longer passes those checks is refused with its reason.
 - `awp gate status` displays pinned subjects and thumbprints, ledger integrity,
-  verdict counts and interrupted digests. Ask the sender for a new message
-  when a check for that digest was interrupted. Identical raw-byte retries
-  reuse their finalized verdicts when the verdict, commit record and post-sync
-  confirmation match and the preparation marker is gone. A confirmation sync
-  failure retains the marker even if the proof files survive cleanup. These
-  verdicts appear as interrupted digests. The reference runtime checks replays
-  across carriers.
+  verdict counts and interrupted digests, read from the checkpointed gate ledger.
+  Ask the sender for a new message when a check for that digest was interrupted.
+  Identical raw-byte retries reuse their finalized verdicts when the verdict, commit
+  record and post-sync confirmation match and the preparation marker is gone. A
+  verdict or release receipt is reported only after its files are synced and a
+  `suite-gate-authorized` record for it is in the gate ledger. On restart, the gate
+  finalizes an interrupted operation as admitted or released only from that
+  authorization and complete proof files. Every other interrupted operation is
+  recorded as `indeterminate`, and its proof is withdrawn on disk first (the
+  verdict's confirmation is deleted and synced, a release receipt is rewritten to
+  `checking`), so the refusal survives ledger pruning. A confirmation sync failure
+  retains the marker even if the proof files survive cleanup and returns
+  `indeterminate`. A failed sync after the marker's removal, or a failed
+  authorization write, returns no verdict: the gate stops answering until a restart
+  recovers the check as `indeterminate`. These verdicts appear as interrupted
+  digests. When startup stops on a mismatched decision (below), status reports it
+  as `decisionMismatch`, counts the result's verdict as interrupted rather than
+  admitted, and exits 1. A malformed attempt (one that is not an indeterminate refusal
+  or stop) is reported as `malformedAttempt` with exit 1; restore the gate directory
+  from backup. A ledger that fails verification, is rolled back or cannot be parsed is
+  reported as `ledger: { ok: false, problem }` with exit 1 and no verdict counts. After
+  any gate-ledger write fails, the gate writes nothing more until a restart. A crash
+  that tears the last record block of an RDF segment is recovered at startup: the gate
+  cuts the segment at raw block boundaries, verifies the retained chain across every
+  archived segment against the saved sequence and hash, and only then replaces the
+  segment with exactly the rows through the saved head (an empty segment when the
+  saved head is genesis). If that verification fails, the original bytes are left
+  untouched and startup stops with "restore the gate directory from backup". A torn
+  legacy JSONL segment is never repaired automatically: startup stops with the same
+  instruction. The
+  reference runtime checks replays across carriers.
+- `awp gate resolve-mismatch` is the operator recovery for a gate that refuses to
+  start with `Gate decision does not match its attempt`. The serialized gate never
+  writes a result and an attempt from different transactions, so treat it as a
+  damaged or altered ledger: stop the daemon and keep a copy of the gate directory
+  for investigation first. The command prints the attempt and every unfinished result
+  (transaction, binding, direction, outcome, reason, message digest, proof type) from
+  the checkpointed ledger and asks for confirmation. Before opening the runtime, and
+  again under the process lease after recovering any legacy decision journal as startup
+  does, it checks that the records are exactly the ones shown, that the attempt is an
+  `indeterminate` refusal (inbound) or stop (outbound), that an outbound attempt has a
+  replay key, and that every result names the same direction, binding, replay key and,
+  for inbound, message digest. Anything else is refused without writing (restore the
+  gate directory from backup). Otherwise it withdraws every result's proof on disk,
+  records the attempt as the final decision and prints the outcome recorded, for
+  example `Gate decision recorded: in refuse indeterminate (<transaction>)`. A retry
+  of that message or proposal then returns `result-uncertain`. The command exits 1
+  when there is nothing to resolve.
 
 Refused content stays outside the inbox, models and suite audit. The reference
 ledger records the decision locally. Plain human mail and chat remain available
@@ -241,9 +289,18 @@ with `summarizeGateDecision`. The approval text starts with the gate's one-line
 summary under `What the gate decided:`, followed by the channel's exact wire preview.
 The summary shows the message kind and available operation, recipient actor, purpose,
 and content digests from the signed payload. A different claimed party appears as
-`onBehalfOf`. `approvalRule`, when present, is unsigned host metadata bound by the
+`onBehalfOf`. Every summary field comes from the compact JWS payload, never from the
+unsigned message copy. If the gate cannot summarize the signed release, the release
+records a `malformed` refusal and nothing is offered for approval. `approvalRule`,
+when present, is unsigned host metadata bound by the
 approval digest. Full terms appear in the signed-message portion of channels that
 carry it. Footer-only channels such as Mastodon still show the gate's summary.
+The daemon refuses with `preview-mismatch` any projection, including one from a
+host's own projector, whose preview is not exactly the text the executor will
+require: it re-renders the released envelope with `DaemonOptions.bindings[intent.binding]`,
+checks that the entry's wire matches, and compares the preview byte for byte with
+`approvalPreview(release.preview, binding, wire, renderable)`. Pass the same `bindings`
+to `createDaemon` (or return them from `prepare`) as to the projector and executor.
 The approval digest binds the entire preview, account, wire and
 intent. The daemon verifies that digest before publishing the pending proposal. A
 typed refusal is cached and audited with the
@@ -252,7 +309,9 @@ for that refusal. Confirmed gate releases reuse their original wire while the
 same mandate is active. A changed mandate preserves the sealed receipt and
 refuses retry with `mandate-invalid`. Queued envelopes released under a different
 mandate fail verification. An interrupted release without a completed receipt
-requires a new proposal.
+requires a new proposal. The gate checkpoints the release attempt before signing,
+so a crash between signing and the authorized receipt leaves an `indeterminate` stop
+in the gate ledger and a `checking` receipt on disk.
 
 Older entries with a wire-only preview or an outdated gate summary are refused with
 `preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
@@ -265,7 +324,11 @@ The reference mandate controls release and sealing. The executor independently
 checks the VC mandate, HALT, approval and limits before delivery. **Known
 deviation** for outbound check 5. The executor decides approval and limits after
 the gate seals the message and records those verdicts in agent-audit. The
-`gate-decision` links the gate outcome to its reference ledger head.
+`gate-decision` links the gate outcome to its reference ledger head. The gate
+ledger holds no per-release record of the approval and limits verdicts. It covers
+them only through the record anchor receipts that witness the suite audit head at
+heartbeat and shutdown, and only when the host routes the executor's audit into
+that same ledger.
 
 ### Verify the linked audit ledgers
 
@@ -274,9 +337,12 @@ ledger. The daemon checkpoints the raw delivery or proposal digest before callin
 the reference runtime. It records the outcome and its digest in the gate ledger
 before publishing the verdict or release receipt. The digest covers the raw
 delivery for inbound decisions, the compact JWS for releases, and the proposal
-for stops and approval holds. On restart, the gate replays completed results
-from those records and their local completion proofs. An interrupted reference
-call without a completed result is recorded as indeterminate.
+for stops and approval holds. Every check or release that can publish a verdict
+or receipt writes its attempt record first, including channel failures, plain
+observations and parity refusals. On restart, the gate replays a result that
+publishes no proof, or one whose proof is complete and authorized. An interrupted
+call without such a result is recorded as indeterminate, after its proof is
+withdrawn.
 Startup verifies the suite's retained decision links and pruning checkpoints
 against the recovered gate ledger. Startup and account processing reconcile
 missing suite decisions from that verified progress before new model calls or

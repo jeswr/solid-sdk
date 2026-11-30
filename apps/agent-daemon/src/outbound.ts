@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import type { ProposalContext } from "@jeswr/agent-channels";
 import {
   createOutboxProjector,
@@ -121,10 +122,14 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
     name: string,
     receipt: Receipt,
     prepare?: (digest: string) => Promise<void> | undefined,
+    authorize?: (digest: string) => Promise<void> | undefined,
   ) {
     const text = canonicalJson(receipt);
     await prepare?.(digestBytes(text));
     await writePrivate(directory, name, text);
+    // The receipt is durable. Recovery finalizes only an authorized receipt, and this process
+    // honours it only after the authorization record is written.
+    await authorize?.(digestBytes(text));
     receipts.set(name, receipt);
   }
 
@@ -134,6 +139,7 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
       proposal: ActionProposal,
       prepare?: (result: ProposalRelease, name: string, digest: string) => Promise<void>,
       begin?: () => Promise<void>,
+      authorize?: (result: ProposalRelease, name: string, digest: string) => Promise<void>,
     ): Promise<ProposalRelease> {
       const mapped = mapping.plan(proposal);
       if (!mapped) return refused("unsupported-operation");
@@ -180,8 +186,11 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
       const step = await rt.sendMessage(conversation, plan, { compactJws: true });
       async function recordRefusal(reason: string) {
         const result = refused(reason);
-        await writeReceipt(name, { state: "refused", proposal: proposalDigest, reason }, (digest) =>
-          prepare?.(result, name, digest),
+        await writeReceipt(
+          name,
+          { state: "refused", proposal: proposalDigest, reason },
+          (digest) => prepare?.(result, name, digest),
+          (digest) => authorize?.(result, name, digest),
         );
         return result;
       }
@@ -210,6 +219,7 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
           mandate,
         },
         (digest) => prepare?.(result, name, digest),
+        (digest) => authorize?.(result, name, digest),
       );
       return result;
     },
@@ -225,7 +235,14 @@ function render(out: OutboundMessage, approvalRule: string | undefined): Proposa
     compactJws: out.wire.jws,
     ...(approvalRule === undefined ? {} : { approvalRule }),
   };
-  return { ok: true, renderable, preview: summarizeGateDecision(renderable) };
+  let preview: string;
+  try {
+    preview = summarizeGateDecision(renderable);
+  } catch {
+    // The owner can only approve a summary of the signed bytes; without one, nothing is released.
+    return refused("malformed");
+  }
+  return { ok: true, renderable, preview };
 }
 
 const signedContent = z.object({
@@ -235,17 +252,21 @@ const signedContent = z.object({
     .optional(),
 });
 
-/** Summarize the signed release and the gate's approval rule for the owner. */
-export function summarizeGateDecision({
-  message,
-  compactJws,
-  approvalRule,
-}: RenderableProposal): string {
+/**
+ * Summarize the signed release and the gate's approval rule for the owner.
+ * Every message field comes from the compact JWS payload, never from the unsigned copy.
+ * Throws when the payload is not a suite message.
+ */
+export function summarizeGateDecision({ compactJws, approvalRule }: RenderableProposal): string {
+  const payload = decodeJws(compactJws).payload;
   // The reference payload can contain content parts outside the suite message type.
-  const { content } = signedContent.parse(decodeJws(compactJws).payload);
-  const { body, to } = message;
+  const { content } = signedContent.parse(payload);
+  const { content: _content, ...fields } = payload ?? {};
+  const signed = validateMessage(fields);
+  if (!signed.ok) throw new Error("Signed release is not a suite message");
+  const { body, to } = signed.message;
   return canonicalJson({
-    kind: message.kind,
+    kind: signed.message.kind,
     ...("operation" in body && { operation: body.operation.id }),
     ...(to && { recipient: to.actor }),
     ...(to?.party !== undefined && to.party !== to.actor && { onBehalfOf: to.party }),
