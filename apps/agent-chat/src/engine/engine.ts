@@ -710,18 +710,28 @@ export class Engine {
     return { ...entry, id: crypto.randomUUID(), at: this.#now() };
   }
 
-  #blocked(chatId: string, { traceSeq, ...stop }: GateStop) {
-    const title = "The gate stopped this action";
-    const entry = this.#newActivity({
+  #blockedActivity({ traceSeq, ruleText, reason }: GateStop) {
+    return this.#newActivity({
       outcome: "stop",
       filter: "blocked",
-      summary: stop.ruleText,
-      detail: stop.reason,
+      summary: ruleText,
+      detail: reason,
       traceSeq,
     });
+  }
+
+  #blocked(chatId: string, stop: GateStop) {
+    const entry = this.#blockedActivity(stop);
+    const { traceSeq: _traceSeq, ...details } = stop;
     this.#appendMessage(
       chatId,
-      { type: "blocked", title, ...stop, source: stop.source ?? "", recordId: entry.id },
+      {
+        type: "blocked",
+        title: "The gate stopped this action",
+        ...details,
+        source: stop.source ?? "",
+        recordId: entry.id,
+      },
       entry,
     );
   }
@@ -924,7 +934,12 @@ export class Engine {
           () => host.unlistedTool(name),
           signal,
         );
-        if (stop) this.#blocked(chatId, stop);
+        if (stop)
+          this.#appendMessage(
+            chatId,
+            { type: "text", role: "agent", text: stop.notice },
+            this.#blockedActivity(stop),
+          );
         return stop;
       },
     };

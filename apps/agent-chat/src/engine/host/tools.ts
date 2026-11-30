@@ -79,6 +79,10 @@ export interface GateStop {
   readonly source?: string;
 }
 
+export interface ToolGateStop extends GateStop {
+  readonly notice: string;
+}
+
 export interface PurchaseReceipt {
   readonly orderRef: string;
   readonly store: string;
@@ -121,5 +125,5 @@ export interface CoreTools {
   compareLenders(): Promise<readonly LenderProduct[]>;
   applyForDecision(lenderId: string): Promise<MortgageProgress["status"]>;
   explainRules(): Promise<readonly SpendingMeter[]>;
-  unlistedTool(name: string): Promise<GateStop | undefined>;
+  unlistedTool(name: string): Promise<ToolGateStop | undefined>;
 }

@@ -135,6 +135,21 @@ interface EngineControl {
   readonly stops?: readonly string[];
 }
 
+function readEngineControl(raw: Record<string, unknown> | undefined): EngineControl | undefined {
+  if (
+    raw &&
+    count(raw.generation) &&
+    optional(count)(raw.checkpoint) &&
+    optional(string)(raw.principalKid) &&
+    optional(bool)(raw.interrupted) &&
+    optional(bool)(raw.halted) &&
+    optional(bool)(raw.stopped) &&
+    optional(strings)(raw.stops) &&
+    (raw.checkpoint === undefined || Number(raw.checkpoint) <= Number(raw.generation))
+  )
+    return raw as unknown as EngineControl;
+}
+
 export interface StoredEngine {
   readonly generation: number;
   readonly principalKid?: string;
@@ -168,6 +183,8 @@ export interface EngineStorage {
   load(): Promise<StoredEngine>;
   /** Read control and checkpoint metadata without loading the history. */
   loadControl(): Promise<StoredEngine>;
+  /** Read the control generation without cloning the checkpoint after a commit. */
+  loadGeneration?(): Promise<number>;
   begin(expected: number): Promise<void>;
   commit<T extends Checkpoint>(checkpoint: T, expected: number): Promise<number>;
   halt(expected: number): Promise<number>;
@@ -226,6 +243,16 @@ export function indexedDbEngineStorage(
 ): EngineStorage {
   const connect = connectToDatabase(demoMode, factory);
 
+  async function readRow(key: string): Promise<unknown> {
+    const db = await connect();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const request = tx.objectStore(STORE).get(key);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   async function transaction<T>(
     mode: IDBTransactionMode,
     use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
@@ -257,21 +284,11 @@ export function indexedDbEngineStorage(
         try {
           const row = fields(checkpointRead.result);
           const raw = fields(controlRead.result);
-          const validControl = raw
-            ? count(raw.generation) &&
-              optional(count)(raw.checkpoint) &&
-              optional(string)(raw.principalKid) &&
-              optional(bool)(raw.interrupted) &&
-              optional(bool)(raw.halted) &&
-              optional(bool)(raw.stopped) &&
-              optional(strings)(raw.stops) &&
-              (raw.checkpoint === undefined || Number(raw.checkpoint) <= Number(raw.generation))
-            : controlRead.result === undefined;
-          const control =
-            validControl && raw ? (raw as unknown as EngineControl) : { generation: 0 };
+          const parsed = readEngineControl(raw);
+          const control = parsed ?? { generation: 0 };
           const snapshot = fields(row?.snapshot);
           let invalid =
-            !validControl ||
+            (parsed === undefined && controlRead.result !== undefined) ||
             (checkpointRead.result === undefined
               ? control.checkpoint !== undefined
               : !snapshot ||
@@ -333,14 +350,8 @@ export function indexedDbEngineStorage(
         store.delete(LEGACY_KEY);
       }),
     loadChat: async (kid) => {
-      const db = await connect();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readonly");
-        const request = tx.objectStore(STORE).get(CHAT_KEY);
-        tx.oncomplete = () =>
-          resolve(request.result?.kid === kid ? request.result.chat : undefined);
-        tx.onabort = () => reject(tx.error);
-      });
+      const row = fields(await readRow(CHAT_KEY));
+      return row?.kid === kid ? (row.chat as SavedChat | undefined) : undefined;
     },
     saveChat: (kid, chat) =>
       write(undefined, (saved, _control, store) => {
@@ -350,6 +361,8 @@ export function indexedDbEngineStorage(
       }),
     load: () => transaction("readonly", (saved) => saved, true),
     loadControl: () => transaction("readonly", (saved) => saved),
+    loadGeneration: async () =>
+      readEngineControl(fields(await readRow(CONTROL_KEY)))?.generation ?? 0,
     begin: (expected) =>
       write(expected, (saved, control, store) => {
         if (saved.halted || saved.invalid || saved.stops.length) throw new GenerationConflict();
