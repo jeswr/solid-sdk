@@ -12,6 +12,7 @@ import {
   PROFILE_LOCK_WAIT_MS,
   PROVIDER_CALL_TIMEOUT_MS,
 } from "../../credentials/deadlines.js";
+import { needs } from "../../test-support/requires.js";
 import { CredentialError, HelperTokenProvider, runHelper } from "./credentials.js";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
@@ -206,7 +207,8 @@ describe("credential helper deadline budget", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("lets a real fake helper finish its atomic rotated-token write on SIGTERM", async () => {
+  it("lets a real fake helper finish its atomic rotated-token write on SIGTERM", async (ctx) => {
+    await needs("spawn")(ctx);
     const { spawn: realSpawn } =
       await vi.importActual<typeof import("node:child_process")>("node:child_process");
     vi.mocked(spawn).mockImplementationOnce(realSpawn);
@@ -259,7 +261,8 @@ process.stdin.on("end", () => {
     }
   });
 
-  it("kills a real helper ignoring SIGTERM and never returns its late token", async () => {
+  it("kills a real helper ignoring SIGTERM and never returns its late token", async (ctx) => {
+    await needs("spawn")(ctx);
     const { spawn: realSpawn } =
       await vi.importActual<typeof import("node:child_process")>("node:child_process");
     vi.mocked(spawn).mockImplementationOnce(realSpawn);

@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Parser } from "n3";
 import { afterAll, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import { DEFAULT_LIMITS } from "./core/limits.js";
 import { buildMeetingTerms, MEETING_MODEL, SCHEDULE_OP } from "./domains/scheduling.js";
 import { schedulingMandate } from "./mandates.js";
@@ -182,7 +183,8 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     validUntil: "2026-11-19T00:00:00Z",
   });
 
-  it("passes the exact typed request on stdin and maps the reply", () => {
+  it("passes the exact typed request on stdin and maps the reply", async (ctx) => {
+    await needs("spawn")(ctx);
     const [path, record] = canned({
       api: SPARQ_DECIDE_API,
       evaluator: identity,
