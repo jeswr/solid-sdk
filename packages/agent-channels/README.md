@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 
 # @jeswr/agent-channels
 
@@ -41,6 +42,7 @@ Proposals queued before this format change fail the executor's preview check
 | Mastodon | Exact `request.status`; the request must be exactly a `direct` status (no spoiler, poll or media) |
 | Discord | Exact `content`, LF, then the embed `footer.text`; no components, polls or mention changes |
 | Direct | The signed message as canonical JSON, decoded from the JWS payload: native carriage has no human text, so the owner approves the message itself |
+| A2A, MCP | The signed message as canonical JSON, then `\n\nA2A endpoint pinned by the operator:\n<endpoint>` (or `MCP endpoint…`): the owner approves the message and where it goes |
 
 All preview text refuses characters that render as nothing: controls, bidi and other
 format characters, default-ignorable code points (other variation selectors, Hangul
@@ -130,6 +132,8 @@ optional read-only X binding are implemented; see their sections below.
 | Binding | Ingest | Send | Carriage |
 | --- | --- | --- | --- |
 | `graph-teams` | Per-chat messages and joined-team channel messages | Existing pinned chats | `teams-card/0.1` |
+| A2A (`./a2a/send`) | None (the daemon's cloud listener receives A2A) | Operator-pinned peer endpoints | `a2a-data-part/1.0` |
+| MCP (`./mcp/send`) | None | One operator-pinned remote tool server per binding | `mcp-tool/2026-07-28` |
 
 Gmail notification triage labels recognised LinkedIn notification senders as
 `linkedin-proxy`, retaining the email provenance and an explicit unverified warning.
@@ -668,3 +672,52 @@ from the explanatory detail. Lookup still returns `unknown` on setup failures.
 The A-036 registry importer already corrects ODI email's provider to
 `google_workspace`, preserving the Microsoft provider for Teams. See the
 [Workspace allow-list runbook](../../docs/runbooks/workspace-allowlist.md) for admin setup.
+
+### A2A and MCP send carriage (Brief 60-80d / sst-ans.30)
+
+`./a2a/send` exports `createA2aSend(options)` and `./mcp/send` exports `createMcpSend(options)`.
+Both are executor-only send halves (layer lint refuses other importers, including the daemon)
+that carry a gate-released compact JWS, byte for byte, in the reference bindings' framing:
+
+- A2A: the reference `a2aRequest` JSON-RPC `SendMessage` body, with the message ID as both
+  JSON-RPC `id` and `messageId`, one data part `{ data: { bytes, mediaType }, mediaType }`
+  whose bytes are `{"format":"awp-jws-compact/0.1","jws":…}` as
+  `application/vnd.answerable.signed+json`, and the `A2A-Version: 1.0` and
+  `A2A-Extensions: https://w3id.org/jeswr/awp#message-format/v1` headers. A2A sends no
+  channel credential.
+- MCP (revision 2026-07-28): `server/discover`, then `tools/list`, then one
+  `tools/call` of `answerable_exchange` with the same copy as `arguments`. Discovery must
+  name the revision, a tools capability and a server name and version. The tool list
+  must be complete and hold exactly one tool, `answerable_exchange`, whose input and
+  output schemas equal the reference message schema. Its description is dropped
+  unread. Any other answer refuses before the call. All three requests carry
+  `Authorization: Bearer <TokenProvider.send access token>`. Each binding reaches one
+  tool server (`peer`), so the channel credential is used only with the server it was
+  issued for (TR-7).
+
+The wire (`application/vnd.jeswr.a2a-request+json` or `…mcp-request+json`) is the
+canonical JSON of `{ endpoint, request }`. The peer is selected by the signed
+`to.actor` from operator-pinned `PinnedPeer { actor, endpoint }` entries; message content,
+agent cards and responses never supply an endpoint. Endpoints must be absolute `https`
+URLs without credentials, query or fragment (`transport.allowLoopback` admits `http`
+loopback for tests only). The scoped fetch refuses redirects. `transmit` re-reads the
+wire, re-verifies the signature with the injected local `verify`, and requires
+the signed payload, the proposal and the request to agree before dispatch.
+
+Options: `{ account, verify, receiveReply, now?, maxResponseBytes?, transport? }`.
+Responses are read up to `maxResponseBytes` (default 64 KiB, at most 1 MiB). A
+larger declared or streamed body is cancelled, and the attempt stays uncertain.
+The response is carriage only (TR-8): HTTP status, A2A task state and MCP
+`isError` carry no verdict. The send half hands the bounded
+`CarriageResponse { status, headers, body }` and the `SentMessage { id, conversation,
+recipient, endpoint }` to `receiveReply`, which must pass any signed copy to the host's
+inbound gate correlated with `id` (TR-4) and report `{ admitted }`. An admitted reply,
+or a 2xx status with no admitted reply, is `accepted` (delivered). Any other
+outcome, including a hook failure, is uncertain. Neither path asserts
+that the peer acted. The daemon's `createCarriageReplies(gate)` supplies both hooks.
+
+The reference bindings make no idempotency guarantee, so neither send half advertises
+`lookup`, `finalAbsence` or `idempotentResend`: an unresolved attempt stays uncertain for
+the operator, and any retry the executor makes resends identical bytes under the same
+message ID. The base64 copy is bounded at 16 KiB (the reference string bound), so larger
+signed messages refuse before rendering.

@@ -68,3 +68,34 @@ export interface TokenProvider {
   read(account: AccountRef): Promise<ReadGrant>;
   send(account: AccountRef): Promise<SendGrant>;
 }
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+/** An operator-pinned peer. The endpoint never comes from message or response content. */
+export interface PinnedPeer {
+  /** The recipient actor IRI, matched against the signed message's `to.actor`. */
+  readonly actor: string;
+  /** The peer's HTTPS endpoint (plain HTTP only for loopback under `allowLoopback`). */
+  readonly endpoint: string;
+}
+/** A complete, bounded HTTP response from a peer. Carriage only: it carries no verdict (TR-8). */
+export interface CarriageResponse {
+  readonly status: number;
+  /** Response header values by lower-case name. */
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Uint8Array;
+}
+/** The message that was sent, from the verified signed message and the pinned peer. */
+export interface SentMessage {
+  readonly id: string;
+  readonly conversation: string;
+  readonly recipient: string;
+  readonly endpoint: string;
+}
+/**
+ * Trusted host hook that passes a peer's response to the host's inbound gate. It resolves
+ * `admitted: true` only when the gate admitted a signed reply whose signed `inReplyTo` is
+ * the sent message in the same conversation. Unsigned content is never a reply.
+ */
+export type ReplyIntake = (
+  response: CarriageResponse,
+  sent: SentMessage,
+) => Promise<{ readonly admitted: boolean }>;

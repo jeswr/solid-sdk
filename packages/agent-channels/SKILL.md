@@ -4,6 +4,7 @@ description: Use when working on the channel bindings and carriage profiles surf
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 
 # @jeswr/agent-channels
 
@@ -25,6 +26,18 @@ the message ID. Bind sender account, pinned chat and exact request in the approv
 wire. Reads retry 429/503 with injected sleep/clock under attempt and wait bounds;
 POST never retries because Graph chat sends have no idempotency key. No lookup or
 final absence is advertised. See the README for poll, byte and consent limits.
+
+Brief 60-80d implements the executor-only `./a2a/send` (`createA2aSend`) and
+`./mcp/send` (`createMcpSend`) over the shared internal `src/carriage-http.ts`. They
+must keep the reference `a2aRequest`/`mcpRequest` bodies and headers byte for byte
+(golden tests pin them). Endpoints come only from operator `PinnedPeer` config,
+selected by the signed `to.actor`. Every response is read under a byte bound and
+handed to the injected `receiveReply` hook: status, task state and `isError` are
+never a verdict (TR-8), and only the host gate's admission of a signed reply
+correlated with the sent ID (TR-4) counts. MCP checks discovery and the tool
+list before the call, and uses one tool server per binding (TR-7). Keep
+`lookup`/`idempotentResend` absent unless the reference gains an idempotency
+guarantee.
 
 Follow ADR-001 D4: Node >=24, ESM exports, workspace dependencies, strict TypeScript,
 Biome, and Vitest. Maintain 100% branches/functions/lines/statements coverage.
