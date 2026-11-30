@@ -369,8 +369,13 @@ test("the pinned gate key must be a valid public key record", async () => {
     await expect(loadGateKey(gateKey)).rejects.toThrow(/owned by this account/);
   }
   chmodSync(gateKey, 0o644);
-  chownSync(gateKey, 4242, 4242);
-  await expect(loadGateKey(gateKey)).rejects.toThrow(/owned by this account/);
+  // A key file owned by another account: chown needs root, so an unprivileged run (CI) uses a
+  // system file that another account owns instead.
+  let foreign = gateKey;
+  if (process.getuid?.() === 0) chownSync(gateKey, 4242, 4242);
+  else foreign = "/etc/passwd";
+  expect(statSync(foreign).uid).not.toBe(process.getuid?.());
+  await expect(loadGateKey(foreign)).rejects.toThrow(/owned by this account/);
 });
 
 test("the approve command refuses bad input before signing", async () => {
