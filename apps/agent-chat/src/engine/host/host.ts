@@ -924,9 +924,13 @@ export class EngineHost {
       const application = this.#application;
       const ask = this.#livePending().find((item) => item.kind === "face-check");
       if (!application || !ask || ask.kind !== "face-check") return blocked("missing-context");
+      if (!approvalJws) return blocked("approval-mismatch");
+      const approval = await shopper.preflightApproval(approvalJws);
+      if (!approval.ok && approval.reason !== "expired") return blocked(approval.reason);
       if (!this.#answersAsk(ask, approvalJws, "approve")) return blocked("approval-mismatch");
+      await this.#guard();
       const now = this.#now();
-      if (Date.parse(ask.expiresAt) <= now.getTime()) {
+      if (!approval.ok || Date.parse(ask.expiresAt) <= now.getTime()) {
         // Let the engine record the expired challenge.
         const result = await shopper.retryChallenge(ask.conversation);
         this.#application = undefined;
