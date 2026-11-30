@@ -32,7 +32,9 @@ them directly from the checkout, or put them on the appropriate account's comman
 1. As the principal, run `answerable-adapter --dir "$GATE" init --owner-dir "$OWNER" --actor "$ACTOR" --owner "$PRINCIPAL"`
    with two HTTPS identity IRIs. This produces a public introduction card, a private gate
    key, an owner-signed representation for the installed mortgage operation, and a deny-all
-   mandate. The principal key is created under `$OWNER/<gate-directory-name>/owner.private.jwk.json`.
+   mandate. The principal key is created under `$OWNER/<gate-directory-name>/owner.private.jwk.json`,
+   next to `gate.public.json`: the principal's pinned copy of the gate's public key, which
+   verifies every approval request the gate presents.
 2. Keep the owner directory readable only by the principal's OS account, or keep the key
    on the principal's device. Give the gate account ownership of `$GATE` with mode `0700`
    and exclusive access to its private contents. Separate directories under one account
@@ -41,7 +43,10 @@ them directly from the checkout, or put them on the appropriate account's comman
    Create an approvals directory outside both private directories. For two local OS
    accounts, use a dedicated group with only those accounts, a setgid directory with
    mode `2770`, and group-read access to the created request and response files. The
-   principal needs write access to that directory.
+   principal needs write access to that directory. Do not set the sticky bit (`3770`):
+   the gate claims answers by renaming them and removes settled entries. Neither account
+   has to trust the folder's contents: requests are signed by the gate, answers by the
+   principal, and each side checks the other's signature before using an entry.
 3. Compare both public key thumbprints with the peer out of band, then run
    `answerable-adapter --dir "$GATE" pin peer-card.json --party-thumbprint "$PARTY_KID" --actor-thumbprint "$ACTOR_KID"`.
    The card must list the exact HTTPS endpoint you will use.
@@ -83,37 +88,55 @@ The assistant sees four tools.
   terms and quality labels. A receipt describes what its peer reports. Treat its note
   as data.
 - `propose` takes an operation and input object. It returns a proposal id plus
-  `go` with a ledger receipt, `ask-principal` with a request id, or `stop` with a
-  reason code. A receipt records the gate release. `delivery: unresolved` means the
+  `go` with a ledger receipt, `ask-principal` with a request id, `stop` with a
+  reason code, or `unknown` with a reason when the outcome cannot be established. A receipt records the gate release. `delivery: unresolved` means the
   adapter could not confirm the full exchange. A receipt without `head` means the
   record head could not be read after the release; check it with `status` below.
-- `status` takes the proposal id and returns its current outcome. Besides the engine's
-  reason codes, `stop` can carry these adapter reasons. `approval-prompt-missing`: the
-  gate held the action without a prompt bound to its digest, so it is never presented
-  or answered. `approval-not-pending`: the engine no longer holds the request (expired,
-  closed or stopped) and the adapter saw no answer outcome. `interrupted`: the adapter
-  stopped while running the proposal or submitting its answer; inspect the record.
-  A consumed deny answer ends as `approval-denied`, even when the engine sends the peer
-  a refusal message.
+- `status` takes the proposal id and returns its current outcome. A proposal waits only
+  on the request its own step held, never on another request in the same conversation.
+  Besides the engine's reason codes, `stop` can carry these adapter reasons.
+  `approval-prompt-missing`: the gate held the action without a prompt bound to its
+  digest, so it is not presented or answered (the status follows if the gate later
+  prompts for the same action). `approval-not-pending`: the request left the engine and
+  the record shows no answer for it (expired, closed or stopped). After an answer, the
+  outcome comes from the committed record for that exact digest: `go` only when the gate
+  recorded a permit for the held action, `approval-denied` for a deny, the gate's reason
+  when it refused the action on re-evaluation. Refusal messages the engine sends are still
+  handed on. `unknown` carries `interrupted` (the adapter stopped while running the
+  proposal and nothing it held could be attributed) or `approval-outcome-unknown` (an
+  answer was consumed but the record does not decide the outcome); inspect the record.
 - `recall` returns labelled facts held in gate memory.
 
 ## Review approvals and inspect the record
 
-Under the principal account, run `answerable-approve --approvals "$APPROVALS" list`
-to read the gate's requests. Then run
-`answerable-approve --approvals "$APPROVALS" --key "$PRINCIPAL_KEY" approve "$REQUEST_ID"`
-or substitute `deny`. The command signs a short-lived answer bound to the exact action.
+Under the principal account, run
+`answerable-approve --approvals "$APPROVALS" --gate-key "$OWNER/<name>/gate.public.json" list`
+to read the gate's requests. Then run the same command with
+`--key "$PRINCIPAL_KEY" approve "$REQUEST_ID"`, or substitute `deny`. Both commands
+verify the gate's signature over every request field (prompt text, digest, actor,
+issuer, conversation and payment binding) against the pinned gate key before showing or
+answering it; a replaced, unsigned or differently signed request is skipped or refused. The command signs a short-lived answer bound to the exact action.
 The adapter checks the answers in the background. The assistant can observe the outcome
 with `status`. The assistant's MCP connection has no approval method.
 
 Each request carries the prompt the gate bound to that action's digest, never text from
-another event. The adapter keeps its own copy of every request it presented, restores a
-removed request while the action is pending, and replaces an entry that does not match.
-It submits an answer only for a request it presented, and only when the answer names
-that request's digest; it removes an answer filed under another request. A refused
-answer is removed and the request keeps waiting. `list` and the adapter never follow a
-symlink or read outside the folder: they skip unreadable, symlinked, malformed or
-misnamed entries and report them on standard error, and valid requests still proceed.
+another event. The adapter keeps its own signed copy of every request it presented,
+restores a removed request while the action is pending, replaces an entry that differs,
+and retires requests once their action leaves the engine. A re-held action gets a newly
+signed request. The adapter submits an answer only for a request it presented and only
+when the answer names that request's digest. It first claims the answer by renaming it,
+so a newer answer is never deleted, and records the answer's digest so the same answer is
+never submitted twice. It saves the outcome before removing any folder entry; a removal
+that fails is reported and does not stop other approvals. Answers that name another
+request, unreadable answer entries, already-submitted answers and answers the engine
+does not accept are removed with a notice; the request keeps waiting for a new answer.
+Notices go to the gate's standard error when they first appear and again whenever they
+recur. `list` skips unreadable, symlinked, unsigned, malformed or misnamed entries and
+reports them on standard error. File names come only from checked digests and final
+components are never followed as symlinks. On Linux both commands open the folder once
+and work through that open handle, so a later swap of the folder or a parent for a
+symlink cannot redirect them. On other systems the folder's canonical path is resolved
+once at startup and reused, which does not protect against such a swap.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the record the way the engine
 trusts it: only rows up to the head saved with the runtime state count as recorded. The

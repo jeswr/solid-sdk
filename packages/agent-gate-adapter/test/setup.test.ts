@@ -27,9 +27,11 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test } from "vitest";
+import { loadGateKey } from "../src/approvals.js";
 import { loadPrincipalKey } from "../src/approve.js";
 import {
   denyAll,
+  gateKeyPath,
   init,
   installMandate,
   ledgerFile,
@@ -60,6 +62,12 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     expect(existsSync(join(directory, "keys", "owner.private.jwk.json"))).toBe(false);
     const keyPath = join(ownerDir, "gate", "owner.private.jwk.json");
     expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+    // The principal's pinned copy of the gate key verifies the gate's approval requests.
+    expect(await loadGateKey(gateKeyPath(ownerDir, "gate"))).toEqual({
+      kid: stored.actorKey.kid,
+      alg: stored.actorKey.alg,
+      publicJwk: stored.actorKey.publicJwk,
+    });
     const principal = await loadPrincipalKey(keyPath);
 
     const peer = await provisionAgent({
@@ -175,6 +183,30 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     } finally {
       reloaded.close();
     }
+    // A row past the checkpoint stored physically before it: the engine refuses that prefix.
+    const original = readFileSync(ledgerFile(directory), "utf8");
+    const blocks: string[] = [];
+    let block = "";
+    for (const line of original.split(/(?<=\n)/)) {
+      block += line;
+      if (line.includes("<https://w3id.org/jeswr/awp#entryHash>")) {
+        blocks.push(block);
+        block = "";
+      }
+    }
+    const at = new FileLedger(ledgerFile(directory))
+      .entries()
+      .findIndex(({ seq }) => seq === saved.head.seq);
+    const [moved] = blocks.splice(at + 1, 1);
+    blocks.splice(at, 0, moved ?? "");
+    writeFileSync(ledgerFile(directory), blocks.join("") + block);
+    expect(ledgerStatus(directory)).toMatchObject({
+      ok: false,
+      ledger: { ok: false },
+      uncommitted: { recoverable: false },
+    });
+    writeFileSync(ledgerFile(directory), original);
+    expect(ledgerStatus(directory)).toMatchObject({ uncommitted: { recoverable: true } });
     // Without any saved checkpoint every row is uncommitted and the engine cannot resume.
     rmSync(stateFile(directory));
     expect(ledgerStatus(directory)).toMatchObject({

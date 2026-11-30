@@ -21,6 +21,8 @@ import {
 import {
   FileLedger,
   LEDGER_GENESIS,
+  type LedgerEntry,
+  type LedgerHead,
   verifyLedgerAtHead,
 } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore, readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
@@ -93,6 +95,9 @@ export function denyAll({
 }
 
 const custodyFile = (directory: string) => join(directory, "custody.json");
+/** Where `init` puts the principal's pinned copy of the gate's public request-signing key. */
+export const gateKeyPath = (ownerDir: string, name: string) =>
+  join(dirname(ownerKeyPath(ownerDir, name)), "gate.public.json");
 
 export function requireSeparatePrincipal(directory: string) {
   const uid = process.getuid?.();
@@ -129,6 +134,9 @@ export async function init(directory: string, ownerDir: string, actor: string, o
   mkdirSync(dir, { mode: 0o700 });
   await saveAgent(dirname(dir), gate, [CONFIG_ED25519], { ownerDir: custody });
   writeLocal(custodyFile(dir), JSON.stringify({ principalUid }));
+  // The principal's pinned copy of the gate key, which verifies the gate's approval requests.
+  const { kid, alg, publicJwk } = gate.actorKey;
+  writeLocal(gateKeyPath(custody, name), JSON.stringify({ kid, alg, publicJwk }), 0o644);
 }
 
 export function gateDirectory(directory: string) {
@@ -202,22 +210,19 @@ export async function installMandate(directory: string, path: string) {
 }
 
 /**
- * Verify the record the way the engine trusts it: only rows up to the checkpoint saved with the
- * runtime state are recorded. Rows past it (a crash between a ledger append and the state save)
- * are reported as an uncommitted tail, never counted as recorded, and make the status not ok.
- * The engine drops such a tail when it next writes, and only when a saved checkpoint exists.
+ * Assess retained rows (oldest first, as stored) against the checkpoint saved with the runtime
+ * state, the way the engine does. The recorded prefix is the physical prefix through the saved
+ * checkpoint row, verified to end at that head; rows after it are an uncommitted tail, never
+ * counted as recorded. `recoverable` holds only when the engine would drop that tail and resume:
+ * a saved checkpoint exists, the prefix verifies, and every tail row is past the checkpoint
+ * (otherwise `FileLedger.recoverUncommittedSuffix` refuses the interleaved rows).
  */
-export function ledgerStatus(directory: string) {
-  const saved = readRuntimeStateFile(stateFile(directory)).ledgerAuditHead;
+export function assessLedger(rows: readonly LedgerEntry[], saved: LedgerHead | undefined) {
   const head = saved ?? LEDGER_GENESIS;
-  const ledger = new FileLedger(ledgerFile(directory));
-  const ledgerHead = ledger.head();
-  const rows = ledger.entries();
-  const committed = verifyLedgerAtHead(
-    rows.filter(({ seq }) => seq <= head.seq),
-    head,
-  );
-  const tail = rows.filter(({ seq }) => seq > head.seq);
+  const at = head.seq === 0 ? -1 : rows.findIndex(({ seq }) => seq === head.seq);
+  const prefix = head.seq === 0 ? [] : at < 0 ? rows : rows.slice(0, at + 1);
+  const committed = verifyLedgerAtHead(prefix, head);
+  const tail = head.seq === 0 ? rows : at < 0 ? [] : rows.slice(at + 1);
   const first = tail[0];
   const last = tail.at(-1);
   const uncommitted =
@@ -226,14 +231,23 @@ export function ledgerStatus(directory: string) {
           rows: tail.length,
           fromSeq: first.seq,
           toSeq: last.seq,
-          recoverable: saved !== undefined && committed.ok,
+          recoverable:
+            saved !== undefined && committed.ok && tail.every(({ seq }) => seq > head.seq),
         }
       : undefined;
+  return { ok: committed.ok && !uncommitted, head, ledger: committed, uncommitted };
+}
+
+/** Verify the gate's record as the engine trusts it. See `assessLedger`. */
+export function ledgerStatus(directory: string) {
+  const saved = readRuntimeStateFile(stateFile(directory)).ledgerAuditHead;
+  const ledger = new FileLedger(ledgerFile(directory));
+  const { ok, head, ledger: check, uncommitted } = assessLedger(ledger.entries(), saved);
   return {
-    ok: committed.ok && !uncommitted,
+    ok,
     head,
-    ledgerHead,
-    ledger: committed,
+    ledgerHead: ledger.head(),
+    ledger: check,
     ...(uncommitted ? { uncommitted } : {}),
   };
 }

@@ -11,14 +11,15 @@ import {
   approvalRequest,
   approvalsDirectory,
   listRequests,
+  loadGateKey,
   printable,
   writeAnswer,
 } from "./approvals.js";
 import { readLocal } from "./files.js";
 
 const answerLifetimeMs = 5 * 60_000;
-const usage = `answerable-approve --approvals DIR list
-answerable-approve --approvals DIR --key FILE approve|deny REQUEST_ID`;
+const usage = `answerable-approve --approvals DIR --gate-key FILE list
+answerable-approve --approvals DIR --gate-key FILE --key FILE approve|deny REQUEST_ID`;
 
 export async function loadPrincipalKey(keyPath: string): Promise<SigningKey> {
   const { jwk, alg } = JSON.parse(readLocal(keyPath, 16 * 1024, true));
@@ -58,6 +59,7 @@ export async function approvalCli(args: string[]) {
     allowPositionals: true,
     options: {
       approvals: { type: "string" },
+      "gate-key": { type: "string" },
       key: { type: "string" },
       help: { type: "boolean" },
     },
@@ -67,14 +69,18 @@ export async function approvalCli(args: string[]) {
     return;
   }
   const directory = approvalsDirectory(values.approvals);
+  if (!values["gate-key"]) throw new Error("Missing --gate-key");
+  // Requests are shown and answered only after the gate's signature over all of their fields
+  // verifies against the gate key the principal pinned at provisioning.
+  const gateKey = await loadGateKey(values["gate-key"]);
   if (command === "list" && !id) {
-    const { requests, skipped } = listRequests(directory);
+    const { requests, skipped } = await listRequests(directory, gateKey);
     for (const request of requests) console.log(printable(JSON.stringify(request)));
     for (const { entry, reason } of skipped) console.error(`Skipped ${entry}: ${reason}`);
     return;
   }
   if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);
-  const request = approvalRequest(directory, id);
+  const request = await approvalRequest(directory, id, gateKey);
   if (!request) throw new Error("No such approval request");
   if (!values.key) throw new Error("Missing --key");
   await answerRequest(directory, request, await loadPrincipalKey(values.key), command);

@@ -305,10 +305,15 @@ test("MCP framing serves a line at the 64 KiB limit and stops at one byte over",
       id: 1,
       result: {},
     });
-    // Split across chunks, with no newline yet: the limit applies before any parsing.
-    input.write(request(64 * 1024).slice(0, 40_000));
-    input.write(`${request(64 * 1024 + 1).slice(40_000)}\n`);
+    // The excess byte arrives with no newline, split across chunks, while the input stays open:
+    // the limit applies before any delimiter or parsing.
+    const over = request(64 * 1024 + 1).slice(0, 64 * 1024 + 1);
+    input.write(over.slice(0, 40_000));
+    input.write(over.slice(40_000));
     await expect(done).rejects.toThrow(/line limit/);
+    expect(input.writableEnded).toBe(false);
+    expect(over.includes("\n")).toBe(false);
+    input.destroy();
     output.end();
   } finally {
     await fixture.close();

@@ -155,6 +155,7 @@ export async function adapterCli(args: string[]) {
         allowedOnward: values["allow-onward"] ?? [],
       });
       const { prompts, sink } = approvalPrompts(undefined, dir);
+      const ledger = new FileLedger(ledgerFile(dir));
       runtime = await AgentRuntime.create({
         identity: stored.identity,
         actorKeys: [stored.actorKey],
@@ -164,7 +165,7 @@ export async function adapterCli(args: string[]) {
         handlers: [handler],
         trust,
         store,
-        ledger: new FileLedger(ledgerFile(dir)),
+        ledger,
         gates: { sink, taskId: "urn:gate-adapter:mortgage-preview" },
       });
       if (wallet.length)
@@ -181,21 +182,23 @@ export async function adapterCli(args: string[]) {
         prompts,
         carry,
         operations: mortgageOperations(runtime, { actor, party: peer.party }, configuration),
+        requestKey: stored.actorKey,
+        ledger,
         receipts: handler.receipts,
       });
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
-      const reported = new Set<string>();
+      // A notice is printed when it first appears and again whenever it recurs after a poll
+      // without it, so repeated tampering stays visible without repeating every tick.
+      let reported = new Set<string>();
       timer = setInterval(() => {
         if (!polling)
           polling = host
             .pollApprovals()
             .then((notices) => {
               for (const notice of notices)
-                if (!reported.has(notice)) {
-                  reported.add(notice);
-                  process.stderr.write(`Approval entry: ${notice}\n`);
-                }
+                if (!reported.has(notice)) process.stderr.write(`Approval entry: ${notice}\n`);
+              reported = new Set(notices);
             })
             .catch(() => {
               process.stderr.write("Approval polling failed\n");

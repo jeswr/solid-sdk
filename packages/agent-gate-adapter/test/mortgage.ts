@@ -313,6 +313,8 @@ export async function mortgageFixture({
     prompts: auth.prompts,
     operations,
     carry,
+    requestKey: applicantActor,
+    ledger,
     receipts: handler.receipts,
     newProposalId: () => uuid(++proposalSequence),
   });
@@ -429,7 +431,7 @@ export async function mortgageFixture({
     key: typeof applicantKey,
     decision: "approve" | "deny" = "approve",
   ) {
-    const pending = approvalRequest(approvals, id);
+    const pending = await approvalRequest(approvals, id, applicantActor);
     expect(pending?.text).toMatch(/May I share them\?/);
     if (!pending) throw new Error("No approval request");
     recorder.step(3);
@@ -466,6 +468,7 @@ export async function mortgageFixture({
   return {
     adapter,
     approvals,
+    gateKey: applicantActor,
     applicantKey,
     forgerKey,
     requests,
@@ -493,6 +496,7 @@ export async function mortgageFixture({
         writeFileSync(fixturePath, `${JSON.stringify(observed, null, 2)}\n`);
       expect(observed).toEqual(JSON.parse(readFileSync(fixturePath, "utf8")));
     },
+    ledgerEntries: () => ledger.entries(),
     paymentCalls: () => payments,
     inboundStopped: () =>
       recorder
