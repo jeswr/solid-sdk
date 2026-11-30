@@ -36,6 +36,7 @@ import {
 } from "@jeswr/agent-reference";
 import type { A2A_BINDING } from "@jeswr/agent-reference/bindings/a2a";
 import type { ByteMessage, HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
+import type { ChannelToken, MCP_BINDING } from "@jeswr/agent-reference/bindings/mcp";
 import {
   LEDGER_GENESIS,
   type LedgerHead,
@@ -94,6 +95,23 @@ type CarriageInput =
   | {
       binding: typeof A2A_BINDING;
       delivery: { carriage: "a2a-request"; frame: HttpExchange };
+    }
+  // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+  // A peer's response to a message this gate released. `replyTo` is the sent message ID; the
+  // runtime admits only a signed reply whose signed inReplyTo names it, in its conversation,
+  // from the actor it was sent to (TR-4). `token` carries only the pinned resource (TR-7).
+  | {
+      binding: typeof A2A_BINDING;
+      delivery: { carriage: "a2a-result"; frame: HttpExchange; replyTo: string };
+    }
+  | {
+      binding: typeof MCP_BINDING;
+      delivery: {
+        carriage: "mcp-result";
+        frame: HttpExchange;
+        token: ChannelToken;
+        replyTo: string;
+      };
     }
   | { binding: "direct-http"; delivery: ByteMessage };
 type InboundInput = CheckInput | ParseRefusalInput | CarriageInput;
@@ -309,6 +327,8 @@ function inboundAddress(input: InboundInput) {
           path,
           headers["A2A-Version"] ?? null,
           headers["A2A-Extensions"] ?? null,
+          // Responses are scoped to the message they answer; request keys are unchanged.
+          ...("replyTo" in delivery ? [delivery.carriage, delivery.replyTo] : []),
         ]),
       };
     }
@@ -644,6 +664,8 @@ export function createGate(
           await rt.receive(delivery ?? { format: "awp-jws-compact/0.1", jws }, {
             binding,
             admissionReceipt,
+            // The runtime's local HTTP correlation check: a response must answer this send.
+            ...(delivery && "replyTo" in delivery && { directHttp: { replyTo: delivery.replyTo } }),
             checkEmailParity: () =>
               parityMismatch
                 ? "The readable channel copy does not match the structured message."
