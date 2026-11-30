@@ -112,10 +112,10 @@ import {
   recordRequestSchema,
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
+import { verifiedImplementationRecord } from "../mechanisms/implementation-record.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
 import {
-  checkPinnedRecord,
   generateSigningKey,
   type KeyAlg,
   type SigningKey,
@@ -4627,37 +4627,7 @@ export class AgentRuntime {
 
   /** Verify the only public JWS carried inline in an implementation activation row. */
   private async verifiedImplementationRecord(entry: LedgerRangeEntry): Promise<boolean> {
-    if (
-      entry.record?.type !== "implementation-statement" ||
-      entry.record.producer === "core" ||
-      entry.sealVersion !== 2
-    )
-      return false;
-    const { jws, kid, publicJwk, id, digest } = entry.record;
-    if (
-      typeof jws !== "string" ||
-      typeof kid !== "string" ||
-      typeof id !== "string" ||
-      digest !== entry.statement ||
-      !publicJwk ||
-      typeof publicJwk !== "object"
-    )
-      return false;
-    const jwk = publicJwk as JWK;
-    const alg: KeyAlg | undefined =
-      jwk.crv === "Ed25519" ? "EdDSA" : jwk.crv === "P-256" ? "ES256" : undefined;
-    if (!alg) return false;
-    const key = { kid, alg, publicJwk: jwk };
-    if (!(await checkPinnedRecord(key))) return false;
-    const checked = await verifyCompact(jws, {
-      typ: TYP.implementation,
-      limits: RECORD_LIMITS,
-      allowedAlgs: [alg],
-      resolve: (requested) => (requested === kid ? key : undefined),
-    });
-    if (checked.outcome !== "valid" || digestOf(checked.payload) !== digest) return false;
-    const statement = checked.payload as ImplementationStatement;
-    return statement.id === id && statement.issuer === this.identity.actor && statement.key === kid;
+    return verifiedImplementationRecord(entry, this.identity.actor, RECORD_LIMITS);
   }
 
   /** Whole-record rows may repeat original statements. Inspect both the row and its proof. */
