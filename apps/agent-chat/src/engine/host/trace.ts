@@ -1,7 +1,24 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
 import type { TraceEvent } from "@jeswr/agent-reference/host";
-import type { ActivityChecks, ActivityEntry } from "../types.js";
+import { type ActivityChecks, type ActivityEntry, SAVED_HISTORY } from "../types.js";
 import type { EngineHost } from "./host.js";
+
+export function traceForExport(events: readonly TraceEvent[], savedThrough: number): TraceEvent[] {
+  return events.map((event) => {
+    if (
+      event.seq > savedThrough ||
+      (!event.verdict &&
+        !event.outcome &&
+        !event.settlement &&
+        !event.packet &&
+        !event.fact &&
+        !event.approvalDecision)
+    )
+      return event;
+    const { seq, step, agent } = event;
+    return { seq, step, agent, part: "record", kind: "record", caption: SAVED_HISTORY };
+  });
+}
 
 export function compactTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
   return {
@@ -152,7 +169,11 @@ function purchaseGates(events: readonly TraceEvent[], orderRef: string | undefin
 
 export type TraceLink = Pick<ActivityEntry, "filter" | "traceSeq" | "digest" | "orderRef">;
 
-export function traceChecks(events: readonly TraceEvent[], entry: TraceLink): ActivityChecks {
+export function traceChecks(
+  events: readonly TraceEvent[],
+  entry: TraceLink,
+  savedThrough = 0,
+): ActivityChecks {
   const errand = events.filter(({ agent }) => agent === "errand");
   const purchase = entry.filter === "purchases";
   const gates = purchase ? purchaseGates(errand, entry.orderRef) : undefined;
@@ -207,7 +228,16 @@ export function traceChecks(events: readonly TraceEvent[], entry: TraceLink): Ac
         verdict !== "pass" ||
         /^P[1-8]$/.test(check) ||
         check === "receipt")
-        ? [{ seq, check, verdict, reason, caption }]
+        ? [
+            {
+              seq,
+              check,
+              verdict,
+              reason,
+              caption,
+              ...(seq <= savedThrough && verdict === "pass" ? { savedHistory: true } : {}),
+            },
+          ]
         : [],
     );
   };

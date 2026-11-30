@@ -8,7 +8,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Claude Opus 5.5 (demo fixtures)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
-import { type Money, money } from "@jeswr/agent-consent";
+import { isMoney, type Money, money } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
   BALANCE_OP,
@@ -62,14 +62,17 @@ import {
 import {
   CompactSign,
   calculateJwkThumbprint,
+  compactVerify,
   decodeJwt,
+  decodeProtectedHeader,
   exportJWK,
   generateKeyPair,
+  importJWK,
   type JWK,
 } from "jose";
 import { AGENT_NAME, PRINCIPAL } from "../presentation.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
-import { type EngineSnapshot, runtimeCursor } from "./persist.js";
+import { type EngineSnapshot, runtimeCursor, type SettledPurchase } from "./persist.js";
 
 export interface Store {
   readonly id: string;
@@ -300,6 +303,9 @@ const cast = [
   },
 ];
 const accounts = stores.map(({ account }) => account);
+export const isMerchant = (id: string) => stores.some((store) => store.id === id);
+type MerchantKeys = { actorKey: SigningKey; ownerKey: SigningKey };
+export type MerchantSessionKeys = Map<string, MerchantKeys>;
 
 type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 type Context = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[0];
@@ -432,6 +438,7 @@ export async function createWorld(
   recorder: TraceRecorder,
   now: () => Date,
   saved?: EngineSnapshot,
+  merchantKeys: MerchantSessionKeys = new Map(),
 ) {
   if (principal.publicKey.d !== undefined)
     throw new TypeError("The host requires a public principal key");
@@ -449,14 +456,27 @@ export async function createWorld(
   const people = await Promise.all(
     cast.map(async (party) => {
       const checkpoint = saved?.runtimes[party.id];
-      if (saved && (!checkpoint || !!checkpoint.ownerKey !== (party.id !== SAM)))
+      const merchant = isMerchant(party.id);
+      if (
+        saved &&
+        (!checkpoint ||
+          (merchant
+            ? !!checkpoint.actorKey !== !!checkpoint.ownerKey
+            : !checkpoint.actorKey || !!checkpoint.ownerKey !== (party.id !== SAM)))
+      )
         throw new Error("Missing runtime or counterparty key");
+      const cursor = await runtimeCursor(checkpoint);
+      const cached = merchant ? merchantKeys.get(party.id) : undefined;
+      const actorKey = checkpoint?.actorKey ?? cached?.actorKey ?? (await newKey());
+      const ownerKey =
+        checkpoint?.ownerKey ?? cached?.ownerKey ?? (party.id === SAM ? undefined : await newKey());
+      if (merchant && ownerKey) merchantKeys.set(party.id, { actorKey, ownerKey });
       return {
         ...party,
         checkpoint,
-        cursor: await runtimeCursor(checkpoint),
-        actorKey: checkpoint?.actorKey ?? (await newKey()),
-        ownerKey: checkpoint?.ownerKey ?? (party.id === SAM ? undefined : await newKey()),
+        cursor,
+        actorKey,
+        ownerKey,
       };
     }),
   );
@@ -467,6 +487,19 @@ export async function createWorld(
       ...(ownerKey ? [{ ...publicKey(ownerKey), role: "party" as const, subject: id }] : []),
     ]),
   ];
+  const purchase = saved?.purchase;
+  const proof = purchase?.payment && purchase.merchantProof;
+  if (proof) {
+    const merchant = people.find(({ id }) => id === productById(purchase.productId).store);
+    const shopper = people.find(({ id }) => id === SAM);
+    if (
+      merchant &&
+      isMerchant(merchant.id) &&
+      merchant.actorKey.kid !== proof.kid &&
+      shopper?.cursor.verifiedKey(merchant.actor, proof.kid)
+    )
+      keys.push({ ...proof, role: "actor", subject: merchant.actor, party: merchant.id });
+  }
 
   const retailRoot: TrustResolverOptions["root"] = {
     id: "urn:errand:retail-root",
@@ -834,16 +867,22 @@ export async function createWorld(
             })),
           ],
         });
+        const rotated =
+          checkpoint &&
+          isMerchant(id) &&
+          ownerKey &&
+          decodeProtectedHeader(checkpoint.mandate).kid !== ownerKey.kid;
+        const renewedMandate = rotated && decodeJwt<OwnerMandate>(checkpoint.mandate);
         const mandateJws =
-          checkpoint?.mandate ??
+          (!rotated ? checkpoint?.mandate : undefined) ??
           (ownerKey
             ? await signMandate(
                 ownerKey,
                 mandateOf("errand-counterparty", [...(counterpartyRules.get(id) ?? [])])({
                   owner: id,
                   actor,
-                  validFrom,
-                  validUntil,
+                  validFrom: renewedMandate ? renewedMandate.validFrom : validFrom,
+                  validUntil: renewedMandate ? renewedMandate.validUntil : validUntil,
                 }),
               )
             : undefined);
@@ -859,15 +898,11 @@ export async function createWorld(
           issuedAt: validFrom,
         };
         const representationJws =
-          checkpoint?.representation ??
+          (!rotated ? checkpoint?.representation : undefined) ??
           (ownerKey
             ? await localSign(ownerKey, "awp-representation+jws", representation)
             : undefined);
-        const savedGrant = checkpoint
-          ? cursor.ledger
-              .entries()
-              .findLast(({ record }) => record.type === "grant" && record.kind === "owner-mandate")
-          : undefined;
+        const savedGrant = checkpoint ? cursor.mandateGrant : undefined;
         if (
           checkpoint &&
           id === SAM &&
@@ -979,7 +1014,6 @@ export async function createWorld(
             : {}),
         };
         const runtime = await cursor.createRuntime({
-          savedGrant,
           identity: { actor, party: id },
           actorKeys: [actorKey],
           trust,
@@ -1006,26 +1040,12 @@ export async function createWorld(
           newId: newUrn,
           effects: effects.get(id) ?? [],
         });
-        const { revoked } = runtime.mandateStatus();
-        const revocation =
-          savedGrant &&
-          cursor.ledger
-            .entries()
-            .findLast(
-              ({ record }) =>
-                record.type === "mandate-revoked" &&
-                record.producer !== "core" &&
-                record.mandate === savedGrant.record.id &&
-                record.digest === savedGrant.record.digest,
-            );
-        if (revoked !== !!revocation)
-          throw new Error("The saved mandate revocation does not match the ledger");
-        let digest = runtime.activeMandateDigest();
-        if (revocation && mandateJws) {
-          const mandate = decodeJwt<OwnerMandate>(mandateJws);
-          if (revocation.record.version === mandate.version) digest = digestOf(mandate);
-          if (id === SAM) currentMandate = undefined;
-        }
+        const { loaded, revoked } = runtime.mandateStatus();
+        const digest =
+          loaded && revoked && mandateJws
+            ? digestOf(decodeJwt(mandateJws))
+            : runtime.activeMandateDigest();
+        if (revoked && id === SAM) currentMandate = undefined;
         if (
           ((ownerKey || mandateJws) && !digest) ||
           (checkpoint && digest !== savedGrant?.record.digest)
@@ -1098,6 +1118,82 @@ export async function createWorld(
   }
 
   const shopper = party(SAM).runtime;
+  const displayable = (purchase: SettledPurchase) => {
+    const receipt = purchase?.receipt;
+    return (
+      typeof purchase?.at === "string" &&
+      !!receipt &&
+      typeof receipt.orderRef === "string" &&
+      typeof receipt.store === "string" &&
+      typeof receipt.storeId === "string" &&
+      isMoney(receipt.total) &&
+      Array.isArray(receipt.items) &&
+      receipt.items.every((item) => typeof item?.name === "string" && isMoney(item.price))
+    );
+  };
+  async function restoreReceipts(purchases: readonly SettledPurchase[]) {
+    const { cursor } = party(SAM);
+    const records = cursor.ledger
+      .entries()
+      .flatMap(({ record }) => (record.producer === "core" ? [] : [record]));
+    const verified = new Set(
+      records
+        .filter(
+          (record) =>
+            record.type === "verification" &&
+            record.outcome === "valid" &&
+            record.attributedTo === PROVIDER,
+        )
+        .map(({ protectedObject }) => protectedObject),
+    );
+    const recorded = new Map(
+      records
+        .filter(({ type }) => type === "payment-receipt-recorded")
+        .map((record) => [record.receipt, record]),
+    );
+    const { publicJwk, kid, alg } = source(PROVIDER);
+    const key = await importJWK(publicJwk, alg);
+    return Promise.all(
+      purchases.filter(displayable).map(async ({ savedHistory: _saved, ...purchase }) => {
+        const { receipt, receiptJws } = purchase;
+        if (typeof receiptJws === "string" && verified.has(digestContent(receiptJws))) {
+          try {
+            const { protectedHeader } = await compactVerify(receiptJws, key, { algorithms: [alg] });
+            const { issuer, subject, claimType, payment } = decodeJwt<{
+              claimType?: string;
+              payment?: {
+                id: string;
+                ledgerReference: string;
+                paymentAbout?: { id: string; paymentObject: string };
+                paymentRecipient: string;
+                price: string;
+                priceCurrency: string;
+              };
+            }>(receiptJws);
+            const row = recorded.get(payment?.id);
+            if (
+              protectedHeader.kid === kid &&
+              protectedHeader.typ === "awp-statement+jws" &&
+              issuer === PROVIDER &&
+              subject === SAM &&
+              claimType === "payment-receipt" &&
+              row &&
+              payment?.ledgerReference === row.ledgerReference &&
+              payment?.paymentAbout?.id === row.order &&
+              payment?.paymentAbout?.paymentObject === receipt.orderRef &&
+              payment?.paymentRecipient === receipt.storeId &&
+              payment?.priceCurrency === receipt.total.currency &&
+              money(payment.price, payment.priceCurrency).minor === receipt.total.minor
+            )
+              return { ...purchase, restored: true };
+          } catch {
+            // Keep the displayed receipt as saved history.
+          }
+        }
+        return { ...purchase, restored: true, savedHistory: true };
+      }),
+    );
+  }
   async function prepareIndex() {
     await party(INDEX.party).runtime.admitStatements(productRecords, {
       task: PURPOSE,
@@ -1205,6 +1301,7 @@ export async function createWorld(
     requested: (conversation: string) => requested.get(conversation) ?? [],
     returnedProducts: () => productSearchHandler.returned.splice(0),
     shopper,
+    restoreReceipts,
     initialMandate: savedShopperMandate ?? freshMandate,
     shopperMandateJws,
     shopperRepresentationJws: party(SAM).representationJws,

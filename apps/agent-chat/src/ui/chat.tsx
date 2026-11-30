@@ -4,13 +4,14 @@ import { formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
 import { AGENT_NAME, PRINCIPAL } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type {
-  ActivityCheck,
-  ActivityChecks,
-  ActivityEntry,
-  ChatMessage,
-  EngineState,
-  ProductView,
+import {
+  type ActivityCheck,
+  type ActivityChecks,
+  type ActivityEntry,
+  type ChatMessage,
+  type EngineState,
+  type ProductView,
+  SAVED_HISTORY,
 } from "../engine/types.js";
 import { useSigning } from "./approval.js";
 import { Icon, ProductArt, Seal } from "./art.js";
@@ -40,7 +41,7 @@ export function CheckList({ checks }: { checks: readonly ActivityCheck[] }) {
         return (
           <li key={check.seq} className={tone}>
             <span className={`glyph ${tone}`} aria-hidden="true">
-              {CHECK_MARK[check.verdict]}
+              {check.savedHistory ? "–" : CHECK_MARK[check.verdict]}
             </span>
             <span>
               <strong>{check.caption}</strong>
@@ -49,6 +50,7 @@ export function CheckList({ checks }: { checks: readonly ActivityCheck[] }) {
               <code>
                 {check.check} · {check.reason}
               </code>
+              {check.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
           </li>
         );
@@ -365,7 +367,13 @@ function Message({
             </dl>
             {checks}
             <div className="authority">
-              <Icon name="check" size={16} /> {m.authority}
+              {m.savedHistory ? (
+                SAVED_HISTORY
+              ) : (
+                <>
+                  <Icon name="check" size={16} /> {m.authority}
+                </>
+              )}
               <span className="links">
                 <button type="button" className="link-btn" onClick={() => onWhy(m.recordId)}>
                   Why
@@ -382,7 +390,7 @@ function Message({
       return (
         <div className="msg indent">
           <span className={`limit-chip ${m.tone}`}>
-            <Icon name="check" size={15} />
+            {!m.savedHistory && <Icon name="check" size={15} />}
             <span>
               {m.label}:{" "}
               <span className="num">
@@ -391,6 +399,7 @@ function Message({
               used
               {m.tone === "ask" &&
                 `, ${formatMoney({ minor: m.limit.minor - m.used.minor, currency: m.limit.currency })} left`}
+              {m.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
           </span>
         </div>

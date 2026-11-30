@@ -5,6 +5,8 @@ import type { Fact, Money, Outcome } from "@jeswr/agent-consent";
 import type { TraceEvent } from "@jeswr/agent-reference/host";
 import type { ApprovalView, LimitView, MandateRuleView } from "./engine.js";
 
+export const SAVED_HISTORY = "Shown from saved history. Not re-checked on this device.";
+
 export interface ProductView {
   readonly id: string;
   readonly name: string;
@@ -57,6 +59,7 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
       readonly orderRef: string;
       readonly authority: string;
       readonly recordId: string;
+      readonly savedHistory?: boolean;
     }
   | {
       readonly type: "limit-chip";
@@ -65,6 +68,7 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
       readonly used: Money;
       readonly limit: Money;
       readonly tone: "go" | "ask";
+      readonly savedHistory?: boolean;
     }
   | {
       readonly type: "progress";
@@ -121,7 +125,7 @@ export interface Chat {
 }
 
 export type ActivityCheck = Pick<TraceEvent, "seq" | "caption"> &
-  Required<Pick<TraceEvent, "check" | "verdict" | "reason">>;
+  Required<Pick<TraceEvent, "check" | "verdict" | "reason">> & { readonly savedHistory?: boolean };
 
 export interface ActivityChecks {
   readonly outbound: readonly ActivityCheck[];
@@ -144,6 +148,7 @@ export interface ActivityEntry {
   /** Completed purchase evidence, committed with the ledger and chat receipt. */
   readonly orderRef?: string;
   readonly receiptJws?: string;
+  readonly savedHistory?: boolean;
 }
 
 export interface PendingApproval {
