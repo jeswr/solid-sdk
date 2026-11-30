@@ -76,6 +76,7 @@ export const GENERIC_SECTIONS = [
   "paymentReleases",
   "principalControl",
   "senderWindows",
+  "configurationEvictionTimes",
   "taskBudgets",
 ] as const satisfies readonly (keyof RuntimeState)[];
 
@@ -112,6 +113,7 @@ const sections = [...Object.keys(typedSections), ...GENERIC_SECTIONS].sort() as 
 const arraySections: ReadonlySet<Section> = new Set([
   "descriptionAddresses",
   "configurationEvictions",
+  "configurationEvictionTimes",
   "trustPins",
   "revokedMandates",
 ]);
@@ -123,6 +125,7 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "taskBudgets",
   "strongestConfigurations",
   "configurationEvictions",
+  "configurationEvictionTimes",
   "configurationHolds",
   "configurationRefusals",
   "mandateVersions",

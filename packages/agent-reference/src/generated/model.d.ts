@@ -8,12 +8,14 @@ import type { Store } from "n3";
 export interface ConfigurationMemoryEvictionData {
   "at": Date;
   "lastSeenAt": Date;
+  "configuration"?: string;
   "party": string;
 }
 
 export interface ConfigurationMemoryEvictionWrapper extends EntityWrapper {
   "at"?: Date;
   "lastSeenAt"?: Date;
+  "configuration"?: string;
   "party"?: string;
 }
 

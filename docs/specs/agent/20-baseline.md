@@ -156,23 +156,36 @@ run the reference agent.
 - **BL-9.** Once two parties have exchanged messages under a configuration, an agent MUST
   NOT accept a message under a weaker one in the same conversation, and MUST ask its
   principal before accepting one in a new conversation with a party whose stronger
-  configuration it remembers. Otherwise an attacker would simply ask for the weakest. The
-  per-party memory survives restarts and uses the configured replay-set capacity as its size
-  limit. Time alone never expires an entry. When the memory is full and a new verified
+  configuration it remembers. An offer unordered with a remembered configuration also
+  requires approval in a new conversation. An approval applies to the offered message
+  and does not lower the party's remembered floor. The per-party memory survives restarts
+  and uses the configured replay-set capacity as its size limit. Time alone never expires
+  an entry. When the memory is full and a new verified
   party needs an entry, the agent evicts only the least recently seen entry older than the
   replay window (the maximum message lifetime plus two clock-skew allowances). If no entry
   qualifies, the agent refuses with `capacity` before asking for configuration approval.
-  The agent records each eviction with the party, its last-seen time and the eviction time.
-  A party with no entry, including one whose entry was evicted, has no remembered floor.
-  The agent separately retains the most recent evicted parties across restarts, up to the
-  replay-set capacity. On upgrade, the reference engine seeds this list from retained eviction
-  records when the state has no list yet. It removes a party from this list when it remembers a
-  configuration for that party again. For a listed party, the agent requires approval if the
-  host accepts a configuration declared stronger than the offer. It records that the eviction
-  prompted the approval request. The same rule applies when a new conversation starts through
-  a verified key without a party binding, even if the key claims to act for a party with a
-  remembered floor. A key binding or a verified representation can identify the party for
-  memory updates.
+  The agent records each eviction with the party, its configuration floor, its last-seen
+  time and the eviction time. It separately retains the most recent evicted parties and
+  their floors across restarts, up to the replay-set capacity. A party with neither an active
+  entry nor a retained eviction has no remembered floor. A retained eviction supplies the
+  same floor as an active entry. If a legacy eviction lacks the configuration, every offer
+  in a new conversation requires approval. When a party returns to the active memory, the
+  agent carries its floor forward and removes the eviction from the list. It records when an
+  eviction supplied the floor for an approval request. On upgrade, the reference engine
+  seeds a missing list from verified retained eviction records. If verification fails, it
+  issues a warning and saves an empty list.
+
+  The agent caps evictions in a rolling replay window and records an alert when the
+  configured burst threshold is reached. When the cap prevents an eviction, the agent holds
+  a new party's offer for approval if the host accepts a configuration declared stronger
+  than the offer. An offer that still requires an eviction to proceed is refused with
+  `capacity` while the cap prevents it.
+
+  When a new conversation starts through a verified key without a party binding, the agent
+  requires approval if the host accepts a configuration declared stronger than the offer.
+  The agent applies this rule even if the key claims to act for a party with a remembered
+  floor. A key binding or a verified representation can identify the party for memory
+  updates, which preserve its floor.
   A refusal based on a remembered floor advertises only accepted configurations that meet
   that floor, excluding the refused offer. An explicitly empty list closes the conversation
   without advertising alternatives.
