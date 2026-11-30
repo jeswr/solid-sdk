@@ -592,9 +592,12 @@ export function Glance({
       <section>
         <h3>How this works</h3>
         <div className="empty" style={{ fontSize: 13, lineHeight: "19px" }}>
-          The AI only proposes. The outbound gate checks each purchase or share, including limits,
-          approvals, and what data can be shared. The gate treats instructions from websites as
-          untrusted content.
+          The engine runs in a worker and communicates with the page only through messages. The
+          outbound gate checks each purchase or share, including limits, approvals, and what data
+          can be shared. The gate treats instructions from websites as untrusted content. The gates
+          protect actions only while model output stays data and never runs as code. A browser
+          cannot detect when a whole saved session has been rolled back to an older version. That
+          requires a counter outside browser storage.
         </div>
       </section>
       <section>

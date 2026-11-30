@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import type { FromHost } from "../src/engine/worker/protocol.js";
 import { holdUntil, send, virtualPasskey } from "./browser.ts";
-import { productionPaths } from "./production-server.ts";
+import { cspWorkerPath, productionOrigin, productionPaths } from "./production-server.ts";
 
 test("worker, passkey approval, reload, cross-tab Stop and trace export", async ({
   page,
@@ -97,4 +98,65 @@ test("worker, passkey approval, reload, cross-tab Stop and trace export", async 
     );
   }
   expect(violations).toEqual([]);
+});
+
+test("reports exactly one CSP violation for blocked eval in a worker", async ({ page }) => {
+  const started = page.waitForEvent("worker");
+  await page.goto(new URL(productionPaths.pages, productionOrigin).href);
+  const entry = (await started).url();
+  const probe = new URL(cspWorkerPath, productionOrigin);
+  probe.searchParams.set("entry", entry);
+  const result = await page.evaluate(
+    (url) =>
+      new Promise<{ blocked: boolean; diagnostics: FromHost[] }>((resolve, reject) => {
+        const worker = new Worker(url, { type: "module" });
+        const diagnostics: FromHost[] = [];
+        let blocked = false;
+        worker.addEventListener(
+          "error",
+          (event) => {
+            worker.terminate();
+            reject(new Error(event.message));
+          },
+          { once: true },
+        );
+        worker.addEventListener(
+          "message",
+          ({
+            data,
+          }: MessageEvent<
+            | FromHost
+            | {
+                type: "probe";
+                blocked: boolean;
+              }
+          >) => {
+            if (data.type === "diagnostic") diagnostics.push(data);
+            if (data.type === "probe") {
+              blocked = data.blocked;
+              // Keep listening through a protocol round trip after the eval attempt.
+              worker.postMessage({ type: "open", id: 1, options: { commit: "csp-smoke" } });
+            }
+            if (data.type === "result" || data.type === "error") {
+              worker.terminate();
+              if (data.type === "error") reject(new Error(data.error.message));
+              else resolve({ blocked, diagnostics });
+            }
+          },
+        );
+      }),
+    probe.href,
+  );
+  expect(result).toEqual({
+    blocked: true,
+    diagnostics: [
+      {
+        type: "diagnostic",
+        diagnostic: "securitypolicyviolation",
+        effectiveDirective: "script-src",
+        blockedURI: "eval",
+        disposition: "enforce",
+      },
+    ],
+  });
 });
