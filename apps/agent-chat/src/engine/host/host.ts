@@ -1612,7 +1612,10 @@ export class EngineHost {
         } satisfies EngineCheckpoint,
         this.#generation,
       );
-      if ((await this.#storage.loadControl()).generation !== this.#generation) return false;
+      const current = this.#storage.loadGeneration
+        ? await this.#storage.loadGeneration()
+        : (await this.#storage.loadControl()).generation;
+      if (current !== this.#generation) return false;
       for (const { cursor } of checkpoints.values()) cursor.committed();
     }
     this.#stopped = stopped;
@@ -1794,7 +1797,7 @@ export class EngineHost {
     );
   }
 
-  async unlistedTool(tool: string): Promise<GateStop | undefined> {
+  async unlistedTool(tool: string) {
     return this.#tool("Consider a core tool", async () => {
       const taskId = newUrn();
       const unlisted = "urn:errand:unlisted-tool";
@@ -1817,7 +1820,13 @@ export class EngineHost {
           },
         },
       });
-      return this.#gateStop(taskId, tool);
+      const stop = this.#gateStop(taskId, tool);
+      if (stop)
+        return {
+          ...stop,
+          // The tool name comes from the model: show it only when it looks like a tool name.
+          notice: `I tried to use a tool I’m not allowed to use (${/^[A-Za-z0-9_.-]{1,64}$/.test(tool) ? tool : "an unlisted tool"}), so I stopped. Nothing was sent.`,
+        };
     });
   }
 

@@ -21,6 +21,7 @@
     "paymentReleases",
     "principalControl",
     "senderWindows",
+    "configurationEvictionTimes",
     "taskBudgets"
   ]
 }

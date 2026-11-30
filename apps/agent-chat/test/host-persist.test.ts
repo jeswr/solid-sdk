@@ -467,18 +467,48 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     await reopened.close();
   });
 
-  it("discards a correctly signed representation whose digest does not match the checkpoint", async () => {
+  it("discards a stop mismatch even before a mandate has been signed", async () => {
+    const f = fixture();
+    const first = await f.open(false, true);
+    expect(first.hasMandate).toBe(false);
+    await first.stop();
+    await first.close();
+    const { principal } = f.savedRow()[1].snapshot;
+    Object.assign(required(f.rows().get("engine-control")), { stopped: false });
+
+    const restored = await f.open(false, true);
+    try {
+      expect(restored).toMatchObject({ hasMandate: false, stopped: true });
+      expect(restored.notices).toContain(
+        "The saved session could not be verified and was discarded.",
+      );
+      expect(restored.deviceKid).not.toBe(principal.kid);
+      expect((await restored.exportRecords())?.records.map((jws) => decodeJwt(jws).action)).toEqual(
+        ["stop"],
+      );
+    } finally {
+      await restored.close();
+    }
+  });
+
+  it.each([
+    "missing",
+    "re-signed",
+  ])("discards a checkpoint with a %s saved representation", async (kind) => {
     const f = fixture();
     const first = await f.open();
     await first.close();
     const [, row] = f.savedRow();
     const runtime = required(row.snapshot.runtimes[SAM]);
     const original = decodeJwt(required(runtime.representation));
-    const replacement = await sign(
-      row.snapshot.principal,
-      encodePayload({ ...original, id: newUrn() }),
-      "awp-representation+jws",
-    );
+    const replacement =
+      kind === "missing"
+        ? undefined
+        : await sign(
+            row.snapshot.principal,
+            encodePayload({ ...original, id: newUrn() }),
+            "awp-representation+jws",
+          );
     Object.assign(runtime, { representation: replacement });
     const restored = await f.open();
     expect(restored.notices).toContain(
@@ -486,6 +516,48 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     );
     expect(restored.deviceKid).not.toBe(row.snapshot.principal.kid);
     await restored.close();
+  });
+
+  it.each([
+    "submitted draft",
+    "signer output",
+  ])("refuses a changed representation in the %s", async (change) => {
+    const f = fixture();
+    const host = await f.open(false, true);
+    const before = await f.storage.load();
+    const draft = host.mandateDraft();
+    const replacement = { ...draft.representation, id: newUrn() };
+    const { kid } = f.savedRow()[1].snapshot.principal;
+    const original = CompactSign.prototype.sign;
+    const signing = vi.spyOn(CompactSign.prototype, "sign");
+    try {
+      if (change === "signer output")
+        signing.mockImplementationOnce(original).mockImplementationOnce((...args) =>
+          original.apply(
+            new CompactSign(encodePayload(replacement)).setProtectedHeader({
+              typ: "awp-representation+jws",
+              alg: "ES256",
+              kid,
+            }),
+            args,
+          ),
+        );
+
+      const submitted =
+        change === "submitted draft" ? { ...draft, representation: replacement } : draft;
+      await expect(host.setMandate(submitted)).rejects.toThrow(
+        "The signature must cover the exact representation draft",
+      );
+      expect(signing).toHaveBeenCalledTimes(change === "signer output" ? 2 : 0);
+      expect(host.hasMandate).toBe(false);
+      expect((await host.exportRecords())?.records).toEqual([]);
+      expect(await f.storage.load()).toEqual(before);
+      await host.setMandate(host.mandateDraft());
+      expect(host.hasMandate).toBe(true);
+    } finally {
+      signing.mockRestore();
+      await host.close();
+    }
   });
 
   it("restores Session chats, receipts and limit meters before the next purchase", async () => {
@@ -1602,6 +1674,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
             ...f.storage,
             load: async () => saved,
             loadControl: async () => ({ ...control, generation }),
+            loadGeneration: async () => generation,
             commit: async (_checkpoint, expected) => {
               generation = expected + 1;
               return generation;

@@ -237,25 +237,58 @@ it("refuses unoffered responses before the device ceremony", async () => {
   expect(authorize).not.toHaveBeenCalled();
 });
 
-it("shows the reference tool gate reason even when its event has no rule object", async () => {
-  const { session: app, engine, messages } = await session();
-  app.enableLive(async (_input, { tools }) => {
-    const proposal = tools.find(({ name }) => name === "propose_tool");
-    expect(await proposal?.execute({ name: "fictional_unlisted_tool" })).toMatchObject({
-      reason: "unsupported-operation",
-    });
-    return { text: "" };
+it.each([
+  "in-thread",
+  "worker",
+])("shows a checked tool-stop notice through the %s host", async (host) => {
+  const {
+    session: app,
+    engine,
+    messages,
+  } = await session({
+    openHost:
+      host === "worker" ? (options) => WorkerHost.open(channelWorker(), options) : undefined,
   });
-  engine.setCore("live");
-  await app.send("Use another tool");
-  expect(messages()).toContainEqual(
-    expect.objectContaining({
-      type: "blocked",
+  const name = "fictional_unlisted_tool";
+  const caption = "The tool is absent from the signed implementation statement.";
+  const notice = `I tried to use a tool I’m not allowed to use (${name}), so I stopped. Nothing was sent.`;
+  let verdict: unknown;
+  try {
+    app.enableLive(async (_input, { tools }) => {
+      const proposal = tools.find(({ name }) => name === "propose_tool");
+      verdict = await proposal?.execute({ name });
+      return { text: "" };
+    });
+    engine.setCore("live");
+    await app.send("Use another tool");
+    expect(verdict).toMatchObject({
+      outcome: "stop",
       reason: "unsupported-operation",
-      ruleText: "The tool is absent from the signed implementation statement.",
-      quoted: "fictional_unlisted_tool",
-    }),
-  );
+      ruleText: caption,
+      quoted: name,
+      notice,
+    });
+    expect(
+      messages().filter((message) => message.type === "text" && message.role === "agent"),
+    ).toMatchObject([{ text: notice }]);
+    const [entry] = engine.getState().activity;
+    if (!entry) throw new Error("Missing the tool gate Activity entry");
+    expect(entry).toMatchObject({
+      outcome: "stop",
+      filter: "blocked",
+      summary: caption,
+      detail: "unsupported-operation",
+      traceSeq: expect.any(Number),
+    });
+    expect(await engine.activityChecks(entry)).toMatchObject({
+      outbound: expect.arrayContaining([
+        expect.objectContaining({ verdict: "fail", reason: "unsupported-operation", caption }),
+      ]),
+      inbound: [],
+    });
+  } finally {
+    await engine.close();
+  }
 });
 
 it("serializes live proposals and deduplicates retries through the worker", async () => {

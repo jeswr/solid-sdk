@@ -156,6 +156,7 @@ import {
 } from "../mechanisms/selective.js";
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
 import {
+  paymentTaskBudgetSchema,
   principalInstructionSchema,
   type RepresentationStatement,
   representationSchema,
@@ -179,6 +180,7 @@ import {
   configurationAtLeast,
   configurationById,
   POLICY_PROFILE,
+  UNKNOWN_EVICTED_CONFIGURATION,
 } from "../profile/configurations.js";
 import {
   CORE_CONTENT_VOCABULARY,
@@ -204,6 +206,7 @@ import {
 import { PILOT_PROFILE } from "../profile/vocabulary.js";
 import { SettlementError } from "../settlement/adapter.js";
 import { readCarried } from "../settlement/carried.js";
+import type { PaymentApprovalBinding, PaymentTaskBudget } from "../settlement/types.js";
 import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import {
   checkpointedImplementation,
@@ -254,6 +257,7 @@ import {
 } from "../wire/message-packet.js";
 import {
   liftPaymentObjects,
+  offsetInstants,
   readPaymentObjects,
   readPaymentOffer,
   verifyPaymentProofs,
@@ -503,6 +507,8 @@ const DEFAULT_EFFECT_TIMEOUT_MS = 30_000;
 const MAX_RATE_REFUSAL_DETAILS = 64;
 const MAX_PROSE_EMAIL_BYTES = 32_768;
 const MAX_REPLY_BYTES = 32_768;
+const DEFAULT_CONFIGURATION_EVICTION_CAP = 32;
+const DEFAULT_CONFIGURATION_EVICTION_ALERT_THRESHOLD = 8;
 const REPLY_ACTION_APPROVAL_UNAVAILABLE = "Action-level approval is unavailable for prose replies.";
 
 function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: number): boolean {
@@ -597,6 +603,9 @@ export class AgentRuntime {
   private readonly effectAdapters = new Map<string, EffectAdapter>();
   private readonly keysByAlg = new Map<KeyAlg, SigningKey>();
   private readonly configurationEvictions = new Map<Iri, ConfigurationMemoryEviction>();
+  private readonly configurationEvictionCap: number;
+  private readonly configurationEvictionAlertThreshold: number;
+  private readonly replayWindowMs: number;
   private state: RuntimeState;
   private mandate: (LoadedMandate & { readonly jws: string }) | undefined;
   private mandateFailure: string | undefined;
@@ -696,6 +705,24 @@ export class AgentRuntime {
     this.retention = { ...DEFAULT_RETENTION, ...(options.retention ?? {}) };
     this.identity = options.identity;
     this.limits = resolveLimits(options.limits);
+    this.replayWindowMs = this.limits.maxMessageLifetimeMs + 2 * this.limits.maxClockSkewMs;
+    const cap =
+      options.gates?.maxConfigurationEvictionsPerReplayWindow ??
+      Math.min(
+        DEFAULT_CONFIGURATION_EVICTION_CAP,
+        Math.max(1, Math.floor(this.limits.maxSeenMessages / 4)),
+      );
+    const threshold =
+      options.gates?.configurationEvictionAlertThreshold ??
+      DEFAULT_CONFIGURATION_EVICTION_ALERT_THRESHOLD;
+    if (!Number.isSafeInteger(cap) || cap <= 0)
+      throw new RangeError(
+        "maxConfigurationEvictionsPerReplayWindow must be a positive safe integer",
+      );
+    if (!Number.isSafeInteger(threshold) || threshold <= 0)
+      throw new RangeError("configurationEvictionAlertThreshold must be a positive safe integer");
+    this.configurationEvictionCap = cap;
+    this.configurationEvictionAlertThreshold = Math.min(threshold, cap);
     this.trust = options.trust;
     this.store = options.store;
     this.ledger = options.ledger;
@@ -932,6 +959,7 @@ export class AgentRuntime {
         if (!agreement || receipt.payee !== this.identity.party || !receipt.order) return undefined;
         const order = new PaymentFacts(receipt.order, receipt.dataset);
         if (
+          !offsetInstants(order.validUntil) ||
           order.agreement !== agreement.digest ||
           order.payee !== agreement.duty?.payee ||
           !sameAmount(order.amount, agreement.duty?.constraint?.amount) ||
@@ -1049,12 +1077,9 @@ export class AgentRuntime {
         : {}),
       settlement: this.options.settlement,
       paymentApprovalMatches: (facts, intent) => {
-        const approval = this.state.approvals[actionDigest(intent)];
-        const binding = approval?.payment;
+        const binding = this.usableOwnerApproval(intent)?.payment;
         return (
-          (!this.retrying || !this.approvalBeforeStop(approval?.issuedAt)) &&
-          binding?.termsDigest === facts.agreement &&
-          binding?.orderDigest === paymentDigest(facts)
+          binding?.termsDigest === facts.agreement && binding?.orderDigest === paymentDigest(facts)
         );
       },
       paymentRecord: (facts, intent) => {
@@ -1197,13 +1222,7 @@ export class AgentRuntime {
               at: this.now(),
             }) === "pass"
           );
-        const approval = this.state.approvals[actionDigest(intent)];
-        return (
-          approval?.decision === "approve" &&
-          Date.parse(approval.validUntil) > Date.parse(this.now()) &&
-          (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
-          (this.reauthorising || !this.state.usedApprovals[approval.id])
-        );
+        return this.usableOwnerApproval(intent) !== undefined;
       },
       demandedApproval: (intent) => {
         if (!intent.recipient) return undefined;
@@ -1309,7 +1328,8 @@ export class AgentRuntime {
         configurationMemory[party] = { ...entry, lastSeenAt };
       }
     }
-    rt.restoreConfigurationEvictions();
+    const needsEvictionSeed = rt.state.configurationEvictions === undefined;
+    const seedWarning = rt.restoreConfigurationEvictions();
     rt.#implementationKey =
       options.gateKey ??
       rt.keysByAlg.get("EdDSA") ??
@@ -1321,6 +1341,14 @@ export class AgentRuntime {
     rt.protocolVocabulary = rt.descriptionVocabulary(rt.#implementation.statement.description);
     rt.#implementationPending = true;
     const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
+    if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
+      // Persist only the migration without changing the ledger's recovery anchor.
+      const snapshot = rt.store.load();
+      snapshot.configurationEvictions = rt.state.configurationEvictions;
+      if (rt.state.configurationEvictionTimes)
+        snapshot.configurationEvictionTimes = rt.state.configurationEvictionTimes;
+      rt.store.save(snapshot);
+    }
     // Establish the recovery anchor before startup appends its first mandate records.
     if (rt.ledger.requiresTrustedCheckpoint && rt.ledgerAuditTrusted && !rt.state.ledgerAuditHead)
       rt.persist();
@@ -1338,6 +1366,7 @@ export class AgentRuntime {
       rt.writeImplementation();
     }
     await rt.loadInitialMandate(deferRecords);
+    if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
         const message = await inspectMessagePacket(entry.wire);
@@ -2141,9 +2170,7 @@ export class AgentRuntime {
     });
   }
 
-  paymentApprovalBinding(
-    digest: string,
-  ): import("../settlement/types.js").PaymentApprovalBinding | undefined {
+  paymentApprovalBinding(digest: string): PaymentApprovalBinding | undefined {
     const pending = this.state.pending[digest];
     if (pending?.intent.action !== "pay") return undefined;
     const facts = PaymentFacts.fromIntent(
@@ -2152,7 +2179,12 @@ export class AgentRuntime {
       this.now(),
     );
     if (!facts.agreement) return undefined;
-    return { termsDigest: facts.agreement, orderDigest: paymentDigest(facts) };
+    const taskBudget = pending.releaseBinding?.paymentBudget;
+    return {
+      termsDigest: facts.agreement,
+      orderDigest: paymentDigest(facts),
+      ...(taskBudget ? { taskBudget: { ...taskBudget } } : {}),
+    };
   }
 
   heldPaymentAgreement(digest: string): PaymentAgreementNode | undefined {
@@ -3279,14 +3311,24 @@ export class AgentRuntime {
         at: this.now(),
       });
       if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
+        const reason: ReasonCode = "stopped-by-principal";
         this.record({
           type: "approval-refused",
-          reason: "stopped-by-principal",
+          reason,
           id: approval.approval.id,
           at: this.now(),
         });
         this.persist();
-        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+        // Same principal-facing event as the action-approval path (sst-ans.112).
+        this.options.gates?.sink?.emit({
+          part: "principal",
+          kind: "record",
+          outcome: "refuse",
+          reason,
+          actionDigest: approval.approval.actionDigest,
+          caption: "The signed trust approval is refused because of the principal's stop.",
+        });
+        return this.result("rejected", { reason, outbound: [] });
       }
       if (
         !hold ||
@@ -5732,11 +5774,17 @@ export class AgentRuntime {
       if (decision.outcome === "approval-required") {
         return {
           messages: [],
-          pending: this.park(conv.id, intent, {
-            type: "propose",
-            operation: plan.operation,
-            terms: plan.terms,
-          }),
+          pending: this.park(
+            conv.id,
+            intent,
+            {
+              type: "propose",
+              operation: plan.operation,
+              terms: plan.terms,
+            },
+            false,
+            decision.paymentBudget,
+          ),
         };
       }
       if (decision.outcome !== "permit") {
@@ -5792,6 +5840,7 @@ export class AgentRuntime {
               ...(plan.purpose ? { purpose: plan.purpose } : {}),
             },
             false,
+            decision.paymentBudget,
           ),
         };
       }
@@ -5886,10 +5935,16 @@ export class AgentRuntime {
         const decision = this.authorise(intent, false, evidence, undefined, conv.id);
         this.refuseControlledAction(decision, conv.id);
         if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
-          const pending = this.park(conv.id, intent, {
-            type: "message",
-            plan: { kind: "invoke", body, intent, evidence },
-          });
+          const pending = this.park(
+            conv.id,
+            intent,
+            {
+              type: "message",
+              plan: { kind: "invoke", body, intent, evidence },
+            },
+            false,
+            decision.paymentBudget,
+          );
           this.persist();
           return this.result("pending-approval", {
             conversation: conv.id,
@@ -6380,66 +6435,93 @@ export class AgentRuntime {
     party: Iri,
     at: string,
     admission?: Admission,
-  ): { party: Iri; lastSeenAt: string } | undefined {
+  ): Omit<ConfigurationMemoryEviction, "at"> | undefined {
     const memory = this.state.strongestConfigurations ?? {};
     if (Object.hasOwn(memory, party) || Object.keys(memory).length < this.limits.maxSeenMessages)
       return undefined;
 
-    // The replay window covers a clock-skew allowance at both ends of a message's lifetime.
-    const replayWindow = this.limits.maxMessageLifetimeMs + 2 * this.limits.maxClockSkewMs;
-    let oldestTime = Date.parse(at) - replayWindow;
-    let oldest: { party: Iri; lastSeenAt: string } | undefined;
-    for (const [candidate, { lastSeenAt }] of Object.entries(memory)) {
+    let oldestTime = Date.parse(at) - this.replayWindowMs;
+    let oldest: Omit<ConfigurationMemoryEviction, "at"> | undefined;
+    for (const [candidate, { configuration, lastSeenAt }] of Object.entries(memory)) {
       if (!lastSeenAt) continue;
       const time = Date.parse(lastSeenAt);
       if (time < oldestTime) {
         oldestTime = time;
-        oldest = { party: candidate, lastSeenAt };
+        oldest = { party: candidate, configuration, lastSeenAt };
       }
     }
     if (oldest) return oldest;
 
-    const detail = "sender configuration memory is full";
+    this.refuseConfigurationMemorySlot(at, "sender configuration memory is full", admission);
+  }
+
+  private refuseConfigurationMemorySlot(at: string, detail: string, admission?: Admission): never {
     admission?.refuse("capacity", detail);
     this.record({ type: "rejection", reason: "capacity", detail, at });
     throw new RejectError("capacity", detail);
   }
 
-  private restoreConfigurationEvictions(): void {
+  private restoreConfigurationEvictions(): string | undefined {
     const memory = this.state.strongestConfigurations ?? {};
+    const seedTimes: number[] = [];
+    const cutoff = Date.parse(this.now()) - this.replayWindowMs;
     const restore = (eviction: ConfigurationMemoryEviction) => {
+      if (!this.state.configurationEvictionTimes) {
+        const time = Date.parse(eviction.at);
+        if (time > cutoff) seedTimes.push(time);
+      }
       if (!Object.hasOwn(memory, eviction.party)) this.addConfigurationEviction(eviction);
     };
     const saved = this.state.configurationEvictions;
     if (saved) {
       for (const eviction of saved) restore(eviction);
     } else {
+      // A failed or empty migration is persisted as an initialized list.
+      this.state.configurationEvictions = [];
       // Only legacy snapshots need the ledger. Respect the saved checkpoint if the writer ran ahead.
       const head = this.state.ledgerAuditHead ?? this.trustedAuditHead();
-      if (head?.seq === LEDGER_GENESIS.seq) return;
-      const entries = this.auditEntries();
-      const prefix =
-        head && entries.at(-1)?.seq !== head.seq
-          ? entries.filter(({ seq }) => seq <= head.seq)
-          : entries;
-      if (prefix.length === 0) return;
-      const check =
-        head || this.ledger.requiresTrustedCheckpoint
-          ? verifyLedgerAtHead(prefix, head)
-          : verifyLedger(prefix);
-      if (!check.ok) return;
-      for (const { record } of prefix) {
-        const { type, party, lastSeenAt, at } = record;
-        if (
-          type === "configuration-memory-evicted" &&
-          typeof party === "string" &&
-          typeof lastSeenAt === "string" &&
-          typeof at === "string"
-        )
-          restore({ party, lastSeenAt, at });
+      if (head?.seq !== LEDGER_GENESIS.seq) {
+        const entries = this.auditEntries();
+        const prefix = head ? entries.filter(({ seq }) => seq <= head.seq) : entries;
+        const check =
+          head || this.ledger.requiresTrustedCheckpoint
+            ? verifyLedgerAtHead(prefix, head)
+            : verifyLedger(prefix);
+        if (!check.ok) return check.problem ?? "ledger verification failed";
+        for (const { record } of prefix) {
+          const { type, party, configuration, lastSeenAt, at } = record;
+          if (
+            type === "configuration-memory-evicted" &&
+            typeof party === "string" &&
+            typeof lastSeenAt === "string" &&
+            typeof at === "string"
+          )
+            restore({
+              party,
+              ...(typeof configuration === "string" ? { configuration } : {}),
+              lastSeenAt,
+              at,
+            });
+        }
       }
     }
     this.state.configurationEvictions = [...this.configurationEvictions.values()];
+    if (!this.state.configurationEvictionTimes && seedTimes.length)
+      this.state.configurationEvictionTimes = seedTimes
+        .sort((a, b) => a - b)
+        .slice(-this.configurationEvictionCap);
+  }
+
+  private warnConfigurationEvictionSeed(detail: string): void {
+    const type = "configuration-eviction-seed-warning";
+    if (!this.ledger.requiresTrustedCheckpoint || this.ledgerAuditTrusted) {
+      this.record({ type, detail, at: this.now() });
+    } else {
+      const caption = `Configuration eviction seeding could not verify the ledger: ${detail}.`;
+      if (this.presentationSink)
+        this.presentationSink.emit({ part: "record", kind: "record", reason: type, caption });
+      else console.warn(caption);
+    }
   }
 
   private addConfigurationEviction(eviction: ConfigurationMemoryEviction): void {
@@ -6458,8 +6540,22 @@ export class AgentRuntime {
     const eviction = this.configurationMemorySlot(party, at);
     this.state.strongestConfigurations ??= {};
     const memory = this.state.strongestConfigurations;
+    const previous = this.rememberedConfiguration(party);
     // Claim the slot only once the new party has passed the authority check.
-    if (eviction) this.record({ type: "configuration-memory-evicted", ...eviction, at });
+    if (eviction) {
+      const times = this.configurationEvictionsInWindow(at);
+      if (times.length >= this.configurationEvictionCap)
+        this.refuseConfigurationMemorySlot(
+          at,
+          "sender configuration eviction limit reached",
+          this.admission,
+        );
+      this.record({ type: "configuration-memory-evicted", ...eviction, at });
+      times.push(Date.parse(at));
+      this.state.configurationEvictionTimes = times;
+      if (times.length === this.configurationEvictionAlertThreshold)
+        this.record({ type: "configuration-eviction-burst", count: times.length, at });
+    }
     const returned = this.configurationEvictions.delete(party);
     if (eviction) {
       delete memory[eviction.party];
@@ -6467,12 +6563,27 @@ export class AgentRuntime {
     }
     if (returned || eviction)
       this.state.configurationEvictions = [...this.configurationEvictions.values()];
-    const previous = memory[party]?.configuration;
     memory[party] = {
       configuration:
         previous && !configurationAtLeast(configuration, previous) ? previous : configuration,
       lastSeenAt: at,
     };
+  }
+
+  private configurationEvictionsInWindow(at: string): number[] {
+    return withinWindow(
+      this.state.configurationEvictionTimes ?? [],
+      Date.parse(at),
+      this.replayWindowMs,
+    );
+  }
+
+  private rememberedConfiguration(party: Iri): string | undefined {
+    const evicted = this.configurationEvictions.get(party);
+    return (
+      this.state.strongestConfigurations?.[party]?.configuration ??
+      (evicted && (evicted.configuration ?? UNKNOWN_EVICTED_CONFIGURATION))
+    );
   }
 
   private async checkInboundConfiguration(
@@ -6492,7 +6603,7 @@ export class AgentRuntime {
     const at = this.now();
     const { party, subject } = sender;
     const previous = party
-      ? (this.state.strongestConfigurations?.[party]?.configuration ?? decision?.previous)
+      ? (this.rememberedConfiguration(party) ?? decision?.previous)
       : undefined;
     const refused = this.state.configurationRefusals?.[messageDigest];
     if (decision?.approve === false || (refused && Date.parse(refused) > Date.parse(at))) {
@@ -6500,13 +6611,15 @@ export class AgentRuntime {
       this.state.configurationRefusals[messageDigest] = msg.expiresAt;
       return this.refuseConfigurationStepDown(msg, ingress, party, previous);
     }
-    if (party) this.configurationMemorySlot(party, at, ingress.admission);
+    const eviction = party && this.configurationMemorySlot(party, at, ingress.admission);
+    const capped =
+      eviction && this.configurationEvictionsInWindow(at).length >= this.configurationEvictionCap;
     const conv = this.state.conversations[msg.conversation];
     if (!conv || (conv.peer.actor === subject && !conv.history.some((h) => h.direction === "in"))) {
       const evicted = !!party && this.configurationEvictions.has(party);
       const floor =
         previous ??
-        (!party || evicted
+        (!party || capped
           ? this.acceptedConfigurationList().find(
               (id) =>
                 configurationAtLeast(id, msg.configuration) &&
@@ -6528,6 +6641,12 @@ export class AgentRuntime {
         if (blocked) return blocked;
       }
     }
+    if (capped)
+      this.refuseConfigurationMemorySlot(
+        at,
+        "sender configuration eviction limit reached",
+        ingress.admission,
+      );
     return undefined;
   }
 
@@ -6587,7 +6706,7 @@ export class AgentRuntime {
         conversation: msg.conversation,
         party: identity,
         ...(previous ? { previous } : { stronger: floor }),
-        ...(!previous && evicted ? { evicted: true } : {}),
+        ...(evicted ? { evicted: true } : {}),
         offered: msg.configuration,
         at: this.now(),
       });
@@ -7535,6 +7654,7 @@ export class AgentRuntime {
           intent,
           { type: "reply", inReplyTo: msg.id, reply, ...(operation ? { operation } : {}) },
           true,
+          decision.paymentBudget,
         );
         return { disposition: "pending-approval", outbound: [], pending };
       }
@@ -8041,7 +8161,13 @@ export class AgentRuntime {
         );
       }
       if (decision.outcome === "approval-required") {
-        this.park(conversationId, m.intent, { type: "message", plan: m });
+        this.park(
+          conversationId,
+          m.intent,
+          { type: "message", plan: m },
+          false,
+          decision.paymentBudget,
+        );
         return [];
       }
       if (decision.outcome !== "permit") {
@@ -8111,18 +8237,18 @@ export class AgentRuntime {
     owner: Iri = intent.conversation,
     phase: "proposal" | "approval" | "retry" = "proposal",
     actionApprovalUnavailable?: string,
-  ): AuthorisationDecision {
+  ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
     const at = this.now();
-    const approvals = new Map<string, { id: Iri; decision: "approve" | "deny" }>();
+    const approvals = new Map<string, (typeof this.state.approvals)[string]>();
     for (const [digest, a] of Object.entries(this.state.approvals)) {
       if (
         Date.parse(a.validUntil) > Date.parse(at) &&
         (phase !== "retry" || !this.approvalBeforeStop(a.issuedAt)) &&
         (quiet || !this.state.usedApprovals[a.id])
       )
-        approvals.set(digest, { id: a.id, decision: a.decision });
+        approvals.set(digest, a);
     }
     let decision: AuthorisationDecision =
       withdrawal?.reason === "expiry"
@@ -8145,20 +8271,32 @@ export class AgentRuntime {
     if (!withdrawal && (intent.operation === WITHDRAW_ACCESS || intent.target === WITHDRAW_ACCESS))
       decision = { ...decision, outcome: "deny", reason: "not-authorised" };
     let effective = decision;
+    let paymentBudget: PaymentTaskBudget | undefined;
     if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
     this.reauthorising = quiet;
     this.retrying = phase === "retry";
     try {
-      effective = this.outbound.release(
+      const overBudget =
+        (phase === "retry" || !quiet) &&
+        this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped);
+      const release = this.outbound.release(
         intent,
         decision,
         [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])],
-        (phase === "retry" || !quiet) &&
-          this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped),
+        overBudget && intent.action === "pay"
+          ? {
+              task: budgetTaskIri(this.options.gates?.taskId ?? owner),
+              maxSteps: this.limits.maxStepsPerTask,
+              maxActions: this.limits.maxActionsPerTaskWindow,
+              actionWindowMs: this.limits.actionWindowMs,
+            }
+          : overBudget,
         quiet ? undefined : approvals.get(actionDigest(intent)),
         phase !== "retry",
         actionApprovalUnavailable,
-      ).decision;
+      );
+      effective = release.decision;
+      if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
     } finally {
       this.reauthorising = false;
       this.retrying = false;
@@ -8172,7 +8310,7 @@ export class AgentRuntime {
         .filter((d) => typeof d === "string"),
     });
     this.decisions.push(effective);
-    return effective;
+    return paymentBudget ? { ...effective, paymentBudget } : effective;
   }
 
   /**
@@ -9132,7 +9270,7 @@ export class AgentRuntime {
     this.recordReleaseContent = recordContent;
     this.outbound.holdEmailContext(emailContext);
     const expiry = plan.params.reason === "expiry";
-    let decision: AuthorisationDecision;
+    let decision: ReturnType<AgentRuntime["authorise"]>;
     try {
       decision = this.authorise(
         plan.intent,
@@ -9153,7 +9291,13 @@ export class AgentRuntime {
     if (expiryGrant && (decision.outcome !== "permit" || !adapter)) return [];
     if (decision.outcome === "ask-more") return [];
     if (decision.outcome === "approval-required") {
-      this.park(ownerId, plan.intent, { type: "effect", plan, basis });
+      this.park(
+        ownerId,
+        plan.intent,
+        { type: "effect", plan, basis },
+        false,
+        decision.paymentBudget,
+      );
       return [];
     }
     const at = this.now();
@@ -9225,6 +9369,7 @@ export class AgentRuntime {
     effect: EffectState,
     result: EffectResult,
     method: "direct-response" | "reconciliation" | "recovery",
+    final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     this.record({
@@ -9241,7 +9386,7 @@ export class AgentRuntime {
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
         challenge.nonce;
-    const status = result.conclusion === "uncertain" ? "attempting" : "concluded";
+    const status = final ? "concluded" : "attempting";
     let updated: EffectState = {
       ...effect,
       status,
@@ -9249,10 +9394,23 @@ export class AgentRuntime {
       ...(result.conclusion === "completed" ? { observed: result.observed } : {}),
       ...(status === "concluded" ? { endedAt: at } : {}),
     };
+    // The local conclusion is saved before the receipt is released, so a refused or held
+    // release can never leave the effect open (sst-ans.98).
+    this.state.effects[effect.key] = updated;
+    const task = this.state.tasks[effect.conversation];
+    if (task) {
+      this.state.tasks[task.id] = {
+        ...task,
+        status: status === "concluded" ? "concluded" : "running",
+        conclusion: result.conclusion,
+        updatedAt: at,
+      };
+    }
+    this.persist();
     const out: OutboundMessage[] = [];
     const conv = this.state.conversations[effect.conversation];
-    if (!updated.receiptSent && conv && !isTerminal(conv.phase)) {
-      const final = result.conclusion !== "uncertain";
+    // Under a stop nothing leaves: the receipt stays owed and recovery sends it after resume.
+    if (!this.stopped && !updated.receiptSent && conv && !isTerminal(conv.phase)) {
       if (final || !updated.uncertainReported) {
         const body = {
           ref: effect.basis,
@@ -9265,31 +9423,58 @@ export class AgentRuntime {
         updated = final
           ? { ...updated, receiptSent: true }
           : { ...updated, uncertainReported: true };
+        this.state.effects[effect.key] = updated;
+        this.persist();
       }
     }
-    this.state.effects[effect.key] = updated;
-    const task = this.state.tasks[effect.conversation];
-    if (task) {
-      this.state.tasks[task.id] = {
-        ...task,
-        status: status === "concluded" ? "concluded" : "running",
-        conclusion: result.conclusion,
-        updatedAt: at,
-      };
-    }
-    this.persist();
     return out;
+  }
+
+  /**
+   * A concluded effect's final receipt that was never sent cannot be sent once its
+   * conversation has closed: a failed release (the record flush) can move the conversation
+   * to `failed` before the receipt is published, and an idle expiry can close it before
+   * recovery runs. Rather than drop it silently, record it once in the ledger and mark the
+   * effect, so the owed receipt ends in a defined, auditable state.
+   */
+  private settleUnsendableReceipt(key: string): void {
+    const effect = this.state.effects[key];
+    if (
+      !effect ||
+      effect.status !== "concluded" ||
+      !effect.conclusion ||
+      effect.receiptSent ||
+      effect.receiptDisposition
+    )
+      return;
+    const owner = this.state.conversations[effect.conversation];
+    if (!owner || !isTerminal(owner.phase)) return;
+    this.record({
+      type: "receipt-undeliverable",
+      effect: key,
+      activity: effect.activity,
+      conversation: owner.id,
+      phase: owner.phase,
+      outcome: effect.conclusion,
+      at: this.now(),
+    });
+    this.state.effects[key] = { ...effect, receiptDisposition: "conversation-closed" };
+    this.persist();
   }
 
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
     const intent = this.findEffectIntent(effect);
     const plan = this.planOf(effect);
+    // Without its adapter the effect can never be reconciled: conclude it once as
+    // uncertain, so later reconciles neither refuse it again nor leave it open (sst-ans.98).
+    const unreconcilable = (reason: string) =>
+      this.conclude(effect, { conclusion: "uncertain", reason }, "reconciliation", true);
     if (
       plan
         ? this.rejectUnlistedEffect(plan)
         : !this.outbound.checkTool("effects", effect.adapter, effect.key)
     )
-      return [];
+      return unreconcilable("adapter-removed: the implementation statement no longer lists it");
     if (this.stopped) {
       if (intent) this.authorise(intent, true);
       else this.outbound.stopBoundary(effect.key, effect.conversation);
@@ -9385,7 +9570,8 @@ export class AgentRuntime {
    *  - `planned` effects (never attempted) run now, after re-authorisation, unless an owner
    *    approval is pending for them or their conversation has closed;
    *  - `attempting` effects are reconciled with the adapter first;
-   *  - concluded effects whose receipt never reached the outbox get it now;
+   *  - concluded effects whose receipt never reached the outbox get it now, or, when their
+   *    conversation has closed meanwhile, a recorded `receipt-undeliverable` disposition;
    *  - replay entries still `processing` are marked `interrupted` (duplicates return the
    *    responses recorded so far; the message is not dispatched a second time).
    */
@@ -9420,12 +9606,20 @@ export class AgentRuntime {
                 "recovery",
               )),
             );
+            // Its conversation is already closed: settle the receipt in this same pass.
+            this.settleUnsendableReceipt(effect.key);
             continue;
           }
           outbound.push(...(await this.runEffect(effect.conversation, plan, effect.basis)));
         } else if (effect.status === "attempting") {
           outbound.push(...(await this.reconcileOne(effect)));
-        } else if (!effect.receiptSent && owner && !isTerminal(owner.phase) && effect.conclusion) {
+        } else if (
+          !this.stopped &&
+          !effect.receiptSent &&
+          owner &&
+          !isTerminal(owner.phase) &&
+          effect.conclusion
+        ) {
           const body = {
             ref: effect.basis,
             activity: effect.activity,
@@ -9439,6 +9633,7 @@ export class AgentRuntime {
           this.state.effects[effect.key] = { ...effect, receiptSent: true };
           this.persist();
         }
+        this.settleUnsendableReceipt(effect.key);
       }
       let interrupted = 0;
       for (const [id, s] of Object.entries(this.state.seen)) {
@@ -9986,6 +10181,9 @@ export class AgentRuntime {
   }
 
   private compactNow(): CompactionReport {
+    // Retention removes a closed conversation with its settled effects: settle any receipt
+    // they still owe first, so pruning never drops one silently.
+    for (const key of Object.keys(this.state.effects)) this.settleUnsendableReceipt(key);
     const report = compactState(this.state, Date.parse(this.now()), this.retention, {
       trackHandOff: this.options.trackHandOff ?? false,
       maxClockSkewMs: this.limits.maxClockSkewMs,
@@ -10095,21 +10293,24 @@ export class AgentRuntime {
     intent: ActionIntent,
     continuation: Continuation,
     changePhase = false,
+    paymentBudget?: PaymentTaskBudget,
   ) {
     const digest = actionDigest(intent);
+    const releaseBinding = snapshotApprovalRelease(
+      intent,
+      continuation,
+      this.state.conversations[ownerId]?.openProposal,
+      this.state.conversations[ownerId]?.openProposal
+        ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
+        : undefined,
+    );
+    if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     this.state.pending[digest] = {
       actionDigest: digest,
       intent: copyData(intent),
       conversation: ownerId,
       continuation: copyData(continuation) as unknown as Json,
-      releaseBinding: snapshotApprovalRelease(
-        intent,
-        continuation,
-        this.state.conversations[ownerId]?.openProposal,
-        this.state.conversations[ownerId]?.openProposal
-          ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
-          : undefined,
-      ),
+      releaseBinding,
       createdAt: this.now(),
     };
     if (continuation.type === "effect")
@@ -10228,6 +10429,18 @@ export class AgentRuntime {
         this.resuming = false;
       }
     });
+  }
+
+  private usableOwnerApproval(intent: ActionIntent) {
+    const approval = this.state.approvals[actionDigest(intent)];
+    if (
+      approval?.decision === "approve" &&
+      Date.parse(approval.validUntil) > Date.parse(this.now()) &&
+      (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
+      (this.reauthorising || !this.state.usedApprovals[approval.id])
+    )
+      return approval;
+    return undefined;
   }
 
   private approvalBeforeStop(issuedAt?: string): boolean {
@@ -10443,6 +10656,15 @@ export class AgentRuntime {
         return this.result("rejected", {
           reason: "approval-denied",
           detail: "Payment approval must cover the agreed terms and exact order.",
+          outbound: [],
+        });
+      if (
+        a.decision === "approve" &&
+        digestOf(a.payment.taskBudget ?? null) !== digestOf(expected.taskBudget ?? null)
+      )
+        return this.result("rejected", {
+          reason: "approval-denied",
+          detail: "Payment approval must match the task budget scope shown in the request.",
           outbound: [],
         });
     }
@@ -12441,4 +12663,14 @@ function registerAnswers(
     });
   }
   return out;
+}
+
+/**
+ * The task a signed budget exception names. A configured task ID that is not an IRI (the
+ * daemon uses plain ids) is mapped to a stable derived URN, so the exception stays signable.
+ */
+function budgetTaskIri(task: string): string {
+  return paymentTaskBudgetSchema.shape.task.safeParse(task).success
+    ? task
+    : derivedUrn("task", task);
 }

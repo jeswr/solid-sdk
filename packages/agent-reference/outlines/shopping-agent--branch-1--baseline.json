@@ -632,6 +632,22 @@
       "agent": "business-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "business-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "business-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "P5",
       "verdict": "ask-principal",
       "reason": "limit-exceeded"

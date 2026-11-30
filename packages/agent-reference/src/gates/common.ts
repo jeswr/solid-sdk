@@ -437,6 +437,10 @@ export interface GateContext {
   };
   readonly sink?: TraceSink;
   readonly configuration?: Configuration;
+  /** Hard cap on memory evictions in one replay window. */
+  readonly maxConfigurationEvictionsPerReplayWindow?: number;
+  /** Number of evictions in one replay window that triggers a ledger alert. */
+  readonly configurationEvictionAlertThreshold?: number;
   /**
    * Configurations for exchanges not under the main one, by pilot configuration id: lookups
    * against public services use the public read configuration (model configurationNote).

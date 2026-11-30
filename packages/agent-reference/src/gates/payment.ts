@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Claude Opus 5.5
 import { z } from "zod";
+import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
 import { evaluateItemTerms } from "./quality.js";
@@ -171,11 +173,9 @@ function paymentAgreementStatus(facts: PaymentFacts, record: AgreementRecord) {
     record.inEffect &&
     (!a.payer || a.payer === record.payer) &&
     (!a.purpose || a.purpose === record.purpose);
+  // Exact instants: sub-millisecond digits are never truncated (sst-ans.113).
   const current =
-    !!a?.validUntil &&
-    Date.parse(a.validUntil) > Date.parse(record.now) &&
-    !!a.validFrom &&
-    Date.parse(a.validFrom) <= Date.parse(record.now);
+    instantBefore(record.now, a?.validUntil) && instantAtOrBefore(a?.validFrom, record.now);
   return { held, current };
 }
 
@@ -191,6 +191,7 @@ export function verifiedPaymentPayee(
 
 export function checkPayment(facts: PaymentFacts, record: PaymentRecord): PaymentResult {
   const verdicts: PaymentVerdict[] = [];
+  let pendingAsk: PaymentVerdict | undefined;
   const test = (
     check: PaymentVerdict["check"],
     ok: boolean,
@@ -199,12 +200,15 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
     ask = false,
     passReason?: string,
   ): boolean => {
-    verdicts.push({
+    const verdict: PaymentVerdict = {
       check,
       ok,
       fact,
       ...(ok ? (passReason ? { reason: passReason } : {}) : { reason, ...(ask ? { ask } : {}) }),
-    });
+    };
+    // A replay or invalid order must stop before an approval request is exposed.
+    if (!ok && ask) pendingAsk = verdict;
+    else verdicts.push(verdict);
     return ok;
   };
   const finish = (): PaymentResult => {
@@ -278,21 +282,25 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
       mandate.reason ?? "not-authorised",
       mandate.ask,
       mandate.requiresApproval ? "limit-exceeded" : undefined,
-    )
+    ) &&
+    !pendingAsk
   )
     return finish();
-  const approval = record.approval();
-  if (
-    !test(
-      "P6",
-      approval === "approved" || approval === "unneeded",
-      "Approval covers the terms digest and this exact payment order where required.",
-      approval === "denied" ? "approval-denied" : "approval-required",
-      approval === "required",
-      mandate.requiresApproval && approval === "approved" ? "approval-given" : undefined,
+  if (!pendingAsk) {
+    const approval = record.approval();
+    if (
+      !test(
+        "P6",
+        approval === "approved" || approval === "unneeded",
+        "Approval covers the terms digest and this exact payment order where required.",
+        approval === "denied" ? "approval-denied" : "approval-required",
+        approval === "required",
+        mandate.requiresApproval && approval === "approved" ? "approval-given" : undefined,
+      ) &&
+      !pendingAsk
     )
-  )
-    return finish();
+      return finish();
+  }
   if (
     !test(
       "P7",
@@ -318,14 +326,14 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         !!facts.amount &&
         decimalParts(facts.amount).value > 0n &&
         /^[A-Z]{3}$/.test(facts.currency ?? "") &&
-        !!facts.validUntil &&
-        Date.parse(facts.validUntil) > Date.parse(record.now) &&
-        Date.parse(facts.validUntil) <= Date.parse(a?.validUntil ?? ""),
+        instantBefore(record.now, facts.validUntil) &&
+        instantAtOrBefore(facts.validUntil, a?.validUntil),
       "Only this payee, account, amount and currency may be paid, before the stated expiry.",
       "protocol-violation",
     )
   )
     return finish();
+  if (pendingAsk) verdicts.push(pendingAsk);
   return finish();
 }
 /** Called after the five ordinary inbound checks. Only the recorded provider can attest settlement. */

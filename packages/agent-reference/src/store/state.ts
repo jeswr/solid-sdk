@@ -130,6 +130,12 @@ export interface EffectState {
   readonly attempts: number;
   readonly receiptSent: boolean;
   readonly uncertainReported?: boolean;
+  /**
+   * Set once a final receipt that was never sent can no longer be sent because its
+   * conversation closed (a failed release moved it to `failed`, or it expired idle). The
+   * runtime records `receipt-undeliverable` in the ledger when it sets this.
+   */
+  readonly receiptDisposition?: "conversation-closed";
   readonly emailChallenge?: EmailChallenge;
   readonly startedAt: string;
   readonly endedAt?: string;
@@ -183,6 +189,7 @@ export interface RememberedConfiguration {
 
 export interface ConfigurationMemoryEviction {
   readonly party: Iri;
+  readonly configuration?: Iri;
   readonly lastSeenAt: string;
   readonly at: string;
 }
@@ -205,6 +212,8 @@ export interface RuntimeState {
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
   /** Recent floor evictions, oldest first. */
   configurationEvictions?: ConfigurationMemoryEviction[];
+  /** Eviction times in the replay window, independent of which evicted parties return. */
+  configurationEvictionTimes?: number[];
   configurationHolds?: Record<string, ConfigurationHold>;
   configurationRefusals?: Record<string, string>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;

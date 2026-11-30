@@ -516,6 +516,8 @@ export function configurationAtLeast(offered: string, previous: string): boolean
 }
 
 export const CONFIGURATION_STEP_DOWN = "urn:awp:operation:accept-weaker-configuration";
+/** Local floor for an eviction whose old record did not identify the configuration. */
+export const UNKNOWN_EVICTED_CONFIGURATION = "urn:awp:configuration:unknown-evicted-floor";
 
 /** Entry email's differences from the baseline suites. */
 export const ENTRY_EMAIL_LAYERS = {

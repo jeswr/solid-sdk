@@ -23,10 +23,65 @@ async function confirmDemo(page: Page) {
 }
 
 async function openDemo(page: Page) {
+  await page.addInitScript(() => {
+    const published = new MutationObserver(() => {
+      const stop = document.querySelector<HTMLButtonElement>(".topbar .stop-pill");
+      if (stop && !stop.disabled) {
+        performance.mark("errand-session-published");
+        published.disconnect();
+      }
+    });
+    published.observe(document, {
+      attributes: true,
+      attributeFilter: ["disabled"],
+      childList: true,
+      subtree: true,
+    });
+    if (!window.Worker) return;
+    window.Worker = new Proxy(window.Worker, {
+      construct(target, args, newTarget) {
+        performance.mark("errand-worker-start");
+        const worker = Reflect.construct(target, args, newTarget) as Worker;
+        const onState = ({ data }: MessageEvent) => {
+          if (data?.type !== "state") return;
+          performance.mark("errand-worker-state");
+          worker.removeEventListener("message", onState);
+        };
+        worker.addEventListener("message", onState);
+        return worker;
+      },
+    });
+  });
   await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Confirm setup" }).click();
   await confirmDemo(page);
   await expect(page.getByRole("dialog", { name: "Set up Errand" })).toHaveCount(0);
+}
+
+async function reloadSession(page: Page) {
+  await page.reload({ waitUntil: "commit" });
+  // Stop is disabled from first paint until the saved state and chat are published.
+  // Allow the engine's checkpoint verification to finish before timing receipt assertions.
+  await expect(page.locator(".topbar").getByRole("button", { name: /^Stop/ })).toBeEnabled({
+    timeout: 15_000,
+  });
+  await expect(page.getByRole("status").filter({ hasText: "Restoring your session" })).toHaveCount(
+    0,
+  );
+  const timing = await page.evaluate(() => {
+    const at = (name: string) => performance.getEntriesByName(name)[0]?.startTime;
+    const start = at("errand-worker-start");
+    const state = at("errand-worker-state");
+    const published = at("errand-session-published");
+    return {
+      firstContentfulPaintMs: at("first-contentful-paint"),
+      workerStartMs: start,
+      workerStartupAndRestoreMs: start !== undefined && state !== undefined ? state - start : null,
+      chatPublicationMs: state !== undefined && published !== undefined ? published - state : null,
+      sessionPublishedMs: published,
+    };
+  });
+  console.info("Errand reload timings (ms)", timing);
 }
 
 async function faceCheck(page: Page) {
@@ -75,11 +130,11 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   await confirmDemo(page);
   await expect(page.getByText(/New rule: Up to \$100 per month at Stride & Co/)).toBeVisible();
   await expect(page.locator(".limit-chip").last()).toContainText("$20 of $100");
-  await page.reload();
+  await reloadSession(page);
   await expect(page.locator(".receipt-head")).toHaveCount(1);
   await send(page, "Reorder my usual socks");
   await expect(page.locator(".limit-chip").last()).toContainText("$32 of $100");
-  await page.reload();
+  await reloadSession(page);
   await expect(page.locator(".receipt-head")).toHaveCount(2);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const privateChatText = "Get the Stormshell jacket too, for the rainy trail";
@@ -108,7 +163,7 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   expect(JSON.stringify(records)).not.toContain(privateChatText);
   await page.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
   await expect(page.locator(".stopped-banner")).toContainText("until you resume");
-  await page.reload();
+  await reloadSession(page);
   await expect(page.locator(".stopped-banner")).toContainText("until you resume");
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await holdUntil(page, /Hold to resume/, page.getByRole("dialog", { name: "Confirm it is you" }));
@@ -119,7 +174,7 @@ test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", a
   await page.getByRole("button", { name: "Start over", exact: true }).click();
   await expect(page.getByText("$32 of $100", { exact: false })).toBeVisible();
   await holdUntil(page, /^Hold to start over/, page.getByText(/No spending limits yet/));
-  await page.reload();
+  await reloadSession(page);
   await expect(page.getByRole("heading", { name: /What should I take care of/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Accounts" })).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -180,12 +235,12 @@ test("mortgage: share only what is needed, face check, signed decision", async (
   await page.getByRole("button", { name: "Go with North Bank" }).click();
   await faceCheck(page);
   await expect(page.getByText("National insurance number · withheld")).toBeVisible();
-  await page.reload();
+  await reloadSession(page);
   await expect(page.getByRole("button", { name: /^Share 2/ })).toBeVisible();
   await holdUntil(page, /^Share 2/, page.getByText(/This demo signs fictional approvals/));
   await confirmDemo(page);
   await expect(mortgageDecision(page)).toBeVisible();
-  await page.reload();
+  await reloadSession(page);
   await expect(mortgageDecision(page)).toBeVisible();
 });
 

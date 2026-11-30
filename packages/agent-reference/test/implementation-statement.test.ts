@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -380,7 +381,253 @@ it("records a refusal when reconciling an effect whose adapter was removed", asy
   );
   expect(execute).toHaveBeenCalledOnce();
   expect(reconcile).not.toHaveBeenCalled();
-  expect(f.store.load().effects[id]?.status).toBe("attempting");
+  // sst-ans.98: the effect is concluded once, as uncertain, because it cannot be reconciled.
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+  });
+  expect(f.store.load().tasks[taskId]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+  });
+  const outcomes = f.ledger
+    .entries()
+    .filter(({ record }) => record.type === "outcome" && record.conclusion === "uncertain");
+  expect(outcomes.at(-1)?.record).toMatchObject({
+    method: "reconciliation",
+    reason: expect.stringMatching(/^adapter-removed/),
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await narrowed.reconcile()).decisions).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  expect(f.store.load().effects[id]?.status).toBe("concluded");
+});
+
+it("concludes an unreconcilable conversation effect under a stop and sends its receipt after resume", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:conversation-effect";
+  const taskId = "urn:test:conversation-task";
+  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }] });
+  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
+  const result = await runtime.runTask({
+    taskId,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: taskId,
+        parameters: {},
+      },
+    },
+  });
+  expect(result.effect?.status).toBe("attempting");
+  await runtime.close();
+  // The effect belongs to an agreed conversation that still owes the peer its receipt.
+  const state = f.store.load();
+  state.effects[id] = { ...required(state.effects[id]), conversation, receiptSent: false };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "agreed",
+  };
+  f.store.save(state);
+  const narrowed = await f.make({ effects: [] });
+  await narrowed.stop(await f.instruction("stop", 1));
+  // sst-ans.98 review: the stop refuses the receipt, but the local conclusion is saved.
+  expect(await narrowed.reconcile()).toMatchObject({ disposition: "local", outbound: [] });
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+    receiptSent: false,
+  });
+  const recorded = f.ledger.entries().length;
+  expect(await narrowed.reconcile()).toMatchObject({ disposition: "local", outbound: [] });
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  await narrowed.resume(await f.instruction("resume", 2));
+  const resumed = await narrowed.reconcile();
+  expect(resumed.outbound).toHaveLength(1);
+  expect(resumed.outbound[0]).toMatchObject({ kind: "receipt", conversation });
+  expect(f.store.load().effects[id]).toMatchObject({ status: "concluded", receiptSent: true });
+  expect((await narrowed.reconcile()).outbound).toEqual([]);
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+/**
+ * An effect left `attempting` on an agreed conversation that still owes the peer a final
+ * receipt (re-review 2: an owed receipt must always end in a defined state).
+ */
+async function owedReceipt(
+  f: Awaited<ReturnType<typeof controlsFixture>>,
+  id: string,
+  extra: Parameters<Awaited<ReturnType<typeof controlsFixture>>["make"]>[0] = {},
+) {
+  const taskId = `${id}:task`;
+  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }], ...extra });
+  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
+  const result = await runtime.runTask({
+    taskId,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: taskId,
+        parameters: {},
+      },
+    },
+  });
+  expect(result.effect?.status).toBe("attempting");
+  await runtime.close();
+  const state = f.store.load();
+  state.effects[id] = {
+    ...required(state.effects[id]),
+    conversation,
+    receiptSent: false,
+    attempts: 3,
+  };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "agreed",
+    requiredOutcomes: ["self"],
+  };
+  f.store.save(state);
+  return conversation;
+}
+
+const undeliverable = (f: Awaited<ReturnType<typeof controlsFixture>>) =>
+  f.ledger.entries().filter(({ record }) => record.type === "receipt-undeliverable");
+
+it("records once an owed receipt whose failed release closed its conversation", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:flush-failure-effect";
+  const conversation = await owedReceipt(f, id);
+  const reconcile = vi.fn(async () => ({ conclusion: "not-executed" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute: vi.fn(), reconcile }] });
+  // The second record-mirror flush of the receipt fails, after the final not-executed receipt
+  // has moved the conversation to `failed` (re-review 2, High).
+  const outbound = (
+    runtime as unknown as { outbound: { ensureRecord(key: string): Promise<boolean> } }
+  ).outbound;
+  const ensureRecord = outbound.ensureRecord.bind(outbound);
+  const flushes = new Map<string, number>();
+  const flush = vi.spyOn(outbound, "ensureRecord").mockImplementation(async (key) => {
+    const n = (flushes.get(key) ?? 0) + 1;
+    flushes.set(key, n);
+    return n === 2 ? false : ensureRecord(key);
+  });
+  expect(await runtime.reconcile()).toMatchObject({
+    disposition: "rejected",
+    reason: "record-unavailable",
+    outbound: [],
+  });
+  flush.mockRestore();
+  const saved = f.store.load();
+  expect(saved.conversations[conversation]?.phase).toBe("failed");
+  expect(saved.effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+    receiptSent: false,
+  });
+  // The receipt can no longer be sent; recovery records that instead of dropping it.
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(required(undeliverable(f)[0]).record).toMatchObject({
+    effect: id,
+    conversation,
+    phase: "failed",
+    outcome: "not-executed",
+  });
+  expect(f.store.load().effects[id]).toMatchObject({
+    receiptSent: false,
+    receiptDisposition: "conversation-closed",
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  expect(reconcile).toHaveBeenCalledOnce();
+});
+
+it("records once an owed receipt whose conversation expired idle before recovery", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:idle-expiry-effect";
+  const limits = { conversationTtlMs: 60_000 };
+  const conversation = await owedReceipt(f, id, { limits });
+  const runtime = await f.make({ effects: [], limits });
+  // Under a stop the conclusion is saved and the receipt stays owed.
+  await runtime.stop(await f.instruction("stop", 1));
+  expect(await runtime.reconcile()).toMatchObject({ disposition: "local", outbound: [] });
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+    receiptSent: false,
+  });
+  f.advance(120_000);
+  await runtime.resume(await f.instruction("resume", 2));
+  // Opening new work expires the idle conversation before recovery runs.
+  await f.start(runtime);
+  expect(f.store.load().conversations[conversation]?.phase).toBe("expired");
+  const recovered = await runtime.reconcile();
+  expect(recovered.outbound.filter((m) => m.conversation === conversation)).toEqual([]);
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(required(undeliverable(f)[0]).record).toMatchObject({
+    effect: id,
+    conversation,
+    phase: "expired",
+    outcome: "uncertain",
+  });
+  expect(f.store.load().effects[id]).toMatchObject({
+    receiptSent: false,
+    receiptDisposition: "conversation-closed",
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+});
+
+it("settles in one recovery pass the receipt of a planned effect whose conversation expired", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:planned-expired-effect";
+  const conversation = await owedReceipt(f, id);
+  // A crash left the effect planned, and its conversation expired before recovery.
+  const state = f.store.load();
+  state.effects[id] = { ...required(state.effects[id]), status: "planned", attempts: 0 };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "expired",
+  };
+  f.store.save(state);
+  const execute = vi.fn();
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }] });
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+    receiptSent: false,
+    receiptDisposition: "conversation-closed",
+  });
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(required(undeliverable(f)[0]).record).toMatchObject({
+    effect: id,
+    conversation,
+    phase: "expired",
+    outcome: "not-executed",
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  expect(execute).not.toHaveBeenCalled();
 });
 
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {

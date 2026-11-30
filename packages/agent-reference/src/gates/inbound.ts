@@ -118,6 +118,7 @@ import {
   configurationAtLeast,
   configurationById,
   ENTRY_EMAIL_LAYERS,
+  UNKNOWN_EVICTED_CONFIGURATION,
 } from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
 import { AWP } from "../profile/vocabulary.js";
@@ -143,7 +144,13 @@ import {
   refsFor,
   resolutionTrace,
 } from "./common.js";
-import { acceptsOfferedTerms, evaluateItemTerms, fitnessOf, termsSummary } from "./quality.js";
+import {
+  acceptsOfferedTerms,
+  evaluateItemTerms,
+  fitnessOf,
+  qualityTimesWellFormed,
+  termsSummary,
+} from "./quality.js";
 
 const QUERY_CONDITION_FALSE =
   "The verified query released false. The requested condition is unmet.";
@@ -196,6 +203,20 @@ interface VerifiedSender {
   readonly party?: Iri;
   readonly alg: KeyAlg;
   readonly kid: string;
+}
+
+/**
+ * Body timestamps that the runtime later compares as instants: a challenge's expiry, and
+ * the validity window of a payment offer, whose RDF offer must repeat these term mirrors
+ * exactly. A graph body reads them as lexical date-times, which may lack an offset.
+ */
+function bodyInstants(msg: AnyMessage): string[] {
+  if (msg.kind === "challenge") return [String(msg.body.needs.expiresAt ?? "")];
+  if (msg.kind === "propose" && msg.body.terms.compensation !== undefined)
+    return [msg.body.terms.validFrom, msg.body.terms.validUntil]
+      .filter((value) => value !== undefined)
+      .map((value) => (typeof value === "string" ? value : ""));
+  return [];
 }
 
 export const INBOUND_RATE_REFUSAL = {
@@ -814,6 +835,9 @@ export class InboundGate {
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
+    // The envelope rule for the body times the runtime later compares (sst-ans.113).
+    if (bodyInstants(msg).some((value) => !Number.isFinite(instantClockTick(value))))
+      return fail("malformed", "body timestamps must be explicitly offset instants");
     if ((msg.evidence ?? []).length > limits.maxEvidenceItems) {
       return fail("bounds-exceeded", "too many evidence items");
     }
@@ -858,15 +882,17 @@ export class InboundGate {
         layers.authenticity = `${integrity.mechanism}/${integrity.alg}`;
       return layers;
     };
-    const before = stack(comparison);
+    const before = comparison === UNKNOWN_EVICTED_CONFIGURATION ? undefined : stack(comparison);
     const after = stack(message.configuration);
-    const layers = (Object.keys(before) as (keyof typeof before)[])
-      .filter((layer) => before[layer] !== after[layer])
-      .map((layer) => ({
-        layer,
-        ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
-        offered: after[layer],
-      }));
+    const layers = before
+      ? (Object.keys(before) as (keyof typeof before)[])
+          .filter((layer) => before[layer] !== after[layer])
+          .map((layer) => ({
+            layer,
+            ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
+            offered: after[layer],
+          }))
+      : [];
     return {
       action: "use",
       target: CONFIGURATION_STEP_DOWN,
@@ -904,9 +930,12 @@ export class InboundGate {
       rule,
       chat: {
         who: "agent",
-        text: previous
-          ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
-          : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
+        text:
+          previous === UNKNOWN_EVICTED_CONFIGURATION
+            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration.`
+            : previous
+              ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
+              : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
       },
       caption: rule.text,
     });
@@ -2338,14 +2367,15 @@ export class InboundGate {
         },
       });
     }
-    const certified = await this.qualityIsCertified(c, at, need.carriedBy);
-    const f = certified
-      ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
-      : fitnessOf(
-          StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method }),
-          this.deps.gate.reliance,
-          at,
-        );
+    const quality = StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method });
+    // A certificate exempts per-record freshness, never the timestamp syntax (sst-ans.113).
+    const wellFormed = qualityTimesWellFormed(quality);
+    const certified = wellFormed && (await this.qualityIsCertified(c, at, need.carriedBy));
+    const f = !wellFormed
+      ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
+      : certified
+        ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
+        : fitnessOf(quality, this.deps.gate.reliance, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
@@ -2357,7 +2387,9 @@ export class InboundGate {
             ? `${label} is too old for ${need.task}.`
             : f.reason === "method-not-accepted"
               ? `${label} was not produced in a way ${need.task} accepts.`
-              : `No reliance rule covers ${label}.`,
+              : f.reason === "malformed"
+                ? `${label} states a validity time without an explicit offset.`
+                : `No reliance rule covers ${label}.`,
       { ...(f.reason ? { reason: f.reason } : {}), ...(f.rule ? { rule: f.rule } : {}) },
     );
     if (termsOk.get(item.value) !== true || f.verdict !== "pass") {
@@ -2690,6 +2722,7 @@ export class InboundGate {
           purpose: opts.purpose,
           at: this.deps.now(),
         }).verdict === "pass" &&
+        qualityTimesWellFormed(StatementQualityNode.from(c)) &&
         ((await this.qualityIsCertified(c, this.deps.now())) ||
           fitnessOf(StatementQualityNode.from(c), this.deps.gate.reliance, this.deps.now())
             .verdict === "pass")
