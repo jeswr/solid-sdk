@@ -8,7 +8,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Claude Opus 5.5 (demo fixtures)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
-import { isMoney, type Money, money } from "@jeswr/agent-consent";
+import { type Money, money } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
   BALANCE_OP,
@@ -30,6 +30,8 @@ import {
   IDP,
   INDEX,
   issuerTerms,
+  LEDGER_GENESIS,
+  type LedgerEntry,
   LenderPrequalHandler,
   MODEL_MONTHLY,
   MORTGAGE_CONTENT,
@@ -74,11 +76,14 @@ import { AGENT_NAME, PRINCIPAL } from "../presentation.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
 import {
   type EngineSnapshot,
+  ledgerCommitment,
+  PAYMENT_TRANSFER,
+  paymentTransfers,
   runtimeCursor,
   type SettledPurchase,
   verifyStoreKeys,
 } from "./persist.js";
-import { sameReceipt } from "./receipt-match.js";
+import { displayableReceipt, sameReceipt } from "./receipt-match.js";
 import type { PurchaseReceipt } from "./tools.js";
 
 export interface Store {
@@ -448,6 +453,10 @@ export async function createWorld(
   now: () => Date,
   saved?: EngineSnapshot,
   merchantKeys: MerchantSessionKeys = new Map(),
+  history?: {
+    ledger(runtime: string): Promise<readonly LedgerEntry[]>;
+    payments?(): Promise<readonly unknown[]>;
+  },
 ) {
   if (principal.publicKey.d !== undefined)
     throw new TypeError("The host requires a public principal key");
@@ -462,6 +471,15 @@ export async function createWorld(
   };
   if (saved && Object.keys(saved.runtimes).length !== cast.length)
     throw new Error("Incomplete runtime checkpoint");
+  const ledgerCommit =
+    saved &&
+    ledgerCommitment(
+      Object.entries(saved.runtimes).map(([id, { ledgerFrom, entries }]) => [
+        id,
+        ledgerFrom ?? 1,
+        entries.at(-1) ?? LEDGER_GENESIS,
+      ]),
+    );
   const people = await Promise.all(
     cast.map(async (party) => {
       const checkpoint = saved?.runtimes[party.id];
@@ -477,6 +495,7 @@ export async function createWorld(
       const cursor = await runtimeCursor(checkpoint, {
         runtime: party.id,
         principal: principalJwk,
+        ledgerCommit,
         ...(party.id === SAM ? { receiptIssuer: PROVIDER } : {}),
       });
       const cached = merchant ? merchantKeys.get(party.id) : undefined;
@@ -740,25 +759,40 @@ export async function createWorld(
     : undefined;
   let currentMandate = savedShopperMandate;
   const settlement = new RdfOrderSuite();
-  const paymentLedger = new PaymentLedger();
-  paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
-  for (const account of accounts) paymentLedger.createAccount(account);
   recorder.settlement(settlement);
-  for (const row of saved?.payments ?? []) {
-    const restored = paymentLedger.transfer(
-      row.from,
-      row.to,
-      row.amount,
-      row.currency,
-      row.onceKey,
-    );
-    if (
-      restored.digest !== row.digest ||
-      restored.sequence !== row.sequence ||
-      restored.previous !== row.previous
-    )
-      throw new Error("Invalid fictional payment ledger");
-  }
+
+  const providerCursor = people.find(({ id }) => id === PROVIDER)?.cursor;
+  if (!providerCursor) throw new Error("Missing payment provider");
+  let paymentLedger: PaymentLedger | undefined;
+  const restorePaymentLedger = async () => {
+    if (paymentLedger) return paymentLedger;
+    const ledger = new PaymentLedger();
+    ledger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
+    for (const account of accounts) ledger.createAccount(account);
+    const tip = providerCursor.paymentTip;
+    if (tip) {
+      // IndexedDB keeps the transfer journal beside the audit ledger. Its sealed tip
+      // authenticates the replay, without reading old audit rows to settle a new order.
+      const rows =
+        providerCursor.hasBoundary && history?.payments
+          ? ((await history.payments()) as PaymentLedger["entries"])
+          : paymentTransfers(
+              providerCursor.hasBoundary
+                ? ((await history?.ledger(PROVIDER)) ?? [])
+                : providerCursor.ledger.entries(),
+            );
+      if (rows.length !== tip.sequence) throw new Error("Invalid fictional payment ledger");
+      let last: PaymentLedger["entries"][number] | undefined;
+      for (const row of [...rows].sort((left, right) => left.sequence - right.sequence)) {
+        last = ledger.transfer(row.from, row.to, row.amount, row.currency, row.onceKey);
+        if (last.sequence !== row.sequence || last.digest !== row.digest)
+          throw new Error("Invalid fictional payment ledger");
+      }
+      if (last?.digest !== tip.digest) throw new Error("Invalid fictional payment ledger");
+    }
+    paymentLedger = ledger;
+    return ledger;
+  };
   const orders = new Map<string, Awaited<ReturnType<AgentRuntime["receivedPaymentOrder"]>>>();
   const receipts = new Map<string, Awaited<ReturnType<RdfOrderSuite["settle"]>>>();
 
@@ -768,12 +802,15 @@ export async function createWorld(
     async execute(key, params) {
       const order = orders.get(key);
       if (!order || params.message !== key) throw new Error("No admitted order for this effect");
+      const ledger = await restorePaymentLedger();
+      const at = now().toISOString();
       const receipt = await settlement.settle(order.objects, {
         party: PROVIDER,
         payerAccount: PAYER_ACCOUNT,
-        ledger: paymentLedger,
-        now: now().toISOString(),
+        ledger,
+        now: at,
       });
+      providerCursor.ledger.append({ type: PAYMENT_TRANSFER, transfer: ledger.entries.at(-1) }, at);
       receipts.set(key, receipt);
       return { conclusion: "completed", observed: { status: "settled" } };
     },
@@ -1145,29 +1182,20 @@ export async function createWorld(
   }
 
   const shopper = party(SAM).runtime;
-  const displayable = (purchase: SettledPurchase) => {
-    const receipt = purchase?.receipt;
-    return (
-      typeof purchase?.at === "string" &&
-      !!receipt &&
-      typeof receipt.orderRef === "string" &&
-      typeof receipt.store === "string" &&
-      typeof receipt.storeId === "string" &&
-      isMoney(receipt.total) &&
-      Array.isArray(receipt.items) &&
-      receipt.items.every((item) => typeof item?.name === "string" && isMoney(item.price))
-    );
-  };
   /**
-   * Rebuild a saved receipt from what the shopper's verified ledger recorded: the provider's
-   * signed receipt fixes the order, store and total, and the recorded agreement fixes the item.
-   * Rows older than the ledger boundary come from the boundary's signed evidence.
+   * The provider's signed receipt fixes the order, store and total. The matching shopper
+   * ledger records fix the agreement and item. The Activity archive uses those same checks.
    */
-  async function restoreReceipts(purchases: readonly SettledPurchase[]) {
-    const { proofs, receipts, agreements } = party(SAM).cursor.receiptEvidence();
+  async function verifyReceipts(
+    candidates: readonly { orderRef: string; receiptJws: string }[],
+    archived = false,
+  ) {
+    const cursor = party(SAM).cursor;
+    const entries = archived && cursor.hasBoundary ? await history?.ledger(SAM) : undefined;
+    const { proofs, receipts, agreements } = cursor.receiptEvidence(entries);
     const { publicJwk, kid, alg } = source(PROVIDER);
     const key = await importJWK(publicJwk, alg);
-    const verify = async ({ receipt, receiptJws }: SettledPurchase) => {
+    const verify = async ({ orderRef, receiptJws }: (typeof candidates)[number]) => {
       if (typeof receiptJws !== "string" || !proofs.has(digestContent(receiptJws))) return;
       const { protectedHeader } = await compactVerify(receiptJws, key, { algorithms: [alg] });
       const { issuer, subject, claimType, payment } = decodeJwt<{
@@ -1179,11 +1207,12 @@ export async function createWorld(
           paymentRecipient: string;
           price: string;
           priceCurrency: string;
+          settles?: string;
         };
       }>(receiptJws);
       const row = payment && receipts.get(payment.id);
       const terms = row && agreements.get(row.agreement);
-      const store = stores.find(({ id }) => id === receipt.storeId);
+      const store = stores.find(({ id }) => id === payment?.paymentRecipient);
       if (
         protectedHeader.kid !== kid ||
         protectedHeader.typ !== "awp-statement+jws" ||
@@ -1194,21 +1223,16 @@ export async function createWorld(
         !terms ||
         !store ||
         payment.ledgerReference !== row.ledgerReference ||
+        payment.settles !== row.agreement ||
         payment.paymentAbout?.id !== row.order ||
-        payment.paymentAbout?.paymentObject !== receipt.orderRef ||
-        payment.paymentRecipient !== receipt.storeId ||
-        payment.priceCurrency !== receipt.total.currency ||
-        terms.invoice !== receipt.orderRef ||
-        terms.payee !== receipt.storeId ||
-        terms.currency !== receipt.total.currency
+        payment.paymentAbout?.paymentObject !== orderRef ||
+        terms.invoice !== orderRef ||
+        terms.payee !== store.id ||
+        terms.currency !== payment.priceCurrency
       )
         return;
       const total = money(payment.price, payment.priceCurrency);
-      if (
-        total.minor !== receipt.total.minor ||
-        money(terms.amount, terms.currency).minor !== total.minor
-      )
-        return;
+      if (money(terms.amount, terms.currency).minor !== total.minor) return;
       const fees = feesFor(storeById(store.id));
       const items = [
         {
@@ -1217,25 +1241,46 @@ export async function createWorld(
         },
         ...(fees.minor ? [{ name: "Delivery", price: fees }] : []),
       ];
-      const rebuilt: PurchaseReceipt = {
-        orderRef: receipt.orderRef,
+      const receipt: PurchaseReceipt = {
+        orderRef,
         store: store.name,
         storeId: store.id,
         items,
         total: { currency: total.currency, minor: total.minor },
       };
-      return sameReceipt(rebuilt, receipt) ? rebuilt : undefined;
+      return { receipt, receiptJws, agreement: row.agreement };
     };
     return Promise.all(
-      purchases.filter(displayable).map(async ({ savedHistory: _saved, ...purchase }) => {
+      candidates.map(async (candidate) => {
         try {
-          const receipt = await verify(purchase);
-          if (receipt) return { ...purchase, receipt, restored: true };
+          return await verify(candidate);
         } catch {
-          // Keep the displayed receipt as saved history.
+          return undefined;
         }
-        return { ...purchase, restored: true, savedHistory: true };
       }),
+    );
+  }
+
+  async function restoreReceipts(purchases: readonly SettledPurchase[]) {
+    const candidates = purchases.filter(
+      (purchase) =>
+        typeof purchase?.at === "string" &&
+        displayableReceipt(purchase.receipt) &&
+        typeof purchase.receipt.storeId === "string",
+    );
+    const verified = await verifyReceipts(
+      candidates.map(({ receipt, receiptJws }) => ({
+        orderRef: receipt.orderRef,
+        receiptJws,
+      })),
+    );
+    return candidates.map(
+      ({ savedHistory: _saved, agreement: _agreement, consent: _consent, ...purchase }, index) => {
+        const proof = verified[index];
+        return proof && sameReceipt(proof.receipt, purchase.receipt)
+          ? { ...purchase, ...proof, restored: true }
+          : { ...purchase, restored: true, savedHistory: true };
+      },
     );
   }
   async function prepareIndex() {
@@ -1346,6 +1391,7 @@ export async function createWorld(
     returnedProducts: () => productSearchHandler.returned.splice(0),
     shopper,
     restoreReceipts,
+    verifyReceipts,
     /** Whether a key named for a store party is not that store's current session key. */
     staleSessionKey: (id: string, kid: string) =>
       hasSessionKeys(id) && runtimes.get(id)?.actorKey.kid !== kid,
@@ -1353,7 +1399,8 @@ export async function createWorld(
     shopperMandateJws,
     shopperRepresentationJws: party(SAM).representationJws,
     shopperState: party(SAM).cursor.state,
-    paymentLedger,
+    checkpointPayments: () =>
+      providerCursor.hasBoundary ? [] : paymentTransfers(providerCursor.ledger.entries()),
     checkpoints: runtimes,
     representationDraft,
     setMandateVersion: (mandate: OwnerMandate) => {

@@ -40,9 +40,13 @@ import type { PrincipalSignKind } from "./world.js";
 export const SAVE_FAILED = "This session could not be saved. The agent has stopped.";
 export const DISCARDED = "The saved session could not be verified and was discarded.";
 export const TRACE_LIMIT = 10_000;
+export const RECENT_RECEIPTS = 3;
+export const PAYMENT_TRANSFER = "errand-payment-transfer";
 /** The device principal seals each ledger boundary under this type, used for nothing else. */
 export const LEDGER_SEAL_TYP = "errand-ledger-checkpoint+jws";
-const LEDGER_SEAL = "ErrandLedgerCheckpoint";
+export const LEDGER_HEAD_TYP = "errand-ledger-head+jws";
+type LedgerSignature = typeof LEDGER_SEAL_TYP | typeof LEDGER_HEAD_TYP;
+type SignLedger = (bytes: Uint8Array<ArrayBuffer>, typ: LedgerSignature) => Promise<string>;
 /** The device principal seals a parked purchase's store public keys under this type. */
 export const STORE_KEYS_TYP = "errand-store-keys+jws";
 const STORE_KEYS = "ErrandStoreKeys";
@@ -89,6 +93,8 @@ export interface RuntimeCheckpoint {
   readonly ledgerThrough?: number;
   /** Device principal signature over the boundary row at `ledgerFrom`. */
   readonly ledgerSeal?: string;
+  /** Device principal signature over the committed tip, including any suffix. */
+  readonly ledgerHeadSeal: string;
 }
 
 export interface PausedPurchase {
@@ -109,6 +115,8 @@ export interface SettledPurchase {
   readonly at: string;
   readonly savedHistory?: boolean;
   readonly restored?: boolean;
+  readonly agreement?: string;
+  readonly consent?: { readonly digest: string; readonly jws: string };
 }
 
 export interface TraceCheckpoint {
@@ -158,6 +166,7 @@ export interface EngineSnapshot extends CheckpointData {
 
 export interface EngineCheckpoint extends CheckpointData {
   readonly stopped: boolean;
+  readonly paymentTransfers: PaymentLedger["entries"];
   readonly runtimes: Readonly<
     Record<string, Omit<RuntimeCheckpoint, "state"> & { state?: string }>
   >;
@@ -245,7 +254,7 @@ export async function sessionPrincipal(saved?: DeviceKey): Promise<DeviceKey> {
 export async function sign(
   key: DeviceKey,
   bytes: Uint8Array,
-  typ: PrincipalSignKind | typeof LEDGER_SEAL_TYP | typeof STORE_KEYS_TYP,
+  typ: PrincipalSignKind | LedgerSignature | typeof STORE_KEYS_TYP,
 ): Promise<string> {
   const jws = await new CompactSign(bytes)
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ })
@@ -259,21 +268,36 @@ export interface CursorOptions {
   readonly runtime: string;
   /** The device principal's public key, which must have sealed any saved boundary. */
   readonly principal: JWK;
+  /** The complete set of tips committed together with this runtime's tip. */
+  readonly ledgerCommit?: string;
   /** The payment provider whose verified receipts a boundary carries for this runtime. */
   readonly receiptIssuer?: string;
 }
 
-function sealPayload(runtime: string, { seq, hash }: LedgerHead): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(JSON.stringify({ type: LEDGER_SEAL, runtime, seq, hash }));
+export function ledgerCommitment(runtimes: readonly (readonly [string, number, LedgerHead])[]) {
+  return digestOf(
+    Object.fromEntries(runtimes.map(([id, from, { seq, hash }]) => [id, { from, seq, hash }])),
+  );
 }
 
-/** Check the device principal's seal over a boundary row before any of its evidence is used. */
+function sealPayload(
+  typ: LedgerSignature,
+  runtime: string,
+  { seq, hash }: LedgerHead,
+  ledgerCommit?: string,
+) {
+  const type = typ === LEDGER_SEAL_TYP ? "ErrandLedgerCheckpoint" : "ErrandLedgerHead";
+  return new TextEncoder().encode(JSON.stringify({ type, runtime, seq, hash, ledgerCommit }));
+}
+
+/** Check the device principal's seal before using any of the ledger's evidence. */
 async function verifySeal(
+  typ: LedgerSignature,
   seal: unknown,
-  boundary: LedgerEntry | undefined,
-  { runtime, principal }: CursorOptions,
+  head: LedgerHead | undefined,
+  { runtime, principal, ledgerCommit }: CursorOptions,
 ): Promise<void> {
-  if (typeof seal !== "string" || !boundary) corrupt();
+  if (typeof seal !== "string" || !head) corrupt();
   let verified: Awaited<ReturnType<typeof compactVerify>>;
   try {
     verified = await compactVerify(seal, await importJWK(principal, "ES256"), {
@@ -283,9 +307,11 @@ async function verifySeal(
     corrupt();
   }
   const { protectedHeader, payload } = verified;
-  const expected = new TextDecoder().decode(sealPayload(runtime, boundary));
+  const expected = new TextDecoder().decode(
+    sealPayload(typ, runtime, head, typ === LEDGER_HEAD_TYP ? ledgerCommit : undefined),
+  );
   if (
-    protectedHeader.typ !== LEDGER_SEAL_TYP ||
+    protectedHeader.typ !== typ ||
     protectedHeader.kid !== (await calculateJwkThumbprint(principal)) ||
     new TextDecoder().decode(payload) !== expected
   )
@@ -379,15 +405,17 @@ export async function runtimeCursor(
   const restored = state.load();
   const head = restored.ledgerAuditHead;
   if (!head) corrupt();
+  await verifySeal(LEDGER_HEAD_TYP, saved.ledgerHeadSeal, head, options);
   const ledger = MemoryLedger.from(saved.entries, { expectedHead: head });
   const from = saved.ledgerFrom ?? 1;
   if (from > 1)
     await verifySeal(
+      LEDGER_SEAL_TYP,
       saved.ledgerSeal,
       ledger.entries().find(({ seq }) => seq === from),
       options,
     );
-  const cursor = new RuntimeCursor(state, ledger, options, restored, from, saved.ledgerSeal);
+  const cursor = new RuntimeCursor(state, ledger, options, restored, saved);
   cursor.restoreLedgerState(restored, saved.mandate);
   return cursor;
 }
@@ -417,9 +445,18 @@ interface CheckpointEvidence {
   readonly receiptProofs?: readonly string[];
   readonly receipts?: Record<string, RecordedReceipt>;
   readonly agreements?: Record<string, RecordedTerms>;
+  readonly paymentTip?: Pick<PaymentLedger["entries"][number], "sequence" | "digest">;
 }
 
 const text = (value: unknown): value is string => typeof value === "string";
+
+export function paymentTransfers(entries: readonly LedgerEntry[]) {
+  return entries.flatMap(({ record }) =>
+    record.type === PAYMENT_TRANSFER && record.producer !== "core"
+      ? [record.transfer as PaymentLedger["entries"][number]]
+      : [],
+  );
+}
 
 function recordedTerms(record: LedgerEntry["record"]): RecordedTerms | undefined {
   const terms = record.terms as Record<string, unknown> | undefined;
@@ -559,6 +596,8 @@ export class RuntimeCursor {
   #base: LedgerHead & { readonly record?: LedgerEntry["record"] };
   #evidence?: CheckpointEvidence;
   #seal?: string;
+  #headSeal?: string;
+  #ledgerCommit?: string;
   readonly #options: CursorOptions;
 
   constructor(
@@ -566,14 +605,14 @@ export class RuntimeCursor {
     readonly ledger: MemoryLedger,
     options: CursorOptions,
     restored?: RuntimeState,
-    ledgerFrom = 1,
-    seal?: string,
+    saved?: Pick<RuntimeCheckpoint, "ledgerFrom" | "ledgerSeal" | "ledgerHeadSeal">,
   ) {
     this.#options = options;
     this.#head = restored ? ledger.head() : LEDGER_GENESIS;
     this.#revision = restored ? state.revision : -1;
     this.#stateHead = restored?.ledgerAuditHead;
     this.#restored = restored;
+    const ledgerFrom = saved?.ledgerFrom ?? 1;
     const boundary =
       ledgerFrom > 1 ? ledger.entries().find(({ seq }) => seq === ledgerFrom) : undefined;
     if (
@@ -587,7 +626,31 @@ export class RuntimeCursor {
       corrupt();
     this.#base = boundary ?? LEDGER_GENESIS;
     this.#evidence = boundary?.record.errandEvidence as CheckpointEvidence | undefined;
-    this.#seal = boundary ? seal : undefined;
+    this.#seal = boundary ? saved?.ledgerSeal : undefined;
+    this.#headSeal = saved?.ledgerHeadSeal;
+    this.#ledgerCommit = options.ledgerCommit;
+  }
+
+  get hasBoundary(): boolean {
+    return this.#base.seq > 0;
+  }
+
+  get ledgerFrom(): number {
+    return this.#base.seq || 1;
+  }
+
+  get paymentTip(): CheckpointEvidence["paymentTip"] {
+    const last = paymentTransfers(this.ledger.entriesSince(this.#base)).at(-1);
+    return last ? { sequence: last.sequence, digest: last.digest } : this.#evidence?.paymentTip;
+  }
+
+  async archive(load: () => Promise<StoredEngine>): Promise<readonly LedgerEntry[]> {
+    const head = this.#head;
+    const saved = readSnapshot(await load());
+    const entries = saved?.runtimes[this.#options.runtime]?.entries;
+    if (!entries || entries.length < head.seq) corrupt();
+    // The head is already authenticated. Require the entire prefix back to genesis.
+    return MemoryLedger.from(entries.slice(0, head.seq), { expectedHead: head }).entries();
   }
 
   #ledgerEvidence() {
@@ -599,8 +662,10 @@ export class RuntimeCursor {
   }
 
   /** Verified receipt evidence: provider proofs, recorded receipts and their agreed terms. */
-  receiptEvidence() {
-    const { receiptProofs, receipts, agreements } = this.#ledgerEvidence();
+  receiptEvidence(archive?: readonly LedgerEntry[]) {
+    const { receiptProofs, receipts, agreements } = archive
+      ? ledgerEvidence(archive, undefined, this.#options.receiptIssuer)
+      : this.#ledgerEvidence();
     return {
       proofs: new Set(receiptProofs),
       receipts: new Map(Object.entries(receipts ?? {})),
@@ -668,13 +733,52 @@ export class RuntimeCursor {
     at: string,
     mandate: string,
     representation: string | undefined,
-    seal: (payload: Uint8Array<ArrayBuffer>) => Promise<string>,
+    seal: SignLedger,
+    recent: readonly SettledPurchase[],
+    activePurchase?: { readonly invoice: string; readonly payment?: string },
   ): Promise<void> {
     const head = this.ledger.head();
     if (head.seq - this.#base.seq < LEDGER_CHECKPOINT_INTERVAL) return;
     const retained = this.ledger.entriesSince(this.#base);
+    const boundaryEvidence = this.#ledgerEvidence();
+    const invoices = new Set(recent.map(({ receipt }) => receipt.orderRef));
+    if (activePurchase) invoices.add(activePurchase.invoice);
+    const agreements = Object.fromEntries(
+      Object.entries(boundaryEvidence.agreements ?? {}).filter(([, terms]) =>
+        invoices.has(terms.invoice),
+      ),
+    );
+    const proofs = new Set<string>(
+      recent.flatMap(({ receiptJws }) =>
+        typeof receiptJws === "string" ? [digestContent(receiptJws)] : [],
+      ),
+    );
+    const state = activePurchase?.payment ? this.state.load() : undefined;
+    const activeDigests = new Set(
+      Object.values(state?.paymentOrders ?? {}).flatMap(({ data, intentDigest }) =>
+        data.invoice === activePurchase?.invoice ? [intentDigest] : [],
+      ),
+    );
     const evidence: CheckpointEvidence = {
-      ...this.#ledgerEvidence(),
+      totals: boundaryEvidence.totals,
+      revocations: boundaryEvidence.revocations,
+      paymentTip: this.paymentTip,
+      reservations: Object.fromEntries(
+        Object.entries(boundaryEvidence.reservations).filter(([id]) =>
+          activeDigests.has(state?.paymentReservations[id]?.digest ?? ""),
+        ),
+      ),
+      ...(this.#options.receiptIssuer
+        ? {
+            agreements,
+            receipts: Object.fromEntries(
+              Object.entries(boundaryEvidence.receipts ?? {}).filter(([, row]) =>
+                Object.hasOwn(agreements, row.agreement),
+              ),
+            ),
+            receiptProofs: boundaryEvidence.receiptProofs?.filter((proof) => proofs.has(proof)),
+          }
+        : {}),
       ...this.#startupEvidence(mandate, representation),
     };
     const implementation =
@@ -694,7 +798,10 @@ export class RuntimeCursor {
     );
     // The seal covers the boundary hash, so it binds the evidence and the head it closes.
     // Saved data cannot replace it without the device principal's non-extractable key.
-    this.#seal = await seal(sealPayload(this.#options.runtime, boundary));
+    this.#seal = await seal(
+      sealPayload(LEDGER_SEAL_TYP, this.#options.runtime, boundary),
+      LEDGER_SEAL_TYP,
+    );
     this.#base = boundary;
     this.#evidence = evidence;
   }
@@ -753,19 +860,30 @@ export class RuntimeCursor {
     return this.#stateHead?.seq !== next.seq || this.#stateHead.hash !== next.hash;
   }
 
-  delta(
+  async delta(
     keys: Pick<RuntimeCheckpoint, "actorKey" | "ownerKey">,
     mandate: string,
-    representation?: string,
+    representation: string | undefined,
+    seal: SignLedger,
+    ledgerCommit: string,
   ) {
     if (this.needsCheckpoint) corrupt();
+    const head = this.ledger.head();
+    if (!this.#headSeal || this.#ledgerCommit !== ledgerCommit) {
+      this.#headSeal = await seal(
+        sealPayload(LEDGER_HEAD_TYP, this.#options.runtime, head, ledgerCommit),
+        LEDGER_HEAD_TYP,
+      );
+      this.#ledgerCommit = ledgerCommit;
+    }
     return {
       ...keys,
       mandate,
       ...(representation === undefined ? {} : { representation }),
       entries: this.ledger.entriesSince(this.#head),
       ...(this.#base.seq > 0 ? { ledgerFrom: this.#base.seq, ledgerSeal: this.#seal } : {}),
-      ledgerThrough: this.ledger.head().seq,
+      ledgerThrough: head.seq,
+      ledgerHeadSeal: this.#headSeal,
       ...(this.state.revision !== this.#revision ? { state: this.state.snapshot() } : {}),
     };
   }

@@ -51,8 +51,10 @@ import {
   type EngineCheckpoint,
   type EngineOpenOptions,
   type EngineSnapshot,
-  LEDGER_SEAL_TYP,
+  ledgerCommitment,
   type PausedPurchase,
+  paymentTransfers,
+  RECENT_RECEIPTS,
   readSnapshot,
   SAVE_FAILED,
   type SettledPurchase,
@@ -372,6 +374,18 @@ export class EngineHost {
     return this.#receipts;
   }
 
+  async archivedReceipts(candidates: Parameters<World["verifyReceipts"]>[0]) {
+    await this.#queue;
+    const world = this.#active;
+    if (!candidates.length || !world) return [];
+    try {
+      const verified = await world.verifyReceipts(candidates, true);
+      return this.#active === world ? verified : [];
+    } catch {
+      return [];
+    }
+  }
+
   mandateRules() {
     if (!this.#installedMandate || this.#world.shopper.mandateStatus().revoked) return [];
     return ruleViews(this.#mandate);
@@ -387,25 +401,51 @@ export class EngineHost {
     if (!principal) return undefined;
     const mode = this.#options?.demoMode || this.#external?.demoMode ? "simulated" : "passkey";
     const publicKey = { ...principal.publicJwk };
-    const key = await importJWK(publicKey, "ES256");
+    return {
+      mode,
+      publicKey,
+      records: await this.#verifyDeviceRecords(principal, this.#principalRecords),
+      instructions:
+        "Verify each compact JWS with ES256 and the included public JWK. The protected kid is the RFC 7638 thumbprint of that key.",
+    };
+  }
+
+  async verifyRecords(candidates: readonly string[]) {
+    await this.#queue;
+    const principal = this.#principal;
+    return principal
+      ? this.#verifyDeviceRecords(
+          principal,
+          candidates.filter((jws) => this.#principalRecords.includes(jws)),
+        )
+      : [];
+  }
+
+  async #verifyDeviceRecords(principal: DeviceKey, candidates: readonly string[]) {
+    const key = await importJWK(principal.publicJwk, "ES256");
     const records = await Promise.all(
-      this.#principalRecords.map(async (jws) => {
+      candidates.map(async (jws) => {
         try {
           const { protectedHeader } = await compactVerify(jws, key, { algorithms: ["ES256"] });
+          const { typ, kid } = protectedHeader;
+          if (
+            kid !== principal.kid ||
+            !(
+              typ === "awp-mandate+jws" ||
+              typ === "awp-representation+jws" ||
+              typ === "awp-approval+jws" ||
+              typ === "awp-principal-instruction+jws"
+            )
+          )
+            return undefined;
           decodeJwt(jws);
-          return protectedHeader.kid === principal.kid ? jws : undefined;
+          return jws;
         } catch {
           return undefined;
         }
       }),
     );
-    return {
-      mode,
-      publicKey,
-      records: records.filter((jws) => jws !== undefined),
-      instructions:
-        "Verify each compact JWS with ES256 and the included public JWK. The protected kid is the RFC 7638 thumbprint of that key.",
-    };
+    return records.filter((jws) => jws !== undefined);
   }
 
   limitOption(ask: PrincipalAsk): { store: string; amount: number; raising: boolean } | undefined {
@@ -815,7 +855,13 @@ export class EngineHost {
         }
         if (this.#purchase && this.#matchesPurchase(ask)) {
           if (this.#purchase.payment) {
-            const settled = result.outbound.length ? await this.#settle(deliveries) : undefined;
+            const consent =
+              recorded && decision === "approve" && ask.kind === "approval"
+                ? { digest: ask.actionDigest, jws }
+                : undefined;
+            const settled = result.outbound.length
+              ? await this.#settle(deliveries, consent)
+              : undefined;
             if (result.outbound.length || !this.#waiting()) this.#purchase = undefined;
             if (settled) return { ...answered, purchase: { status: "settled", receipt: settled } };
             if (decision === "approve" && recorded)
@@ -1426,7 +1472,14 @@ export class EngineHost {
     const cached = storage && merchantSessions.get(storage);
     const keys = cached?.kid === kid ? cached?.keys : new Map();
     if (storage && kid && keys) merchantSessions.set(storage, { kid, keys });
-    const world = await createWorld(signer, this.#recorder, this.#now, saved, keys);
+    const world = await createWorld(signer, this.#recorder, this.#now, saved, keys, {
+      ledger: (id) => {
+        const cursor = this.#world.checkpoints.get(id)?.cursor;
+        if (!storage || !cursor) throw new Error("The ledger archive is unavailable");
+        return cursor.archive(() => storage.load());
+      },
+      payments: storage?.loadPayments?.bind(storage),
+    });
     this.#active = world;
     this.#currentMandate = world.initialMandate;
     this.#installedMandate = world.shopperMandateJws || undefined;
@@ -1491,7 +1544,7 @@ export class EngineHost {
     this.#usedLive = this.#archive.usedLive === true;
     this.#receipts =
       Array.isArray(snapshot?.receipts) && snapshot.receipts.length
-        ? await this.#world.restoreReceipts(snapshot.receipts)
+        ? await this.#world.restoreReceipts(snapshot.receipts.slice(-RECENT_RECEIPTS))
         : [];
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
@@ -1575,43 +1628,55 @@ export class EngineHost {
       ]),
     );
     const stopped = this.#isStopped();
-    const receipts = this.#newReceipt ? [...this.#receipts, this.#newReceipt] : this.#receipts;
+    const receipts = this.#newReceipt
+      ? [...this.#receipts, this.#newReceipt].slice(-RECENT_RECEIPTS)
+      : this.#receipts;
     if (this.#storage) {
-      const { checkpoints, paymentLedger } = this.#world;
+      const { checkpoints, checkpointPayments } = this.#world;
       const principal = this.#principal;
       const installedMandate = this.#installedMandate;
       if (!principal) throw new Error("Incomplete engine session");
+      const seal = (bytes: Uint8Array<ArrayBuffer>, typ: Parameters<typeof sign>[2]) =>
+        sign(principal, bytes, typ);
+      const purchase = pending.length ? this.#purchase : undefined;
+      const ready = await Promise.all(
+        [...checkpoints].map(async ([id, data]) => {
+          const { runtime, cursor, mandateJws, representationJws } = data;
+          const mandate = (id === SAM ? installedMandate : mandateJws) ?? "";
+          const representation = id === SAM ? this.#installedRepresentation : representationJws;
+          await cursor.prepareCheckpoint(
+            this.#now().toISOString(),
+            mandate,
+            id === SAM ? representation : undefined,
+            seal,
+            id === SAM ? receipts : [],
+            id === SAM ? purchase : undefined,
+          );
+          if (cursor.needsCheckpoint) await runtime.checkpoint();
+          return { id, data, mandate, representation };
+        }),
+      );
+      const ledgerCommit = ledgerCommitment(
+        ready.map(({ id, data: { cursor } }) => [id, cursor.ledgerFrom, cursor.ledger.head()]),
+      );
       const runtimes = Object.fromEntries(
         await Promise.all(
-          [...checkpoints].map(
-            async ([
+          ready.map(
+            async ({ id, data: { cursor, actorKey, sourceKey }, mandate, representation }) => [
               id,
-              { runtime, cursor, actorKey, sourceKey, mandateJws, representationJws },
-            ]) => {
-              const mandate = (id === SAM ? installedMandate : mandateJws) ?? "";
-              const representation = id === SAM ? this.#installedRepresentation : representationJws;
-              await cursor.prepareCheckpoint(
-                this.#now().toISOString(),
+              await cursor.delta(
+                hasSessionKeys(id)
+                  ? {}
+                  : { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
                 mandate,
-                id === SAM ? representation : undefined,
-                (payload) => sign(principal, payload, LEDGER_SEAL_TYP),
-              );
-              if (cursor.needsCheckpoint) await runtime.checkpoint();
-              return [
-                id,
-                cursor.delta(
-                  hasSessionKeys(id)
-                    ? {}
-                    : { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
-                  mandate,
-                  representation,
-                ),
-              ];
-            },
+                representation,
+                seal,
+                ledgerCommit,
+              ),
+            ],
           ),
         ),
       );
-      const purchase = pending.length ? this.#purchase : undefined;
       // A parked trust question or payment approval holds messages signed by the store's
       // session keys, which are not saved. Seal their public halves once, for a reload.
       const store = purchase && checkpoints.get(purchase.product.store);
@@ -1651,11 +1716,17 @@ export class EngineHost {
           stopped,
           runtimes,
           trace,
-          payments: paymentLedger.entries,
+          payments: checkpointPayments(),
+          paymentTransfers: paymentTransfers(runtimes[PROVIDER]?.entries ?? []),
           ...(receipts.length
             ? {
                 receipts: receipts.map(
-                  ({ savedHistory: _saved, restored: _restored, ...receipt }) => receipt,
+                  ({
+                    savedHistory: _saved,
+                    restored: _restored,
+                    agreement: _agreement,
+                    ...receipt
+                  }) => receipt,
                 ),
               }
             : {}),
@@ -2385,7 +2456,7 @@ export class EngineHost {
     return settled;
   }
 
-  async #settle(deliveries: readonly StepResult[]) {
+  async #settle(deliveries: readonly StepResult[], consent?: SettledPurchase["consent"]) {
     const order = deliveries.find((item) => item.admitted && item.kind === "invoke");
     if (!order?.messageId || !order.conversation) return undefined;
     await this.#guard();
@@ -2415,6 +2486,7 @@ export class EngineHost {
     this.#newReceipt = {
       receipt,
       receiptJws: settled.receiptJws,
+      ...(consent ? { consent } : {}),
       chatId: purchase.chatId,
       at: this.#now().toISOString(),
     };

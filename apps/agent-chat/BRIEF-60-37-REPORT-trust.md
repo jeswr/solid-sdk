@@ -289,3 +289,117 @@ All commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
 - `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` exited 0 in 965 s:
   16 files and 277 tests passed. It ran once.
 - The changes are left uncommitted in the working tree.
+
+## Review round 2
+
+### sst-ans.60 — Authenticate every committed ledger tip
+
+Still open at `7b135b5a`. `src/engine/host/persist.ts:378` accepted the suffix against
+`ledgerAuditHead` from the same saved state. The boundary signature covered only the
+boundary and its prefix. The test at `test/host-incremental-load.test.ts:300` changed a
+real reservation after a genuine boundary and updated the hash links and saved head.
+The original code reopened the session. The test at `:336` did the same with a real
+`mandate-revoked` record. Its positive control also moved that record behind a new boundary
+and confirmed the same device identity retained the revocation with no active rules or meters.
+The earlier rule-retirement test remains in place.
+
+`src/engine/host/host.ts:1659` derives one commitment over the set of runtime tips and
+retained bounds in the transaction. `src/engine/host/persist.ts:863` signs a head record for
+each runtime using the device principal's ES256 signing path. Each record covers its runtime
+ID, final sequence and row hash, plus the common commitment. An unchanged ledger set can
+reuse its signatures. At `persist.ts:408`, verification precedes chain and evidence restore.
+The test at `test/host-incremental-load.test.ts:317` mixed two valid commits and failed with
+individually signed tips. It passes with the common commitment. The representation test at
+`test/host-persist.test.ts:1218` distinguishes the initial ledger signatures from the four
+mandate and representation signatures and still requires zero signatures or passkey
+checks on an unchanged reopen.
+
+Pre-round-2 sessions with unsigned tips follow the discard path, including the existing Stop
+recovery. A full rollback to an older authenticated session is still possible with browser
+storage alone. The signed version-2 inline-row migration test still exercises moving a
+verified checkpoint into separate rows.
+
+### sst-ans.94 — Keep the raw Stop during ledger recovery
+
+Still open for a missing retained row. `src/engine/storage.ts:356` used the absent restored
+value as the snapshot, so the host's Stop fallback at `host.ts:1464` could not see the saved
+shopper state. `storage.ts:361` now returns `invalid: true` with the raw snapshot and control
+information. The host honours either Stop before discarding the session. The missing-row case
+at `test/host-reload-trust.test.ts:288` failed on the base. The damaged-link control passed
+before this fix. Both now require the fresh principal's signed Stop and refusal to run work.
+
+### sst-ans.61 — Verify Activity consent and handle damaged chat receipts
+
+Still open. At `src/engine/engine.ts:221` a signed approval and a verified receipt were checked
+independently, with summary and price supplied by saved display rows. At `src/ui/chat.tsx:442`
+a saved approval kept its confirmation icon and text. At `engine.ts:240` and
+`src/engine/host/receipt-match.ts:17`, receipt comparison assumed a saved total and item list
+were present.
+
+`engine.ts:283` binds the saved row's action digest to the device-signed decision and the
+approval's payment agreement to the order's verified receipt and ledger terms. Verified
+purchase captions and prices come from those terms and receipts. The app shows saved-history
+labels for unverified chat approvals and receipts. A malformed receipt gets a history caption
+without formatting the missing amount. Device record export allows the four principal statement
+types and excludes internal ledger signatures and merchant records. Trace export retains its
+saved-history handling from round 1.
+
+The borrowed-approval, unsigned chat approval and missing-total cases in
+`test/host-reload-trust.test.ts:327`, `:379` and `:425` all failed before the changes. The
+first uses two genuine purchases and checks both the rejection of the unrelated order and
+the rebuilt caption and amount of the approved purchase. The missing-total case verifies the
+meter survives startup and checks the rendered label.
+
+### sst-ans.88 — Bound receipt evidence and leave history available
+
+Still open for purchase-heavy sessions. `src/engine/host/persist.ts:449` carried each prior
+reservation, receipt verification and agreement forward. `src/engine/host/world.ts:747` replayed
+every fictional transfer during startup. `persist.ts:732` now carries totals, revocations,
+active reservations, terms for a parked purchase, and proof for at most three recent receipts.
+The full audit chain stays in IndexedDB. `persist.ts:647` authenticates an explicit archive
+read against the already-verified tip. Activity asks for older proofs when a page or detail is
+opened. The records export only needs principal signatures, so it makes no receipt-archive read.
+
+Fictional transfers are journaled atomically with the provider ledger and checkpoint
+(`src/engine/storage.ts:465`). The provider carries only the journal tip through each boundary.
+`world.ts:767` replays the separate journal on the first subsequent settlement and checks the
+chain, including sequence and digest, against that tip. Startup does not replay it. A new
+purchase does not read older audit rows in IndexedDB. Storage implementations without a
+separate journal reader can still recover transfers from the authenticated provider audit chain.
+
+The extended 5,000-row test at `test/host-incremental-load.test.ts:152` makes eight real purchases
+and forces genuine boundaries. Before the fix reload replayed eight transfers. The test now
+checks zero at startup, fewer than 100 audit row reads and walked keys, three carried receipts
+and their evidence, no settled reservations in the boundary, and the verified spend meter.
+On demand it verifies an archived receipt, rejects it with a missing archived row, and rechecks
+an older Activity purchase over the worker connection. An intermediate version read 9,631 audit
+rows on the first subsequent payment. The final regression requires zero audit reads during that
+payment and confirms the ninth transfer and updated meter.
+
+These bounds cover audit reads, carried receipt proof and payment replay on startup. The app
+still materializes saved chats and the reference runtime's operational state, including its
+protocol replay data.
+
+### Cross-lane edits (round 2)
+
+- `src/engine/host/host.ts` carries the consumed consent digest and JWS into a settled
+  purchase so new Activity rows can be verified after reload.
+- `src/engine/storage.ts` keeps the raw checkpoint on an invalid ledger read and commits the
+  fictional transfer journal alongside ledger rows.
+- `src/engine/worker/proxy.ts` and `src/engine/worker/serve.ts` expose bounded consent checks and
+  the on-demand receipt archive to Activity.
+- `test/host-persist.test.ts` updates the existing signature-count assertion for the new ledger
+  record type. The new regressions are in the two lane test files.
+
+### Verification (round 2)
+
+All commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` exited 0. Biome checked 63 files and reported the seven existing warnings,
+  six in `src/styles.css` and one in `test/trace.test.ts`. The separate error-level check
+  passed on all 14 changed TypeScript and TSX files.
+- `pnpm run typecheck` exited 0 with no diagnostics.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` ran once and exited 0.
+  All 284 tests in 16 files passed in 990.54 seconds. Coverage was 92.21% statements,
+  87.24% branches, 96.65% functions and 95.73% lines.
+- `git diff --check` passed. The changes are uncommitted in `apps/agent-chat`.

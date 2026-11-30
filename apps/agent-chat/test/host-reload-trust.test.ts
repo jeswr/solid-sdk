@@ -1,6 +1,13 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-37)
-import { digestOf, type LedgerEntry, type RuntimeState } from "@jeswr/agent-reference/host";
+
+import { formatMoney } from "@jeswr/agent-consent";
+import {
+  AgentRuntime,
+  digestOf,
+  type LedgerEntry,
+  type RuntimeState,
+} from "@jeswr/agent-reference/host";
 import { compactVerify, decodeJwt, importJWK } from "jose";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -275,16 +282,30 @@ async function signedRecords(host: EngineHost) {
   return records.map((jws) => ({ jws, payload: decodeJwt(jws) }));
 }
 
-it("keeps a saved engine Stop when another runtime's history cannot be restored", async () => {
+it.each([
+  "damaged",
+  "missing",
+])("keeps a saved engine Stop with a %s ledger row", async (damage) => {
   const f = trustStorage();
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const spy = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+    const runtime = await create(options);
+    if (options.identity.party === PROVIDER)
+      for (let i = 0; i < 1_100; i++) options.ledger?.append({ type: "test-history" }, START);
+    return runtime;
+  });
   const host = await f.open();
+  spy.mockRestore();
   await limit(host);
   await host.stop();
   const kid = host.deviceKid;
   await host.close();
   f.control().stopped = false;
-  const row = f.rows.get(`engine-ledger:${JSON.stringify([PROVIDER, 1])}`) as LedgerEntry;
-  Object.assign(row, { prev: "damaged" });
+  const seq = f.checkpoint().runtimes[PROVIDER]?.ledgerFrom;
+  if (!seq) throw new Error("Missing ledger boundary");
+  const key = `engine-ledger:${JSON.stringify([PROVIDER, seq])}`;
+  if (damage === "missing") f.rows.delete(key);
+  else Object.assign(f.rows.get(key) as LedgerEntry, { prev: "damaged" });
 
   const restored = await f.open();
   expect(restored.notices).toContain(DISCARDED);
@@ -301,6 +322,151 @@ it("keeps a saved engine Stop when another runtime's history cannot be restored"
   );
   expect(JSON.parse(new TextDecoder().decode(payload))).toMatchObject({ action: "stop" });
   await restored.close();
+});
+
+it("binds saved Activity to the order the device approved and rebuilds its display", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Missing approval");
+  expect((await host.answerApproval(ask, "approve")).purchase?.status).toBe("settled");
+  const approval = (await signedRecords(host)).find(
+    ({ payload }) => payload.decision === "approve",
+  );
+  const [approved] = host.receipts();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [, unrelated] = host.receipts();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!approved || !unrelated || !approval || !kid || !f.storage.saveChat)
+    throw new Error("Missing signed purchase records");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Purchases", messages: [] }],
+    activeChat: "chat",
+    activity: [approved, unrelated].map(({ receipt, receiptJws }, index) => ({
+      id: String(index),
+      at: START,
+      outcome: "go",
+      filter: "purchases",
+      summary: "Bought gold watch",
+      detail: "$900.00",
+      orderRef: receipt.orderRef,
+      digest: ask.actionDigest,
+      consentJws: approval.jws,
+      receiptJws,
+    })),
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const { activity } = session.engine.getState();
+    expect(activity.find(({ id }) => id === "1")).toMatchObject({ savedHistory: true });
+    const bound = activity.find(({ id }) => id === "0");
+    expect(bound?.savedHistory).toBeUndefined();
+    expect(bound).toMatchObject({
+      summary: `Bought ${approved.receipt.items[0]?.name} at ${approved.receipt.store}`,
+      detail: formatMoney(approved.receipt.total),
+      consentJws: approval.jws,
+    });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("labels a saved chat approval without a matching signed decision", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!kid || !f.storage.saveChat) throw new Error("Missing chat storage");
+  await f.storage.saveChat(kid, {
+    chats: [
+      {
+        id: "chat",
+        title: "Saved approval",
+        messages: [
+          {
+            type: "approval",
+            id: "approval",
+            at: START,
+            requestId: "saved-only",
+            state: "approved-once",
+            summary: "Pay Fictional Jewellers",
+          },
+        ],
+      },
+    ],
+    activeChat: "chat",
+    activity: [],
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.chats[0]?.messages[0]).toMatchObject({ savedHistory: true });
+    const html = renderToStaticMarkup(
+      createElement(Conversation, {
+        state,
+        session,
+        onWhy() {},
+        onOpenApproval() {},
+      }),
+    );
+    expect(html).toContain(SAVED_HISTORY);
+    expect(html).not.toContain("You approved this");
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("opens verified state and safely displays a saved chat receipt without a total", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [bought] = host.receipts();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!bought || !kid || !f.storage.saveChat) throw new Error("Missing purchase records");
+  const message = {
+    ...bought.receipt,
+    type: "receipt" as const,
+    id: "damaged",
+    at: START,
+    recordId: bought.receipt.orderRef,
+    authority: "",
+  };
+  Reflect.deleteProperty(message, "total");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Saved receipt", messages: [message] }],
+    activeChat: "chat",
+    activity: [],
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.startupError).toBeUndefined();
+    expect(state.rules).toMatchObject([{ used: { minor: 1200 } }]);
+    expect(state.chats[0]?.messages.find(({ id }) => id === "damaged")).toMatchObject({
+      savedHistory: true,
+    });
+    expect(
+      renderToStaticMarkup(
+        createElement(Conversation, {
+          state,
+          session,
+          onWhy() {},
+          onOpenApproval() {},
+        }),
+      ),
+    ).toContain(SAVED_HISTORY);
+  } finally {
+    await session.engine.close();
+  }
 });
 
 it.each([

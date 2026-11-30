@@ -22,6 +22,7 @@ import {
   calculateJwkThumbprint,
   compactVerify,
   decodeJwt,
+  decodeProtectedHeader,
   exportJWK,
   generateKeyPair,
   importJWK,
@@ -31,7 +32,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SampleFn } from "../src/engine/core.js";
 import { EngineHost } from "../src/engine/host/host.js";
-import { type AuthorizationResult, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
+import {
+  type AuthorizationResult,
+  type EngineSnapshot,
+  LEDGER_HEAD_TYP,
+  sign,
+} from "../src/engine/host/persist.js";
 import {
   ERRAND,
   encodePayload,
@@ -1213,13 +1219,16 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const f = fixture();
     const signing = vi.spyOn(crypto.subtle, "sign");
     const principalSignatures = () =>
-      signing.mock.calls.filter(
-        ([algorithm]) =>
-          algorithm === "ECDSA" || (typeof algorithm === "object" && algorithm.name === "ECDSA"),
-      );
+      signing.mock.calls
+        .filter(
+          ([algorithm]) =>
+            algorithm === "ECDSA" || (typeof algorithm === "object" && algorithm.name === "ECDSA"),
+        )
+        .map(([, , bytes]) => decodeProtectedHeader(`${new TextDecoder().decode(bytes)}.`).typ);
     try {
       const first = await f.open(false, true);
-      expect(principalSignatures()).toHaveLength(0);
+      const runtimeCount = Object.keys(f.savedRow()[1].snapshot.runtimes).length;
+      expect(principalSignatures()).toEqual(Array(runtimeCount).fill(LEDGER_HEAD_TYP));
       expect(f.options.authorize).not.toHaveBeenCalled();
       await first.setMandate(first.mandateDraft());
       const initial = f.savedRow()[1].snapshot.runtimes[SAM]?.representation;
@@ -1228,7 +1237,15 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       const changed = required(f.savedRow()[1].snapshot.runtimes[SAM]?.representation);
       expect(changed).not.toBe(initial);
       expect(decodeJwt(changed).issuedAt).toBe(f.options.now().toISOString());
-      expect(principalSignatures()).toHaveLength(4);
+      expect(principalSignatures().filter((typ) => typ !== LEDGER_HEAD_TYP)).toEqual([
+        "awp-mandate+jws",
+        "awp-representation+jws",
+        "awp-mandate+jws",
+        "awp-representation+jws",
+      ]);
+      expect(principalSignatures().filter((typ) => typ === LEDGER_HEAD_TYP)).toHaveLength(
+        runtimeCount * 3,
+      );
       await first.close();
 
       signing.mockClear();

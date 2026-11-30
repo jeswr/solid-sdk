@@ -248,6 +248,14 @@ export class WorkerHost {
     return this.#call("exportRecords", []);
   }
 
+  verifyRecords(...args: CommandArgs<"verifyRecords">) {
+    return this.#call("verifyRecords", args);
+  }
+
+  archivedReceipts(...args: CommandArgs<"archivedReceipts">) {
+    return this.#call("archivedReceipts", args);
+  }
+
   compactTrace() {
     return this.#call("compactTrace", []);
   }

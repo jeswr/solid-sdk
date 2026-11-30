@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-37)
+import { formatMoney } from "@jeswr/agent-consent";
 import {
   AgentRuntime,
   digestOf,
   type LedgerEntry,
+  PaymentLedger,
   type RuntimeState,
   verifyLedger,
 } from "@jeswr/agent-reference/host";
@@ -11,7 +13,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { EngineHost } from "../src/engine/host/host.js";
 import { DISCARDED, type EngineSnapshot } from "../src/engine/host/persist.js";
 import { PROVIDER, SAM } from "../src/engine/host/world.js";
+import { Session } from "../src/engine/session.js";
+import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { START, trustStorage } from "./helpers/trust-storage.js";
+import { channelWorker } from "./helpers/worker.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -33,11 +38,11 @@ async function limit(host: EngineHost) {
 }
 
 /** Open once while a runtime gains enough history for the next checkpoint to write a boundary. */
-async function openWithHistory(f: Fixture, party: string, rows: number) {
+async function openWithHistory(f: Fixture, party: string | readonly string[], rows: number) {
   const create = AgentRuntime.create.bind(AgentRuntime);
   const spy = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
     const runtime = await create(options);
-    if (options.identity.party === party)
+    if ([party].flat().some((id) => id === options.identity.party))
       for (let i = 0; i < rows; i++) options.ledger?.append({ type: "test-history" }, START);
     return runtime;
   });
@@ -146,18 +151,114 @@ function editBoundary(f: Fixture, edit: (evidence: Record<string, unknown>) => v
 
 it("opens a checkpoint with 5,000 historical rows without reading or walking those rows", async () => {
   const f = trustStorage();
+  const host = await f.open();
+  await host.setMandate(host.mandateDraft());
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+  const [ask] = host.pending();
+  if (!ask) throw new Error("Missing purchase approval");
+  expect((await host.answerApproval(ask, "approve")).purchase?.status).toBe("settled");
+  const [oldest] = host.receipts();
+  if (!oldest?.consent) throw new Error("Missing first purchase or its signed approval");
+  await host.setMandate(
+    host.mandateDraft({
+      kind: "monthly",
+      store: "store:stride",
+      limit: { minor: 20000, currency: "USD" },
+    }),
+  );
+  for (let i = 1; i < 8; i++)
+    expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const bought = host.receipts().at(-1);
+  await host.close();
+  const busy = Object.keys(f.checkpoint().runtimes).filter((id) => ledgerRows(f, id).length > 12);
+  await openWithHistory(f, busy, 1_100);
   await openWithHistory(f, PROVIDER, 5_000);
   const sealed = [...f.rows.keys()].filter((key) => key.startsWith("engine-ledger:"));
   expect(sealed.length).toBeGreaterThan(5_000);
 
   const reads = f.countLedgerReads();
   const walked = f.countLedgerKeys();
+  const replay = vi.spyOn(PaymentLedger.prototype, "transfer");
   const restored = await f.open();
   expect(restored.notices).toEqual([]);
+  expect(
+    ledgerRows(f, SAM).filter(({ record }) => record.type === "payment-receipt-recorded"),
+  ).toHaveLength(8);
+  expect(replay).not.toHaveBeenCalled();
+  expect(restored.receipts()).toHaveLength(3);
+  expect(restored.receipts().at(-1)).toMatchObject({ receipt: bought?.receipt });
+  expect(restored.receipts().every(({ savedHistory }) => !savedHistory)).toBe(true);
+  expect(restored.meters()).toMatchObject([{ used: { minor: 8400 } }]);
   expect(f.countLedgerReads() - reads).toBeLessThan(100);
   expect(f.countLedgerKeys() - walked).toBeLessThan(100);
   for (const key of sealed) expect(f.rows.has(key)).toBe(true);
+  const shopperBoundary = ledgerRows(f, SAM).findLast(
+    ({ record }) => record.type === "ledger-checkpoint",
+  );
+  const evidence = shopperBoundary?.record.errandEvidence as Record<string, object>;
+  expect(evidence.reservations).toEqual({});
+  for (const field of ["receipts", "agreements", "receiptProofs"])
+    expect(Object.keys(evidence[field] ?? {})).toHaveLength(3);
+
+  const candidate = { orderRef: oldest.receipt.orderRef, receiptJws: oldest.receiptJws };
+  const beforeArchive = f.countLedgerReads();
+  expect(await restored.archivedReceipts([candidate])).toMatchObject([{ receipt: oldest.receipt }]);
+  expect(f.countLedgerReads()).toBeGreaterThan(beforeArchive);
+  expect(replay).not.toHaveBeenCalled();
+  const oldRow = ledgerRows(f, SAM).find(
+    ({ record }) => record.type === "payment-receipt-recorded",
+  );
+  if (!oldRow) throw new Error("Missing archived receipt record");
+  const oldKey = rowKey(SAM, oldRow.seq);
+  f.rows.delete(oldKey);
+  expect(await restored.archivedReceipts([candidate])).toEqual([]);
+  f.rows.set(oldKey, oldRow);
+
+  const beforePayment = f.countLedgerReads();
+  expect((await restored.tools.buyProduct("p:socks")).status).toBe("settled");
+  expect(replay).toHaveBeenCalledTimes(9);
+  expect(f.countLedgerReads() - beforePayment).toBe(0);
+  expect(restored.meters()).toMatchObject([{ used: { minor: 9600 } }]);
+  const kid = restored.deviceKid;
   await restored.close();
+
+  if (!kid || !f.storage.saveChat) throw new Error("Missing saved chat storage");
+  await f.storage.saveChat(kid, {
+    chats: [{ id: "chat", title: "Purchases", messages: [] }],
+    activeChat: "chat",
+    activity: [
+      {
+        id: "older-order",
+        at: START,
+        outcome: "go",
+        filter: "purchases",
+        ...candidate,
+        digest: oldest.consent.digest,
+        consentJws: oldest.consent.jws,
+        summary: "Old saved caption",
+        detail: "$900.00",
+      },
+    ],
+  });
+  const session = new Session({
+    ...f.options,
+    openHost: (options) => WorkerHost.open(channelWorker(f.open), options),
+  });
+  try {
+    await session.engine.ready;
+    const oldOrder = () =>
+      session.engine.getState().activity.find(({ id }) => id === "older-order");
+    expect(oldOrder()).toMatchObject({ savedHistory: true });
+    await session.engine.reviewActivity(["older-order"]);
+    expect(oldOrder()?.savedHistory).toBeUndefined();
+    expect(oldOrder()).toMatchObject({
+      summary: `Bought ${oldest.receipt.items[0]?.name} at ${oldest.receipt.store}`,
+      detail: formatMoney(oldest.receipt.total),
+      consentJws: oldest.consent.jws,
+    });
+  } finally {
+    await session.engine.close();
+  }
 
   // An explicit history read can still verify the complete chain.
   const history = (await f.storage.load()).snapshot as EngineSnapshot;
@@ -172,6 +273,105 @@ it("opens a checkpoint with 5,000 historical rows without reading or walking tho
   const damaged = await f.open();
   expect(damaged.notices).toContain(DISCARDED);
   await damaged.close();
+});
+
+function editSuffixRow(
+  f: Fixture,
+  type: string,
+  change: (record: LedgerEntry["record"]) => LedgerEntry["record"],
+) {
+  const rows = ledgerRows(f, SAM);
+  const from = f.checkpoint().runtimes[SAM]?.ledgerFrom ?? 0;
+  const index = rows.findLastIndex(({ record, seq }) => seq > from && record.type === type);
+  const first = rows[index];
+  if (!first || from < 2) throw new Error(`Missing suffix row ${type}`);
+  let prev = first.prev;
+  for (const [offset, row] of rows.slice(index).entries()) {
+    const sealed = reseal(offset === 0 ? { ...row, record: change(row.record) } : row, prev);
+    f.rows.set(rowKey(SAM, row.seq), sealed);
+    prev = sealed.hash;
+  }
+  editRuntime(f, SAM, (_checkpoint, state) => {
+    state.ledgerAuditHead = { seq: rows.length, hash: prev };
+  });
+  expect(verifyLedger(ledgerRows(f, SAM)).ok).toBe(true);
+}
+
+it("discards a purchase suffix whose reservation and saved head were changed together", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  await host.close();
+  await openWithHistory(f, SAM, 1_100);
+  const shopper = await f.open();
+  expect((await shopper.tools.buyProduct("p:socks")).status).toBe("settled");
+  const kid = shopper.deviceKid;
+  await shopper.close();
+  editSuffixRow(f, "payment-reserved", (row) => ({ ...row, amountMinor: 1, totalMinor: 1 }));
+  const restored = await f.open();
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  await restored.close();
+});
+
+it("refuses to mix genuine runtime heads from different commits", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  const older = structuredClone(f.checkpoint().runtimes[SAM]);
+  if (!older?.ledgerThrough) throw new Error("Missing earlier shopper head");
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const kid = host.deviceKid;
+  await host.close();
+
+  for (const row of ledgerRows(f, SAM))
+    if (row.seq > older.ledgerThrough) f.rows.delete(rowKey(SAM, row.seq));
+  Object.assign(f.checkpoint().runtimes, { [SAM]: older });
+  const restored = await f.open();
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  await restored.close();
+});
+
+it("preserves a recorded mandate revocation across a genuine boundary and refuses an edited revocation suffix", async () => {
+  const f = trustStorage();
+  const first = await f.open();
+  await limit(first);
+  await first.close();
+  await openWithHistory(f, SAM, 1_100);
+
+  const create = vi.spyOn(AgentRuntime, "create");
+  const host = await f.open();
+  const index = create.mock.calls.findIndex(([options]) => options.identity.party === SAM);
+  const runtime = await create.mock.results[index]?.value;
+  create.mockRestore();
+  expect(await runtime?.revokeMandate()).toMatchObject({ revoked: true });
+  await host.tools.explainRules();
+  const kid = host.deviceKid;
+  await host.close();
+  const genuine = structuredClone(f.rows);
+  const revocation = ledgerRows(f, SAM).find(({ record }) => record.type === "mandate-revoked");
+  if (!revocation) throw new Error("Missing mandate revocation");
+
+  await openWithHistory(f, SAM, 1_100);
+  expect(f.checkpoint().runtimes[SAM]?.ledgerFrom).toBeGreaterThan(revocation.seq);
+  const compacted = await f.open();
+  expect(compacted.notices).toEqual([]);
+  expect(compacted.deviceKid).toBe(kid);
+  expect(compacted.mandateRules()).toEqual([]);
+  expect(compacted.meters()).toEqual([]);
+  await compacted.close();
+
+  f.rows.clear();
+  for (const [key, value] of genuine) f.rows.set(key, value);
+  editSuffixRow(f, "mandate-revoked", () => ({ type: "test-history" }));
+  editRuntime(f, SAM, (_checkpoint, state) => {
+    state.revokedMandates = [];
+  });
+  const restored = await f.open();
+  expect(restored.notices).toContain(DISCARDED);
+  expect(restored.deviceKid).not.toBe(kid);
+  await restored.close();
 });
 
 it("refuses a resealed boundary that resets the shopper's spend", async () => {

@@ -92,6 +92,7 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
         | "expired"
         | "cancelled";
       readonly resolvedAt?: string;
+      readonly savedHistory?: boolean;
     }
   | {
       readonly type: "blocked";
