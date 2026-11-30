@@ -16,6 +16,7 @@ import {
 } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
+import { compactTrace } from "../dist/trace/compact.js";
 import { traceFileSchema, traceLinkedTableSchema } from "../dist/trace/schema.js";
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
@@ -71,8 +72,9 @@ export class ScenarioTraceWriter {
   #stage;
   #reference;
   #stagedViews;
+  #compact;
 
-  constructor(directory, scenario, configuration) {
+  constructor(directory, scenario, configuration, { compact = false } = {}) {
     if (
       typeof scenario !== "string" ||
       typeof configuration !== "string" ||
@@ -84,6 +86,7 @@ export class ScenarioTraceWriter {
     this.directory = realpathSync(directory);
     this.scenario = scenario;
     this.configuration = configuration;
+    this.#compact = compact;
     this.#reference = `linked/${scenario}--${configuration}.json`;
     this.#stage = mkdtempSync(join(this.directory, ".scenario-"));
   }
@@ -116,7 +119,7 @@ export class ScenarioTraceWriter {
       const { actionDigest: _digest, rule: _rule, ...published } = event;
       return published;
     });
-    const bytes = json(plain);
+    const bytes = json(this.#compact ? compactTrace(plain) : plain);
     writeFileSync(join(this.#stage, file), bytes);
     this.#files.add(file);
     return bytes;

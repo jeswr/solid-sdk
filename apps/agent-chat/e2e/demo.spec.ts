@@ -440,7 +440,7 @@ test("paints before loading the host, retries, and hands over the downloaded tra
   expect(download.suggestedFilename()).toBe("errand-session.json");
   const json = await readFile(await download.path(), "utf8");
   const trace = JSON.parse(json);
-  expect(trace.schema).toBe("agent-trace/0.1");
+  expect(trace.schema).toBe("agent-trace/0.2");
   expect(trace.events).toContainEqual(
     expect.objectContaining({ chat: { who: "principal", text } }),
   );

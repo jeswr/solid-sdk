@@ -25,7 +25,30 @@ export type Digest = `sha-256:${string}`;
 export function canonicalJson(value: unknown): string {
   const text = canonicalize(value);
   if (typeof text !== "string") throw new TypeError("value is not canonicalisable JSON");
-  return text;
+  // The dependency skips sorting an object with a non-null toJSON data member.
+  return text.includes('"toJSON":') ? canonicalDataJson(JSON.parse(text)) : text;
+}
+
+/** Canonicalise JSON data without allowing JavaScript's lossy serialization coercions. */
+export function canonicalDataJson(value: unknown): string {
+  if (typeof value === "string") {
+    if (/[\uD800-\uDFFF]/u.test(value)) throw new TypeError("Unpaired Unicode surrogate");
+    return JSON.stringify(value);
+  }
+  if (value === null || typeof value === "boolean" || Number.isFinite(value))
+    return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${Array.from(value, canonicalDataJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === null || Object.getPrototypeOf(prototype) === null) {
+      const record = value as Record<string, unknown>;
+      return `{${Object.keys(record)
+        .sort()
+        .map((key) => `${canonicalDataJson(key)}:${canonicalDataJson(record[key])}`)
+        .join(",")}}`;
+    }
+  }
+  throw new TypeError("value is not canonicalisable JSON");
 }
 
 /** `sha-256:<hex>` over the RFC 8785 canonical form of `value`. */

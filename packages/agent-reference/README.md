@@ -95,6 +95,12 @@ Traces carry outcomes, trust-resolution paths, labelled facts and declared stand
 cases use the core reason registry; the public pilot extension-code union remains available
 for compatibility. A signature establishes attribution, not truth or permission.
 
+`compactTrace(trace)` writes the lossless `agent-trace/0.2` form, with digest references
+for settlement, packet documents and large layer payloads. `readTrace(value)` accepts
+both public versions and returns inline events after validating and expanding compact
+references. Use `maxExpandedBytes` when reading untrusted input. The committed traces
+use 0.1. Pass `--compact` to the scenario runner to opt into 0.2.
+
 The trace generators add optional RDF views of stored facts, record entries,
 policies and trust entries. Each event's `linked` list contains keys into a
 view table. Library runs with `{ linked: true }` include the table inline as

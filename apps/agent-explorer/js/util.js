@@ -286,6 +286,7 @@
   // to external tables do not participate in a local replay.
   AX.LOCAL_TRACE_SESSION_KEY = 'agent-explorer:local-trace';
   const maxTraceBytes = 12_000_000;
+  const maxExpandedBytes = 4 * maxTraceBytes;
   const maxTraceEvents = 20_000;
   const traceSizeError = 'Trace files and sessions must be at most 12 MB.';
   function record(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
@@ -346,17 +347,34 @@
     if (depth > 100) throw new Error('This trace has too many nested JSON levels.');
     Object.values(value).forEach(function (child) { checkDepth(child, depth + 1); });
   }
-  function parseLocalTrace(input) {
-    if (input.length > maxTraceBytes || new TextEncoder().encode(input).length > maxTraceBytes) {
+  async function parseLocalTrace(input, originalBytes) {
+    if (input.length > maxTraceBytes) throw new Error(traceSizeError);
+    const fileBytes = Math.max(originalBytes ?? 0, new TextEncoder().encode(input).length);
+    if (fileBytes > maxTraceBytes) {
       throw new Error(traceSizeError);
     }
     var t;
     try { t = JSON.parse(input); }
     catch (e) { throw new Error('This trace is not valid JSON.'); }
-    if (!record(t) || t.schema !== 'agent-trace/0.1') throw new Error('Choose an agent-trace/0.1 file.');
+    if (!record(t) || (t.schema !== 'agent-trace/0.1' && t.schema !== 'agent-trace/0.2'))
+      throw new Error('Choose an agent-trace/0.1 or agent-trace/0.2 file.');
     if (!Array.isArray(t.events) || !t.events.length) throw new Error('This trace has no events.');
     if (t.events.length > maxTraceEvents) throw new Error('A trace can have at most 20,000 events.');
     checkDepth(t, 0);
+    if (t.schema === 'agent-trace/0.2') {
+      t = await window.AXTraceData.expandRecords(t, maxExpandedBytes, fileBytes);
+    } else {
+      if (Object.hasOwn(t, 'records')) throw new Error('records: Requires agent-trace/0.2.');
+      t.events.forEach(function (event, i) {
+        if (!record(event)) return;
+        const packet = event.packet;
+        if (Object.hasOwn(event, 'settlementRef') ||
+            (record(packet) && (Object.hasOwn(packet, 'documentRef') ||
+              Object.values(packet.layers ?? {}).some(function (layer) { return record(layer) && Object.hasOwn(layer, 'rawRef'); })))) {
+          throw new Error('Event ' + (i + 1) + ': Compact records require agent-trace/0.2.');
+        }
+      });
+    }
     if (!strings(t.scenario, ['id', 'title']) || !textMap(t.scenario.steps) ||
         !strings(t.configuration, ['id']) || !textMap(t.configuration.layers) ||
         !strings(t.generated, ['commit', 'core']) ||
@@ -380,9 +398,9 @@
     var input;
     try { input = await file.text(); }
     catch (e) { throw new Error('This trace file could not be read.'); }
-    return parseLocalTrace(input);
+    return parseLocalTrace(input, file.size);
   };
-  AX.takeTraceSession = function () {
+  AX.takeTraceSession = async function () {
     var input;
     try {
       const store = window.sessionStorage;
