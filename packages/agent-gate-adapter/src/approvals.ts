@@ -45,13 +45,32 @@ export function approvalRequest(directory: string, id: string): ApprovalRequest 
   return request;
 }
 
+export function availableRequest(directory: string, id: string): ApprovalRequest | undefined {
+  const marker = path(directory, id, "withheld");
+  try {
+    if (!lstatSync(marker, { throwIfNoEntry: false })) return approvalRequest(directory, id);
+  } catch {
+    // A request the principal cannot read and validate is unavailable.
+  }
+}
+
+export function setRequestWithheld(directory: string, id: string, withheld: boolean) {
+  // Keep the original request and any queued answer for legacy revalidation.
+  const marker = path(directory, id, "withheld");
+  const marked = lstatSync(marker, { throwIfNoEntry: false }) !== undefined;
+  if (marked === withheld) return;
+  if (!withheld) rmSync(marker, { force: true });
+  else if (lstatSync(path(directory, id, "request.json"), { throwIfNoEntry: false }))
+    writeLocal(marker, "", 0o640);
+}
+
 export function listRequests(directory: string): ApprovalRequest[] {
   const suffix = ".request.json";
   return readdirSync(directory)
     .filter((entry) => entry.endsWith(suffix))
     .map((entry) => entry.slice(0, -suffix.length))
     .filter((id) => requestIdPattern.test(id))
-    .flatMap((id) => approvalRequest(directory, id) ?? []);
+    .flatMap((id) => availableRequest(directory, id) ?? []);
 }
 
 export function writeRequest(directory: string, request: ApprovalRequest, replace = false) {

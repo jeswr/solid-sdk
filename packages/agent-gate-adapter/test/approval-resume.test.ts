@@ -19,7 +19,7 @@ import { expect, test, vi } from "vitest";
 import { paymentFixture } from "../../agent-reference/test/helpers/payment.js";
 import { Adapter } from "../src/adapter.js";
 import * as requests from "../src/approvals.js";
-import { answerRequest } from "../src/approve.js";
+import { answerRequest, approvalCli } from "../src/approve.js";
 import { ledgerFile, ledgerStatus, stateFile } from "../src/setup.js";
 
 const operation = { id: "urn:fictional:offer", version: "0.1" };
@@ -293,11 +293,95 @@ test.each([
       outcome: "stop",
       reason: "approval-required",
     });
-    expect(requests.listRequests(f.approvals)).toEqual([request]);
+    expect(requests.listRequests(f.approvals)).toEqual([]);
+    expect(requests.approvalRequest(f.approvals, id)).toEqual(request);
     expect(requests.readAnswer(f.approvals, id)).toBe(answer);
     expect(gate.runtime.pendingApprovals()).toHaveLength(1);
     expect(f.carry).not.toHaveBeenCalled();
   } finally {
+    gate.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("reopens and processes other holds with a truncated legacy request", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gate-adapter-truncated-request-"));
+  const f = await fixture(directory);
+  let gate = await f.open();
+  try {
+    const legacy = await gate.adapter.propose("offer", {});
+    const current = await gate.adapter.propose("offer", {});
+    if (legacy.outcome !== "ask-principal" || current.outcome !== "ask-principal")
+      throw new Error("Expected two pending approvals");
+    writeLegacyCheckpoint(gate.store, directory, legacy.requestId, "saved");
+    const path = join(f.approvals, `${legacy.requestId}.request.json`);
+    const truncated = readFileSync(path, "utf8").slice(0, -1);
+    writeFileSync(path, truncated);
+    gate.runtime.close();
+
+    gate = await f.open();
+    expect(await gate.adapter.status(legacy.id)).toEqual({
+      id: legacy.id,
+      outcome: "stop",
+      reason: "approval-required",
+    });
+    expect(requests.listRequests(f.approvals).map(({ id }) => id)).toEqual([current.requestId]);
+    expect(readFileSync(path, "utf8")).toBe(truncated);
+    await f.answer(current.requestId);
+    expect(await gate.adapter.status(current.id)).toMatchObject({ outcome: "go" });
+    expect(f.carry).toHaveBeenCalledOnce();
+  } finally {
+    gate.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the principal CLI hides and refuses a legacy request withheld on restart", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gate-adapter-withheld-request-"));
+  const f = await fixture(directory);
+  let gate = await f.open();
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const umask = process.umask();
+  try {
+    const held = await gate.adapter.propose("offer", {});
+    if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
+    const original = requests.approvalRequest(f.approvals, held.requestId);
+    if (!original) throw new Error("Missing approval request");
+    writeLegacyCheckpoint(gate.store, directory, held.requestId, "missing");
+    gate.runtime.close();
+    gate = await f.open();
+    expect(await gate.adapter.status(held.id)).toMatchObject({ reason: "approval-required" });
+
+    const key = join(directory, "principal.jwk.json");
+    const jwk = await crypto.subtle.exportKey("jwk", f.ownerKey.privateKey);
+    writeFileSync(key, JSON.stringify({ jwk, alg: f.ownerKey.alg }), { mode: 0o600 });
+    const args = ["--approvals", f.approvals];
+    await approvalCli([...args, "list"]);
+    expect.soft(log).not.toHaveBeenCalled();
+    for (const decision of ["approve", "deny"]) {
+      await expect
+        .soft(approvalCli([...args, "--key", key, decision, held.requestId]))
+        .rejects.toThrow(/approval request .*withheld/i);
+      expect.soft(requests.readAnswer(f.approvals, held.requestId)).toBeUndefined();
+      requests.removeAnswer(f.approvals, held.requestId);
+    }
+    expect(f.carry).not.toHaveBeenCalled();
+
+    const sidecars = join(directory, "gate-prompts");
+    mkdirSync(sidecars, { mode: 0o700 });
+    writeFileSync(join(sidecars, held.requestId), original.text, { mode: 0o600 });
+    expect(await gate.adapter.status(held.id)).toEqual(held);
+    await approvalCli([...args, "list"]);
+    expect(log).toHaveBeenCalledExactlyOnceWith(JSON.stringify(original));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(f.now());
+    await approvalCli([...args, "--key", key, "approve", held.requestId]);
+    expect(await gate.adapter.status(held.id)).toMatchObject({ outcome: "go" });
+    expect(f.carry).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    process.umask(umask);
+    log.mockRestore();
     gate.runtime.close();
     rmSync(directory, { recursive: true, force: true });
   }

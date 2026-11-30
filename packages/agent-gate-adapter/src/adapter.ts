@@ -18,6 +18,7 @@ import {
   readAnswer,
   removeAnswer,
   removeRequest,
+  setRequestWithheld,
   writeRequest,
 } from "./approvals.js";
 import { readOptional, writeLocal } from "./files.js";
@@ -155,10 +156,18 @@ export class Adapter {
     const published = new Set<string>();
     for (const pending of runtime.pendingApprovals()) {
       const id = pending.actionDigest;
-      const existing = approvalRequest(approvals, id);
-      const request = this.requestFor(pending, existing);
+      let existing: ApprovalRequest | undefined;
+      let request: ApprovalRequest | undefined;
+      try {
+        existing = approvalRequest(approvals, id);
+        request = this.requestFor(pending, existing);
+      } catch {
+        // A damaged request or an unreadable legacy prompt leaves the hold parked.
+      }
+      if (request && !isDeepStrictEqual(existing, request))
+        writeRequest(approvals, request, !!existing);
+      setRequestWithheld(approvals, id, request === undefined);
       if (!request) continue;
-      if (!isDeepStrictEqual(existing, request)) writeRequest(approvals, request, !!existing);
       published.add(id);
     }
     return published;

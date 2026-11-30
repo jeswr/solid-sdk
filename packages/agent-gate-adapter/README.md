@@ -104,8 +104,10 @@ same request ID for the exact action. If the gate asks again while resuming a
 proposal, `status` reports `ask-principal` with the current request ID.
 For a legacy checkpoint, the adapter can resume an already published request if its
 question matches the private `gate-prompts` file and its signing scope matches the
-saved action. An unmatched request and any queued answer stay on disk. The action
-remains parked and `status` reports `stop` with reason `approval-required`.
+saved action. Startup skips malformed or unmatched requests and keeps their files
+and any queued answers. The action remains parked and `status` reports `stop` with
+reason `approval-required`. The adapter marks these requests as withheld in the
+shared directory, so `list` omits them and `approve` and `deny` refuse to sign them.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the ledger chain and display its
 saved head and the observed file head. These can differ while the engine is writing.

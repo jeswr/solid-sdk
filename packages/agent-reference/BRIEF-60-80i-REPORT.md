@@ -226,3 +226,27 @@ level on the changed code. All 21 adapter tests passed across three files. The
 `engine.test.ts`, both oracle files, the conformance matrix and the earlier
 approval, payment and ledger regressions. The focused policy re-pin test passed.
 Vitest ran one process at a time with two workers. The changes remain uncommitted.
+
+## Review fixes (round 5)
+
+- **Malformed legacy request.** The restart regression truncated the shared JSON
+  for a saved legacy hold. Before the fix, parsing threw in the adapter constructor.
+  The adapter now skips that hold and reports `stop` with reason
+  `approval-required`. The regression verifies that the truncated bytes are
+  preserved and a second pending action still releases on approval.
+- **Withheld request in the principal CLI.** The restart regression removed the
+  legacy prompt sidecar. Before the fix, `list` displayed the request and `approve`
+  queued a signed answer while proposal status reported `approval-required`. The
+  adapter now records withholding in the shared approvals directory and preserves
+  the request and any queued answer. `list` omits withheld requests, and `approve`
+  and `deny` report that the request is unavailable or withheld before signing.
+  Restoring a matching sidecar clears withholding on the next poll. The regression
+  verifies that the request then appears in `list` and a CLI-signed answer releases
+  the proposal once.
+
+### Validation
+
+Both regressions failed on `afb49743b` before the source changes. Afterward,
+all 14 tests in `approval-resume.test.ts` and all 23 tests across the three
+adapter test files passed. The direct adapter build, typecheck and changed-file
+Biome check at error level passed. The changes remain in the working tree.

@@ -7,8 +7,8 @@ import { randomUUID } from "crypto";
 import { parseArgs } from "util";
 import {
   type ApprovalRequest,
-  approvalRequest,
   approvalsDirectory,
+  availableRequest,
   listRequests,
   writeAnswer,
 } from "./approvals.js";
@@ -76,8 +76,8 @@ export async function approvalCli(args: string[]) {
     return;
   }
   if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);
-  const request = approvalRequest(directory, id);
-  if (!request) throw new Error("No such approval request");
+  const request = availableRequest(directory, id);
+  if (!request) throw new Error("This approval request is unavailable or has been withheld.");
   if (!values.key) throw new Error("Missing --key");
   await answerRequest(directory, request, await loadPrincipalKey(values.key), command);
   console.log("Signed answer queued.");
