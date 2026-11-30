@@ -7,9 +7,11 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, onTestFinished } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
+import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519, CONFIG_EMAIL, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
+import type { OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger } from "../src/store/ledger.js";
@@ -43,7 +45,20 @@ function statement(id: string, day: number, value: string) {
   };
 }
 
-async function fixture() {
+function restrictedAppointment() {
+  return {
+    ...statement(weaker, 11, appointment),
+    terms: {
+      policy: {
+        id: "urn:test:no-appointment-distribution",
+        permissions: [{ type: "permission", action: "use" }],
+        prohibitions: [{ type: "prohibition", action: "distribute" }],
+      },
+    },
+  };
+}
+
+async function fixture(describeFor?: OperationHandler["describeFor"]) {
   const directory = mkdtempSync(join(tmpdir(), "awp-admitted-precedence-"));
   let close = () => {};
   onTestFinished(() => {
@@ -89,6 +104,7 @@ async function fixture() {
       handlers: [
         {
           ...f.handler,
+          describeFor,
           onInvoke: (_context, { input }) =>
             input.refuse ? { type: "refuse", reason: "not-authorised" } : { type: "none" },
         },
@@ -205,7 +221,7 @@ async function fixture() {
         expect.objectContaining({ type: "items-deleted", items: [id] }),
       );
     },
-    async sendEmail(text: string) {
+    async sendEmail(text: string, beforeApproval?: () => Promise<void>) {
       await runtime.sendEmail({
         taskId: "urn:test:appointment-email",
         adapter: "urn:test:mail-adapter",
@@ -215,6 +231,10 @@ async function fixture() {
       });
       const approval = required(runtime.pendingApprovals()[0]);
       expect(approval.intent.parameters.text).toEqual(expect.stringContaining(text));
+      if (beforeApproval) {
+        await beforeApproval();
+        expect(runtime.pendingApprovals()[0]).toEqual(approval);
+      }
       return runtime.submitApproval(
         await f.cast.approval(principal.name, approval.actionDigest, approval.conversation),
       );
@@ -471,6 +491,51 @@ it("keeps a legacy loser held when a newer winning revision never entered core c
 });
 
 it.each([
+  { variant: "live", reopen: false, legacy: false },
+  { variant: "reopened", reopen: true, legacy: false },
+  { variant: "round-three snapshot", reopen: true, legacy: true },
+])("enforces the distribution ban on a precedence loser seen by describeFor ($variant)", async ({
+  reopen,
+  legacy,
+}) => {
+  const seen: JsonObject[] = [];
+  const f = await fixture((_ctx, evidence) => {
+    seen.push(...evidence.map(unverifiedEvidenceClaim));
+    return undefined;
+  });
+  const loser = restrictedAppointment();
+  const winner = statement(stronger, 12, "Updated assessment");
+  await f.deliver([loser, winner], { describe: true, withReceipt: !legacy });
+  expect(seen).toEqual([loser, winner]);
+  expect(f.coreFacts()).toEqual([winner]);
+  const roundThreeSnapshot = (state: RuntimeState) => {
+    const items = required(state.contextItems[task]);
+    state.contextItems[task] = items.map((item) =>
+      item.id === loser.id ? { ...item, kind: "precedence-hold" } : item,
+    );
+  };
+  const quote = required(seen.find(({ id }) => id === weaker));
+  await f.sendEmail(
+    String(quote.value),
+    reopen ? () => f.restart(legacy ? roundThreeSnapshot : undefined) : undefined,
+  );
+  expect(f.coreFacts()).toEqual([winner]);
+  expect.soft(f.emailDecision()).toMatchObject({ outcome: "stop", reason: "prohibited" });
+  expect(f.sent).toEqual([]);
+});
+
+it("keeps a describe loser out of email context when no hook saw it", async () => {
+  const f = await fixture();
+  const winner = statement(stronger, 12, "Updated assessment");
+  await f.deliver([restrictedAppointment(), winner], { describe: true, withReceipt: false });
+  await f.restart();
+  expect(f.coreFacts()).toEqual([]);
+  await f.sendEmail(appointment);
+  expect(f.emailDecision()).toMatchObject({ outcome: "go" });
+  expect(f.sent).toEqual([expect.objectContaining({ text: expect.stringContaining(appointment) })]);
+});
+
+it.each([
   { variant: "unseen, live", shown: false, reopen: false },
   { variant: "unseen, reopened", shown: false, reopen: true },
   { variant: "seen, reopened", shown: true, reopen: true },
@@ -479,16 +544,7 @@ it.each([
   reopen,
 }) => {
   const f = await fixture();
-  const loser = {
-    ...statement(weaker, 11, appointment),
-    terms: {
-      policy: {
-        id: "urn:test:no-appointment-distribution",
-        permissions: [{ type: "permission", action: "use" }],
-        prohibitions: [{ type: "prohibition", action: "distribute" }],
-      },
-    },
-  };
+  const loser = restrictedAppointment();
   const winner = statement(stronger, 12, "Updated assessment");
   if (shown) await f.deliver(loser, { withReceipt: false });
   await f.deliver(shown ? winner : [loser, winner], { withReceipt: false });

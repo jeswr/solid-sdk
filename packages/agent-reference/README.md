@@ -411,8 +411,12 @@ the winning revision can be absent from the retained task history.
 
 The gate records revisions held before core exposure in its precedence history.
 Outbound context checks use the items that entered core context, including
-previously exposed revisions that were later held by precedence. Older snapshots
-without that distinction keep their existing context checks.
+previously exposed revisions that were later held by precedence. A `describeFor`
+hook reads the original evidence array. Its held revisions enter outbound context
+with their source terms and stay withheld from the active fact view. On reopen,
+the runtime can recover that exposure from a retained signed `describe` and its
+matching core context entry. Older snapshots that already stored held revisions
+as core context keep their existing context checks.
 
 After a step finishes, check that the head in `state.snapshot()` matches
 `ledger.head()` before writing the checkpoint. Save the snapshot, the new

@@ -1401,6 +1401,17 @@ export class AgentRuntime {
           remember();
         }
       }
+      if (record.direction === "in" && read.message.kind === "describe") {
+        const task = options.gates?.taskId ?? record.conversation;
+        // A persisted describe context entry means the runtime passed the request to a hook.
+        if (
+          rt.gateMemory.contexts[task]?.some(
+            ({ kind, id, digest }) =>
+              kind === "message" && id === read.message.id && digest === record.digest,
+          )
+        )
+          rt.trackDescribeEvidence(task, read.message.evidence ?? []);
+      }
     }
     if (!deferRecords) {
       rt.notificationDuties();
@@ -7095,6 +7106,25 @@ export class AgentRuntime {
     return { disposition: "accepted" as const, outbound: [out] };
   }
 
+  /** The describe hook reads carried evidence directly, including precedence losers. */
+  private trackDescribeEvidence(task: string, evidence: readonly EvidenceItem[]): void {
+    const items = this.gateMemory.contexts[task];
+    if (!items?.some((item) => item.kind === "precedence-hold" && item.statement)) return;
+    const digests = new Set<string>();
+    for (const item of evidence) {
+      if (!isClaimEvidence(item)) continue;
+      try {
+        digests.add(digestOf(unverifiedEvidenceClaim(item)));
+      } catch {
+        /* This evidence does not identify a statement revision. */
+      }
+    }
+    for (const [index, item] of items.entries()) {
+      if (item.kind === "precedence-hold" && item.statement && digests.has(item.digest))
+        items[index] = { ...item, kind: "statement", accepted: false };
+    }
+  }
+
   private async onDescription(conv: ConversationState, msg: Message<"description">) {
     const startPlan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
     const readsDescription =
@@ -7593,6 +7623,7 @@ export class AgentRuntime {
     }
     this.recordItemTransfer(msg, conv, true);
     const task = this.options.gates?.taskId ?? conv.id;
+    if (msg.kind === "describe") this.trackDescribeEvidence(task, msg.evidence ?? []);
     if (msg.kind === "invoke")
       this.setDomain(
         `_standing-request:${conv.id}`,

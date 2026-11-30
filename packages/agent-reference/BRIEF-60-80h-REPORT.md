@@ -122,3 +122,39 @@ that recognizes it. [Gate memory](src/gates/common.ts),
   generating commit and authorship metadata. I restored those six files with
   `git checkout --` using a temporary copy of the worktree index and verified
   `traces/` and `scenario-runs.json` against HEAD.
+
+## Review fixes (round 4)
+
+On `50d728895`, three regression cases reproduced the email bypass with signed
+fictional statements and a pinned mailbox. `describeFor` read the losing
+statement's original value. The email gate recorded `go` and invoked the test
+adapter after exact approval, both live and after reopening file-backed state.
+The round-three snapshot reproduced the same result. The control with no
+registered hook sent the independently composed email as expected.
+[Regression tests](test/admitted-precedence.test.ts)
+
+The runtime records exact revisions exposed to `describeFor` as outbound context
+with their original terms and inactive precedence status. The approved email now
+stops with `prohibited`. The active fact view still contains only the winner, and
+an independent email can still be sent when the restriction stayed in gate-only
+history. Reopening a round-three snapshot recovers the exposure from the retained
+signed request and its matching context entry. This recovery requires a verifiable
+retained request. The restart tests verify that the exact pending approval
+survives reopening and still reaches the email gate.
+[Runtime](src/runtime/agent.ts)
+
+### Round 4 verification
+
+- The final Vitest run passed 197 tests across 18 files, including
+  `admitted-precedence.test.ts`, `engine.test.ts`, both oracle files, all four
+  matrix test files, and the related email, claim, precedence, state, and codegen
+  suites. All edits are in `agent-reference`.
+- The prescribed engine build, package typecheck, Biome error-level check, and
+  RDF pipeline passed.
+- `check-no-trace-change.mjs` reported 295 runs, zero disagreements, and five
+  blocked paths for each scenario run. `generate-traces.mjs` selected five
+  mortgage traces for the index. The trace events and all five generated index
+  rows matched HEAD. The trace files differed in generating commit and
+  authorship metadata. I restored the five trace files and the index with
+  `git checkout --` using a temporary copy of the worktree index. The trace
+  directory and `scenario-runs.json` match HEAD.
