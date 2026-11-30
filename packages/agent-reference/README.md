@@ -95,6 +95,15 @@ Traces carry outcomes, trust-resolution paths, labelled facts and declared stand
 cases use the core reason registry; the public pilot extension-code union remains available
 for compatibility. A signature establishes attribution, not truth or permission.
 
+`compactTrace(trace)` writes the lossless `agent-trace/0.2` form, with digest references
+for settlement, packet documents and large layer payloads. `readTrace(value)` accepts parsed
+input in either public version and returns inline events after validating and expanding compact
+references. Use `readTraceText(text)` for JSON text or UTF-8 bytes so duplicate member names are
+rejected before verification. The default limits for both versions are 128,000,000 bytes
+(file bytes plus the serialized bytes of each reference occurrence) and 100 input JSON
+container levels. Use `maxExpandedBytes` and `maxDepth` to raise them. The committed traces use
+0.1. Pass `--compact` to the scenario runner to opt into 0.2.
+
 The trace generators add optional RDF views of stored facts, record entries,
 policies and trust entries. Each event's `linked` list contains keys into a
 view table. Library runs with `{ linked: true }` include the table inline as
@@ -434,6 +443,19 @@ The store ontology and SHACL shapes are published in `vocab/answerable-stores.tt
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
 `vocab/context/store-v1.jsonld` context is for display. The engine keeps the scenario
 ledger in memory and builds record graphs only when a consumer requests them.
+
+A range shown to a forum proves less about the implementation statement than the whole
+record does. The peer's anchor receipt carries the statement digest that the subject gave
+it. The peer cannot check it. `verifyLedgerRange` shows that the entries after the anchor
+are sealed under that digest, or under one that an activation entry in the range brings into
+force. It does not show that the anchor's statement was ever activated, and it does not
+verify the signature inside an activation entry. The forum verifies every disclosed
+activation using an actor key it has pinned for the subject's actor and party, so a
+subject that signs statements with a separate gate key must have that key pinned too. If
+the terminal receipt carries a
+statement digest, the forum requires it to match the last entry's. If the anchor receipt
+has no digest, entries without a statement pass until the first activation in the range.
+See AC-10 to AC-16 in `docs/specs/agent/19-accountability.md`.
 
 ## Durable runtime state and trust
 

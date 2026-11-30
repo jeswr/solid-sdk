@@ -204,8 +204,10 @@
     var t;
     var note = '';
     if (p.local === 'session') {
-      try { localTrace = t = AX.takeTraceSession(); }
+      try { t = await AX.takeTraceSession(); }
       catch (error) { note = error.message; }
+      if (!root || version !== loadVersion) return;
+      if (t) localTrace = t;
     } else if (p.local === '1') {
       t = localTrace;
       if (!t) note = 'This local trace is no longer open. Open the file again to view it.';

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 /**
  * Resource bounds for untrusted input and workflow execution (R15).
  *
@@ -121,6 +122,7 @@ export function resolveLimits(overrides: Partial<PilotLimits> = {}): PilotLimits
     }
   }
   for (const name of [
+    "maxSeenMessages",
     "principalInstructionClockSkewMs",
     "maxMessagesPerSenderWindow",
     "senderWindowMs",

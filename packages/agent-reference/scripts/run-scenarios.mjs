@@ -25,6 +25,7 @@ import { ScenarioTraceWriter } from "./write-scenario-traces.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const linked = !process.argv.includes("--no-linked");
+const compact = process.argv.includes("--compact");
 const record = process.argv.includes("--record-outlines");
 const selected = process.argv.find((arg) => arg.startsWith("--scenario="))?.slice(11);
 const requestedConfiguration = process.argv
@@ -58,7 +59,9 @@ async function* pathsFor(profile, scenario) {
   const proofCache = new ProofCache(join(root, "proofs"));
   for (const configuration of configurations) {
     const writer = stages.use(
-      new ScenarioTraceWriter(join(root, "traces"), scenario.id, configuration ?? "baseline"),
+      new ScenarioTraceWriter(join(root, "traces"), scenario.id, configuration ?? "baseline", {
+        compact,
+      }),
     );
     const paths = await runScenario(profile, scenario, {
       commit,
