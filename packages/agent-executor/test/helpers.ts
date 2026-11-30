@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { signedPayloadJson } from "@jeswr/agent-channels/provider/send";
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
 import { type ControlStatement, canonicalJson, digestBytes } from "@jeswr/agent-model";
@@ -94,8 +95,13 @@ export function harness(bindingId = "gmail") {
     audit: stores.audit,
     dryRun: false,
   };
-  async function enqueue(id = "urn:proposal:1", amount = 0): Promise<OutboxEntry> {
+  async function enqueue(
+    id = "urn:proposal:1",
+    amount = 0,
+    extra: Record<string, unknown> = {},
+  ): Promise<OutboxEntry> {
     const renderable = signed({
+      ...extra,
       profile: "urn:test:profile",
       configuration: "urn:test:config",
       id,

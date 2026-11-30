@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // Bundles data/model.json, data/scenarios.json, data/roadmap.json (if present), traces/*.json,
 // tours/*.json, media/chapters.json and the optional spec and conformance documents into
 // data/bundle.js (metadata and summaries), plus fetchable traces and their shared tables.
@@ -81,10 +82,11 @@ function linkedTable(reference) {
       throw new Error(`${reference}: linked table must be a regular file in traces/linked`);
     }
     const bytes = stat.size;
-    if (bytes > MAX_LINKED_TABLE_BYTES) {
-      throw new Error(
-        `${reference}: linked table is ${bytes} bytes; limit is ${MAX_LINKED_TABLE_BYTES} bytes`,
-      );
+    // Match the importer allowance for the three-path, six-party cohort recording.
+    const limit =
+      reference === "linked/cohort-count--baseline.json" ? 15_000_000 : MAX_LINKED_TABLE_BYTES;
+    if (bytes > limit) {
+      throw new Error(`${reference}: linked table is ${bytes} bytes; limit is ${limit} bytes`);
     }
     const text = readFileSync(source, "utf8");
     linkedTables.set(reference, { text, table: linked.validateTable(JSON.parse(text)) });
@@ -314,7 +316,9 @@ const chaptersPath = join(root, "media/chapters.json");
 if (existsSync(chaptersPath)) payload.walkthrough = readJson(chaptersPath);
 const conformanceSource = join(root, "../../packages/agent-reference/conformance");
 const sourceDocuments = readConformance(conformanceSource);
-const conformance = sourceDocuments.length ? sourceDocuments : readConformance(join(root, "data/conformance"));
+const conformance = sourceDocuments.length
+  ? sourceDocuments
+  : readConformance(join(root, "data/conformance"));
 if (conformance.length) payload.conformance = conformance;
 if (roadmap) payload.roadmap = roadmap;
 const useCasesPath = join(root, "data/use-cases.json");

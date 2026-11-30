@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 import * as entry0 from "@jeswr/app-agent-daemon";
 import * as entry1 from "@jeswr/app-agent-daemon/testing";
@@ -46,6 +47,7 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "createInboundGate",
           "createLocalState",
           "createProcessLease",
+          "createRememberApprovals",
           "createRuntimeMemory",
           "initGate",
           "installLaunchd",

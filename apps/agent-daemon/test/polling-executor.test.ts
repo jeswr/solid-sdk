@@ -17,6 +17,11 @@ import { createMemoryPod, createMemoryState, createTestMemory } from "../src/tes
 import { PodWorkspace } from "../src/workspace.js";
 import { testRecordPort } from "./record-port.js";
 
+// The executor decodes the signed payload (free text needs an owner approval), so the
+// synthetic carrier is a decodable JWS of the message; nothing here checks its signature.
+const syntheticJws = (payload: unknown) =>
+  `${Buffer.from('{"alg":"EdDSA"}').toString("base64url")}.${Buffer.from(canonicalJson(payload)).toString("base64url")}.c3ludGhldGlj`;
+
 afterEach(() => vi.useRealTimers());
 it("fences the real executor's suspended send grant on a halt discovered by the 30-second fallback", async () => {
   const at = "2026-11-01T12:00:00.000Z";
@@ -36,24 +41,22 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
     ownerWebId: owner,
     privateTypeIndex: `${root}privateTypeIndex.ttl`,
   });
-  const renderable: OutboxEntry["renderable"] = {
-    compactJws: "fixture.signed.message",
-    message: {
-      id: "urn:message:fixture",
-      profile: "urn:profile:fixture",
-      configuration: "urn:config:fixture",
-      conversation: "urn:conversation:fixture",
-      kind: "invoke",
-      from: { actor: agent },
-      createdAt: at,
-      expiresAt: until,
-      body: {
-        operation: { id: "urn:operation:send", version: "1" },
-        input: {},
-        basis: { kind: "public" },
-      },
+  const message: OutboxEntry["renderable"]["message"] = {
+    id: "urn:message:fixture",
+    profile: "urn:profile:fixture",
+    configuration: "urn:config:fixture",
+    conversation: "urn:conversation:fixture",
+    kind: "invoke",
+    from: { actor: agent },
+    createdAt: at,
+    expiresAt: until,
+    body: {
+      operation: { id: "urn:operation:send", version: "1" },
+      input: {},
+      basis: { kind: "public" },
     },
   };
+  const renderable: OutboxEntry["renderable"] = { compactJws: syntheticJws(message), message };
   const bytes = canonicalJson(renderable);
   const entry: OutboxEntry = {
     renderable,
@@ -148,6 +151,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const run = createDaemon({
     gate: { ...testRecordPort(agent, owner), check: vi.fn(), release: vi.fn() },
     workspace,
+    bindings: { direct: binding },
     accounts: [],
     lease: state.lease,
     checkpoints: state.checkpoints,

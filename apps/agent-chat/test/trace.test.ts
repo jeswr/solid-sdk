@@ -46,7 +46,7 @@ function explorer() {
     },
   };
   const context = { window, TextEncoder, crypto, structuredClone, location: { hash: "#/explore" } };
-  for (const file of ["trace-data.js", "util.js"])
+  for (const file of ["trace-data.js", "util.js", "linked.js"])
     runInNewContext(readFileSync(new URL(file, scripts), "utf8"), context);
   return { values, take: window.AX.takeTraceSession };
 }

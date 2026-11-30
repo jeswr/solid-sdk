@@ -9,8 +9,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
+import { needs } from "../test-support/requires.js";
 import {
   PUBLIC_REPLIES_FILE,
   PublicDispatcher,
@@ -32,6 +33,7 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
+beforeEach(needs("listen"));
 
 async function cli(args: string[]) {
   let out = "";
