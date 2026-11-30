@@ -244,3 +244,101 @@ adding a guarantee.
 | `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
 | `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json` | Passed |
 | `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |
+
+## Review round 2
+
+Reviews: `reviews/60-80a-gpt-review-2.md` and `reviews/60-80a-claude-review-2.md`. Both
+returned FAIL. Every medium and the low findings are addressed below; each behaviour change
+has a test. The new and changed tests were first run against the round-1 sources
+(`4e59cf94`), with only helper exports added so the test files load (`requestHash`,
+`answerBinding`, `trackCheckpoint`, and a handle-shaped wrapper around the old
+`approvalsDirectory`; no round-1 logic changed): 17 of 36 approval-flow tests and 8 of 13
+approve-command tests failed. Six real-engine tests in `adapter.test.ts` also failed there,
+but only because the fixture uses the new `approvalRequest` return shape. After the fixes,
+61 of 61 pass.
+
+### The model
+
+- **The committed record.** `trackCheckpoint(store)` wraps the runtime's `StateStore` and
+  remembers the ledger checkpoint that was actually persisted: the head loaded at start,
+  then the head of each save that succeeded. The adapter reads evidence only from the
+  ledger's physical prefix through that checkpoint, verified with `verifyLedgerAtHead`
+  (later extensions with `verifyLedgerRange` from the last verified head). With no
+  checkpoint, a checkpoint the ledger does not reach, or a prefix that does not verify,
+  there is no committed record. Rows past the checkpoint make the record unsettled. In
+  either case evidence is `unknown`; nothing falls back to the live head or scans the whole
+  file.
+- **One hold at a time.** A hold is the engine's `approval-requested` (or
+  `configuration-approval-requested`) row for the digest. A proposal's link now saves the
+  record position of its hold (`from`). Evidence is read only from rows after that
+  position, up to the next hold of the same digest. A new hold without an answer ends the
+  earlier one (`approval-not-pending`); an approved action that is held again follows the
+  new hold.
+- **Releases.** `go` after an answer requires a `message-out` row whose `approvalBinding`
+  names the held digest (`intentDigest`) and that answer's approval id. A permit decision
+  alone is no longer a release. The engine writes this binding on every release under an
+  owner approval with a release binding (`agent.ts`, the `approvalBindingRecord` placed on
+  `message-out`); the real-engine mortgage test still reaches `go`, so the binding is
+  present there.
+- **Issuances.** Each signed request now carries `issuance` (a fresh `urn:uuid:`),
+  `issuedAt` and `occurrence` (the record position of the hold it presents). The answer's
+  id is `urn:awp:gate-answer:<requestHash>:<uuid>`, where `requestHash` is the SHA-256 of
+  the exact signed request. This is a valid IRI for the engine's `OwnerApproval.id`, so
+  the principal's signature covers it and the engine's `approval` row records it; no engine
+  change is needed. The adapter submits an answer only when that hash matches the request
+  it presents for the current hold.
+
+### Findings
+
+| Finding | Status | Change and test |
+| --- | --- | --- |
+| Both, medium: evidence was not scoped to one hold, so an earlier approval of the same digest could settle a later hold | Fixed | Links save the hold's record position; evidence stops at the next hold of the digest; the `since = 0` and infinity fallbacks are gone. Tests: "an identical action held again and then dropped unanswered never reports go" (expects `stop/approval-not-pending`), "after a restart, an earlier approval of the same digest never settles a later hold", "a later hold of the same action supersedes an earlier unanswered one". |
+| GPT, medium: a committed permit could produce `go` when the final release check refused | Fixed | `go` needs the `message-out` row with the matching approval binding. A permit without it gives the engine's reason on the live path and `not-authorised` from the record after a restart. Tests: "a permit followed by a final release check refusal never reports go" (expects `stop/approval-mismatch`, nothing sent), and the `not-authorised` case in "after a restart, waiting statuses are settled from the committed record by digest". |
+| GPT, medium: reconciliation trusted uncommitted or unverifiable rows | Fixed | Committed record only, as above. An unsettled record gives `unknown/approval-outcome-unknown` and keeps the link, so the status settles once the engine saves. Tests: "rows appended before a failed state save are never evidence" (approval, permit and release rows appended, state save fails: `unknown`, nothing sent; after a checkpoint that covers them: `go`), and "a record that does not verify against the saved checkpoint is never read" (a checkpoint hash the record does not match, and a checkpoint past the record, both `unknown`; the real checkpoint gives `go`). |
+| GPT, medium: a crash could discard a claimed answer or suppress one the engine never saw | Fixed | Claims left in the folder (`.<digest>.<uuid>.claimed`) are taken up again at the next poll, before the public answer. Markers under `<state>/answers/` are now `in-flight` (written before `submitApproval`) and `submitted` (after it returns). An `in-flight` answer is submitted again unless the committed record holds the engine's `approval` row with `proofDigest` equal to `digestOf` of its exact bytes. Tests: "a restart right after an answer was claimed submits it", "a restart right after the submission marker submits an answer the engine never saw", "a restart after the engine recorded a claimed answer settles it without resubmitting". |
+| GPT, medium (with Claude L2): an older gate-signed request could be replayed for a new hold | Fixed | Answers are bound to the exact signed request, as above, and checked against the active issuance before submission. `list` prints `requestHash`; `approve --request-hash HASH` refuses if the request changed since it was listed. Tests: "an answer to an older signed request is refused after a re-hold with revised text", "approve with --request-hash signs only the request that was listed", and the binding check in "approve and deny sign an answer bound to the exact verified request, once". |
+| GPT, medium: waiting statuses from earlier versions lost their link | Fixed | On load, a status with `result.requestId` and no link, or with a link and no hold position, is linked to the latest committed hold of that digest. Test: "statuses saved by earlier versions keep following their request after a restart" (both shapes). |
+| GPT, low: duplicate suppression hashed the raw JWS text | Fixed | Answers are reduced to one canonical compact form (trimmed; three base64url segments, each the canonical encoding of its bytes) before hashing and submission; anything else is refused. Test: "an answer filed again in another encoding is still a duplicate" (trailing newline is a duplicate; a non-canonical segment is refused). |
+| GPT, low: the directory handle leaked, and the swap test assumed `/proc` | Fixed | `approvalsDirectory` returns `{ path, pinned, close }`; both CLI paths close it in `finally`. The swap test runs only where handle I/O is available (`test.runIf`). Tests: "the folder handle lives until it is closed", the swap test. |
+| Claude L3: the fallback path was not tied to the validated handle | Fixed | Without an open-handle path, the canonical path must have the device and inode of the opened folder, or the command refuses. `serve` prints a notice when it uses the fallback. Test: "without an open-handle path the canonical path must name the folder that was checked" (platform stubbed; a swapped canonical path is refused). |
+| Claude L1: pinned gate key provenance; request `typ` | Fixed (owner check); key kept | `loadGateKey` requires a file owned by the current account and not writable by group or others. A gate-key JWS of another `typ` is refused by `verifyRequest` (test added; the engine's `verifyCompact` already enforced it). The actor key still signs requests, separated by `typ` (see round 1). Tests: "the pinned gate key must be a valid public key record" (modes 0664 and 0646, and another owner), "a gate-key JWS of another type is never a request". |
+| Claude L4: wrong notice when the released step held the same digest again | Fixed | After submission, "did not accept" is reported only when the same hold is still pending. An approval followed by a new hold gives "the action was approved and held again; answer the new request", a new request (new occurrence and issuance) and `ask-principal`. Test: "an approved action that the engine holds again gets a new request and the right notice". |
+| Claude L5: claims, stale answers and `answers/` were never retired | Fixed | Each poll removes claims for digests that are not pending, answers for digests that are neither pending nor awaited (with the notice "removed an answer for an action that is not waiting"), and answer markers for such digests. Pruning markers is safe because a replayed answer for a later hold is bound to an older request hash, and the engine keeps approvals single use. Tests: "leftover claims, stale answers and answer markers are retired", and the folder check in "malformed and symlinked approvals entries …". |
+| GPT, low: ledger status versus engine recovery for legacy JSONL | Documented | The README now says that for legacy JSONL ledgers `status` is stricter than the engine (it reports an interleaved row as not recoverable where the engine can filter it). The status remains fail-safe. |
+
+### Changed tests and fixtures
+
+- The fake runtime in `approval-flow.test.ts` now keeps a sealed `MemoryLedger`, writes
+  `approval-requested` rows when it parks an action, writes `message-out` rows with an
+  approval binding on release, and saves a checkpoint the way the engine does.
+- "a prompt-less hold is presented later …" now prompts for the same hold, because a second
+  proposal that parks the same action supersedes the first hold (covered by its own test).
+- The mortgage fixture wraps its state store with `trackCheckpoint` and supplies a
+  deterministic issuance id and clock, so the recorded trace stays reproducible. The only
+  change to `fixtures/mortgage-core.json` is the approval id, which now carries the request
+  hash.
+
+### Remaining limits and engine follow-ups
+
+- An approved local effect (an `effect` continuation) produces no `message-out`, so the
+  adapter would report it as `stop/not-authorised`. The installed mortgage operations hold
+  only message releases. An engine follow-up could record a release row for effects.
+- Configuration holds record no `approval` row when answered, so a proposal linked to one
+  settles as `approval-not-pending`. Fail-closed; unchanged from round 1.
+- If old ledger rows are pruned past a hold's position, its evidence is gone and the status
+  settles as `approval-not-pending`. Fail-closed.
+- After the committed prefix is verified once, later checks verify only the rows appended
+  past the last verified head, as long as that head row and the first row are unchanged.
+  This establishes what is committed. It is not a tamper check of rows already verified.
+- Engine follow-up from round 1 still stands: refuse one pending approval by digest. Not
+  filed; `packages/agent-reference` was not edited.
+
+### Verification (round 2)
+
+| Command | Result |
+| --- | --- |
+| `vitest run --root packages/agent-gate-adapter --maxWorkers=2` against round-1 `src/` plus helper exports | approval-flow: 17 of 36 failed; approve command: 8 of 13 failed; adapter: 6 of 11 failed (fixture API shape only) |
+| `pnpm -w exec vitest run --root packages/agent-gate-adapter --maxWorkers=2` | 4 files, 61 tests passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json` | Passed |
+| `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |
