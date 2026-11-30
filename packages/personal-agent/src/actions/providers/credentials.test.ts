@@ -183,6 +183,20 @@ describe("credential helper deadline budget", () => {
     expect(helper.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   });
 
+  it("a synchronous spawn refusal (a sandbox's EPERM) is a typed start failure with no deadline left", async () => {
+    // Node throws EPERM from spawn() itself rather than emitting "error" on the child.
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      throw Object.assign(new Error("spawn EPERM"), { code: "EPERM", syscall: "spawn" });
+    });
+    const result = await runHelper("/fixture/helper", [], request).catch((error) => error);
+    expect(result).toBeInstanceOf(CredentialError);
+    expect(result).toMatchObject({
+      code: "unavailable",
+      message: "the credential helper could not be started",
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("kills oversized output immediately and clears the deadline", async () => {
     const result = runHelper("/fixture/helper", [], request).catch((error) => error);
     helper.output("x".repeat(16 * 1024 + 1));

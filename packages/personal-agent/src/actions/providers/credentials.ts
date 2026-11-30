@@ -166,7 +166,18 @@ export function runHelper(
       clearTimeout(killTimer);
       fn();
     };
-    const child = spawn(command, [...args], { stdio: ["pipe", "pipe", "ignore"], shell: false });
+    const start = () =>
+      spawn(command, [...args], { stdio: ["pipe", "pipe", "ignore"], shell: false });
+    let child: ReturnType<typeof start>;
+    try {
+      child = start();
+    } catch {
+      // Node throws some start failures (EPERM in a sandbox) instead of emitting "error":
+      // the same typed refusal, before any deadline exists.
+      settled = true;
+      reject(new CredentialError("unavailable", "the credential helper could not be started"));
+      return;
+    }
     let out = "";
     let size = 0;
     const rejectTimeout = () =>
