@@ -7,6 +7,7 @@
  * engine as mandates.
  */
 import { z } from "zod";
+import { instantClockTick } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
@@ -83,8 +84,12 @@ export function fitnessOf(
   const ruleRef = { id: rule.id, text: rule.text };
   if (!c.method || !rule.methods.includes(c.method))
     return { verdict: "fail", reason: "method-not-accepted", rule: ruleRef };
-  if (c.validUntil && Date.parse(c.validUntil) <= Date.parse(at))
-    return { verdict: "fail", reason: "stale-data", rule: ruleRef };
+  if (c.validUntil !== undefined) {
+    // A validity time without an explicit offset would be read as local time (sst-ans.113).
+    const until = instantClockTick(c.validUntil);
+    if (!Number.isFinite(until)) return { verdict: "fail", reason: "malformed", rule: ruleRef };
+    if (until <= Date.parse(at)) return { verdict: "fail", reason: "stale-data", rule: ruleRef };
+  }
   const when = claimTime(c);
   if (!when) return { verdict: "indeterminate", reason: "missing-context", rule: ruleRef };
   const ageDays = Math.floor((Date.parse(at) - Date.parse(when)) / DAY);

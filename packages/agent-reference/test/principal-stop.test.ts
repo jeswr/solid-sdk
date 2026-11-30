@@ -401,3 +401,39 @@ it("records the same stop reason returned for a pre-stop trust approval", async 
     }),
   );
 });
+
+it("tells the principal's trace that a pre-stop trust approval is refused (sst-ans.112)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const actionDigest = "sha-256:pre-stop-trust-sink";
+  const proof = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:pre-stop-trust-sink",
+    issuer: principal.party,
+    actor: principal.actor,
+    actionDigest,
+    conversation: "urn:conversation:trust",
+    decision: "approve",
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+  });
+  f.advance(1);
+  await runtime.stop(await f.instruction("stop", 1));
+  f.advance(1);
+  await runtime.resume(await f.instruction("resume", 2));
+  const isRefusal = (event: { part?: string; kind?: string; outcome?: string }) =>
+    event.part === "principal" && event.kind === "record" && event.outcome === "refuse";
+  expect(f.trace.events().filter(isRefusal)).toEqual([]);
+  expect(await runtime.submitTrustDecision("urn:hold:trust", proof)).toMatchObject({
+    reason: "stopped-by-principal",
+  });
+  expect(f.trace.events().filter(isRefusal)).toEqual([
+    expect.objectContaining({
+      part: "principal",
+      kind: "record",
+      outcome: "refuse",
+      reason: "stopped-by-principal",
+      actionDigest,
+    }),
+  ]);
+});

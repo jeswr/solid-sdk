@@ -3270,14 +3270,24 @@ export class AgentRuntime {
         at: this.now(),
       });
       if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
+        const reason: ReasonCode = "stopped-by-principal";
         this.record({
           type: "approval-refused",
-          reason: "stopped-by-principal",
+          reason,
           id: approval.approval.id,
           at: this.now(),
         });
         this.persist();
-        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+        // Same principal-facing event as the action-approval path (sst-ans.112).
+        this.options.gates?.sink?.emit({
+          part: "principal",
+          kind: "record",
+          outcome: "refuse",
+          reason,
+          actionDigest: approval.approval.actionDigest,
+          caption: "The signed trust approval is refused because of the principal's stop.",
+        });
+        return this.result("rejected", { reason, outbound: [] });
       }
       if (
         !hold ||
@@ -9170,6 +9180,7 @@ export class AgentRuntime {
     effect: EffectState,
     result: EffectResult,
     method: "direct-response" | "reconciliation" | "recovery",
+    final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     this.record({
@@ -9186,7 +9197,7 @@ export class AgentRuntime {
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
         challenge.nonce;
-    const status = result.conclusion === "uncertain" ? "attempting" : "concluded";
+    const status = final ? "concluded" : "attempting";
     let updated: EffectState = {
       ...effect,
       status,
@@ -9197,7 +9208,6 @@ export class AgentRuntime {
     const out: OutboundMessage[] = [];
     const conv = this.state.conversations[effect.conversation];
     if (!updated.receiptSent && conv && !isTerminal(conv.phase)) {
-      const final = result.conclusion !== "uncertain";
       if (final || !updated.uncertainReported) {
         const body = {
           ref: effect.basis,
@@ -9229,12 +9239,16 @@ export class AgentRuntime {
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
     const intent = this.findEffectIntent(effect);
     const plan = this.planOf(effect);
+    // Without its adapter the effect can never be reconciled: conclude it once as
+    // uncertain, so later reconciles neither refuse it again nor leave it open (sst-ans.98).
+    const unreconcilable = (reason: string) =>
+      this.conclude(effect, { conclusion: "uncertain", reason }, "reconciliation", true);
     if (
       plan
         ? this.rejectUnlistedEffect(plan)
         : !this.outbound.checkTool("effects", effect.adapter, effect.key)
     )
-      return [];
+      return unreconcilable("adapter-removed: the implementation statement no longer lists it");
     if (this.stopped) {
       if (intent) this.authorise(intent, true);
       else this.outbound.stopBoundary(effect.key, effect.conversation);

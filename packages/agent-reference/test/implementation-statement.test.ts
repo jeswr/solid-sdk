@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -380,7 +381,26 @@ it("records a refusal when reconciling an effect whose adapter was removed", asy
   );
   expect(execute).toHaveBeenCalledOnce();
   expect(reconcile).not.toHaveBeenCalled();
-  expect(f.store.load().effects[id]?.status).toBe("attempting");
+  // sst-ans.98: the effect is concluded once, as uncertain, because it cannot be reconciled.
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+  });
+  expect(f.store.load().tasks[taskId]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+  });
+  const outcomes = f.ledger
+    .entries()
+    .filter(({ record }) => record.type === "outcome" && record.conclusion === "uncertain");
+  expect(outcomes.at(-1)?.record).toMatchObject({
+    method: "reconciliation",
+    reason: expect.stringMatching(/^adapter-removed/),
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await narrowed.reconcile()).decisions).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  expect(f.store.load().effects[id]?.status).toBe("concluded");
 });
 
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {

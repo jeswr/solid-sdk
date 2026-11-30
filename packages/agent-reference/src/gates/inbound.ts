@@ -186,6 +186,20 @@ interface VerifiedSender {
   readonly kid: string;
 }
 
+/**
+ * Body timestamps that the runtime later compares as instants: a challenge's expiry, and
+ * the validity window of a payment offer, whose RDF offer must repeat these term mirrors
+ * exactly. A graph body reads them as lexical date-times, which may lack an offset.
+ */
+function bodyInstants(msg: AnyMessage): string[] {
+  if (msg.kind === "challenge") return [String(msg.body.needs.expiresAt ?? "")];
+  if (msg.kind === "propose" && msg.body.terms.compensation !== undefined)
+    return [msg.body.terms.validFrom, msg.body.terms.validUntil]
+      .filter((value) => value !== undefined)
+      .map((value) => (typeof value === "string" ? value : ""));
+  return [];
+}
+
 export const INBOUND_RATE_REFUSAL = {
   ok: false,
   reason: "bounds-exceeded",
@@ -802,6 +816,9 @@ export class InboundGate {
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
+    // The envelope rule for the body times the runtime later compares (sst-ans.113).
+    if (bodyInstants(msg).some((value) => !Number.isFinite(instantClockTick(value))))
+      return fail("malformed", "body timestamps must be explicitly offset instants");
     if ((msg.evidence ?? []).length > limits.maxEvidenceItems) {
       return fail("bounds-exceeded", "too many evidence items");
     }
@@ -2224,7 +2241,9 @@ export class InboundGate {
             ? `${label} is too old for ${need.task}.`
             : f.reason === "method-not-accepted"
               ? `${label} was not produced in a way ${need.task} accepts.`
-              : `No reliance rule covers ${label}.`,
+              : f.reason === "malformed"
+                ? `${label} states a validity time without an explicit offset.`
+                : `No reliance rule covers ${label}.`,
       { ...(f.reason ? { reason: f.reason } : {}), ...(f.rule ? { rule: f.rule } : {}) },
     );
     if (termsOk.get(item.value) !== true || f.verdict !== "pass") {
