@@ -49,7 +49,7 @@ it("opens the Accounts preview without a setup sheet blocking navigation", async
   const scrollTo = window.HTMLElement.prototype.scrollTo;
   window.HTMLElement.prototype.scrollTo = vi.fn();
   const state: Partial<EngineState> = { needsSetup: true, chats: [], rules: [], activity: [] };
-  const draftSetup = vi.fn(() => ({ mandate: { validUntil: "2027-11-29T00:00:00Z" } }));
+  const draftSetup = vi.fn(async () => ({ mandate: { validUntil: "2027-11-29T00:00:00Z" } }));
   const session = {
     engine: {
       getState: () => state,
@@ -65,8 +65,10 @@ it("opens the Accounts preview without a setup sheet blocking navigation", async
     act(() => button("Accounts").click());
     expect(container.textContent).toContain("These rows are examples.");
     expect(draftSetup).not.toHaveBeenCalled();
-    act(() => button("Chat").click());
+    await act(async () => button("Chat").click());
     expect(container.querySelector('[aria-label="Set up Errand"]')).not.toBeNull();
+    expect(draftSetup).toHaveBeenCalledOnce();
+    expect(button("Confirm setup").disabled).toBe(false);
   } finally {
     window.HTMLElement.prototype.scrollTo = scrollTo;
     window.history.replaceState(null, "", "/");

@@ -64,7 +64,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
         void locks
           .request(name, { mode: "exclusive", ifAvailable: true }, (lock) => {
             resolve(lock !== null);
-            // The browser releases the lock when this document is destroyed.
+            // The browser releases the lock when this window or worker is destroyed.
             if (pending.signal.aborted) return;
             if (lock)
               return new Promise<void>((done) => {

@@ -31,6 +31,7 @@ async function buildCommit(): Promise<string> {
 function inlineArtifact(): Plugin {
   return {
     name: "errand-inline-artifact",
+    enforce: "pre",
     transformIndexHtml: {
       order: "post",
       handler(html, { bundle }) {
@@ -41,7 +42,7 @@ function inlineArtifact(): Plugin {
           // Hash the escaped text as the HTML parser sees it, with LF line endings.
           const body = code.replace(/\r\n?/g, "\n");
           hashes[tag].push(`'sha256-${createHash("sha256").update(body).digest("base64")}'`);
-          return `<${tag}${tag === "script" ? ' type="module"' : ""}>${body}</${tag}>`;
+          return `<${tag}${tag === "script" ? ' type="module" data-errand-artifact' : ""}>${body}</${tag}>`;
         };
         const inlined = html
           // The single-file artifact keeps the local font fallbacks.
@@ -74,7 +75,7 @@ function inlineArtifact(): Plugin {
             },
           );
         return inlined.replace(policyMeta, (_meta, source: string) => {
-          let policy = source;
+          let policy = source.replace("worker-src 'self'", "worker-src 'self' blob:");
           for (const tag of ["script", "style"] as const) {
             const directive = `${tag}-src 'self'`;
             policy = policy.replace(directive, [directive, ...hashes[tag]].join(" "));
@@ -100,10 +101,22 @@ export default defineConfig(async ({ mode, command }) => ({
     mode === "artifact"
       ? "./"
       : basePath(process.env.CLIENT_BASE_PATH || process.env.APP_BASE_PATH),
+  worker: { format: "es" as const },
   plugins: [
     react(),
     ...(command === "serve" ? [devHtml] : []),
-    ...(mode === "artifact" ? [inlineArtifact()] : []),
+    ...(mode === "artifact"
+      ? [
+          {
+            name: "errand-artifact-entry",
+            transformIndexHtml: {
+              order: "pre" as const,
+              handler: (html: string) => html.replace("/src/main.tsx", "/src/artifact.ts"),
+            },
+          },
+          inlineArtifact(),
+        ]
+      : []),
   ],
   define: {
     ERRAND_BUILD_COMMIT: JSON.stringify(await buildCommit()),

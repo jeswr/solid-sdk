@@ -86,10 +86,14 @@ key. **Accounts** at `?preview=accounts` shows fictional example sign-ins.
 ## Engine host
 
 Both the built-in script and a live model in a host with the `sample` capability propose
-actions through the same tools. The app paints its shell before starting `EngineHost`. Hosted pages
-load the host in a separate chunk. The artifact packages the app as one HTML file. The host runs
-the fictional counterparties in-process, drives the reference engine, and publishes
-checked results after checkpointing. The router uses the verified payee when applying
+actions through the same tools. The app paints its shell before opening the engine in a
+dedicated module Web Worker. The worker runs the fictional counterparties, drives the
+reference engine, and publishes checked results after checkpointing them in IndexedDB.
+It owns the Web Lock and tab coordination. The window runs the verification sheet and
+WebAuthn ceremony, holds the live-model capability, and handles downloads and explorer
+handover. Browsers without Worker support open the engine in the window after the shell
+paints. Hosted pages load the worker from a same-origin asset. The single-HTML artifact
+starts it from a blob. The router uses the verified payee when applying
 per-purchase and monthly limits. Stride is pinned, Peak is admitted through the retail
 register, and Fleet needs a trust decision.
 

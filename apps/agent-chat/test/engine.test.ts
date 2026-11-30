@@ -6,6 +6,8 @@ import { expect, it, vi } from "vitest";
 import type { SampleTool } from "../src/engine/core.js";
 import type { Authorize, EngineOptions } from "../src/engine/engine.js";
 import { Session } from "../src/engine/session.js";
+import { WorkerHost } from "../src/engine/worker/proxy.js";
+import { channelWorker } from "./helpers/worker.js";
 
 const verified: Authorize = async (_bytes, _kind, challenge) => ({
   status: "verified",
@@ -16,7 +18,7 @@ async function session(options: EngineOptions = {}) {
   const session = new Session({ demoMode: true, ...options });
   const { engine } = session;
   await engine.ready;
-  await engine.setup(engine.draftSetup(), verified);
+  await engine.setup(await engine.draftSetup(), verified);
   const sheet = () => {
     const pending = engine.getState().pending;
     if (!pending) throw new Error("The engine did not ask the principal");
@@ -256,21 +258,31 @@ it("shows the reference tool gate reason even when its event has no rule object"
   );
 });
 
-it("serializes live proposals and deduplicates retries within a request", async () => {
-  const { session: app, engine, messages } = await session();
-  app.enableLive(async (_input, { tools }) => {
-    const buy = tools.find(({ name }) => name === "buy_product");
-    const inputs = { product_id: "p:socks" };
-    expect(await Promise.all([buy?.execute(inputs), buy?.execute(inputs)])).toEqual([
-      "approval",
-      "approval",
-    ]);
-    throw new Error("Model stopped responding");
+it("serializes live proposals and deduplicates retries through the worker", async () => {
+  const {
+    session: app,
+    engine,
+    messages,
+  } = await session({
+    openHost: (options) => WorkerHost.open(channelWorker(), options),
   });
-  engine.setCore("live");
-  await app.send("Buy socks");
-  expect(messages().filter(({ type }) => type === "approval")).toHaveLength(1);
-  expect(messages().filter(({ type }) => type === "progress")).toHaveLength(1);
+  try {
+    app.enableLive(async (_input, { tools }) => {
+      const buy = tools.find(({ name }) => name === "buy_product");
+      const inputs = { product_id: "p:socks" };
+      expect(await Promise.all([buy?.execute(inputs), buy?.execute(inputs)])).toEqual([
+        "approval",
+        "approval",
+      ]);
+      throw new Error("Model stopped responding");
+    });
+    engine.setCore("live");
+    await app.send("Buy socks");
+    expect(messages().filter(({ type }) => type === "approval")).toHaveLength(1);
+    expect(messages().filter(({ type }) => type === "progress")).toHaveLength(1);
+  } finally {
+    await engine.close();
+  }
 });
 
 it("rejects invalid live arguments and closes tool dispatch after sampling", async () => {
