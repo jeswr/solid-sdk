@@ -53,7 +53,6 @@ import { createOutboundGate, type OutboundMapping } from "./outbound.js";
 import {
   type AdmissionBasis,
   admissionBases,
-  admissionKey,
   type LookupLimits,
   type RegisterFetch,
   RegisterLookups,
@@ -238,7 +237,7 @@ type Decision =
   | { outcome: "admitted"; messageId: string; conversation: string }
   | { outcome: "unstructured" }
   | { outcome: "refused"; reason: string };
-type VerdictStore = {
+export type VerdictStore = {
   get(hex: string): Promise<StoredVerdict | undefined>;
   put(
     hex: string,
@@ -1068,26 +1067,30 @@ function registerRuntime(
         received.result.reason === scope.refusal.seam
           ? { ...received.result, reason: scope.refusal.decision }
           : received.result;
+      const verifiedWith = (kid: string) =>
+        since().some(
+          (r) =>
+            r.type === "verification" && r.outcome === "valid" && r.verificationMaterial === kid,
+        );
+      // An accepted lookup is recorded only when the runtime verified the message with that
+      // key: forged traffic naming a cached key leaves no audit record of its own.
       const records = scope.records.filter(
-        // An accepted lookup is recorded only when the runtime verified the message with that
-        // key: forged traffic naming a cached key leaves no audit record of its own.
-        (lookup) =>
-          lookup.outcome !== "accepted" ||
-          since().some(
-            (r) =>
-              r.type === "verification" &&
-              r.outcome === "valid" &&
-              r.verificationMaterial === lookup.kid,
-          ),
+        (lookup) => lookup.outcome !== "accepted" || verifiedWith(lookup.kid),
       );
+      if (scope.accepted && verifiedWith(scope.accepted.kid))
+        lookups.confirm(scope.accepted.party, scope.accepted.kid);
       let basis: AdmissionBasis | undefined;
       if (inboundDecision(result).outcome === "admitted") {
-        // The runtime's verified sender and declared party, on every path including signed
-        // documents, meet the own list before the daemon uses the admission.
+        // The envelope's verified sender and declared party meet the own list before the daemon
+        // uses the admission; the basis is bound to this receive's admission receipt.
         const admitted = lookups.admission(
           since(),
-          { id: result.messageId, conversation: result.conversation },
-          scope.accepted,
+          {
+            id: result.messageId,
+            conversation: result.conversation,
+            receipt: meta?.admissionReceipt,
+          },
+          scope,
         );
         if (admitted.block) {
           const blocked = lookups.blockedRecord(admitted.block, admitted.kid ?? "");
@@ -1116,24 +1119,25 @@ function registerRuntime(
 }
 
 /**
- * A saved admission is reused only while the basis recorded for it still holds: no identity
- * behind it blocked, and the same pin or the same register scope and root keys in effect. A
- * missing basis (an unsigned or pruned admission) needs fresh evidence.
+ * A saved admission is reused only while the basis recorded for its own admission receipt is
+ * still retained in the ledger and still holds: no identity behind it blocked, and the same pin
+ * or the same register scope and root keys in effect. A verdict without a receipt, or whose
+ * basis is missing or pruned, needs fresh evidence. The retained ledger is read on every reuse,
+ * so a basis pruned after an earlier read is never served from memory. Exported for tests.
  */
-function trustedVerdicts(
+export function trustedVerdicts(
   verdicts: VerdictStore,
   ledger: { entries(): ReferenceEntries },
-  lookups: RegisterLookups,
+  lookups: Pick<RegisterLookups, "stillAdmits">,
 ): VerdictStore {
-  let bases: ReturnType<typeof admissionBases> | undefined;
   return {
     ...verdicts,
     async get(hex) {
       const verdict = await verdicts.get(hex);
       if (verdict?.outcome !== "admitted") return verdict;
-      const key = admissionKey(verdict.messageId, verdict.conversation);
-      if (!bases?.has(key)) bases = admissionBases(ledger.entries());
-      if (lookups.stillAdmits(bases.get(key))) return verdict;
+      const receipt = verdict.admissionReceipt;
+      const basis = receipt ? admissionBases(ledger.entries()).get(receipt) : undefined;
+      if (lookups.stillAdmits(basis)) return verdict;
       return { outcome: "refused", reason: "unknown-key", time: verdict.time };
     },
   };
