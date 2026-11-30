@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 import {
   AuditWriter,
@@ -1154,6 +1155,50 @@ it("requires an inbound gate", () => {
   expect(() => createDaemon({ ...h.options, gate: undefined } as unknown as DaemonOptions)).toThrow(
     "Missing inbound gate",
   );
+});
+
+it("settles staged memory approvals under the lease with a per-record stop fence", async () => {
+  const h = harness();
+  const held: boolean[] = [];
+  const fences: boolean[] = [];
+  const settle = vi.fn(async ({ proceed }: { proceed(): Promise<boolean> }) => {
+    held.push(h.state.held());
+    fences.push(await proceed());
+    // A Halt lands mid-pass: the fence the next record checks reports it.
+    h.executor.status.mockResolvedValueOnce("stopped" as never);
+    fences.push(await proceed());
+    return [];
+  });
+  await createDaemon({ ...h.options, remember: { settle } }).once();
+  expect(settle).toHaveBeenCalledTimes(1);
+  expect(held).toEqual([true]);
+  expect(fences).toEqual([true, false]);
+
+  h.executor.status.mockResolvedValue("stopped" as never);
+  await createDaemon({ ...h.options, remember: { settle } }).once();
+  expect(settle).toHaveBeenCalledTimes(1);
+});
+
+it("isolates memory approval faults from outbound effects and logs only counts", async () => {
+  const h = harness();
+  const log = vi.fn();
+  const settle = vi.fn(async () => [
+    { record: "remember-x.json", status: "invalid" },
+    { proposal: "https://example.org/pod/agent/memory/pending/a.trig", status: "failed" },
+    { proposal: "https://example.org/pod/agent/memory/pending/b.trig", status: "approved" },
+  ]);
+  const runs = h.executor.runOutboxOnce.mock.calls.length;
+  await createDaemon({ ...h.options, log, remember: { settle } }).once();
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledTimes(runs + 1);
+  expect(log).toHaveBeenCalledWith("Memory approvals: 2 record(s) failed or quarantined");
+  expect(JSON.stringify(log.mock.calls)).not.toContain("pending/");
+
+  // Even an unreadable approval directory only skips memory writes for this pass.
+  settle.mockRejectedValueOnce(new Error("EACCES /state/memory-approvals"));
+  await createDaemon({ ...h.options, log, remember: { settle } }).once();
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledTimes(runs + 2);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("EACCES");
+  expect(h.state.held()).toBe(false);
 });
 
 it("opens the durable gate under the process lease and closes it after executor drain", async () => {

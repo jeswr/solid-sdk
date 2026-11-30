@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import {
   type AuditRecord,
   GATE_DECISION_REASONS,
@@ -104,6 +105,7 @@ type InboundInput = CheckInput | ParseRefusalInput | CarriageInput;
 export type ParseRefusal = {
   reason: ChannelParseRefusalReason;
 } & ({ raw: string | Uint8Array } | { digest: string });
+type Admissions = Map<string, { digest: string; conversation: string }>;
 type ParseRefusalInput = { binding: string; account: string; replayKey?: string } & ParseRefusal;
 type GateOptions = {
   directory: string;
@@ -211,6 +213,8 @@ const storedVerdict = z.discriminatedUnion("outcome", [
     admissionReceipt: z.uuid().optional(),
     messageId: z.string(),
     conversation: z.string(),
+    // The reference admission digest a prose reply must name (absent on older verdicts).
+    messageDigest: decisionDigest.optional(),
     ...finalFields,
   }),
   z.strictObject({ outcome: z.literal("unstructured"), ...finalFields }),
@@ -218,7 +222,7 @@ const storedVerdict = z.discriminatedUnion("outcome", [
 ]);
 export type StoredVerdict = z.infer<typeof storedVerdict>;
 type Decision =
-  | { outcome: "admitted"; messageId: string; conversation: string }
+  | { outcome: "admitted"; messageId: string; conversation: string; messageDigest?: string }
   | { outcome: "unstructured" }
   | { outcome: "refused"; reason: string };
 type VerdictStore = {
@@ -379,7 +383,14 @@ function inboundDecision(step: StepResult): Decision {
     case "accepted":
       if (step.reason) return refused(reasonCode.safeParse(step.reason).data ?? "indeterminate");
       if (step.admitted === true && step.messageId && step.conversation)
-        return { outcome: "admitted", messageId: step.messageId, conversation: step.conversation };
+        return {
+          outcome: "admitted",
+          messageId: step.messageId,
+          conversation: step.conversation,
+          ...(decisionDigest.safeParse(step.messageDigest).success && {
+            messageDigest: step.messageDigest,
+          }),
+        };
       return refused("indeterminate");
     case "rejected":
       return refused(reasonCode.safeParse(step.reason).data ?? "indeterminate");
@@ -610,6 +621,7 @@ export function createGate(
   admittedReceipts = new Set<string>(),
   outbound?: Awaited<ReturnType<typeof createOutboundGate>>,
   durable = false,
+  admissions?: Admissions,
 ) {
   let pending: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -675,7 +687,7 @@ export function createGate(
       input.binding,
       "replayKey" in input ? input.replayKey : undefined,
     );
-    const { admissionReceipt, ...verdict } = await check(
+    const { admissionReceipt, messageDigest, ...verdict } = await check(
       input,
       (verdict, completion) => writer.prepare(inboundAuditDecision(verdict), completion),
       (digest) => writer.begin(inboundAuditDecision({ ...refused("indeterminate"), digest })),
@@ -687,6 +699,16 @@ export function createGate(
     });
     await writer.commit(inboundAuditDecision(verdict));
     if (admissionReceipt) admittedReceipts.add(admissionReceipt);
+    if (
+      verdict.outcome === "admitted" &&
+      verdict.messageId &&
+      verdict.conversation &&
+      messageDigest
+    )
+      admissions?.set(verdict.messageId, {
+        digest: messageDigest,
+        conversation: verdict.conversation,
+      });
     return verdict;
   }
 
@@ -695,7 +717,7 @@ export function createGate(
     prepare: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
     begin: (digest: string) => Promise<void>,
     authorize: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
-  ): Promise<GateVerdict & { admissionReceipt?: string }> {
+  ): Promise<GateVerdict & { admissionReceipt?: string; messageDigest?: string }> {
     const { binding } = input;
     const message = "message" in input ? input.message : undefined;
     const delivery = "delivery" in input ? input.delivery : undefined;
@@ -1144,7 +1166,21 @@ async function openStoredGate(
           admittedReceipts.add(verdict.admissionReceipt);
       }
     }
-    const outboundGate = outbound && (await createOutboundGate(runtime, stored.dir, outbound));
+    // Confirmed admissions a prose reply may answer, by message ID (rebuilt on every open).
+    const admissions: Admissions = new Map();
+    if (outbound?.reply) {
+      for (const hex of await verdicts.digests()) {
+        const verdict = await verdicts.get(hex);
+        if (verdict?.outcome === "admitted" && verdict.messageDigest)
+          admissions.set(verdict.messageId, {
+            digest: verdict.messageDigest,
+            conversation: verdict.conversation,
+          });
+      }
+    }
+    const outboundGate =
+      outbound &&
+      (await createOutboundGate(runtime, stored.dir, outbound, (id) => admissions.get(id)));
     return createGate(
       runtime,
       verdicts,
@@ -1154,6 +1190,7 @@ async function openStoredGate(
       admittedReceipts,
       outboundGate,
       true,
+      admissions,
     );
   } catch (error) {
     runtime.close();

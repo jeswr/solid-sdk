@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -665,6 +666,17 @@ export function createDaemon(o: DaemonOptions): Daemon {
       invalidate("approval");
       await authority;
       if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+      // Owner-approved memory writes run under the lease, never while the agent is stopped.
+      // The fence is checked again for each record right before its write. Memory faults are
+      // isolated per record and never fence outbound effects; counts only, no record content.
+      if (o.remember && (await o.executor.status()) !== "stopped") {
+        const outcomes = await o.remember
+          .settle({ proceed: async () => (await o.executor.status()) !== "stopped" })
+          .catch(() => [{ status: "failed" }]);
+        const failed = outcomes.filter(({ status }) => status === "failed" || status === "invalid");
+        if (failed.length > 0)
+          o.log?.(scrubLog(`Memory approvals: ${failed.length} record(s) failed or quarantined`));
+      }
       if (now() >= heartbeat) {
         await o.workspace.heartbeat(new Date(now()), await o.executor.status());
         heartbeat = now() + HEARTBEAT_MS;

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
 import { createInMemoryDirectBinding } from "@jeswr/agent-channels/testing";
 import { canonicalJson } from "@jeswr/agent-model";
@@ -7,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import { parseMime } from "../../agent-channels/src/email/mime.js";
 import { EMAIL_MIME } from "../../agent-channels/src/profiles.js";
 import { options, signed, verifyMessage } from "../../agent-channels/test/fixtures/signed.js";
-import { composeApprovalPreview, createExecutor } from "../src/index.js";
+import { assertPreviewableText, composeApprovalPreview, createExecutor } from "../src/index.js";
 import type { LookupResult, SendResult } from "../src/types.js";
 import { harness, NOW, seal, summarize } from "./helpers.js";
 
@@ -321,4 +322,23 @@ it("preserves a legacy attempting record and requires a new proposal id and appr
   expect(await h.executor.transmit(replacement.proposal.id)).toMatchObject({ status: "sent" });
   expect(h.binding.send.transmit).toHaveBeenCalledOnce();
   expect(h.records.get(entry.proposal.id)).toEqual(prior);
+});
+
+it.each([
+  ["a NUL", "Tuesday\u0000 works."],
+  ["a carriage return", "Tuesday\r works."],
+  ["a line separator", "Tuesday\u2028works."],
+  ["a zero-width character", "Tuesday\u200b works."],
+  ["the human-text heading", "Fine.\nWhat the recipient sees:\nSomething else"],
+  ["the signed-message heading", "Signed message sent to the recipient's agent:"],
+  ["the gate heading", "What the gate decided:"],
+  ["a lone surrogate", "Tuesday \ud800"],
+])("rejects raw free text with %s before any escaping", (_label, text) => {
+  expect(() => assertPreviewableText(text)).toThrow("preview-mismatch");
+});
+
+it("accepts plain free text with line breaks and tabs", () => {
+  expect(() =>
+    assertPreviewableText("Tuesday at 10:00 works.\n\tI booked the room. 👍"),
+  ).not.toThrow();
 });

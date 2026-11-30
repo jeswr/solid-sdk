@@ -141,3 +141,20 @@ release and the projected entry with `DaemonOptions.bindings`, refuses any other
 (CORE-OUT-7), throws when the entry's proposal differs from the released one in anything
 but the preview and terms digest, and refuses a Proposer declaration that a pre-opened
 gate cannot sign.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80f) -->
+Prose replies and memory writes. `OutboundMapping.reply` is the only way to send free
+text, and it stays off (no composition supplies it) until sst-ans.293 and sst-ans.294
+land. The gate, never the host, builds the content part, digest, deliver body and
+intent, checks the raw text with `assertPreviewableText` and the worst-case preview length before signing, and rechecks
+the peer pin in `verifyOwn`. The executor always requires an owner approval for a
+payload with `authorship` or `content`. Keep the recipient bound to the conversation's pinned peer party and the
+digest to the gate's own admitted verdict. A released prose payload must stay one
+text/plain part bound by digest and named by the deliver output; the gate summary
+carries its exact text. Staged `remember` proposals reach memory only through
+`createRememberApprovals.settle`: an approval verified by the executor's approval
+store for the exact terms digest, consumed before `approveRemember` runs, never reused
+for another proposal. A verified denial wins in every state, is re-checked right before the write, and is
+latched in the process so the record is never promoted after it. Settle under the lease,
+never while stopped, with the stop fence checked per record before each write; a bad
+record is quarantined, never a reason to fence outbound effects.
