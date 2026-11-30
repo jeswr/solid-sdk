@@ -380,3 +380,20 @@ Remaining limits:
 | `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
 | `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json` | Passed |
 | `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |
+
+## Review round 4
+
+Review: `reviews/60-80a-gpt-review-4.md`. All five round-3 items are resolved; one was
+partly resolved and two new liveness findings need engine work.
+
+| Finding | Status | Change |
+| --- | --- | --- |
+| Item 2 (partly): the sweep could delete the signed request and prompt of a retained answer | Fixed | The sweep now checks the record first and removes nothing while it is unsettled, and it keeps any request, presented copy and prompt that a claimed answer still names. Test: "a request named by a retained answer survives until a restart restores its hold" (fails against `77b12567`). |
+| New A: a retained answer stalls after a restart until some other operation writes | Documented; engine bead | The runtime recovers the crash tail only inside its first ledger write (`ensureRecordWritable`). The only public call that reaches it without other effects would be one that writes, such as installing a handler, so the adapter does not trigger it. Bead: **"agent-reference: recover the uncommitted ledger tail when AgentRuntime.create loads a file ledger (or expose a public recoverRecord()), not at the first write"**. |
+| New B: a genuine live re-hold stops its proposal | Documented; engine bead | `resumeApproved` returns only the messages from `continueStart`, not `pendingApproval`, so the adapter keeps its fail-closed `stop`. Bead: **"agent-reference: resumeApproved must return pendingApproval when continueStart parks the approved action again"**. |
+
+| Command | Result |
+| --- | --- |
+| `pnpm -w exec vitest run --root packages/agent-gate-adapter --maxWorkers=2` | 4 files, 71 tests passed |
+| `pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit` | Passed |
+| `pnpm -w exec biome check packages/agent-gate-adapter` | Passed, no diagnostics |

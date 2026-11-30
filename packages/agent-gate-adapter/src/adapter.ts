@@ -885,15 +885,17 @@ export class Adapter {
     const { approvals, stateDir } = this.options;
     const awaited = new Set([...this.awaiting.values()].map((link) => link.digest));
     const live = (digest: string) => pending.has(digest) || awaited.has(digest);
+    // Nothing is removed while the record is unsettled: the engine's saved state may still be
+    // waiting for an answer, and a restart that restores the hold needs its signed request.
+    if (!this.committed()?.settled) return;
+    // A request or prompt that a claimed answer still names is kept with it.
+    const claimed = new Set(claims(approvals).map(({ digest }) => digest));
     for (const digest of readdirSync(this.presentedDir)) {
-      if (!requestIdPattern.test(digest) || live(digest)) continue;
+      if (!requestIdPattern.test(digest) || live(digest) || claimed.has(digest)) continue;
       this.removeShared(requestPath(approvals, digest), `${digest}.request.json`, notices);
       removeOptional(join(this.presentedDir, digest));
       removeOptional(join(stateDir, "gate-prompts", digest));
     }
-    // Nothing else is removed while the record is unsettled: the engine's saved state may
-    // still be waiting for an answer.
-    if (!this.committed()?.settled) return;
     const kept = new Set<string>();
     for (const { digest, claim } of claims(approvals)) {
       if (pending.has(digest)) continue;

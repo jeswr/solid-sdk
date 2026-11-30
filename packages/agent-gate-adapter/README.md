@@ -178,7 +178,17 @@ entry may belong to a hold that is not on the record yet. Answers wait in the fo
 answer that went to the engine stays claimed and `in-flight` until the engine definitively
 refused it with its state saved, or the saved record holds its approval row; a submission
 that throws is submitted again at a later poll, and after a restart the engine's saved
-state decides whether it is still waiting.
+state decides whether it is still waiting. Signed requests and prompts are kept while the record is unsettled
+and while a claimed answer names them, so a restart that restores the hold can still use
+the answer.
+
+Two engine limits affect liveness, never safety. After a crash between a ledger append and
+the state save, the file-backed runtime drops the unsaved tail only at its first ledger
+write, and the adapter takes no answers until then; a retained answer therefore waits until
+some other operation writes (for example a new proposal or an inbound message). And when
+an approved action is parked again while it resumes, the engine does not report the new
+hold in its step result, so the adapter stops that proposal; the new request is still
+presented and can be answered, but the stopped status does not follow it.
 
 The adapter refuses to start with a runtime that has a record mirror (`gates.recordMirror`).
 With a mirror the engine writes `message-out` before its final mirror check and outbox

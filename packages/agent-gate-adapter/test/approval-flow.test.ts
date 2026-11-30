@@ -1155,6 +1155,41 @@ test("the adapter refuses a runtime with a record mirror", async () => {
   ).toThrow(/record mirror/);
 });
 
+test("a request named by a retained answer survives until a restart restores its hold", async () => {
+  const h = await harness();
+  const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000f4";
+  // A hold that no proposal awaits (for example one raised while handling a peer message).
+  h.park(D1, conversation);
+  h.commit();
+  h.sink.emit({
+    part: "principal",
+    kind: "ask-principal",
+    actionDigest: D1,
+    chat: { who: "agent", text: "May I send it?" },
+    caption: "prompt",
+  });
+  await h.adapter.pollApprovals();
+  const request = readFileSync(h.requestFile(D1), "utf8");
+  h.approve(D1);
+  h.hooks.failSave = true;
+  await h.adapter.pollApprovals();
+  // The engine dropped the hold in memory; its saved state still waits for the answer.
+  expect(h.pending.has(D1)).toBe(false);
+  await h.adapter.pollApprovals();
+  await h.adapter.pollApprovals();
+  expect(h.claimed()).toHaveLength(1);
+  expect(readFileSync(h.requestFile(D1), "utf8")).toBe(request);
+  expect(readdirSync(join(h.stateDir, "presented"))).toEqual([D1]);
+  const restarted = await harness({
+    root: h.root,
+    engine: restartEngine(h.engine, [[D1, conversation]]),
+  });
+  await restarted.adapter.pollApprovals();
+  expect(restarted.submitted).toEqual([D1]);
+  expect(restarted.sent).toEqual([`urn:fixture:released:${D1.slice(-4)}`]);
+  expect(restarted.claimed()).toEqual([]);
+});
+
 test("answerDigest reads only a well-formed compact payload", () => {
   expect(answerDigest(answer(D1))).toBe(D1);
   expect(answerDigest("not-a-jws")).toBeUndefined();
