@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 export type { CliHost, CliHostOptions, CliIo } from "./cli.js";
 export { configureCli, createCliHost, runCli, runConfiguredCli } from "./cli.js";
@@ -24,5 +25,13 @@ export { createLocalState, createProcessLease } from "./local.js";
 export { scrubLog } from "./logging.js";
 export { createRuntimeMemory, type RecallResult, type RuntimeMemoryOptions } from "./memory.js";
 export { createDaemonOutboxProjector, summarizeGateDecision } from "./outbound.js";
+export {
+  createRememberApprovals,
+  type PendingRemember,
+  type RememberApprovalOptions,
+  type RememberApprovalStore,
+  type RememberOutcome,
+  type SettleOptions,
+} from "./remember.js";
 export type * from "./types.js";
 export { PodWorkspace } from "./workspace.js";

@@ -808,7 +808,12 @@ export function verifyLedgerAtHead(
 /**
  * Brief 31 item 4: recompute a range of the chain that starts after an anchor entry. The
  * first entry must follow the anchor's sequence and link to its hash; the rest must link
- * through. The caller verifies the anchor and its statement in force, if any.
+ * through. The caller verifies the receipt for the anchor. `anchorStatement` is the digest
+ * in that receipt: the subject's own claim, which the witness signed without checking.
+ * This function shows that the entries agree with it, or with activation entries inside
+ * the range. It does not show that an activation of it exists before the anchor, and it
+ * checks an activation entry's form, not its signature. With no `anchorStatement`, entries
+ * that name no statement pass until the first activation in the range (spec AC-10 to AC-14).
  */
 export function verifyLedgerRange(
   entries: readonly LedgerRangeEntry[],
@@ -818,7 +823,7 @@ export function verifyLedgerRange(
   anchorStatement?: string,
 ): LedgerCheck {
   const scope =
-    "chain integrity of the entries after an attested anchor; does not establish entries before the anchor or after the last one";
+    "chain integrity of the entries after an attested anchor, and agreement of their statement digests with the anchor's and with activations in the range; does not establish entries before the anchor or after the last one, that the anchor's statement was activated, or that any activation is signed";
   const fail = (e: LedgerRangeEntry | undefined, problem: string): LedgerCheck => ({
     ok: false,
     entries: entries.length,
