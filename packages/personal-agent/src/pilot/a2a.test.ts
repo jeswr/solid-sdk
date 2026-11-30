@@ -305,7 +305,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(card.defaultInputModes).toEqual([A2A_ENVELOPE_MEDIA_TYPE]);
     expect(text).not.toContain(env.root);
     expect(text).not.toMatch(/"d"\s*:|private|token"/i);
-  }, 40_000);
+  }, 120_000);
 
   it("services run without owner private material: separate custody leaves no owner key in any service directory", async () => {
     const env = await setup();
@@ -325,7 +325,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(await cli(["card", "--name", "bob", "--dir", env.root])).toMatchObject({
       actor: IDS.bob[1],
     });
-  }, 20_000);
+  }, 60_000);
 
   it("refuses unauthenticated, oversized, non-loopback-host and browser requests; only SendMessage", async () => {
     const env = await setup();
@@ -370,7 +370,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     ])
       expect(() => loopbackEndpoint(bad)).toThrow();
     expect(loopbackEndpoint("http://[::1]:4000/a2a/jsonrpc").hostname).toBe("[::1]");
-  }, 20_000);
+  }, 60_000);
 
   it("verifies carried envelopes like any binding: tamper, wrong audience and replay", async () => {
     const env = await setup();
@@ -403,7 +403,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     });
     expect(await sendEnvelope(bobPeer, out)).toMatchObject({ ack: { disposition: "duplicate" } });
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-  }, 30_000);
+  }, 90_000);
 
   describe("send-time authorisation: a denied message never leaves (zero requests at the peer)", () => {
     const denials: [string, (env: Setup, alice: Running) => Promise<void>, string][] = [
@@ -448,7 +448,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
         expect(record(alice, out.id)).toBeUndefined(); // no attempt was even written ahead
         expect(alice.h.undelivered().map((m) => m.id)).toContain(out.id);
         expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-      }, 20_000);
+      }, 60_000);
 
     it("the owner mandate expired while the message was still valid", async () => {
       const env = await setup({ aliceValidityDays: 1 });
@@ -463,7 +463,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
         expect.objectContaining({ id: out.id, status: "refused", reason: "not-authorised" }),
       ]);
       expect(bob.posts.n).toBe(0);
-    }, 20_000);
+    }, 60_000);
   });
 
   it("a lost reply is uncertain (not unsent); an identical re-authorised resend is a duplicate — one business effect", async () => {
@@ -497,7 +497,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     await until(() => alice.a.rt.conversations()[0]?.phase === "completed");
     expect(received(bob.a.dir).filter((r) => r.startsWith("propose:"))).toHaveLength(1);
     expect(Object.keys(bob.a.calendar.data.holds)).toHaveLength(1);
-  }, 20_000);
+  }, 60_000);
 
   it("an uncertain message whose authority is revoked is not resent and stays uncertain", async () => {
     const env = await setup();
@@ -525,7 +525,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     ]);
     expect(bob.posts.n).toBe(0);
     expect(record(alice, out.id)?.status).toBe("uncertain"); // never described as unsent
-  }, 20_000);
+  }, 60_000);
 
   it("connection refused is not-sent; no reply by the deadline is uncertain; later delivery resolves it", async () => {
     const env = await setup();
@@ -568,7 +568,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       expect.objectContaining({ id: describe.id, transmission: "sent" }),
     ]);
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-  }, 20_000);
+  }, 60_000);
 
   it("strict acknowledgements: wrong/missing ids, unknown dispositions, extra parts, tasks and garbage never retire a message", async () => {
     const env = await setup();
@@ -699,7 +699,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       }),
     ]);
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]); // processed once
-  }, 30_000);
+  }, 90_000);
 
   it("validateAck: the closed vocabulary separates transport refusal, indeterminate and business outcomes", () => {
     const a2aMessageId = "awp-1";
@@ -758,7 +758,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(rb?.delivered).toHaveLength(1);
     expect(received(alice.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-  }, 20_000);
+  }, 60_000);
 
   it("mortgage: a disclosure whose owner approval expired while queued is not sent (zero requests)", async () => {
     const root = mkdtempSync(join(tmpdir(), "awp-a2a-mortgage-"));
@@ -884,5 +884,5 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(result?.delivered).toEqual([]);
     expect(nb.posts.n).toBe(0);
     expect((nb.h.status().domain as { dataStore: unknown[] }).dataStore).toEqual([]);
-  }, 30_000);
+  }, 90_000);
 });

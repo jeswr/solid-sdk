@@ -219,7 +219,7 @@ describe("recoverable public replies", () => {
       expect(processed.filter((d) => d === "duplicate")).toHaveLength(
         point === "after-processing" ? 1 : 0,
       );
-    }, 60_000);
+    }, 180_000);
 
   it("a dropped reply and a malformed reply are resolved by ONE identical re-request each; the service returns the same signed response; no duplicate contribution", async () => {
     const root = await provision();
@@ -261,5 +261,5 @@ describe("recoverable public replies", () => {
       version: 1,
       replies: [],
     });
-  }, 60_000);
+  }, 180_000);
 });

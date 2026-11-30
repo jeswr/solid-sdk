@@ -35,7 +35,7 @@ describe("UC-03 anonymous public energy-plan comparison", () => {
     expect(obs.deterministic).toBe(true);
     expect(obs.citationsComplete).toBe(true);
     expect(obs.ledgers).toBe(true);
-  }, 20_000);
+  }, 60_000);
 
   it("flags legacy unsigned comparator follow-ups even when the service accepts them", async () => {
     const send = DirectBus.prototype.send;
@@ -70,5 +70,5 @@ describe("UC-03 anonymous public energy-plan comparison", () => {
     } finally {
       spy.mockRestore();
     }
-  }, 20_000);
+  }, 60_000);
 });

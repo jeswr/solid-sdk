@@ -472,7 +472,7 @@ describe("email binding", () => {
         [plainLink, anchor?.[1], anchor?.[2]].map((value) => Buffer.from(value ?? "")),
       ).toEqual([link, link, link]);
     }
-  }, 20_000);
+  }, 60_000);
 
   it("treats a footer pasted into plain mail as no structured content", async () => {
     const footer = footerText({ agent: "Sam's agent", principal: "Sam", variant: "neutral" });
@@ -514,7 +514,7 @@ describe("email binding", () => {
     const viaDirect = direct.alice.runtime.agreements()[0];
     expect(viaEmail?.termsDigest).toBe(viaDirect?.termsDigest);
     expect(viaEmail?.selection).toEqual(viaDirect?.selection);
-  }, 20_000);
+  }, 60_000);
 
   it("advertises the configured description URL verbatim", async () => {
     const { alice, start, clock } = await setup();

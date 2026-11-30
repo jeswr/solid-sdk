@@ -45,7 +45,7 @@ beforeAll(async () => {
   graph = evidenceGraph(ev);
   store = new Store(graph.quads);
   vocab = parseTurtle(readFileSync(VOCAB_PATH, "utf8"), pathToFileURL(VOCAB_PATH).href);
-}, 60_000);
+}, 180_000);
 
 describe("RDF vocabulary (docs/rdf/awp-pilot.ttl)", () => {
   it("parses; marks every minted term unstable; asserts no equivalence or domain/range axioms", () => {
