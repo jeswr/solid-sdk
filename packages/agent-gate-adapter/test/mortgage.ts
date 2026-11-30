@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { A2A_BINDING, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
@@ -250,7 +251,11 @@ export async function mortgageFixture({
         },
       },
     });
-    return { ...refused("not-authorised"), decisions: result.decisions };
+    // Report what the engine actually did: a release concludes the task, a stop denies it.
+    const stop = result.decisions.findLast((decision) => decision.outcome !== "permit");
+    return result.task.status === "concluded"
+      ? { disposition: "accepted", decisions: result.decisions, outbound: [] }
+      : { ...refused(stop?.reason ?? "fixture-saw-no-stop"), decisions: result.decisions };
   });
   let proposalSequence = 0;
   let approvalSequence = 50;
@@ -419,12 +424,16 @@ export async function mortgageFixture({
     );
   }
 
-  async function answer(id: string, key: typeof applicantKey) {
+  async function answer(
+    id: string,
+    key: typeof applicantKey,
+    decision: "approve" | "deny" = "approve",
+  ) {
     const pending = approvalRequest(approvals, id);
     expect(pending?.text).toMatch(/May I share them\?/);
     if (!pending) throw new Error("No approval request");
     recorder.step(3);
-    await answerRequest(approvals, pending, key, "approve", now(), uuid(++approvalSequence));
+    await answerRequest(approvals, pending, key, decision, now(), uuid(++approvalSequence));
   }
 
   async function trace(): Promise<TraceFile & { "x-authored-by": string }> {
@@ -456,6 +465,7 @@ export async function mortgageFixture({
   recorder.step(2);
   return {
     adapter,
+    approvals,
     applicantKey,
     forgerKey,
     requests,
@@ -494,6 +504,16 @@ export async function mortgageFixture({
             event.outcome === "refuse" &&
             event.reason === "malformed",
         ),
+    gateStopReason: () =>
+      recorder
+        .events()
+        .find(
+          (event) =>
+            event.agent === "sams-agent" &&
+            event.part === "outbound-gate" &&
+            event.outcome === "stop" &&
+            event.actionScope?.target === PAYMENT_OP,
+        )?.reason,
     gateStopped: () =>
       recorder
         .events()

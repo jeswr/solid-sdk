@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { fsyncDir } from "@jeswr/agent-reference/store/state";
@@ -13,6 +14,7 @@ import {
   readSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "fs";
 import { dirname, join } from "path";
@@ -48,6 +50,15 @@ export function readLocal(path: string, max = 128 * 1024, privateKey = false): s
 export function readOptional(path: string, max?: number): string | undefined {
   try {
     return readLocal(path, max);
+  } catch (error) {
+    if (!missing(error)) throw error;
+  }
+}
+
+/** Remove a directory entry (a symlink itself, never its target). A missing entry is fine. */
+export function removeOptional(path: string) {
+  try {
+    unlinkSync(path);
   } catch (error) {
     if (!missing(error)) throw error;
   }

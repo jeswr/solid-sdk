@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { loadSigningKey, type SigningKey } from "@jeswr/agent-reference/mechanisms/jws";
@@ -10,6 +11,7 @@ import {
   approvalRequest,
   approvalsDirectory,
   listRequests,
+  printable,
   writeAnswer,
 } from "./approvals.js";
 import { readLocal } from "./files.js";
@@ -66,13 +68,9 @@ export async function approvalCli(args: string[]) {
   }
   const directory = approvalsDirectory(values.approvals);
   if (command === "list" && !id) {
-    for (const request of listRequests(directory))
-      console.log(
-        JSON.stringify(request).replace(
-          /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-          (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-        ),
-      );
+    const { requests, skipped } = listRequests(directory);
+    for (const request of requests) console.log(printable(JSON.stringify(request)));
+    for (const { entry, reason } of skipped) console.error(`Skipped ${entry}: ${reason}`);
     return;
   }
   if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);

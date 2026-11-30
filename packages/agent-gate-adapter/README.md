@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80a) -->
 
 # Gate adapter
 
@@ -84,8 +85,16 @@ The assistant sees four tools.
 - `propose` takes an operation and input object. It returns a proposal id plus
   `go` with a ledger receipt, `ask-principal` with a request id, or `stop` with a
   reason code. A receipt records the gate release. `delivery: unresolved` means the
-  adapter could not confirm the full exchange.
-- `status` takes the proposal id and returns its current outcome.
+  adapter could not confirm the full exchange. A receipt without `head` means the
+  record head could not be read after the release; check it with `status` below.
+- `status` takes the proposal id and returns its current outcome. Besides the engine's
+  reason codes, `stop` can carry these adapter reasons. `approval-prompt-missing`: the
+  gate held the action without a prompt bound to its digest, so it is never presented
+  or answered. `approval-not-pending`: the engine no longer holds the request (expired,
+  closed or stopped) and the adapter saw no answer outcome. `interrupted`: the adapter
+  stopped while running the proposal or submitting its answer; inspect the record.
+  A consumed deny answer ends as `approval-denied`, even when the engine sends the peer
+  a refusal message.
 - `recall` returns labelled facts held in gate memory.
 
 ## Review approvals and inspect the record
@@ -97,7 +106,22 @@ or substitute `deny`. The command signs a short-lived answer bound to the exact 
 The adapter checks the answers in the background. The assistant can observe the outcome
 with `status`. The assistant's MCP connection has no approval method.
 
-Run `answerable-adapter --dir "$GATE" status` to verify the ledger chain and display its
-saved head and the observed file head. These can differ while the engine is writing.
+Each request carries the prompt the gate bound to that action's digest, never text from
+another event. The adapter keeps its own copy of every request it presented, restores a
+removed request while the action is pending, and replaces an entry that does not match.
+It submits an answer only for a request it presented, and only when the answer names
+that request's digest; it removes an answer filed under another request. A refused
+answer is removed and the request keeps waiting. `list` and the adapter never follow a
+symlink or read outside the folder: they skip unreadable, symlinked, malformed or
+misnamed entries and report them on standard error, and valid requests still proceed.
+
+Run `answerable-adapter --dir "$GATE" status` to verify the record the way the engine
+trusts it: only rows up to the head saved with the runtime state count as recorded. The
+output shows `ok`, the saved `head`, the observed file `ledgerHead` and the check of the
+recorded rows. Rows past the saved head (a crash between a ledger append and the state
+save, or a write in progress) appear under `uncommitted` and make `ok` false with exit
+code 1. They are not recorded: the engine drops them when it next writes, which it can do
+only when `recoverable` is true. Run the check while the server is stopped for a settled
+answer.
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

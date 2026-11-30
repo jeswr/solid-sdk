@@ -185,10 +185,18 @@ export async function adapterCli(args: string[]) {
       });
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      const reported = new Set<string>();
       timer = setInterval(() => {
         if (!polling)
           polling = host
             .pollApprovals()
+            .then((notices) => {
+              for (const notice of notices)
+                if (!reported.has(notice)) {
+                  reported.add(notice);
+                  process.stderr.write(`Approval entry: ${notice}\n`);
+                }
+            })
             .catch(() => {
               process.stderr.write("Approval polling failed\n");
             })
