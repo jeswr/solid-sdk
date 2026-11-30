@@ -148,6 +148,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const run = createDaemon({
     gate: { ...testRecordPort(agent, owner), check: vi.fn(), release: vi.fn() },
     workspace,
+    bindings: { direct: binding },
     accounts: [],
     lease: state.lease,
     checkpoints: state.checkpoints,

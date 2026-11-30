@@ -24,6 +24,8 @@ call the send binding, reserve a commitment or consume a provider attempt.
 that summary and renders the channel wire. `composeApprovalPreview` places the one-line
 summary under `What the gate decided:`, followed by a blank line and the exact channel
 preview. The heading is reserved and the composed text must fit 16,384 characters.
+`approvalPreview(summary, binding, wire, renderable)` is the exact check both use: a host
+that publishes entries can call it to rebuild the expected preview before showing it.
 Both the projector and executor check that a channel carrying the signed envelope
 shows the released JWS payload. The gate summary must also pass the channel previews'
 character validation. `approvalRule`, when present, is unsigned host metadata bound

@@ -20,6 +20,7 @@ import { constants, existsSync } from "fs";
 import { open } from "fs/promises";
 import { join } from "path";
 import {
+  inspectGateDecisionMismatch,
   installGateMandate,
   readGate,
   readGateStatus,
@@ -155,7 +156,7 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
       if (operation === "status" && args.length === 1) {
         const status = await readGateStatus(directory);
         io.print(JSON.stringify(status));
-        return status.ledger.ok ? 0 : 1;
+        return status.ledger.ok && !status.decisionMismatch ? 0 : 1;
       }
       if (operation === "init" && value === "--owner-dir" && ownerDir && args.length === 3) {
         const created = await initGate({ ...options, directory, ownerDir, confirm });
@@ -174,23 +175,36 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
       }
       if (operation === "mandate" && value && args.length === 2) {
         release = await createProcessLease(options.stateDirectory).acquire();
-        await installGateMandate({
+        const installed = await installGateMandate({
           directory,
           path: value,
           identity: { actor: options.agentWebId, party: options.ownerWebId },
         });
-        io.print("Gate mandate installed");
+        io.print(
+          installed === "installed" ? "Gate mandate installed" : "Gate mandate already active",
+        );
         return 0;
       }
       if (operation === "resolve-mismatch" && args.length === 1) {
+        const mismatch = await inspectGateDecisionMismatch(directory);
+        if (!mismatch) {
+          io.print("No mismatched gate decision to resolve");
+          return 1;
+        }
+        io.print(JSON.stringify(mismatch));
         const prompt =
-          "Record the interrupted gate operation as refused or stopped? Its unmatched result will never confirm.";
+          "Record the attempt above as the final decision and withdraw the result's proof?";
         if (!(await confirm(prompt))) {
           io.print("cancelled");
           return 0;
         }
-        const { transaction } = await resolveGateDecisionMismatch({ directory });
-        io.print(`Gate decision resolved as refused: ${transaction}`);
+        const recorded = await resolveGateDecisionMismatch({
+          directory,
+          expected: { attempt: mismatch.attempt.transaction, result: mismatch.result.transaction },
+        });
+        io.print(
+          `Gate decision recorded: ${recorded.direction} ${recorded.outcome} ${recorded.reason} (${recorded.transaction})`,
+        );
         return 0;
       }
       io.print(gateUsage);

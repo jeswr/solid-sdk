@@ -10,8 +10,10 @@ import {
   type InboundRawMessage,
 } from "@jeswr/agent-channels";
 import {
-  GATE_DECISION_HEADING,
+  approvalPreview,
+  type OutboxEntry,
   ProposalRefusedError,
+  type ProposalRelease,
   proposalApprovalTerms,
 } from "@jeswr/agent-executor";
 import { canonicalJson, digestBytes, digestOf, podRecordSchema } from "@jeswr/agent-model";
@@ -120,6 +122,29 @@ export function createDaemon(o: DaemonOptions): Daemon {
       "proposerImplementation requires a gate the daemon opens; pass core to openGate instead",
     );
   const proposerImplementation = o.proposerImplementation && { ...o.proposerImplementation };
+  if (typeof o.bindings !== "object" || o.bindings === null)
+    throw new Error("Missing send bindings for approval previews");
+  const bindings = new Map(Object.entries(o.bindings));
+  /** Rebuild the approval text the executor will require, from the release itself. */
+  async function expectedPreview(
+    entry: OutboxEntry,
+    release: Extract<ProposalRelease, { ok: true }>,
+  ): Promise<string | undefined> {
+    const { intent } = entry.proposal;
+    const binding = bindings.get(intent.binding);
+    if (binding?.id !== intent.binding) return undefined;
+    if (canonicalJson(entry.renderable) !== canonicalJson(release.renderable)) return undefined;
+    const expected = { proposalId: entry.proposal.id, conversation: intent.conversation };
+    const wire = await binding.send.render(release.renderable, binding.carriage, expected);
+    if (
+      wire.bytes !== entry.wire.bytes ||
+      wire.mediaType !== entry.wire.mediaType ||
+      wire.digest !== entry.wireDigest ||
+      entry.wire.digest !== entry.wireDigest
+    )
+      return undefined;
+    return approvalPreview(release.preview, binding, wire, release.renderable);
+  }
   const now = o.now ?? Date.now;
   const timers = o.timers ?? systemTimers;
   const accounts = o.accounts.map((account) => ({ ...account }));
@@ -488,7 +513,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         let entry: Awaited<ReturnType<DaemonOptions["project"]>>;
         let signed: ReturnType<Gate["release"]> | undefined;
         let audited: ReturnType<Gate["release"]> | undefined;
-        let gatePreview: string | undefined;
+        let gateRelease: Extract<ProposalRelease, { ok: true }> | undefined;
         const taskFields = { taskId: task.taskId, conversation: task.conversation };
         const recordRelease = (result: Awaited<ReturnType<Gate["release"]>>) =>
           recordGate(gate, { ...outboundAuditDecision(proposal, result), ...taskFields }).then(
@@ -515,7 +540,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
           const released = (await signed) ?? (await audited);
           if (!released?.ok || entry.renderable.compactJws !== released.renderable.compactJws)
             throw new Error("Outbox gate release mismatch");
-          gatePreview = released.preview;
+          gateRelease = released;
         } catch (error) {
           // Surface a failed audit even if a projector converts it to a typed refusal.
           await signed;
@@ -529,12 +554,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
         if (entry.proposal.id !== proposal.id) throw new Error("Outbox proposal mismatch");
         if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
           throw new Error("Outbox terms digest mismatch");
-        // CORE-OUT-7: the owner approves the gate's own summary on every channel, including
-        // plain channels whose preview carries no signed envelope.
-        if (
-          gatePreview === undefined ||
-          !entry.proposal.renderedPreview.startsWith(`${GATE_DECISION_HEADING}\n${gatePreview}\n\n`)
-        ) {
+        // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview
+        // on every channel, including plain channels that carry no signed envelope.
+        const preview =
+          gateRelease && (await expectedPreview(entry, gateRelease).catch(() => undefined));
+        if (preview === undefined || preview !== entry.proposal.renderedPreview) {
           refused.push({ id: proposal.id, reason: "preview-mismatch" });
           continue;
         }

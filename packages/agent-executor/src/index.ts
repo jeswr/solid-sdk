@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 export {
+  approvalPreview,
   composeApprovalPreview,
   createExecutor,
   GATE_DECISION_HEADING,
