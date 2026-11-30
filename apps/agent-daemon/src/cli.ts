@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 import {
   aggregateTaskStats,
   type EvidenceLedger,
@@ -25,7 +26,7 @@ import {
   readSavedGateEvidence,
   validAnchorSignature,
 } from "./gate.js";
-import { initGate, pinPeer } from "./gate-setup.js";
+import { addTrustRegister, addTrustRoot, blockParty, initGate, pinPeer } from "./gate-setup.js";
 import { installLaunchd } from "./launchd.js";
 import { type createLocalState, createProcessLease } from "./local.js";
 import { scrubLog } from "./logging.js";
@@ -125,14 +126,14 @@ const usage =
   "Usage: awp run | once | halt | resume | status | accounts | login <profile> | stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv] | audit <artifact> [--at <instant>] | audit --ledger <events.jsonl> | install-launchd | gate";
 const statsUsage = "Usage: awp stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv]";
 const gateUsage =
-  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | mandate <mandate.jws> | status";
+  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | root <root.json> | register <register.json> | block <party-iri> | mandate <mandate.jws> | status";
 const compositionRequired = "awp requires a trusted composition module (Node --import)";
 
-async function readCard(path: string): Promise<IntroductionCard> {
+async function readJsonFile(path: string): Promise<unknown> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
-    if (!info.isFile() || info.size > 64 * 1024) throw new Error("Invalid introduction card");
+    if (!info.isFile() || info.size > 64 * 1024) throw new Error("Invalid gate input file");
     return JSON.parse(await file.readFile("utf8"));
   } finally {
     await file.close();
@@ -163,11 +164,41 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
       if (operation === "pin" && value && args.length === 2) {
         const pinned = await pinPeer({
           directory,
-          card: await readCard(value),
+          card: (await readJsonFile(value)) as IntroductionCard,
           confirm,
           print: (line) => io.print(line),
         });
         io.print(pinned ? "Peer pinned" : "cancelled");
+        return 0;
+      }
+      if (operation === "root" && value && args.length === 2) {
+        const added = await addTrustRoot({
+          directory,
+          root: await readJsonFile(value),
+          confirm,
+          print: (line) => io.print(line),
+        });
+        io.print(added ? "Trust root accepted" : "cancelled");
+        return 0;
+      }
+      if (operation === "register" && value && args.length === 2) {
+        const added = await addTrustRegister({
+          directory,
+          register: await readJsonFile(value),
+          confirm,
+          print: (line) => io.print(line),
+        });
+        io.print(added ? "Trust register accepted" : "cancelled");
+        return 0;
+      }
+      if (operation === "block" && value && args.length === 2) {
+        const blocked = await blockParty({
+          directory,
+          party: value,
+          confirm,
+          print: (line) => io.print(line),
+        });
+        io.print(blocked ? "Party blocked" : "cancelled");
         return 0;
       }
       if (operation === "mandate" && value && args.length === 2) {

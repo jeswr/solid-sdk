@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 import {
   CONFIG_ED25519,
   type IntroductionCard,
@@ -15,7 +16,15 @@ import {
 import { lstat, mkdir, realpath } from "fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "path";
 import { readGate } from "./gate.js";
-import { acquireLocalLease } from "./local.js";
+import { acquireLocalLease, writePrivate } from "./local.js";
+import {
+  readTrustRegisters,
+  TRUST_REGISTERS_FILE,
+  type TrustRegisters,
+  trustRegisterSchema,
+  trustRootSchema,
+  validateTrustRegisters,
+} from "./trust-registers.js";
 
 type Confirm = (prompt: string) => Promise<boolean>;
 
@@ -189,4 +198,123 @@ export async function pinPeer(o: {
     await release();
   }
   return true;
+}
+
+/**
+ * Change the operator's register configuration. The change is validated, shown and confirmed
+ * out of band before the lock, then applied again to the latest file under the lock.
+ */
+async function updateTrustRegisters(o: {
+  directory: string;
+  review: string;
+  prompt: string;
+  confirm: Confirm;
+  print?: (line: string) => void;
+  change: (current: TrustRegisters, gate: Awaited<ReturnType<typeof readGate>>) => TrustRegisters;
+}): Promise<boolean> {
+  const current = await readGate(o.directory);
+  await validateTrustRegisters(o.change(await readTrustRegisters(current.dir), current));
+  o.print?.(o.review);
+  if (!(await o.confirm(o.print ? o.prompt : `${o.review}\n${o.prompt}`))) return false;
+  const release = await acquireLocalLease(current.dir, "trust.lock", 100);
+  try {
+    const latest = await readGate(current.dir);
+    if (
+      latest.identity.actor !== current.identity.actor ||
+      latest.identity.party !== current.identity.party
+    )
+      throw new Error("Gate identity changed during confirmation");
+    const next = await validateTrustRegisters(
+      o.change(await readTrustRegisters(latest.dir), latest),
+    );
+    await writePrivate(latest.dir, TRUST_REGISTERS_FILE, `${JSON.stringify(next, null, 2)}\n`);
+  } finally {
+    await release();
+  }
+  return true;
+}
+
+function ownIdentity(gate: Awaited<ReturnType<typeof readGate>>, id: string) {
+  return id === gate.identity.actor || id === gate.identity.party || id === gate.trust.owner;
+}
+
+/** Accept a trust root (TF-3). Only the operator adds one, after comparing its thumbprints. */
+export async function addTrustRoot(o: {
+  directory: string;
+  root: unknown;
+  confirm: Confirm;
+  print?: (line: string) => void;
+}): Promise<boolean> {
+  const root = trustRootSchema.parse(structuredClone(o.root));
+  return updateTrustRegisters({
+    directory: o.directory,
+    review: [
+      `Trust root: ${root.id}`,
+      ...root.keys.map(({ kid }) => `Root thumbprint: ${kid}`),
+    ].join("\n"),
+    prompt: "Confirm the root's key thumbprints with its operator out of band before accepting it.",
+    confirm: o.confirm,
+    ...(o.print && { print: o.print }),
+    change(current, gate) {
+      if (ownIdentity(gate, root.id)) throw new Error("A trust root cannot be the gate identity");
+      if (current.roots.some(({ id }) => id === root.id)) throw new Error("Trust root exists");
+      return { ...current, roots: [...current.roots, root] };
+    },
+  });
+}
+
+/** Accept a register under an accepted root, consulted after every earlier register (TF-4/7). */
+export async function addTrustRegister(o: {
+  directory: string;
+  register: unknown;
+  confirm: Confirm;
+  print?: (line: string) => void;
+}): Promise<boolean> {
+  const register = trustRegisterSchema.parse(structuredClone(o.register));
+  let position = 0;
+  return updateTrustRegisters({
+    directory: o.directory,
+    get review() {
+      return [
+        `Trust register: ${register.id}`,
+        `Delegated by root: ${register.root}`,
+        `Accepted for purpose: ${register.purpose}`,
+        `Accepted for claims: ${register.claimTypes.join(", ")}`,
+        `Consulted in position: ${position}`,
+      ].join("\n");
+    },
+    prompt: "Confirm this register and its scope out of band before accepting its answers.",
+    confirm: o.confirm,
+    ...(o.print && { print: o.print }),
+    change(current, gate) {
+      if (ownIdentity(gate, register.id))
+        throw new Error("A trust register cannot be the gate identity");
+      if (current.registers.some(({ id }) => id === register.id))
+        throw new Error("Trust register exists");
+      position = current.registers.length + 1;
+      return { ...current, registers: [...current.registers, register] };
+    },
+  });
+}
+
+/** Block a party on the own list. A block beats a pin and every register entry (TF-2). */
+export async function blockParty(o: {
+  directory: string;
+  party: string;
+  confirm: Confirm;
+  print?: (line: string) => void;
+}): Promise<boolean> {
+  const { party } = o;
+  return updateTrustRegisters({
+    directory: o.directory,
+    review: `Block: ${party}`,
+    prompt: "Block this party? The block overrides its pins and every register entry.",
+    confirm: o.confirm,
+    ...(o.print && { print: o.print }),
+    change(current, gate) {
+      if (ownIdentity(gate, party)) throw new Error("The gate identity cannot be blocked");
+      if (current.blocked.includes(party)) throw new Error("Party is already blocked");
+      return { ...current, blocked: [...current.blocked, party] };
+    },
+  });
 }
