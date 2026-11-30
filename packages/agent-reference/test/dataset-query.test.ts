@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
@@ -195,7 +196,7 @@ it("returns only a by-source answer, counts before release and rejects every req
     await small.service.query(
       await small.request({ grant: await small.grant({ id: "urn:small" }) }),
     ),
-  ).toMatchObject({ reason: "prohibited" });
+  ).toEqual(ruleNotAccepted);
 });
 it("caps differencing queries and counts distinct contributing people rather than unrelated rows", async () => {
   const f = await fixture();
@@ -220,9 +221,7 @@ it("caps differencing queries and counts distinct contributing people rather tha
     new MemoryStateStore(),
     Array.from({ length: 10 }, () => required(f.options.rows[0])),
   );
-  expect(await duplicates.service.query(await duplicates.request())).toMatchObject({
-    reason: "prohibited",
-  });
+  expect(await duplicates.service.query(await duplicates.request())).toEqual(ruleNotAccepted);
   const irrelevant = await fixture(
     new MemoryStateStore(),
     f.options.rows.map((row, i) => ({
@@ -230,9 +229,7 @@ it("caps differencing queries and counts distinct contributing people rather tha
       claims: row.claims.map((c) => ({ ...c, date: i ? "2025-01-01" : "2026-11-01" })),
     })),
   );
-  expect(await irrelevant.service.query(await irrelevant.request())).toMatchObject({
-    reason: "prohibited",
-  });
+  expect(await irrelevant.service.query(await irrelevant.request())).toEqual(ruleNotAccepted);
 });
 it("persists the count across restart and cannot reset a grant by changing its body", async () => {
   const dir = mkdtempSync(join(tmpdir(), "query-"));
@@ -654,25 +651,19 @@ it("permanently excludes released subjects after withdrawal, expiry and a holder
     );
     expect((await f.query({ subject: person(i), grant })).ok).toBe(true);
   }
-  expect(await f.service.query(await population("urn:blocked"))).toMatchObject({
-    reason: "prohibited",
-  });
+  expect(await f.service.query(await population("urn:blocked"))).toEqual(ruleNotAccepted);
   const unregistered = await f.declaration({ id: "urn:grant:unregistered" });
   expect(
     await f.query({ grant: await signStatement(f.holder, subjectGrantTyp, unregistered) }),
   ).toEqual(ruleNotAccepted);
 
   await f.service.withdrawConsent(firstConsent);
-  expect(await f.service.query(await population("urn:after-withdrawal"))).toMatchObject({
-    reason: "prohibited",
-  });
+  expect(await f.service.query(await population("urn:after-withdrawal"))).toEqual(ruleNotAccepted);
   f.advance("2026-12-02T00:00:00.000Z");
   const resumedState = freshHolderState(f.options.holderState.store);
   const resumed = new LocalDatasetHolder({ ...f.options, holderState: resumedState });
   expect(Object.keys(resumedState.load().grants)).toHaveLength(0);
-  expect(await resumed.query(await population("urn:after-expiry"))).toMatchObject({
-    reason: "prohibited",
-  });
+  expect(await resumed.query(await population("urn:after-expiry"))).toEqual(ruleNotAccepted);
   const control = new LocalDatasetHolder({
     ...f.options,
     holderState: freshHolderState(new MemoryStateStore()),
@@ -710,7 +701,7 @@ it("refuses a subject release that would let the reader isolate a tight populati
     expect.objectContaining({
       type: "query-release-check",
       check: "disclosure",
-      reason: "prohibited",
+      reason: "rule-not-accepted",
     }),
   );
 });
@@ -733,9 +724,7 @@ it("excludes subjects from legacy grants for every reader even after the grants 
   const resumed = new LocalDatasetHolder(f.options);
   expect(Object.keys(f.options.holderState.load().grants)).toHaveLength(0);
   const population = await f.grant({ minimumPeople: 2 });
-  expect(await resumed.query(await f.request({ grant: population }))).toMatchObject({
-    reason: "prohibited",
-  });
+  expect(await resumed.query(await f.request({ grant: population }))).toEqual(ruleNotAccepted);
 });
 
 it("refuses a subject answer when legacy population history for the reader is unknown", async () => {
@@ -875,9 +864,9 @@ it("shares consent caps and subject releases across datasets of one holder", asy
   expect((await f.query({ grant: a }, subjectService)).ok).toBe(true);
   expect(await f.query({ grant: b }, populationService)).toEqual(ruleNotAccepted);
   expect(populationService.count(f.consentDigest)).toBe(1);
-  expect(
-    await populationService.query(await askPopulation("urn:after-subject-release")),
-  ).toMatchObject({ reason: "prohibited" });
+  expect(await populationService.query(await askPopulation("urn:after-subject-release"))).toEqual(
+    ruleNotAccepted,
+  );
 });
 
 it("counts only usable records toward the population minimum, including expiry", async () => {
@@ -888,7 +877,7 @@ it("counts only usable records toward the population minimum, including expiry",
   const f = await subjectFixture(undefined, rows);
   expect((await f.query()).ok).toBe(true);
   const grant = await f.grant({ minimumPeople: 2 });
-  expect(await f.service.query(await f.request({ grant }))).toMatchObject({ reason: "prohibited" });
+  expect(await f.service.query(await f.request({ grant }))).toEqual(ruleNotAccepted);
   const control = new LocalDatasetHolder({
     ...f.options,
     holderState: freshHolderState(new MemoryStateStore()),
@@ -896,6 +885,319 @@ it("counts only usable records toward the population minimum, including expiry",
   const answer = await control.query(await f.request({ grant }));
   if (!answer.ok) throw new Error("missing answer");
   expect(payload(answer.jws).value).toBe(2);
+});
+
+async function sumFixture(
+  cohorts: number[][],
+  {
+    store,
+    expires,
+    secondInput = [],
+  }: { store?: StateStore; expires?: number; secondInput?: number[] } = {},
+) {
+  const rows = Array.from({ length: Math.max(...cohorts.flat()) + 1 }, (_, i) => {
+    const claim = {
+      claimType: "research.measurement",
+      date: "2026-11-01",
+      value: (i + 1) * 10,
+      ...(i === expires ? { validUntil: "2026-11-14T00:00:00Z" } : {}),
+    };
+    return {
+      person: person(i),
+      labels: Object.fromEntries(cohorts.map((members, j) => [`cohort-${j}`, members.includes(i)])),
+      claims: secondInput.includes(i)
+        ? [claim, { ...claim, claimType: "research.second" }]
+        : [claim],
+    };
+  });
+  const f = await subjectFixture(store, rows);
+  const base = f.protocol.rules.find((rule) => rule.template === "count");
+  if (!base || !("completeness" in base.params)) throw new Error("missing aggregate rule");
+  const sum = { ...base, template: "sum" as const };
+  const subjectProtocol = { rules: [sum], rule: sum.id };
+  const populationProtocol = (cohort: number) => ({
+    ...subjectProtocol,
+    cohort: { field: `cohort-${cohort}`, equals: true },
+  });
+  let nextGrant = 0;
+  async function population(cohort: number, minimumPeople = 2, service = f.service) {
+    const protocol = populationProtocol(cohort);
+    const grant = await f.grant({
+      id: `urn:sum-grant:${++nextGrant}`,
+      dataset: service.options.dataset,
+      protocol: [protocol],
+      minimumPeople,
+    });
+    return service.query(await f.request({ grant, protocol }));
+  }
+  async function subject(i: number) {
+    const consent = await f.consent(
+      { id: `urn:sum-consent:${i}`, subject: person(i), rules: [digestOf(sum)] },
+      required(f.subjects[i]),
+    );
+    const grant = await f.service.issueSubjectGrant(
+      await f.declaration({
+        id: `urn:sum-subject:${i}`,
+        subject: person(i),
+        protocol: [subjectProtocol],
+        consent,
+      }),
+    );
+    return f.query({ grant, protocol: subjectProtocol, subject: person(i) });
+  }
+  return { ...f, population, populationProtocol, subject };
+}
+
+function expectSum(answer: Awaited<ReturnType<LocalDatasetHolder["query"]>>, value: number) {
+  if (!answer.ok) throw new Error(`expected sum ${value}, got ${answer.reason}`);
+  expect(payload(answer.jws).value).toBe(value);
+}
+
+it("refuses a subject sum after releasing the full and nested population totals", async () => {
+  const f = await sumFixture([
+    [0, 1, 2, 3],
+    [0, 1],
+  ]);
+  expectSum(await f.population(0), 100);
+  expectSum(await f.population(1), 30);
+  expect(await f.subject(2)).toEqual(ruleNotAccepted);
+});
+
+it("refuses the nested population total after releasing the subject and full total", async () => {
+  const f = await sumFixture([
+    [0, 1, 2, 3],
+    [0, 1],
+  ]);
+  expectSum(await f.subject(2), 30);
+  expectSum(await f.population(0), 100);
+  expect(await f.population(1)).toEqual(ruleNotAccepted);
+});
+
+it.each([
+  [0, 1, 60],
+  [1, 0, 30],
+])("refuses the second total when cohorts %i and %i differ by one person", async (first, second, value) => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [0, 1],
+  ]);
+  expectSum(await f.population(first), value);
+  expect(await f.population(second)).toEqual(ruleNotAccepted);
+});
+
+it("refuses a repeat after expiry would change the sum from 60 to 30", async () => {
+  const f = await sumFixture([[0, 1, 2]], { expires: 2 });
+  const protocol = f.populationProtocol(0);
+  const grant = await f.grant({ protocol: [protocol], minimumPeople: 2, relatedQueryCap: 2 });
+  const ask = () => f.request({ grant, protocol }).then((request) => f.service.query(request));
+  expectSum(await ask(), 60);
+  f.advance("2026-11-14T00:00:00Z");
+  expect(await ask()).toEqual(ruleNotAccepted);
+  const control = new LocalDatasetHolder({
+    ...f.options,
+    holderState: freshHolderState(new MemoryStateStore()),
+  });
+  expectSum(await control.query(await f.request({ grant, protocol })), 30);
+});
+
+it.each([
+  [0, 1, 60],
+  [1, 0, 70],
+])("refuses the second non-nested total for cohorts %i and %i", async (first, second, value) => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [0, 1, 3],
+  ]);
+  expectSum(await f.population(first), value);
+  expect(await f.population(second)).toEqual(ruleNotAccepted);
+});
+
+it.each([
+  false,
+  true,
+])("blocks the re-review's overlapping totals with subject first = %s", async (subjectFirst) => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [1, 2, 3],
+  ]);
+  if (subjectFirst) expectSum(await f.subject(0), 10);
+  expectSum(await f.population(0), 60);
+  expect(await f.population(1)).toEqual(ruleNotAccepted);
+  if (!subjectFirst) expectSum(await f.subject(0), 10);
+});
+
+it("refuses every other Fano-plane line after the first line at minimum two", async () => {
+  const lines = [
+    [0, 1, 2],
+    [0, 3, 4],
+    [0, 5, 6],
+    [1, 3, 5],
+    [1, 4, 6],
+    [2, 3, 6],
+    [2, 4, 5],
+  ];
+  const f = await sumFixture(lines);
+  expectSum(await f.population(0), 60);
+  for (let i = 1; i < lines.length; i++) expect(await f.population(i)).toEqual(ruleNotAccepted);
+});
+
+it("uses one population history across two datasets of a holder", async () => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [0, 1],
+  ]);
+  const other = new LocalDatasetHolder({ ...f.options, dataset: "urn:other-dataset" });
+  expectSum(await f.population(0), 60);
+  expect(await f.population(1, 2, other)).toEqual(ruleNotAccepted);
+});
+
+it("uses the largest minimum of the answers that counted a group", async () => {
+  const f = await sumFixture([
+    [0, 1, 2, 3, 4, 5],
+    [0, 1],
+  ]);
+  expectSum(await f.population(0, 3), 210);
+  expect(await f.population(1, 2)).toEqual(ruleNotAccepted);
+});
+
+it("allows an identical repeat and a disjoint cohort", async () => {
+  const f = await sumFixture([
+    [0, 1],
+    [2, 3],
+  ]);
+  expectSum(await f.population(0), 30);
+  expectSum(await f.population(0), 30);
+  expectSum(await f.population(1), 70);
+  expect(f.options.holderState.load().readers["urn:reader"]?.populations).toHaveLength(3);
+});
+
+it("allows groups whose members have all received subject answers", async () => {
+  const f = await sumFixture([[0, 1, 2, 3], [0, 1], [2, 3], [2]]);
+  expectSum(await f.subject(2), 30);
+  expectSum(await f.subject(3), 40);
+  expectSum(await f.population(0), 100);
+  expectSum(await f.population(1), 30);
+  expectSum(await f.population(2), 70);
+  expect(await f.population(3)).toEqual({ ok: false, reason: "prohibited" });
+});
+
+it("allows a below-minimum group entirely covered by subject answers", async () => {
+  const f = await sumFixture([
+    [0, 1, 2, 3],
+    [0, 1, 2],
+  ]);
+  expectSum(await f.subject(3), 40);
+  expectSum(await f.population(0, 3), 100);
+  expectSum(await f.population(1, 3), 60);
+});
+
+it.each([
+  { secondInput: [0, 1], allowed: false },
+  { secondInput: [0, 1, 2], allowed: true },
+])("checks individual rule contributors in a compound answer (allowed = $allowed)", async ({
+  secondInput,
+  allowed,
+}) => {
+  const f = await sumFixture([[0, 1, 2]], { secondInput });
+  const primary = f.populationProtocol(0);
+  const sum = required(primary.rules[0]);
+  const second = {
+    ...sum,
+    id: "urn:second-sum",
+    output: "research.second-sum",
+    params: { ...sum.params, input: "research.second", completeness: "research.second-complete" },
+  };
+  const protocol = {
+    cohort: primary.cohort,
+    rule: "urn:ratio",
+    rules: [
+      sum,
+      second,
+      {
+        id: "urn:ratio",
+        output: "research.ratio",
+        template: "ratio",
+        inputsFrom: sum.inputsFrom,
+        assurances: sum.assurances,
+        params: { numerator: sum.output, denominator: second.output },
+      },
+    ],
+  };
+  const grant = await f.grant({ id: "urn:compound-grant", protocol: [protocol], minimumPeople: 2 });
+  const answer = await f.service.query(await f.request({ grant, protocol }));
+  if (allowed) {
+    expectSum(answer, 1);
+    expect(f.options.holderState.load().readers["urn:reader"]?.populations).toEqual([
+      {
+        minimumPeople: 2,
+        contributors: [
+          [person(0), person(1), person(2)],
+          [person(0), person(1), person(2)],
+        ],
+      },
+    ]);
+  } else {
+    expect(answer).toEqual(ruleNotAccepted);
+    expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "query-release-check",
+        check: "disclosure",
+        reason: "rule-not-accepted",
+      }),
+    );
+  }
+});
+
+it("keeps population release history on file-store reopen and after grant expiry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "population-history-"));
+  const path = join(dir, "state.nq");
+  const store = new FileStateStore(path);
+  try {
+    const f = await sumFixture(
+      [
+        [0, 1, 2],
+        [0, 1],
+      ],
+      { store },
+    );
+    expectSum(await f.population(0), 60);
+    store.close();
+    const reopened = new FileStateStore(path);
+    try {
+      const resumed = new LocalDatasetHolder({
+        ...f.options,
+        holderState: freshHolderState(reopened),
+      });
+      f.advance("2026-12-02T00:00:00Z");
+      const protocol = f.populationProtocol(1);
+      const grant = await f.grant({
+        id: "urn:after-restart",
+        protocol: [protocol],
+        minimumPeople: 2,
+        validUntil: "2027-01-01T00:00:00Z",
+      });
+      expect(await resumed.query(await f.request({ grant, protocol }))).toEqual(ruleNotAccepted);
+      expect(resumed.options.holderState.load().readers["urn:reader"]?.populations).toHaveLength(1);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("rechecks population groups when another total is released during signing", async () => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [0, 1],
+  ]);
+  await duringAnswerSigning(
+    () => true,
+    async () => expectSum(await f.population(1), 30),
+    async () => expect(await f.population(0)).toEqual(ruleNotAccepted),
+  );
+  expect(f.options.holderState.load().readers["urn:reader"]?.populations).toHaveLength(1);
 });
 
 it.each([
@@ -1312,9 +1614,9 @@ it("rechecks the subject release registry after signing a population answer", as
     (answer) => !(answer.derivation as JsonObject).subjectConsent,
     async () => expect((await f.query({ grant: subjectGrant })).ok).toBe(true),
     async () =>
-      expect(await f.service.query(await f.request({ grant: populationGrant }))).toMatchObject({
-        reason: "prohibited",
-      }),
+      expect(await f.service.query(await f.request({ grant: populationGrant }))).toEqual(
+        ruleNotAccepted,
+      ),
   );
 });
 

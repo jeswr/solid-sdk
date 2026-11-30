@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -137,9 +138,14 @@ interface QueryReservation {
   nonce: string;
   sequence: number;
 }
+interface PopulationRelease {
+  minimumPeople: number;
+  contributors: string[][];
+}
+type ReleaseCandidate = { subject: string } | PopulationRelease;
 interface ReaderReleases {
   subjects: string[];
-  populations: { minimumPeople: number; contributors: string[][] }[];
+  populations: PopulationRelease[];
 }
 interface HolderRegistry {
   version: 2;
@@ -291,22 +297,47 @@ function queryRuleInputs(rule: z.infer<typeof ruleSchema>): string[] {
     : ruleInputs(rule);
 }
 
-function populationBlocksSubject(
-  registry: HolderRegistry,
-  releases: ReaderReleases,
-  subject: string,
+/** Check the groups formed by recording this candidate alongside all earlier releases. */
+export function releaseAllowed(
+  releases: ReaderReleases & { legacySubjects?: readonly string[] | undefined },
+  candidate: ReleaseCandidate,
 ): boolean {
-  if (registry.unknownLegacyPopulations) return true;
-  if (registry.legacySubjects && releases.populations.length === 0) return true;
-  if (releases.subjects.includes(subject)) return false;
-  const known = new Set([...releases.subjects, ...(registry.legacySubjects ?? []), subject]);
-  return releases.populations.some(({ minimumPeople, contributors }) =>
-    contributors.some(
-      (people) =>
-        people.includes(subject) &&
-        people.filter((person) => !known.has(person)).length < minimumPeople,
-    ),
-  );
+  const known = new Set([...releases.subjects, ...(releases.legacySubjects ?? [])]);
+  const populations = releases.populations.slice();
+  if ("subject" in candidate) known.add(candidate.subject);
+  else populations.push(candidate);
+
+  const membership = new Map<string, { sets: number[]; minimum: number }>();
+  let setIndex = 0;
+  for (const { minimumPeople, contributors } of populations) {
+    for (const people of contributors) {
+      for (const person of people) {
+        if (known.has(person)) continue;
+        const entry = membership.get(person);
+        if (entry) {
+          entry.sets.push(setIndex);
+          entry.minimum = Math.max(entry.minimum, minimumPeople);
+        } else {
+          membership.set(person, { sets: [setIndex], minimum: minimumPeople });
+        }
+      }
+      setIndex++;
+    }
+  }
+
+  const groups = new Map<string, { count: number; minimum: number }>();
+  // Every member of a group belongs to the same sets and has the same minimum.
+  // A group with no countable members needs no entry.
+  for (const { sets, minimum } of membership.values()) {
+    const signature = sets.join(",");
+    const group = groups.get(signature);
+    if (group) group.count++;
+    else groups.set(signature, { count: 1, minimum });
+  }
+  for (const { count, minimum } of groups.values()) {
+    if (count < minimum) return false;
+  }
+  return true;
 }
 
 export class LocalDatasetHolder {
@@ -627,7 +658,10 @@ export class LocalDatasetHolder {
         consent.maxAnswers
       )
         return required(release("limits-approval", "limit-exceeded"));
-      if (populationBlocksSubject(registry, releases, subject))
+      if (
+        registry.unknownLegacyPopulations ||
+        (registry.legacySubjects && !releases.populations.length)
+      )
         return required(release("disclosure", "prohibited"));
     } else if (releases.populations.length >= maxPopulationReleases) {
       return required(release("limits-approval", "limit-exceeded"));
@@ -711,17 +745,20 @@ export class LocalDatasetHolder {
               .map((row) => row.person),
           ),
       );
-      const excluded = new Set([...releases.subjects, ...(registry.legacySubjects ?? [])]);
       if (
         !covering.length ||
-        (g.type === "SubjectQueryGrant"
-          ? selected.some((row) => row.person !== subject) ||
-            covering.some((people) => people.size !== 1 || !people.has(subject))
-          : covering.some(
-              (people) =>
-                [...people].filter((person) => !excluded.has(person)).length < g.minimumPeople,
-            ))
+        (g.type === "SubjectQueryGrant" &&
+          (selected.some((row) => row.person !== subject) ||
+            covering.some((people) => people.size !== 1 || !people.has(subject))))
       )
+        return required(release("disclosure", "prohibited"));
+      const candidate: ReleaseCandidate =
+        g.type === "SubjectQueryGrant"
+          ? { subject }
+          : { minimumPeople: g.minimumPeople, contributors: covering.map((people) => [...people]) };
+      if (!releaseAllowed({ ...releases, legacySubjects: registry.legacySubjects }, candidate))
+        return required(release("disclosure", "rule-not-accepted"));
+      if (g.type === "QueryGrant" && covering.some((people) => people.size < g.minimumPeople))
         return required(release("disclosure", "prohibited"));
       release("disclosure");
       const memory = new GateMemory(),
@@ -836,14 +873,20 @@ export class LocalDatasetHolder {
       statement.terms = (consent?.terms ?? inputTerms) as unknown as JsonObject;
       release("evidence");
       const answer = await signStatement(this.options.key, TYP.statement, statement);
+      // Signing yields to other queries. Recheck and record against one snapshot before replying.
       const latest = holderState.store.load();
       const latestRegistry = holderState.load(latest);
       const latestReleases = releasesFor(latestRegistry, g.reader.party);
+      if (
+        !releaseAllowed(
+          { ...latestReleases, legacySubjects: latestRegistry.legacySubjects },
+          candidate,
+        )
+      )
+        return required(release("disclosure", "rule-not-accepted"));
       if (g.type === "SubjectQueryGrant" && consent && capKey) {
         const unavailable = this.unavailable(g, consent, latestRegistry);
         if (unavailable) return required(release("data-terms", unavailable));
-        if (populationBlocksSubject(latestRegistry, latestReleases, subject))
-          return required(release("disclosure", "prohibited"));
         const committed = (latest.domain[key] as unknown as QueryState | undefined) ?? stored;
         const spent = spentConsent(latest, consent, capKey);
         // Distinct in-flight requests might bind a previously unused identifier differently.
@@ -862,16 +905,10 @@ export class LocalDatasetHolder {
           count: committed.count,
           request: requestDigest,
         });
-      } else if (g.type === "QueryGrant") {
-        // A subject release can complete while this population answer is being signed.
-        if (digestOf(latestReleases.subjects) !== digestOf(releases.subjects))
-          return required(release("disclosure", "prohibited"));
+      } else if ("contributors" in candidate) {
         if (latestReleases.populations.length >= maxPopulationReleases)
           return required(release("limits-approval", "limit-exceeded"));
-        latestReleases.populations.push({
-          minimumPeople: g.minimumPeople,
-          contributors: covering.map((people) => [...people]),
-        });
+        latestReleases.populations.push(candidate);
       }
       latestRegistry.readers[g.reader.party] = latestReleases;
       this.gate.record("query-answer", { grant: g.id, answerDigest: digestOf(statement) });

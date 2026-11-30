@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -97,7 +98,8 @@ request-admission failures for either kind.
   covers fewer distinct people than the minimum. The holder MUST count only people
   whose records contribute to the calculation after applying the rule's input-kind,
   period and validity checks. A population grant MUST NOT name a subject, and its
-  minimum MUST NOT be set below two by any party.
+  minimum MUST NOT be set below two by any party. The minimum is also enforced across a
+  reader's answers (DA-16).
 - **DA-12. Subject-scoped grant.** A subject-scoped grant lets a named reader ask a
   source about one named subject whom the source holds records about. It names the
   dataset, the reader, the purpose, the subject, the rules, a cap on related queries and
@@ -136,15 +138,24 @@ request-admission failures for either kind.
   covers the terms (DER-22).
 - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
   person it releases a subject-scoped answer about and the contributors and minimum of
-  every population answer it releases. A person the holder has released a subject-scoped
-  answer about to that reader never counts toward the reader's population minimum,
-  even after withdrawal, expiry or exhaustion of the grant. The holder MUST refuse a
-  subject-scoped answer with `rule-not-accepted` if its release would leave an earlier
-  population answer to that reader with fewer countable contributors than its minimum.
-  This includes a first release about a contributor to an earlier population answer
-  with fewer than the minimum plus one contributors. Whether the holder refuses or
-  answers a subject query can reveal that the subject belongs to a cohort close to
-  its minimum. The holder accepts this disclosure.
+  every population answer it releases. For each reader, across all the holder's datasets,
+  a *group* is a largest set of people such that every population answer released to
+  that reader counted either all of them as contributors or none of them, and at least
+  one counted them. A group's minimum is the largest minimum of the answers that counted
+  it. Its countable members are those about whom the holder has released no subject-scoped
+  answer to that reader.
+
+  The holder MUST NOT release a population answer or a subject-scoped answer to a reader
+  if, once that release is recorded, any group would have at least one and fewer than its
+  minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
+  evaluates several rules, each rule's contributors count as a separate answer.
+
+  The holder MUST make this check and the record of the release in one atomic step. It
+  MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+  consent is withdrawn.
+
+  A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+  not overlap, and SHOULD change their membership only at stated times.
 
   The holder MUST keep one registry for all its datasets, including issued subject
   grants, caps, withdrawals and release records. All services for a holder party
@@ -160,6 +171,19 @@ request-admission failures for either kind.
   It MUST refuse subject-scoped answers to a reader until it has population release
   history for that reader. If an earlier population release may still be missing from
   that history, the holder MUST continue to refuse subject-scoped answers.
+
+  Two readers who pool their answers can difference them. A value the reader learns
+  elsewhere is outside the history. The group rule addresses exact isolation of small
+  groups. A large maximum or a total close to zero can still narrow the range of possible
+  values. A refusal after an earlier answer can signal a small change in membership, and
+  whether a subject query is refused can reveal that the subject belongs to a cohort
+  close to its minimum. The holder accepts these disclosures. The refusal carries no
+  aggregate value. A family of threshold rules can map a distribution even when the
+  contributors stay the same. The holder controls this through the rules it approves.
+  Split registries and release history lost during an upgrade defeat the history check.
+
+  Because release history persists, a cohort whose membership changes by a small number
+  can stay unanswerable for that reader until the change reaches the minimum.
 
 The question itself can reveal things about the asker. A query to a public service MUST
 carry no personal data, and the asker filters on its own side. The holder's outbound gate

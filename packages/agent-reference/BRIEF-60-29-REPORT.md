@@ -453,3 +453,155 @@ dataset-query suite and the source was restored before the next mutation.
 | Derive the query number from the committed count and pending size | Earlier concurrent refusal cannot cause a repeat |
 | Skip the history bound before population selection | A request at the bound cannot start another attempt |
 | Skip the history bound after signing | Concurrent population releases cannot exceed the bound |
+
+
+## Group rule (60-29d)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d) -->
+
+Jesse chose the DA-16 group rule on 30 Nov 2026 at 18:35Z. This addresses finding 1
+in both re-reviews. The holder groups each reader's contributors across all of its
+datasets by which released rule sets contain them. It excludes people about whom the
+reader has a subject answer and applies the largest minimum of the rules that counted
+each group. A group with no countable members is allowed. DA-11 still requires the
+population answer to cover its own minimum number of actual contributors.
+
+The holder checks prospective releases before signing and checks them again against the
+latest registry in the same synchronous step that saves the release. Both grant kinds
+use `rule-not-accepted` on the wire for a DA-16 violation. The history bound refuses
+additional population releases when full, retaining all records including identical
+repeats. The check reads existing registry snapshots directly.
+
+### Specification changes
+
+**DA-11 before**
+
+> - **DA-11. Population grant.** A population grant names the dataset, the reader, the
+>   purpose, the rules, a way of selecting rows, a minimum number of people of at least
+>   two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+>   covers fewer distinct people than the minimum. The holder MUST count only people
+>   whose records contribute to the calculation after applying the rule's input-kind,
+>   period and validity checks. A population grant MUST NOT name a subject, and its
+>   minimum MUST NOT be set below two by any party.
+
+**DA-11 after**
+
+> - **DA-11. Population grant.** A population grant names the dataset, the reader, the
+>   purpose, the rules, a way of selecting rows, a minimum number of people of at least
+>   two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+>   covers fewer distinct people than the minimum. The holder MUST count only people
+>   whose records contribute to the calculation after applying the rule's input-kind,
+>   period and validity checks. A population grant MUST NOT name a subject, and its
+>   minimum MUST NOT be set below two by any party. The minimum is also enforced across a
+>   reader's answers (DA-16).
+
+**DA-16 before**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. A person the holder has released a subject-scoped
+>   answer about to that reader never counts toward the reader's population minimum,
+>   even after withdrawal, expiry or exhaustion of the grant. The holder MUST refuse a
+>   subject-scoped answer with `rule-not-accepted` if its release would leave an earlier
+>   population answer to that reader with fewer countable contributors than its minimum.
+>   This includes a first release about a contributor to an earlier population answer
+>   with fewer than the minimum plus one contributors. Whether the holder refuses or
+>   answers a subject query can reveal that the subject belongs to a cohort close to
+>   its minimum. The holder accepts this disclosure.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST refuse subject-scoped answers to a reader until it has population release
+>   history for that reader. If an earlier population release may still be missing from
+>   that history, the holder MUST continue to refuse subject-scoped answers.
+
+**DA-16 after**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. For each reader, across all the holder's datasets,
+>   a *group* is a largest set of people such that every population answer released to
+>   that reader counted either all of them as contributors or none of them, and at least
+>   one counted them. A group's minimum is the largest minimum of the answers that counted
+>   it. Its countable members are those about whom the holder has released no subject-scoped
+>   answer to that reader.
+>
+>   The holder MUST NOT release a population answer or a subject-scoped answer to a reader
+>   if, once that release is recorded, any group would have at least one and fewer than its
+>   minimum countable members. It MUST refuse with `rule-not-accepted`. Where one answer
+>   evaluates several rules, each rule's contributors count as a separate answer.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST refuse subject-scoped answers to a reader until it has population release
+>   history for that reader. If an earlier population release may still be missing from
+>   that history, the holder MUST continue to refuse subject-scoped answers.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses exact isolation of small
+>   groups. A large maximum or a total close to zero can still narrow the range of possible
+>   values. A refusal after an earlier answer can signal a small change in membership, and
+>   whether a subject query is refused can reveal that the subject belongs to a cohort
+>   close to its minimum. The holder accepts these disclosures. The refusal carries no
+>   aggregate value. A family of threshold rules can map a distribution even when the
+>   contributors stay the same. The holder controls this through the rules it approves.
+>   Split registries and release history lost during an upgrade defeat the history check.
+>
+>   Because release history persists, a cohort whose membership changes by a small number
+>   can stay unanswerable for that reader until the change reaches the minimum.
+
+The DA-11 and DA-16 conformance rows now identify the history check and its evidence.
+The signed-query tests exercise both review examples in both orders, expiry between
+two uses of one grant, the Fano-plane family, dataset boundaries, mixed minimums,
+identical and disjoint cohorts, groups covered by subject answers, compound rules,
+reopen and races. The property test tries every cohort subset of universes of one to
+six people in seeded random order and uses exact rational rank to check every possible
+support of a linear combination of the allowed sums.
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Reference compile with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, schema export check and package typecheck | Passed |
+| Focused dataset-query and release-rule tests | 69 passed. The exact rational property test took 23 ms. |
+| Dataset query, mortgage scenarios, conformance, labels, fixture JSON-LD, derivation, branch comparison, origin-hosted proofs and full engine suite | 292 passed across 10 Vitest files on the restored source, with one worker and a 2 GB Node heap. |
+| Agent Explorer Node tests | 96 passed. Ignored explorer data cleaned. |
+| Changed-code and conformance JSON Biome check, RDF pipeline and `git diff --check` | Passed |
+| Main and branch trace guards | Ran the unedited upstream guard against its 295-run baseline and the unedited branch guard against its 298-run baseline. Both preserved traces, outlines and manifest rows with zero disagreements and five existing blocked paths. |
+| Mortgage income-answer and research data access replays, and Explorer import | All 14 trace, outline and linked-table files matched after excluding the generated commit field. The isolated Explorer import accepted all 298 traces. |
+
+### Barrier mutations
+
+Each mutation ran the full dataset-query suite once. The source was restored after
+each run.
+
+| Mutated behavior | Regression that failed |
+|---|---|
+| Drop the post-signing check | All three signing races, including both orders of the subject and population release |
+| Count people already covered by a subject answer | A below-minimum group fully covered by subject answers was refused, and the nested-cohort regressions failed |
+| Use the smallest minimum | The mixed-minimum regression released a group below the earlier grant's minimum |
