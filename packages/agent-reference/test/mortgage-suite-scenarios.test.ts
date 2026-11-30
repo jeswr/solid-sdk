@@ -1,0 +1,237 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import { expect, it } from "vitest";
+// @ts-expect-error The recording helper is standalone JavaScript.
+import { recordedJoint } from "../scripts/recorded-joint.mjs";
+import type { JsonObject } from "../src/core/types.js";
+import { availableAdapters } from "../src/derive/adapters/index.js";
+import { verifierRegistry } from "../src/derive/verifiers.js";
+import { decisionsOf } from "../src/engine/compare.js";
+import { loadCase } from "../src/engine/load.js";
+import { afterRefusalProblem, patch, runScenario } from "../src/engine/run.js";
+import {
+  type OutlineEntry,
+  outlineOf,
+  type TraceEvent,
+  type TraceFile,
+} from "../src/trace/types.js";
+import { clearDocumentCaches } from "../src/wire/document.js";
+import { missingAggregate } from "./helpers/sparq-paths.js";
+
+const root = join(import.meta.dirname, "..");
+const read = (file: string) => readFileSync(join(root, file), "utf8");
+const readJson = <T>(file: string): T => JSON.parse(read(file));
+const deposits = ["mortgage-deposit", "mortgage-deposit-missing-attestation"];
+const north = "https://northbank.example/#org";
+const harbour = "https://harbourbank.example/#org";
+const lantern = "https://lanternbank.example/#org";
+const depositRule = "urn:rule:mortgage:deposit-total";
+const lenderEvidence = (events: readonly TraceEvent[]) =>
+  events
+    .filter((event) => event.agent === "north-agent" && event.kind === "message-in")
+    .flatMap((event) => (event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? []);
+
+function compareOutline(file: string, trace: TraceFile) {
+  expect(outlineOf(trace)).toEqual(
+    readJson<{ entries: OutlineEntry[] }>(`outlines/${file}`).entries,
+  );
+}
+
+function checkRefusal(trace: TraceFile, reason: string) {
+  const decision = decisionsOf(trace.events).find(
+    (event) => ["refuse", "stop"].includes(event.outcome ?? "") && event.reason === reason,
+  );
+  if (!decision) throw new Error(`Missing refusal: ${reason}`);
+  expect(afterRefusalProblem(trace.events, decision)).toBeUndefined();
+}
+
+it.each([
+  "mortgage-income-answer",
+  "mortgage-claim",
+])("%s runs twice and matches its recorded outlines", async (id) => {
+  const { profile, scenario } = loadCase(root, id);
+  expect(profile.id).toBe("mortgage");
+  clearDocumentCaches();
+  const first = await runScenario(profile, scenario);
+  clearDocumentCaches();
+  const second = await runScenario(profile, scenario);
+  expect(
+    second.every(
+      ({ trace }, index) => JSON.stringify(trace) === JSON.stringify(first[index]?.trace),
+    ),
+  ).toBe(true);
+  expect(first.map(({ path }) => path)).toEqual(
+    id === "mortgage-income-answer" ? ["main", "answer-from-non-source"] : ["main"],
+  );
+  for (const { path, trace, disagrees } of first) {
+    expect(disagrees).toBe(false);
+    if (!trace) throw new Error(`Missing live trace: ${id}/${path}`);
+    const file = `${id}${path === "main" ? "" : `--${path}`}--baseline.json`;
+    compareOutline(file, trace);
+    if (path !== "main") checkRefusal(trace, "deriver-not-accepted");
+    if (id === "mortgage-income-answer" && path === "main") {
+      expect(trace.configuration.layers["data-access"]).toBe("by-query");
+      expect(lenderEvidence(trace.events)).toEqual([
+        expect.objectContaining({
+          claimType: "income.gross.annual",
+          issuer: "https://paywell.example/#org",
+          value: 90000,
+          derivation: expect.objectContaining({
+            assurance: "by-source",
+            rule: "urn:rule:mortgage:income-annual",
+          }),
+        }),
+      ]);
+      const lenderEvents = trace.events.filter(({ agent }) => agent === "north-agent");
+      expect(
+        lenderEvents.some(
+          ({ kind, fact }) => kind === "store" && fact?.claimType === "income.gross.annual",
+        ),
+      ).toBe(true);
+      expect(JSON.stringify(lenderEvents)).not.toContain('"monthly":');
+    }
+  }
+});
+
+it.each(deposits)("%s matches its outline on two reads of the verified recording", async (id) => {
+  const { profile, scenario } = loadCase(root, id);
+  expect(profile.id).toBe("mortgage");
+  const [blocked] = await runScenario(profile, scenario, { registry: verifierRegistry() });
+  expect(blocked?.blocked).toBe(missingAggregate);
+  const { paths } = readJson<{ paths: object[] }>("scenario-runs.json");
+  const first = recordedJoint(root, paths, id, "main");
+  expect(first.status).toBe("runs");
+  const bytes = read(`traces/${first.trace}`);
+  const second = recordedJoint(root, paths, id, "main");
+  expect(second).toEqual(first);
+  expect(read(`traces/${second.trace}`)).toBe(bytes);
+  const trace: TraceFile = JSON.parse(bytes);
+  expect(trace.configuration.layers["data-access"]).toBe("aggregate-mpc");
+  expect(trace.assurance?.kind).toBe("joint");
+  expect(trace.standIns?.some(({ replacedBy }) => replacedBy.includes("research-grade"))).toBe(
+    true,
+  );
+  compareOutline(first.trace, trace);
+  if (id === "mortgage-deposit-missing-attestation") {
+    checkRefusal(trace, "derivation-not-verified");
+    expect(trace.events).toContainEqual(
+      expect.objectContaining({
+        agent: "north-compute-agent",
+        check: "evidence",
+        verdict: "fail",
+        reason: "derivation-not-verified",
+        caption: expect.stringContaining(
+          "backend reason: input-not-attested; check: missing-contributor; roster index: 1",
+        ),
+      }),
+    );
+    expect(
+      lenderEvidence(trace.events).some(({ claimType }) => claimType === "deposit.total"),
+    ).toBe(false);
+  }
+  const registry = await availableAdapters();
+  if (registry.jointProtocols.has("sparq-aggregate/1")) {
+    const [live] = await runScenario(profile, scenario, { registry });
+    expect(live?.actual).toEqual(first.actual);
+    if (!live?.trace) throw new Error(`Missing live aggregate trace: ${id}`);
+    compareOutline(first.trace, live.trace);
+  }
+}, 30_000);
+
+it("shows the deposit total and both contributors only to the lender", () => {
+  const { events } = readJson<TraceFile>("traces/mortgage-deposit--baseline.json");
+  const visible = (agent: string) =>
+    JSON.stringify(events.filter((event) => event.agent === agent));
+  expect(visible("harbour-agent")).not.toMatch(/\b(?:31847|56610)\b/);
+  expect(visible("lantern-agent")).not.toMatch(/\b(?:24763|56610)\b/);
+  expect(visible("north-agent")).not.toMatch(/\b(?:24763|31847)\b/);
+  expect(visible("north-agent")).toMatch(/\b56610\b/);
+  expect(visible("north-compute-agent")).not.toMatch(/\b(?:24763|31847)\b/);
+  const total = lenderEvidence(events).find(({ claimType }) => claimType === "deposit.total");
+  expect(total).toMatchObject({
+    value: 56610,
+    derivation: {
+      assurance: "joint",
+      rule: depositRule,
+      joint: {
+        contributions: expect.arrayContaining(
+          [harbour, lantern].map((party) =>
+            expect.objectContaining({
+              party,
+              signature: expect.stringMatching(/^[A-Za-z0-9_-]+$/),
+              commitment: expect.objectContaining({ sum: expect.any(String) }),
+            }),
+          ),
+        ),
+      },
+    },
+  });
+  for (const agent of ["harbour-agent", "lantern-agent"]) {
+    const opening = events.find((event) => event.agent === agent && event.kind === "message-in");
+    expect(opening?.packet?.layers.header.raw).toMatchObject({
+      from: { onBehalfOf: north },
+      proof: { alg: "EdDSA" },
+    });
+    const evidence = opening?.packet?.layers.evidence.raw as JsonObject[] | undefined;
+    expect(evidence).toContainEqual(
+      expect.objectContaining({
+        issuer: north,
+        claimType: "joint.message",
+        value: expect.objectContaining({
+          sessionId: expect.any(String),
+          question: { rule: depositRule, receiver: north },
+          session: expect.objectContaining({
+            statistic: "sum",
+            roster: expect.arrayContaining(
+              [harbour, lantern].map((party) => expect.objectContaining({ party })),
+            ),
+          }),
+        }),
+      }),
+    );
+    expect(events.find((event) => event.seq === (opening?.seq ?? 0) + 1)).toMatchObject({
+      agent,
+      check: "integrity",
+      verdict: "pass",
+    });
+  }
+});
+
+it("decides the fee dispute on both records and rejects a gap in either chain", async () => {
+  const { events } = readJson<TraceFile>("traces/mortgage-claim--baseline.json");
+  expect(
+    events.filter(
+      ({ agent, check, verdict }) => agent === "forum" && check === "fitness" && verdict === "pass",
+    ),
+  ).toHaveLength(2);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      agent: "forum",
+      kind: "decision",
+      reason: "not-authorised",
+      caption: expect.stringContaining("fee-not-agreed"),
+    }),
+  );
+  expect(
+    events
+      .filter(({ fact, kind }) => kind === "store" && fact?.claimType === "forum.decision")
+      .map(({ agent }) => agent),
+  ).toEqual(["sam-agent", "north-agent"]);
+
+  const { profile, scenario } = loadCase(root, "mortgage-claim");
+  for (const [record, stopAfter] of [
+    ["claimant-record", "approve-claim"],
+    ["respondent-record", "approve-answer"],
+  ] as const) {
+    const damaged = patch(scenario, {
+      script: { [record]: { attack: "gap" } },
+      stopAfter,
+    });
+    const [run] = await runScenario(profile, { ...damaged, result: undefined }, { compare: false });
+    if (!run?.trace) throw new Error(`Missing trace for a gap in ${record}`);
+    checkRefusal(run.trace, "record-unavailable");
+  }
+});

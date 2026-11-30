@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -352,13 +353,29 @@ it("resumes the holder's durable joint state between its contribution and partia
         inputs,
         purpose,
         recipient: "urn:requester",
+        requireQuestion: true,
       });
     const ctx = { peer: { party: "urn:requester" }, record: () => {} } as unknown as HandlerContext;
     let holder = make();
-    await holder.receive(ctx, "urn:op:joint:open", {
+    const open = {
       sessionId: required(f.made.session.sessionId),
       session: f.made.session,
       ruleDigest: f.made.ruleDigest,
+    };
+    const question = { rule: fixed.rule, receiver: "urn:requester" };
+    expect(await holder.receive(ctx, "urn:op:joint:open", open)).toEqual({
+      ok: false,
+      reason: "rule-not-accepted",
+    });
+    for (const altered of [
+      { ...question, rule: "urn:wrong-rule" },
+      { ...question, receiver: "urn:wrong-receiver" },
+    ])
+      expect(
+        await holder.receive(ctx, "urn:op:joint:open", { ...open, question: altered }),
+      ).toEqual({ ok: false, reason: "rule-not-accepted" });
+    expect(await holder.receive(ctx, "urn:op:joint:open", { ...open, question })).toEqual({
+      ok: true,
     });
     const contributed = await holder.contribute();
     expect(contributed.ok).toBe(true);

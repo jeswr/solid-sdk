@@ -7,6 +7,8 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { readFileSync } from "fs";
 import { DataFactory, Store } from "n3";
 import ShaclValidator from "rdf-validate-shacl";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { entities } from "../src/generated/model.js";
@@ -23,7 +25,9 @@ import {
   LEDGER_GENESIS,
   legacyApprovalRedaction,
   MemoryLedger,
+  readLedgerSegment,
   verifyLedger,
+  verifyLedgerAtHead,
   verifyLedgerRange,
 } from "../src/store/ledger.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -177,6 +181,54 @@ it("writes configuration memory evictions as typed RDF with both times", async (
     at: new Date(record.at),
   });
   expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
+});
+
+it.each([
+  { rule: "urn:rule:mortgage:income-annual", outcome: "completed", reason: "fit-for-use" },
+  { rule: "income-annual", outcome: "refused", reason: "rule-not-accepted" },
+])("round-trips a $outcome derivation as a typed ledger payload", async (fields) => {
+  const record = { type: "derivation", ...fields, at };
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const [payload] = dataset.getObjects(graph, awp + "record", graph);
+  if (!payload) throw new Error("Missing record payload");
+  expect(dataset.getObjects(payload, rdfType, graph)).toEqual([
+    namedNode(awp + "DerivationRecord"),
+  ]);
+  expect(dataset.getObjects(payload, awp + "outcome", graph)).toEqual([
+    namedNode(awp + "derivation-outcome/" + record.outcome),
+  ]);
+  const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph) as typeof entry;
+  expect(decoded).toEqual(entry);
+  expect(JSON.stringify(decoded.record)).toBe(JSON.stringify(entry.record));
+  expect(verifyLedger([decoded]).ok).toBe(true);
+  expect((await (await shapes()).validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+    true,
+  );
+});
+
+it("re-verifies a sealed segment with a legacy untyped derivation", () => {
+  const file = new URL("fixtures/legacy/derivation-record.nq", import.meta.url);
+  const head = {
+    seq: 1,
+    hash: "sha-256:2be93f5a19de5dd10f5dcf91c976fcf2540a4e94c2bc329cf352bbb03cccb7f5",
+  };
+  const dataset = readNQuads(readFileSync(file, "utf8"));
+  expect(dataset.countQuads(null, rdfType, awp + "UntypedRecord", recordGraphIri(head.hash))).toBe(
+    1,
+  );
+  const entries = readLedgerSegment(fileURLToPath(file));
+  expect(entries.map(({ record }) => record)).toEqual([
+    {
+      type: "derivation",
+      rule: "income-annual",
+      outcome: "refused",
+      reason: "rule-not-accepted",
+      at,
+    },
+  ]);
+  expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
 });
 
 it("falls back to a shape-valid untyped record when the payload timestamp is invalid", async () => {

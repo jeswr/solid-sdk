@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -1104,15 +1104,21 @@
       "tests": [
         "test/registry.test.ts",
         "test/engine.test.ts",
-        "test/regulator-claim-alternative.test.ts"
+        "test/regulator-claim-alternative.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
       ],
       "traces": [
         "mortgage-main--accountability-regulator-claim.json",
         "research-data-access--baseline.json",
-        "cohort-count--baseline.json"
+        "cohort-count--baseline.json",
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json",
+        "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "Query, aggregate and claim alternatives have traces, but the six named mortgage suite scenarios in section two are missing and zk-query-proof still has no trace."
+      "note": "The named mortgage aggregate and regulator claim paths run. The named income query runs as a plain invocation with a scripted source derivation, not the dataset-query capability, because that capability requires a cohort of at least two people (bead sst-ans.123). The two named zk-query-proof deposit scenarios still await sparq."
     },
     {
       "id": "CORE-L-6",

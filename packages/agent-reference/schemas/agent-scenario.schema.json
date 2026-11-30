@@ -5470,6 +5470,15 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$"
     },
+    "profileChange": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/__schema0"
+      }
+    },
     "parties": {
       "type": "array",
       "items": {
@@ -13274,6 +13283,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
   "$id": "urn:agent-reference:schema:agent-scenario:0.2"
 }

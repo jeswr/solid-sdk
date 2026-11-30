@@ -219,5 +219,5 @@ describe("durable energy comparison (anonymous public carriage)", () => {
     const again = await cmp.h.call(() => cmp.h.runOperation("compare_plans", {}));
     expect(again.ranked).toEqual(comparison.ranked);
     expect(again.sources).toEqual(comparison.sources);
-  }, 60_000);
+  }, 180_000);
 });

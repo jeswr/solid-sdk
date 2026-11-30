@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { execFile } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -81,7 +82,21 @@ for (const file of readdirSync(join(root, "scenarios"))
   const { profile, scenario } = loadCase(root, id);
   for await (const { path, writer } of pathsFor(profile, scenario)) {
     assertPublishable(path);
-    if (!path.configuration && jointPaths.has(`${id}/${path.path}`)) {
+    const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
+    const suffix = path.configuration ?? "baseline";
+    const jointRecording = !path.configuration && jointPaths.has(`${id}/${path.path}`);
+    // A targeted recording may capture a new joint path. Subsequent runs retain the
+    // authenticated recording instead of rewriting it with fresh protocol randomness.
+    const firstJointRecording =
+      jointRecording &&
+      record &&
+      selected === id &&
+      path.trace &&
+      !existsSync(join(root, "traces", `${stem}--${suffix}.json`)) &&
+      !recordedPaths.some(
+        (row) => row.scenario === id && row.path === path.path && !row.configuration,
+      );
+    if (jointRecording && !firstJointRecording) {
       const saved = recordedJoint(root, recordedPaths, id, path.path);
       status.paths.push(saved);
       const trace = JSON.parse(readFileSync(join(root, "traces", saved.trace), "utf8"));
@@ -94,8 +109,6 @@ for (const file of readdirSync(join(root, "scenarios"))
       retained++;
       continue;
     }
-    const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
-    const suffix = path.configuration ?? "baseline";
     const traceBytes = path.trace
       ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": "Codex GPT-6", ...path.trace })
       : undefined;
@@ -133,7 +146,7 @@ for (const file of readdirSync(join(root, "scenarios"))
                 }
               : {}),
             trace: `${stem}--${suffix}.json`,
-            ...(jointPaths.has(`${id}/${path.path}`) && traceBytes
+            ...(jointRecording && traceBytes
               ? { traceSha256: traceHash(traceBytes), recordedWith: SPARQ_AGGREGATE }
               : {}),
           }),

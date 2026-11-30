@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -13,7 +14,7 @@ import { jointPaths, recordedJoint } from "../scripts/recorded-joint.mjs";
 import { availableAdapters } from "../src/derive/adapters/index.js";
 
 const root = join(import.meta.dirname, "..");
-it("keeps all six hash-checked recorded traces and runs rows when the package is absent", async () => {
+it("keeps all eight hash-checked recorded traces and runs rows when the package is absent", async () => {
   const manifest = JSON.parse(readFileSync(join(root, "scenario-runs.json"), "utf8"));
   const before = readFileSync(join(root, "scenario-runs.json"));
   vi.stubEnv("ANSWERABLE_SPARQ_AGGREGATE", join(tmpdir(), "absent-sparq-brief23-package"));
@@ -30,7 +31,7 @@ it("keeps all six hash-checked recorded traces and runs rows when the package is
       expect(readFileSync(join(root, "traces", row.trace)).equals(bytes)).toBe(true);
       retained++;
     }
-    expect(retained).toBe(6);
+    expect(retained).toBe(8);
     expect(readFileSync(join(root, "scenario-runs.json")).equals(before)).toBe(true);
   } finally {
     vi.unstubAllEnvs();

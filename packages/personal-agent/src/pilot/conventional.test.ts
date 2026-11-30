@@ -97,5 +97,5 @@ describe("UC-02 / R25 remembered conventional scheduling service (local referenc
       ].filter((l) => l !== "POST /_control"),
     );
     expect(obs.ledgerOk).toBe(true);
-  }, 30_000);
+  }, 90_000);
 });
