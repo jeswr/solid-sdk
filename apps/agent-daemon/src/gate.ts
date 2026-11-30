@@ -42,7 +42,6 @@ import { mandateWindowFailure } from "@jeswr/agent-reference/mechanisms/mandate"
 import {
   LEDGER_GENESIS,
   type LedgerHead,
-  LedgerRowError,
   readLedgerSegment,
   verifyLedgerAtHead,
 } from "@jeswr/agent-reference/store/ledger";
@@ -482,6 +481,13 @@ function unfinishedDecision(entries: ReferenceEntries) {
   // The gate serializes checks and releases and fences new work after a decision write fails.
   const lastDecision = records.findLastIndex(({ type }) => type === decisionType);
   const unfinished = records.slice(lastDecision + 1);
+  // Row hashes of the attempt and result records, which an operator confirmation binds.
+  const rows = entries
+    .slice(lastDecision + 1)
+    .filter(
+      ({ record }) => record.type === decisionAttemptType || record.type === decisionResultType,
+    )
+    .map(({ hash }) => hash);
   const results = unfinished.filter(({ type }) => type === decisionResultType).map(readPending);
   const attemptRecord = unfinished.findLast(({ type }) => type === decisionAttemptType);
   const authorizations = unfinished
@@ -491,6 +497,7 @@ function unfinishedDecision(entries: ReferenceEntries) {
       digest: completionSchema.parse(record.completion)?.digest,
     }));
   return {
+    rows,
     results,
     result: results.at(-1),
     attempt: attemptRecord && readPending(attemptRecord),
@@ -1004,9 +1011,14 @@ function describeDecision({ binding, fields, transaction, completion }: PendingD
 }
 
 /** Every unfinished result is shown: the resolution withdraws the proof of each one. */
-function decisionMismatchOf({ results, result, attempt }: ReturnType<typeof unfinishedDecision>) {
+function decisionMismatchOf({
+  rows,
+  results,
+  result,
+  attempt,
+}: ReturnType<typeof unfinishedDecision>) {
   if (result && attempt && result.transaction !== attempt.transaction)
-    return { attempt: describeDecision(attempt), results: results.map(describeDecision) };
+    return { attempt: describeDecision(attempt), results: results.map(describeDecision), rows };
 }
 
 /** The serialized gate writes an attempt only as an indeterminate refusal or stop. */
@@ -1077,8 +1089,14 @@ function failedLedgerCheck(
   error: unknown,
 ): ReturnType<typeof verifyLedger> {
   const problem = error instanceof Error ? error.message : "Gate ledger could not be read";
-  if (!ledger) return { ok: false, entries: 0, scope: "gate ledger", problem };
-  const entries = ledger.entries();
+  let entries: ReferenceEntries;
+  try {
+    if (!ledger) throw error;
+    entries = ledger.entries();
+  } catch {
+    // Keep the first failure; an archive that could not be parsed fails the same way again.
+    return { ok: false, entries: 0, scope: "gate ledger", problem };
+  }
   let saved: LedgerHead | undefined;
   try {
     saved = readRuntimeStateFile(join(directory, "state.json")).ledgerAuditHead;
@@ -1179,59 +1197,84 @@ async function openRuntime(
 const entryHashLine =
   /^\s*<urn:awp:record:[a-f0-9]{64}>[ \t]+<https:\/\/w3id\.org\/jeswr\/awp#entryHash>[ \t]+/;
 const tornLedgerName = "torn-ledger.tmp";
+const tornLedger =
+  "Gate ledger has a damaged or torn record that cannot be repaired automatically; restore the gate directory from backup";
 
 /**
- * Open the gate ledger. A crash during an append can leave a partial record block at the end
- * of the current segment, which the ledger refuses to parse. That block was never checkpointed,
- * so drop it when every row through the saved head survives; recovery then rolls back the rest
- * of the uncommitted suffix. Damage that reaches the saved head still fails closed.
+ * Open the gate ledger. A crash during an append can leave a torn record block at the end of
+ * the current segment, which the ledger refuses to read. Such a block was never checkpointed:
+ * keep exactly the rows through the saved head, verified across every segment, and drop the
+ * rest. Anything else, including a torn legacy JSONL segment, stops startup unchanged.
  */
 async function openGateLedger(directory: string, saved: LedgerHead | undefined) {
   const path = join(directory, "ledger.jsonl");
   try {
     return new FileLedger(path);
   } catch (error) {
-    if (!(error instanceof LedgerRowError) || !(await dropTornBlock(directory, saved))) throw error;
+    // A torn row, or a cut inside a multibyte character, is a TypeError from the reader.
+    if (!(error instanceof TypeError)) throw error;
+    await repairTornGateSegment(directory, saved, error);
     return new FileLedger(path);
   }
 }
 
-async function dropTornBlock(directory: string, saved: LedgerHead | undefined) {
-  if (!saved) return false;
+/** Replace the current segment with its verified prefix through the saved head, or throw. */
+export async function repairTornGateSegment(
+  directory: string,
+  saved: LedgerHead | undefined,
+  cause?: unknown,
+) {
+  const head = saved ?? LEDGER_GENESIS;
   const path = join(directory, "ledger.jsonl");
-  const text = await readFile(path, "utf8");
-  if (!/^[<#]/.test(text)) return false;
-  let end = 0;
-  let offset = 0;
-  for (const line of text.split("\n")) {
-    offset += line.length + 1;
-    if (offset <= text.length && entryHashLine.test(line)) end = offset;
+  const bytes = await readFile(path);
+  const first = bytes.find((byte) => byte !== 0x20 && byte !== 0x09 && byte !== 0x0a);
+  // Legacy JSONL segments are never repaired automatically.
+  if (first !== undefined && first !== 0x3c && first !== 0x23)
+    throw new Error(
+      "Gate ledger has a torn legacy JSONL segment; restore the gate directory from backup",
+      { cause },
+    );
+  // Block ends on raw bytes, before any decoding: each block ends with its entry-hash line.
+  const ends: number[] = [];
+  for (let start = 0, newline = bytes.indexOf(0x0a); newline >= 0; ) {
+    if (entryHashLine.test(bytes.subarray(start, newline).toString("latin1")))
+      ends.push(newline + 1);
+    start = newline + 1;
+    newline = bytes.indexOf(0x0a, start);
   }
-  if (end === text.length) return false;
-  // Parse the surviving prefix exactly as the ledger will before replacing anything.
+  const archived = (await readdir(directory))
+    .filter((name) => name.startsWith("ledger.jsonl.seg-"))
+    .sort();
   const temporary = join(directory, tornLedgerName);
-  await unlink(temporary).catch(() => {});
-  await writePrivate(directory, tornLedgerName, text.slice(0, end));
-  let accepted = false;
+  let prefix: string | undefined;
   try {
-    const archived = (await readdir(directory))
-      .filter((name) => name.startsWith("ledger.jsonl.seg-"))
-      .sort();
-    const last = archived.at(-1);
-    const tail =
-      readLedgerSegment(temporary).at(-1) ??
-      (last === undefined ? undefined : readLedgerSegment(join(directory, last)).at(-1));
-    accepted = tail !== undefined && tail.seq >= saved.seq;
+    const earlier = archived.flatMap((name) => readLedgerSegment(join(directory, name)));
+    const keep = head.seq - (earlier.at(-1)?.seq ?? 0);
+    if (keep >= 0 && keep <= ends.length) {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(
+        bytes.subarray(0, keep === 0 ? 0 : ends[keep - 1]),
+      );
+      await unlink(temporary).catch(() => {});
+      await writePrivate(directory, tornLedgerName, text);
+      const rows = readLedgerSegment(temporary);
+      const tail = rows.at(-1) ?? earlier.at(-1);
+      if (
+        rows.length === keep &&
+        (tail?.seq ?? 0) === head.seq &&
+        (tail?.hash ?? LEDGER_GENESIS.hash) === head.hash &&
+        verifyLedgerAtHead([...earlier, ...rows], head).ok
+      )
+        prefix = text;
+    }
   } catch {
-    accepted = false;
+    prefix = undefined;
   }
-  if (!accepted) {
+  if (prefix === undefined) {
     await unlink(temporary).catch(() => {});
-    return false;
+    throw new Error(tornLedger, { cause });
   }
   await rename(temporary, path);
   await syncDirectory(directory);
-  return true;
 }
 
 /** The operator holds the daemon process lease while replacing an owner-signed mandate. */
@@ -1327,8 +1370,8 @@ export async function inspectGateDecisionMismatch(directory: string) {
  */
 export async function resolveGateDecisionMismatch(options: {
   directory: string;
-  /** The attempt and every result transaction the operator was shown, in ledger order. */
-  expected: { attempt: string; results: readonly string[] };
+  /** The attempt, every result transaction and the row hashes the operator was shown. */
+  expected: { attempt: string; results: readonly string[]; rows: readonly string[] };
   now?: () => Date;
 }): Promise<ReturnType<typeof describeDecision>> {
   const stored = await readGate(options.directory);
@@ -1352,15 +1395,16 @@ export async function resolveGateDecisionMismatch(options: {
 
 /** The attempt to record, if the records are the ones inspected and all name one operation. */
 function resolvableMismatch(
-  { attempt, result, results }: ReturnType<typeof unfinishedDecision>,
-  expected: { attempt: string; results: readonly string[] },
+  { attempt, result, results, rows }: ReturnType<typeof unfinishedDecision>,
+  expected: { attempt: string; results: readonly string[]; rows: readonly string[] },
 ): PendingDecision {
   if (!attempt || !result || attempt.transaction === result.transaction)
     throw new Error("No mismatched gate decision to resolve");
   if (
     attempt.transaction !== expected.attempt ||
     canonicalJson(results.map(({ transaction }) => transaction)) !==
-      canonicalJson([...expected.results])
+      canonicalJson([...expected.results]) ||
+    canonicalJson(rows) !== canonicalJson([...expected.rows])
   )
     throw new Error("Gate ledger changed since it was inspected");
   if (!indeterminateShape(attempt))

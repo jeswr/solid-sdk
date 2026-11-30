@@ -207,6 +207,7 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
           expected: {
             attempt: mismatch.attempt.transaction,
             results: mismatch.results.map(({ transaction }) => transaction),
+            rows: mismatch.rows,
           },
         });
         io.print(

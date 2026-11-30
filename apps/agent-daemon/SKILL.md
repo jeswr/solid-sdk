@@ -128,8 +128,9 @@ revive a withdrawn proof. A sync failure after the fence removal is a
 `GateCommitFault`: the gate stops answering and restart recovers. So is a failed
 cleanup once the fence removal was attempted. After any decision write faults, append
 nothing more to the gate ledger in that process. Never swallow a directory sync error on
-the verdict path. Startup drops a torn record block only when every row through the saved
-head survives. A start that stops on `Gate decision does not match its attempt` is for
+the verdict path. Startup repairs a torn RDF segment only after verifying the retained
+chain against the saved sequence and hash, installs exactly the rows through the saved
+head, and never repairs a legacy JSONL segment. A start that stops on `Gate decision does not match its attempt` is for
 the operator: `awp gate resolve-mismatch` records only an indeterminate attempt when every
 unfinished result names the same operation (outbound records need a replay key). A start
 that stops on `Malformed gate decision attempt` has no command: restore the gate directory

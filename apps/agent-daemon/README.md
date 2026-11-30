@@ -207,8 +207,14 @@ match the configured WebIDs when the daemon starts.
   from backup. A ledger that fails verification, is rolled back or cannot be parsed is
   reported as `ledger: { ok: false, problem }` with exit 1 and no verdict counts. After
   any gate-ledger write fails, the gate writes nothing more until a restart. A crash
-  that tears the last record block is recovered at startup when every row through the
-  saved head is intact; damage that reaches the saved head stops startup. The
+  that tears the last record block of an RDF segment is recovered at startup: the gate
+  cuts the segment at raw block boundaries, verifies the retained chain across every
+  archived segment against the saved sequence and hash, and only then replaces the
+  segment with exactly the rows through the saved head (an empty segment when the
+  saved head is genesis). If that verification fails, the original bytes are left
+  untouched and startup stops with "restore the gate directory from backup". A torn
+  legacy JSONL segment is never repaired automatically: startup stops with the same
+  instruction. The
   reference runtime checks replays across carriers.
 - `awp gate resolve-mismatch` is the operator recovery for a gate that refuses to
   start with `Gate decision does not match its attempt`. The serialized gate never

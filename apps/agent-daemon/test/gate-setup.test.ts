@@ -20,7 +20,7 @@ import {
   readAgent,
 } from "@jeswr/agent-reference";
 import { craftSigned } from "@jeswr/agent-reference/scenarios/common";
-import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
+import { LEDGER_GENESIS, readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { randomUUID } from "crypto";
 import {
@@ -41,6 +41,7 @@ import { event } from "../../../packages/agent-channels/test/fixtures/matrix.js"
 import {
   inspectGateDecisionMismatch,
   readGateStatus,
+  repairTornGateSegment,
   resolveGateDecisionMismatch,
 } from "../src/gate.js";
 import * as daemon from "../src/index.js";
@@ -956,6 +957,7 @@ it("refuses to resolve or open a malformed attempt that records a positive outco
   const expected = {
     attempt: mismatch.attempt.transaction,
     results: mismatch.results.map(({ transaction }) => transaction),
+    rows: mismatch.rows,
   };
   await expect(resolveGateDecisionMismatch({ directory: o.directory, expected })).rejects.toThrow(
     "The attempt is not an indeterminate refusal or stop; restore from backup",
@@ -977,6 +979,7 @@ it("refuses to resolve an attempt and result that name different operations", as
   const expected = {
     attempt: mismatch.attempt.transaction,
     results: mismatch.results.map(({ transaction }) => transaction),
+    rows: mismatch.rows,
   };
   await expect(resolveGateDecisionMismatch({ directory: o.directory, expected })).rejects.toThrow(
     "The attempt and result name different operations; restore from backup",
@@ -1004,6 +1007,7 @@ it("refuses to resolve when an earlier unfinished result names another operation
   const expected = {
     attempt: mismatch.attempt.transaction,
     results: mismatch.results.map(({ transaction }) => transaction),
+    rows: mismatch.rows,
   };
   await expect(resolveGateDecisionMismatch({ directory: o.directory, expected })).rejects.toThrow(
     "The attempt and result name different operations; restore from backup",
@@ -1012,7 +1016,15 @@ it("refuses to resolve when an earlier unfinished result names another operation
   await expect(
     resolveGateDecisionMismatch({
       directory: o.directory,
-      expected: { attempt: expected.attempt, results: expected.results.slice(-1) },
+      expected: { ...expected, results: expected.results.slice(-1) },
+    }),
+  ).rejects.toThrow("Gate ledger changed since it was inspected");
+  // It also binds the inspected rows: a replaced record with the same transactions is refused.
+  expect(mismatch.rows).toHaveLength(3);
+  await expect(
+    resolveGateDecisionMismatch({
+      directory: o.directory,
+      expected: { ...expected, rows: [...expected.rows.slice(0, -1), `sha-256:${"1".repeat(64)}`] },
     }),
   ).rejects.toThrow("Gate ledger changed since it was inspected");
   expect(await readFile(ledgerPath, "utf8")).toBe(before);
@@ -1185,6 +1197,205 @@ it("appends nothing after an authorization row whose sync failed once, and recov
   } finally {
     await reopened.close();
   }
+});
+
+/** Byte offsets just after each record block's entry-hash line. */
+function blockEnds(bytes: Buffer) {
+  return [...bytes.toString("latin1").matchAll(/awp#entryHash>[^\n]*\n/g)].map(
+    (match) => (match.index ?? 0) + match[0].length,
+  );
+}
+
+/** Append a record, then cut it off part way, as a crash during the append would. */
+async function tearAppend(path: string, record: { type: string; binding: string }, cut?: number) {
+  const before = (await stat(path)).size;
+  new FileLedger(path).append(record, now().toISOString());
+  const after = (await stat(path)).size;
+  await truncate(path, cut ?? before + Math.floor((after - before) / 2));
+  return { before, after };
+}
+
+/** Leave a check interrupted before its authorization: the saved head precedes it. */
+async function unauthorizedAdmission(o: ReturnType<typeof options>) {
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("crashed before the authorization append");
+  const writes = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(async function (this: AgentRuntime, record) {
+      if (record.type === "suite-gate-authorized") throw crash;
+      return commit.call(this, record);
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(crash);
+  } finally {
+    writes.mockRestore();
+    await gate.close();
+  }
+  return { input, base: join(o.directory, `verdict-${input.message.rawSha256}`) };
+}
+
+async function expectIndeterminateRecovery(
+  o: ReturnType<typeof options>,
+  input: Awaited<ReturnType<typeof signedInput>>["input"],
+) {
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+    expect(reopened.facts()).toEqual([]);
+  } finally {
+    await reopened.close();
+  }
+}
+
+it("refuses to repair a torn segment whose row at the saved sequence has another hash", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  try {
+    expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+  } finally {
+    await gate.close();
+  }
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const saved = readRuntimeStateFile(join(o.directory, "state.json")).ledgerAuditHead;
+  if (!saved) throw new Error("Missing saved head");
+  // Replace the checkpoint row with a parseable row at the same sequence, then tear an append.
+  await truncate(ledgerPath, blockEnds(await readFile(ledgerPath)).at(-2));
+  const forged = new FileLedger(ledgerPath).append(
+    { type: "suite-gate-authorized", binding: "direct" },
+    now().toISOString(),
+  );
+  expect(forged.seq).toBe(saved.seq);
+  expect(forged.hash).not.toBe(saved.hash);
+  await tearAppend(ledgerPath, { type: "suite-gate-authorized", binding: "direct" });
+  const original = await readFile(ledgerPath);
+  await expect(daemon.openGate(o)).rejects.toThrow("restore the gate directory from backup");
+  expect(await readFile(ledgerPath)).toEqual(original);
+  await expect(stat(join(o.directory, "torn-ledger.tmp"))).rejects.toThrow();
+});
+
+it("keeps exactly the checkpointed prefix when a forged complete suffix precedes a torn block", async () => {
+  const o = options();
+  const { input, base } = await unauthorizedAdmission(o);
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const checkpointed = await readFile(ledgerPath);
+  // A complete authorization for the staged result, never checkpointed, then a torn block.
+  const result = readLedgerSegment(ledgerPath)
+    .map(({ record }) => record)
+    .findLast(({ type }) => type === "suite-gate-result");
+  if (!result) throw new Error("Missing staged result");
+  const forged = new FileLedger(ledgerPath).append(
+    { ...result, type: "suite-gate-authorized", binding: "direct" },
+    now().toISOString(),
+  );
+  await tearAppend(ledgerPath, { type: "suite-gate-decision", binding: "direct" });
+  expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+  await expectIndeterminateRecovery(o, input);
+  const after = await readFile(ledgerPath);
+  expect(after.subarray(0, checkpointed.length)).toEqual(checkpointed);
+  expect(readLedgerSegment(ledgerPath).map(({ hash }) => hash)).not.toContain(forged.hash);
+  await expect(stat(`${base}.confirmed`)).rejects.toThrow();
+});
+
+it("recovers a torn append cut inside a multibyte character", async () => {
+  const o = options();
+  const { input, base } = await unauthorizedAdmission(o);
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const before = (await stat(ledgerPath)).size;
+  new FileLedger(ledgerPath).append(
+    { type: "suite-gate-authorized", binding: "direct", note: "snow ☃ man" },
+    now().toISOString(),
+  );
+  const snowman = (await readFile(ledgerPath)).indexOf(Buffer.from("☃"), before);
+  expect(snowman).toBeGreaterThan(before);
+  await truncate(ledgerPath, snowman + 1);
+  expect(() => new FileLedger(ledgerPath)).toThrow(TypeError);
+  await expectIndeterminateRecovery(o, input);
+  await expect(stat(`${base}.confirmed`)).rejects.toThrow();
+});
+
+it("accepts an empty prefix when the saved head is genesis", async () => {
+  const directory = await mkdtemp(join(root, "genesis-"));
+  const path = join(directory, "ledger.jsonl");
+  await writeFile(path, "", { mode: 0o600 });
+  await tearAppend(path, { type: "suite-gate-authorized", binding: "direct" });
+  expect(() => new FileLedger(path)).toThrow();
+  await repairTornGateSegment(directory, LEDGER_GENESIS);
+  expect(await readFile(path, "utf8")).toBe("");
+  expect(new FileLedger(path).head()).toEqual(LEDGER_GENESIS);
+});
+
+it("repairs the current segment when the saved head is in an archived segment", async () => {
+  const directory = await mkdtemp(join(root, "rotated-"));
+  const path = join(directory, "ledger.jsonl");
+  const ledger = new FileLedger(path, { segmentMaxEntries: 1 });
+  const at = now().toISOString();
+  ledger.append({ type: "note", binding: "direct" }, at);
+  const saved = ledger.append({ type: "note", binding: "direct" }, at);
+  ledger.append({ type: "note", binding: "direct" }, at);
+  expect(ledger.segments().length).toBeGreaterThan(0);
+  // The current segment holds only the uncommitted row; tear it.
+  await truncate(path, Math.floor((await stat(path)).size / 2));
+  await repairTornGateSegment(directory, { seq: saved.seq, hash: saved.hash });
+  expect(new FileLedger(path).head()).toEqual({ seq: saved.seq, hash: saved.hash });
+});
+
+it("refuses to repair a torn legacy JSONL segment", async () => {
+  const directory = await mkdtemp(join(root, "legacy-"));
+  const path = join(directory, "ledger.jsonl");
+  const ledger = new FileLedger(path, { segmentFormat: "jsonl" });
+  const saved = ledger.append({ type: "note", binding: "direct" }, now().toISOString());
+  await tearAppend(path, { type: "note", binding: "direct" });
+  const original = await readFile(path);
+  await expect(
+    repairTornGateSegment(directory, { seq: saved.seq, hash: saved.hash }),
+  ).rejects.toThrow(
+    "Gate ledger has a torn legacy JSONL segment; restore the gate directory from backup",
+  );
+  expect(await readFile(path)).toEqual(original);
+});
+
+it("reports an archived segment that cannot be parsed without reading it twice", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  try {
+    expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+  } finally {
+    await gate.close();
+  }
+  // The current segment is readable; only the older archive is not.
+  expect(new FileLedger(join(o.directory, "ledger.jsonl")).head().seq).toBeGreaterThan(0);
+  await writeFile(join(o.directory, "ledger.jsonl.seg-000001"), "<urn:awp:broken\n", {
+    mode: 0o600,
+  });
+  const status = await readGateStatus(o.directory);
+  expect(status.ledger).toMatchObject({ ok: false, entries: 0 });
+  expect(status.ledger.problem).toMatch(/Incomplete record block/);
+  const print = vi.fn();
+  const io = { print, signal: new AbortController().signal, confirm: approve };
+  expect(await daemon.runCli(["gate", "status"], cliHost(), io)).toBe(1);
 });
 
 it("drops a torn authorization block beyond the saved head and recovers the check", async () => {

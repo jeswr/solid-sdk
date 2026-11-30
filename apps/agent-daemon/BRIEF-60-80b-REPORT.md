@@ -281,3 +281,19 @@ Verification: the daemon suite (`--maxWorkers=2`, D-2 included) passed with 20 f
 0 failed and 0 skipped. Biome passed on `apps/agent-daemon` and `packages/agent-executor`, and `tsc`
 passed for the daemon source and test configs. The new tests were run against the 5756b35a sources:
 14 failed as expected and 1 guard passed. `packages/agent-reference` is unchanged.
+
+## Review round 3
+
+Review: `reviews/60-80b-gpt-review-3.md`. It found two mediums, both in the torn-segment repair,
+and two lows. Each new test failed on the round-2 sources (73a9af6c), except the two marked
+as guards.
+
+| Finding | Status | Test |
+| --- | --- | --- |
+| Medium: the repair renamed before verifying the saved hash | Fixed. Nothing is renamed until the retained chain (every archived segment plus the kept current rows) verifies at the saved sequence and hash. The kept prefix must end exactly at the checkpoint row, so complete rows after the checkpoint are dropped as well. If verification fails, the original bytes stay unchanged, the temporary copy is removed, and startup stops with "... restore the gate directory from backup". | "refuses to repair a torn segment whose row at the saved sequence has another hash" (the bytes are unchanged); "keeps exactly the checkpointed prefix when a forged complete suffix precedes a torn block" (a guard: round-2 rollback also dropped that row, and no verdict is positive) |
+| Medium: some legitimate torn appends still stopped startup | Fixed. Block ends are found on raw bytes before decoding, and any reader `TypeError` (including invalid UTF-8) triggers the repair. The kept prefix is then decoded strictly. An empty prefix is accepted when the saved head is genesis, or when it is the last row of an archived segment. A torn legacy JSONL segment fails closed with "Gate ledger has a torn legacy JSONL segment; restore the gate directory from backup", and the README documents this. | "recovers a torn append cut inside a multibyte character"; "accepts an empty prefix when the saved head is genesis"; "repairs the current segment when the saved head is in an archived segment"; "refuses to repair a torn legacy JSONL segment" |
+| Low 1: status re-read an archive it had failed to parse | Fixed. The diagnostic keeps the first failure when the rows cannot be read again. | "reports an archived segment that cannot be parsed without reading it twice" |
+| Low 2: confirmation bound only transaction ids | Fixed. The inspection returns the row hashes of the attempt and result records. Resolution requires those exact hashes on the checkpointed ledger before the runtime opens, and again under the lease. | The "earlier unfinished result" test now also changes one row hash and expects "Gate ledger changed since it was inspected" |
+
+`packages/agent-reference` is unchanged. Verification: gate-setup and outbound passed (2 files, 97 tests),
+and the full daemon suite passed (`--maxWorkers=2`, D-2 included: 20 files, 402 tests, 0 failed, 0 skipped). Biome and tsc passed.

@@ -691,6 +691,7 @@ it("refuses to resolve outbound records that carry no replay key", async () => {
       expected: {
         attempt: mismatch.attempt.transaction,
         results: mismatch.results.map(({ transaction }) => transaction),
+        rows: mismatch.rows,
       },
     }),
   ).rejects.toThrow("The outbound attempt has no replay key; restore from backup");
