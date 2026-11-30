@@ -221,6 +221,8 @@ const fields = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+// Device key IDs are SHA-256 JWK thumbprints encoded as unpadded base64url.
+const DEVICE_KID = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 const ENGINE_KEY = "engine";
 const CONTROL_KEY = "engine-control";
 const LEDGER_PREFIX = "engine-ledger:";
@@ -615,8 +617,13 @@ export function indexedDbEngineStorage(
         ([ownerRead, chatRead]) => {
           if (owner !== undefined && readOwner(ownerRead.result) !== owner)
             throw new GenerationConflict();
+          if (chatRead.result === undefined) return undefined;
           const row = fields(chatRead.result);
-          if (row?.kid !== kid) return undefined;
+          if (row?.kid !== kid) {
+            if (typeof row?.kid !== "string" || !DEVICE_KID.test(row.kid))
+              throw new Error("Invalid saved chat key");
+            return undefined;
+          }
           if (row.chat === undefined) throw new Error("Missing saved chat");
           return row.chat as SavedChat;
         },

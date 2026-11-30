@@ -330,8 +330,7 @@ export class Engine {
     if (!Array.isArray(saved?.chats) || !Array.isArray(saved.activity))
       throw new Error("Invalid saved chat or Activity");
     const savedChats = saved.chats.filter(isSavedChat);
-    if (!savedChats.some(({ id }) => id === saved.activeChat))
-      throw new Error("Missing active saved chat");
+    const activeChat = (savedChats.find(({ id }) => id === saved.activeChat) ?? savedChats[0])?.id;
     const entries = saved.activity.filter(isSavedActivity);
     const historyConsents = new Map(
       entries.flatMap(({ id, consentJws }) =>
@@ -387,18 +386,20 @@ export class Engine {
       }),
     }));
     const chat = {
-      activeChat: saved.activeChat,
+      activeChat: activeChat ?? "",
       activity,
       chats,
       usedLive: host.usedLive || saved.usedLive === true,
     };
     this.#historyConsents = historyConsents;
     this.#skippedSavedHistory =
+      activeChat !== saved.activeChat ||
       entries.length !== saved.activity.length ||
       savedChats.length !== saved.chats.length ||
       chats.some(({ messages }, index) => messages.length !== savedChats[index]?.messages.length);
-    this.#chatLoadFailed = false;
+    this.#chatLoadFailed = activeChat === undefined;
     if (
+      !this.#chatLoadFailed &&
       entries.some((entry) => entry.authority === "You completed a face check") &&
       kid &&
       !readOnly &&
@@ -604,10 +605,9 @@ export class Engine {
       restoreNotice: this.#chatLoadFailed
         ? "Chat could not be loaded. This tab is read-only. Reload to try again."
         : undefined,
-      savedHistoryNotice:
-        !this.#chatLoadFailed && this.#skippedSavedHistory
-          ? `Some saved chat or Activity entries could not be displayed. ${SAVED_HISTORY}`
-          : undefined,
+      savedHistoryNotice: this.#skippedSavedHistory
+        ? `Some saved chat or Activity entries could not be displayed. ${SAVED_HISTORY}`
+        : undefined,
     });
     if (this.#chatLoadFailed) return;
     for (const receipt of host.receipts()) this.#projectReceipt(receipt);
@@ -1114,10 +1114,15 @@ export class Engine {
         activity.some(({ orderRef }) => orderRef === recordId)
       )
         return;
+      const alreadyInChat = chats.some(({ messages }) =>
+        messages.some((message) => message.type === "receipt" && sameReceipt(receipt, message)),
+      );
       return {
-        chats: chats.map((chat) =>
-          chat.id === target ? { ...chat, messages: [...chat.messages, ...lines] } : chat,
-        ),
+        chats: alreadyInChat
+          ? chats
+          : chats.map((chat) =>
+              chat.id === target ? { ...chat, messages: [...chat.messages, ...lines] } : chat,
+            ),
         activity: [entry, ...activity],
       };
     });

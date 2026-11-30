@@ -215,17 +215,9 @@ export function readSnapshot(saved: StoredEngine): EngineSnapshot | undefined {
     typeof trace.steps === "object" && !Array.isArray(trace.steps)
       ? Object.entries(trace.steps)
       : [];
+  const retainedSteps = new Set(trace.events.map(({ step }) => String(step)));
   const steps = Object.fromEntries(
-    titles.filter(([key, title]) => {
-      const step = Number(key);
-      return (
-        Number.isSafeInteger(step) &&
-        step >= 0 &&
-        step <= trace.step &&
-        String(step) === key &&
-        typeof title === "string"
-      );
-    }),
+    titles.filter(([key, title]) => retainedSteps.has(key) && typeof title === "string"),
   );
   return { ...snapshot, trace: { ...trace, steps } };
 }

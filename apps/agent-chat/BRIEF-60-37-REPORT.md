@@ -149,3 +149,55 @@ Commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
 - `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` ran once
   and passed all 344 tests across 23 files in 1,161.72 seconds. Coverage passed
   with 95.61% of lines and 87.51% of branches covered.
+
+## Final review 2
+
+- **Malformed chat key.** IndexedDB treated any mismatched `kid` as a missing
+  chat record. The read now rejects a present row with a malformed device key
+  ID, which keeps the tab read-only and prevents receipt projection from
+  replacing the saved chat. Both the numeric and malformed string cases
+  overwrote the row on `1bb7a2fc`. The regressions check the original chat and
+  Activity on disk, then restore the correct key and verify that writes are
+  enabled after the saved data loads. [Storage](src/engine/storage.ts#L613) ·
+  [Tests](test/host-reload-trust.test.ts#L689)
+- **Malformed active chat.** Restore used to abort when filtering removed the
+  selected chat. It now opens the first readable chat in saved order and shows
+  the saved-history notice. When every chat is unreadable, the tab displays
+  any readable Activity and keeps the stored record read-only. Both cases
+  hid the intact data on `1bb7a2fc`. The regressions check that another chat
+  can be opened and saved, and that the Activity-only view preserves the raw
+  record. [Restore](src/engine/engine.ts#L317) ·
+  [Tests](test/host-reload-trust.test.ts#L765)
+- **Saved trace titles.** The step range check admitted titles for steps with
+  no retained events. Restore now keeps string titles only for steps present
+  in the retained events. The schema-valid export on `1bb7a2fc` included the
+  title key for step `0` without an event. The regression also checks that a
+  title backed by a retained event keeps its saved-history label and that
+  future and nonnumeric keys are dropped. [Restore](src/engine/host/persist.ts#L185) ·
+  [Test](test/host-reload-trust.test.ts#L1096)
+- **Receipt projection.** Dropping a malformed purchase Activity row could
+  trigger a second copy of its receipt and limit chip because projection
+  only checked for the order in Activity. Projection now compares the
+  receipt's displayed fields against receipts in the restored chats before
+  adding a chat message. The regression produced a duplicate in the active
+  chat on `1bb7a2fc`. It checks that Activity is rebuilt and both chats are
+  preserved in memory and on disk. [Projection](src/engine/engine.ts#L1062) ·
+  [Test](test/host-reload-trust.test.ts#L850)
+- **Authenticated Stop.** Both missing and invalid provider-row cases passed
+  on `1bb7a2fc` with the raw Stop flags set to running. The host already
+  verifies the shopper ledger independently before discarding a failed
+  checkpoint. [Host](src/engine/host/host.ts#L1703) ·
+  [Tests](test/host-reload-trust.test.ts#L383)
+
+### Verification
+
+Commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` passed with seven existing warnings. The Biome error-level
+  check on the four changed TypeScript files and `git diff --check` passed.
+- `pnpm run typecheck` passed.
+- `npx vitest run test/host-reload-trust.test.ts --maxWorkers=1 --coverage.enabled=false`
+  passed all 35 tests in 104.27 seconds.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` ran once
+  and passed all 349 tests across 23 files in 1,088.51 seconds. Coverage passed
+  with 95.65% of lines and 87.61% of branches covered.

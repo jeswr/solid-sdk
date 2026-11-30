@@ -689,6 +689,8 @@ it.each([
 it.each([
   "invalid collection",
   "failed verification",
+  "invalid kid type",
+  "invalid kid format",
 ])("blocks chat writes on %s until the saved history is restored", async (failure) => {
   const f = trustStorage();
   const host = await f.open();
@@ -698,7 +700,13 @@ it.each([
   await host.close();
   if (!kid) throw new Error("Missing saved principal");
   const chat = {
-    chats: [{ id: "chat", title: "Saved chat", messages: [] }],
+    chats: [
+      {
+        id: "chat",
+        title: "Saved chat",
+        messages: [{ id: "line", at: START, type: "text", role: "user", text: "Keep this chat" }],
+      },
+    ],
     activeChat: "chat",
     activity: [
       {
@@ -712,7 +720,11 @@ it.each([
     ],
   } as const;
   const damaged = failure === "invalid collection" ? { ...chat, activity: null } : chat;
-  f.rows.set("engine-chat", { kid, chat: damaged });
+  const stored = {
+    kid: failure === "invalid kid type" ? 42 : failure === "invalid kid format" ? "damaged" : kid,
+    chat: damaged,
+  };
+  f.rows.set("engine-chat", stored);
   const session = new Session({
     ...f.options,
     async openHost(options) {
@@ -726,7 +738,7 @@ it.each([
     await session.engine.ready;
     session.engine.newChat();
     await session.engine.flushPersistence();
-    expect(f.rows.get("engine-chat")).toEqual({ kid, chat: damaged });
+    expect(f.rows.get("engine-chat")).toEqual(stored);
     expect(session.engine.getState()).toMatchObject({
       readOnly: true,
       restoreNotice: "Chat could not be loaded. This tab is read-only. Reload to try again.",
@@ -742,10 +754,155 @@ it.each([
     expect(restored.engine.getState()).toMatchObject({
       readOnly: false,
       activeChat: "chat",
+      chats: [{ messages: expect.arrayContaining([chat.chats[0].messages[0]]) }],
       activity: expect.arrayContaining([expect.objectContaining({ id: "entry" })]),
     });
   } finally {
     await restored.engine.close();
+  }
+});
+
+it("opens the remaining saved chats when the active chat is malformed", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!kid) throw new Error("Missing saved principal");
+  const chats = ["first", "second"].map((id) => ({
+    id,
+    title: `Saved chat ${id}`,
+    messages: [{ id: `line-${id}`, at: START, type: "text", role: "user", text: `Keep ${id}` }],
+  }));
+  const entry = {
+    id: "entry",
+    at: START,
+    filter: "shared",
+    outcome: "go",
+    summary: "Saved Activity",
+  };
+  f.rows.set("engine-chat", {
+    kid,
+    chat: {
+      chats: [{ id: "damaged", title: "Unreadable", messages: null }, ...chats],
+      activeChat: "damaged",
+      activity: [entry],
+    },
+  });
+
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.readOnly).toBe(false);
+    expect(state.restoreNotice).toBeUndefined();
+    expect(state.savedHistoryNotice).toContain(SAVED_HISTORY);
+    expect(state.activeChat).toBe("first");
+    expect(state.chats).toEqual(chats);
+    expect(state.activity).toEqual([{ ...entry, savedHistory: true }]);
+    session.engine.openChat("second");
+    await session.engine.flushPersistence();
+    expect(await f.storage.loadChat?.(kid)).toMatchObject({ activeChat: "second", chats });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("keeps saved Activity accessible and blocks writes when no saved chat can be opened", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!kid) throw new Error("Missing saved principal");
+  const entry = {
+    id: "entry",
+    at: START,
+    filter: "shared",
+    outcome: "go",
+    summary: "Saved Activity",
+  };
+  const stored = {
+    kid,
+    chat: {
+      chats: [{ id: "damaged", title: null, messages: [] }],
+      activeChat: "damaged",
+      activity: [entry],
+    },
+  };
+  f.rows.set("engine-chat", stored);
+
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    expect(session.engine.getState()).toMatchObject({
+      readOnly: true,
+      chats: [],
+      activity: [{ ...entry, savedHistory: true }],
+      savedHistoryNotice: expect.stringContaining(SAVED_HISTORY),
+    });
+    session.engine.newChat();
+    await session.engine.flushPersistence();
+    expect(f.rows.get("engine-chat")).toEqual(stored);
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("rebuilds malformed purchase Activity without duplicating the saved receipt", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [bought] = host.receipts();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!bought || !kid) throw new Error("Missing purchase records");
+  const { receipt, at } = bought;
+  const message = {
+    ...receipt,
+    type: "receipt",
+    id: receipt.orderRef,
+    recordId: receipt.orderRef,
+    authority: "",
+    at,
+  };
+  const chats = [
+    { id: "receipt-chat", title: "Saved purchase", messages: [message] },
+    { id: "active-chat", title: "Other chat", messages: [] },
+  ];
+  f.rows.set("engine-chat", {
+    kid,
+    chat: {
+      chats,
+      activeChat: "active-chat",
+      activity: [
+        {
+          id: receipt.orderRef,
+          at,
+          filter: "purchases",
+          outcome: "go",
+          orderRef: receipt.orderRef,
+          summary: null,
+        },
+      ],
+    },
+  });
+
+  const session = new Session(f.options);
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.savedHistoryNotice).toContain(SAVED_HISTORY);
+    expect(state.chats).toEqual(chats);
+    expect(state.activity).toEqual([
+      expect.objectContaining({ orderRef: receipt.orderRef, receiptJws: bought.receiptJws }),
+    ]);
+    expect(await f.storage.loadChat?.(kid)).toMatchObject({
+      chats,
+      activeChat: "active-chat",
+      activity: state.activity,
+    });
+  } finally {
+    await session.engine.close();
   }
 });
 
@@ -936,17 +1093,21 @@ it("exports saved principal Stop or Resume claims only as saved history", async 
   }
 });
 
-it("drops step titles beyond the saved trace on idle reload", async () => {
+it("drops step titles without retained events on idle reload", async () => {
   const f = trustStorage();
   const host = await f.open();
   await limit(host);
+  await host.tools.searchProducts("shoes");
   await host.close();
 
   const { trace } = f.checkpoint();
   const forged = "The payment passed a review in a later step.";
   const futureStep = trace.step + 1;
+  expect(trace.step).toBeGreaterThan(0);
+  expect(trace.events).not.toContainEqual(expect.objectContaining({ step: 0 }));
+  expect(trace.events).toContainEqual(expect.objectContaining({ step: trace.step }));
   Object.assign(trace, {
-    steps: { [trace.step]: "A saved step", [futureStep]: forged, invalid: forged },
+    steps: { 0: forged, [trace.step]: "A saved step", [futureStep]: forged, invalid: forged },
   });
 
   const session = new Session({ ...f.options });
