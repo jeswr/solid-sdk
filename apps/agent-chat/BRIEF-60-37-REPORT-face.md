@@ -129,3 +129,13 @@ that the same signed denial still works through the ordinary answer endpoint.
   checks. It met all coverage thresholds with 95.67% line coverage and 86.44% branch coverage.
   Verification used temporary local copies of the nine symlinked dependency builds for
   TypeScript and bundle resolution. The original symlinks were restored.
+
+## Review round 3 (lead decision)
+
+GPT round 3 raised one medium: an approval whose decoded `conversation` or `actionDigest` does not
+match the ask is refused by the host before `submitApproval`, so the engine records no failed
+verification for it. This is the host's behaviour on the base as well (it compared decoded fields
+before any engine call), and round 2 required exactly this order: submitting a non-matching
+approval to the engine could apply it to a different pending action. The brief's property holds on
+every path: zero identity-provider calls and nothing admitted. Recording such a refusal needs a
+record-only engine entry point; left as follow-up (sst-ans.252).
