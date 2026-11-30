@@ -198,35 +198,11 @@ export class Engine {
     const at = this.#now();
     const chats = saved.chats.map((chat: Chat) => {
       if (!pending) return chat;
-      const legacy = chat.messages.filter(
-        (message) =>
-          message.type === "progress" &&
-          !message.requestId &&
-          message.steps.some((step) => step.state === "asked"),
-      );
-      const approvals = new Set(
-        chat.messages.flatMap((message) =>
-          message.type === "approval" &&
-          message.state === "pending" &&
-          pending.has(message.requestId)
-            ? [message.requestId]
-            : [],
-        ),
-      );
-      // Pre-requestId progress can follow its approval only when the association
-      // is unambiguous within this chat. Leave other untagged history untouched.
-      const legacyRequestId =
-        legacy.length === 1 && approvals.size === 1 ? [...approvals][0] : undefined;
       return {
         ...chat,
         messages: chat.messages.map((message): ChatMessage => {
-          if (message.type === "progress" && !message.requestId) {
-            if (legacyRequestId && message === legacy[0]) {
-              reconciled = true;
-              return { ...message, requestId: legacyRequestId };
-            }
-            return message;
-          }
+          // Legacy progress has no request association; preserve its saved state.
+          if (message.type === "progress" && !message.requestId) return message;
           if (
             (message.type !== "approval" && message.type !== "progress") ||
             (message.requestId && pending.has(message.requestId))

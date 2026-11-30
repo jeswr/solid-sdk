@@ -14,6 +14,7 @@ const hosts: EngineHost[] = [];
 afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.close();
   for (const host of hosts.splice(0)) await host.close();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -27,7 +28,7 @@ async function fixture(legacy = false) {
   await host.tools.buyProduct("p:socks", undefined, "saved-chat");
   const [ask] = host.pending();
   if (!ask) throw new Error("Missing pending approval");
-  const saved: SavedChat = {
+  const saved = {
     activeChat: "saved-chat",
     activity: [],
     chats: [
@@ -54,7 +55,7 @@ async function fixture(legacy = false) {
         ],
       },
     ],
-  };
+  } satisfies SavedChat;
   const saveChat = vi.fn<NonNullable<EngineStorage["saveChat"]>>(async () => {});
   const open = () => {
     const engine = new Engine({
@@ -96,28 +97,62 @@ it.each([false, true])("preserves a secondary host's saved cards (legacy=%s)", a
   expect(host.pending()).toHaveLength(1);
 });
 
-it("migrates a legacy waiting card and saves its completion after approval", async () => {
-  const { open, saveChat, requestId } = await fixture(true);
+it.each([
+  "approve",
+  "deny",
+  "stop",
+  "expire",
+] as const)("leaves legacy history untouched when a tagged request resolves (%s)", async (outcome) => {
+  const { open, saved, saveChat, requestId, expire } = await fixture(true);
+  const legacy = saved.chats[0]?.messages[0];
+  if (legacy?.type !== "progress") throw new Error("Missing legacy progress");
+  saved.chats[0]?.messages.push({ ...legacy, id: "tagged-progress", requestId });
+  saved.chats.push({ id: "other-chat", title: "Other chat", messages: [legacy] });
+  saved.activeChat = "other-chat";
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const engine = open();
   await engine.ready;
+  expect(engine.getState().startupError).toBeUndefined();
   expect(engine.getState().pending?.request.id).toBe(requestId);
-  expect(engine.getState().chats[0]?.messages[0]).toMatchObject({
-    requestId,
-    steps: [{ state: "asked" }],
-  });
-  expect(saveChat.mock.lastCall?.[1].chats[0]?.messages[0]).toMatchObject({ requestId });
-  await engine.respond(requestId, { kind: "approve" }, verified);
-  expect(engine.getState().chats[0]?.messages[0]).toMatchObject({ steps: [{ state: "done" }] });
-  expect(saveChat.mock.lastCall?.[1].chats[0]?.messages[0]).toMatchObject({
-    steps: [{ state: "done" }],
-  });
+  expect(engine.getState().chats).toEqual(saved.chats);
+  expect(saveChat).not.toHaveBeenCalled();
+
+  if (outcome === "stop") await engine.stop();
+  else if (outcome === "expire") {
+    expire();
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+  } else await engine.respond(requestId, { kind: outcome }, verified);
+  await engine.flushPersistence();
+
+  expect(engine.getState().pending).toBeUndefined();
+  for (const state of [engine.getState(), saveChat.mock.lastCall?.[1]]) {
+    expect(state?.chats[0]?.messages[0]).toEqual(legacy);
+    expect(state?.chats[0]?.messages[0]).not.toHaveProperty("requestId");
+    expect(state?.chats[1]?.messages).toEqual([legacy]);
+    expect(state?.chats[0]?.messages).toContainEqual(
+      expect.objectContaining({
+        id: "tagged-progress",
+        steps: [expect.objectContaining({ state: outcome === "approve" ? "done" : "stopped" })],
+      }),
+    );
+    expect(state?.chats[0]?.messages[1]).toMatchObject({
+      state:
+        outcome === "approve"
+          ? "approved-once"
+          : outcome === "deny"
+            ? "denied"
+            : outcome === "stop"
+              ? "cancelled"
+              : "expired",
+    });
+  }
 });
 
 it.each([
   false,
   true,
 ])("reconciles an expired approval without guessing legacy progress (legacy=%s)", async (legacy) => {
-  const { open, expire, saveChat } = await fixture(legacy);
+  const { open, expire, saveChat, saved } = await fixture(legacy);
   expire();
   const engine = open();
   await engine.ready;
@@ -126,6 +161,10 @@ it.each([
     expect(chat?.chats[0]?.messages[0]).toMatchObject({
       steps: [{ state: legacy ? "asked" : "stopped" }],
     });
+    if (legacy) {
+      expect(chat?.chats[0]?.messages[0]).toEqual(saved.chats[0]?.messages[0]);
+      expect(chat?.chats[0]?.messages[0]).not.toHaveProperty("requestId");
+    }
     expect(chat?.chats[0]?.messages[1]).toMatchObject({ state: "expired" });
   }
 });

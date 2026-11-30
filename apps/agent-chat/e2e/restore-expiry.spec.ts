@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { expect, test } from "@playwright/test";
 import type { Authorize } from "../src/engine/engine.js";
+import type { ChatMessage } from "../src/engine/types.js";
 import { confirmDemo, send } from "./browser.ts";
 
 for (const expired of [true, false]) {
@@ -146,10 +147,12 @@ test("a secondary tab preserves the writer's waiting cards and can approve after
   await expect(secondary.locator(".receipt-head")).toHaveCount(1);
 });
 
-for (const legacy of ["unique", "expired", "ambiguous"] as const) {
-  test(`restores pre-PR progress without a requestId (${legacy})`, async ({ page }) => {
+for (const outcome of ["restore", "expired", "expire", "approve", "deny", "stop"] as const) {
+  test(`preserves pre-PR progress while handling tagged requests (${outcome})`, async ({
+    page,
+  }) => {
     await page.goto("/");
-    const result = await page.evaluate(async (legacy) => {
+    const result = await page.evaluate(async (outcome) => {
       const sessionModule = "/src/engine/session.ts";
       const storageModule = "/src/engine/storage.ts";
       const { Session } = (await import(
@@ -177,7 +180,7 @@ for (const legacy of ["unique", "expired", "ambiguous"] as const) {
         if (!saved) throw new Error("Missing the saved chat");
         const chats = saved.chats.map((chat) => ({
           ...chat,
-          messages: chat.messages.map((message) => {
+          messages: chat.messages.map((message): ChatMessage => {
             if (message.type !== "progress") return message;
             // Pre-PR persisted progress had no requestId property at all.
             const { requestId: _requestId, ...untagged } = message;
@@ -187,65 +190,114 @@ for (const legacy of ["unique", "expired", "ambiguous"] as const) {
         const waiting = chats[0]?.messages.find(
           (message) => message.type === "progress" && message.steps[0]?.state === "asked",
         );
-        if (!waiting) throw new Error("Missing legacy waiting progress");
-        if (legacy === "ambiguous")
-          chats[0]?.messages.push({ ...waiting, id: "another-legacy-operation" });
-        chats.push({ id: "other-chat", title: "Other chat", messages: [waiting] });
+        if (waiting?.type !== "progress") throw new Error("Missing legacy waiting progress");
+        // An unrelated new request must never adopt the untagged historical card.
+        chats[0]?.messages.push({
+          ...waiting,
+          id: "tagged-progress",
+          requestId: pending.request.id,
+        });
+        chats.push({
+          id: "other-chat",
+          title: "Other chat",
+          messages: [{ ...waiting, id: "other-legacy-progress" }],
+        });
+        const legacyProgress = chats.flatMap(({ messages }) =>
+          messages.filter((message) => message.type === "progress" && !message.requestId),
+        );
         await storage.saveChat?.(deviceKid, { ...saved, chats, activeChat: "other-chat" });
-        if (legacy === "expired") at += 24 * 60 * 60 * 1000;
+        if (outcome === "expired") at += 24 * 60 * 60 * 1000;
         session = new Session(options);
         await session.engine.ready;
         await session.engine.flushPersistence();
         const restored = session.engine.getState();
-        const migrated = await storage.loadChat?.(deviceKid);
-        if (legacy === "unique") {
-          await session.engine.respond(pending.request.id, { kind: "approve" }, verified);
-          await session.engine.close();
-          session = new Session(options);
-          await session.engine.ready;
-        }
+        const restoredSaved = await storage.loadChat?.(deviceKid);
+        if (outcome === "stop") await session.engine.stop();
+        else if (outcome === "expire") {
+          at += 24 * 60 * 60 * 1000;
+          await session.engine.waitForQuestion(new AbortController().signal);
+        } else if (outcome === "approve" || outcome === "deny")
+          await session.engine.respond(pending.request.id, { kind: outcome }, verified);
+        await session.engine.flushPersistence();
+        const completed = session.engine.getState();
+        const completedSaved = await storage.loadChat?.(deviceKid);
+        await session.engine.close();
+        session = new Session(options);
+        await session.engine.ready;
         return {
           requestId: pending.request.id,
+          legacyProgress,
           restored,
-          migrated,
-          completed: session.engine.getState(),
-          saved: await storage.loadChat?.(deviceKid),
+          restoredSaved,
+          completed,
+          completedSaved,
+          reopened: session.engine.getState(),
+          reopenedSaved: await storage.loadChat?.(deviceKid),
         };
       } finally {
         await session.engine.close();
       }
-    }, legacy);
+    }, outcome);
     expect(result.restored.startupError).toBeUndefined();
     expect(result.completed.startupError).toBeUndefined();
+    expect(result.reopened.startupError).toBeUndefined();
     expect(result.restored.pending?.request.id).toBe(
-      legacy === "expired" ? undefined : result.requestId,
+      outcome === "expired" ? undefined : result.requestId,
     );
-    for (const state of [result.restored, result.migrated]) {
-      const waiting = state?.chats[0]?.messages.filter(
-        (message) => message.type === "progress" && message.steps[0]?.state === "asked",
-      );
-      expect(waiting).toHaveLength(legacy === "ambiguous" ? 2 : 1);
-      for (const message of waiting ?? [])
-        if (legacy === "unique") expect(message).toMatchObject({ requestId: result.requestId });
-        else expect(message).not.toHaveProperty("requestId");
-      expect(state?.chats[1]?.messages[0]).toMatchObject({
-        steps: [{ state: "asked" }],
-      });
-      expect(state?.chats[1]?.messages[0]).not.toHaveProperty("requestId");
-    }
-    if (legacy === "unique")
-      for (const state of [result.completed, result.saved]) {
-        expect(state?.chats[0]?.messages).toContainEqual(
-          expect.objectContaining({
-            type: "progress",
-            steps: [expect.objectContaining({ state: "done" })],
-          }),
-        );
-        expect(state?.chats[0]?.messages.filter(({ type }) => type === "receipt")).toHaveLength(1);
-        expect(state?.chats[1]?.messages[0]).toMatchObject({
-          steps: [{ state: "asked" }],
-        });
-        expect(state?.chats[1]?.messages[0]).not.toHaveProperty("requestId");
+    expect(result.legacyProgress).toHaveLength(2);
+    for (const state of [
+      result.restored,
+      result.restoredSaved,
+      result.completed,
+      result.completedSaved,
+      result.reopened,
+      result.reopenedSaved,
+    ]) {
+      const messages = state?.chats.flatMap(({ messages }) => messages);
+      for (const legacy of result.legacyProgress) {
+        const message = messages?.find(({ id }) => id === legacy.id);
+        expect(message).toEqual(legacy);
+        expect(message).not.toHaveProperty("requestId");
       }
+    }
+    const state =
+      outcome === "restore"
+        ? "pending"
+        : outcome === "approve"
+          ? "approved-once"
+          : outcome === "deny"
+            ? "denied"
+            : outcome === "stop"
+              ? "cancelled"
+              : "expired";
+    for (const completed of [result.completed, result.reopened])
+      expect(completed.pending?.request.id).toBe(
+        outcome === "restore" ? result.requestId : undefined,
+      );
+    for (const completed of [
+      result.completed,
+      result.completedSaved,
+      result.reopened,
+      result.reopenedSaved,
+    ]) {
+      const messages = completed?.chats.flatMap(({ messages }) => messages);
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "approval", requestId: result.requestId, state }),
+      );
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          id: "tagged-progress",
+          type: "progress",
+          steps: [
+            expect.objectContaining({
+              state: outcome === "restore" ? "asked" : outcome === "approve" ? "done" : "stopped",
+            }),
+          ],
+        }),
+      );
+      expect(messages?.filter(({ type }) => type === "receipt")).toHaveLength(
+        outcome === "approve" ? 1 : 0,
+      );
+    }
   });
 }
