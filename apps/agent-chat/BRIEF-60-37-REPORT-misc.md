@@ -25,17 +25,45 @@ is available at `/tmp/brief-6037-face-check-order.test.ts` outside the suite.
 
 ## sst-ans.62 · One-time approval on the phone project
 
-The re-render regression passed on the supplied base. `e2e/browser.ts:10` uses a keyboard
-Space hold for the second purchase in `e2e/demo.spec.ts:291`. The earlier 60-06g-c fix
-scopes cancellation to the input that started the hold in `src/ui/approval.tsx:31`.
-The sheet key follows the exact request ID in `src/ui/App.tsx:251`.
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-37) -->
+Reproduced in this container with the preinstalled Chromium. Before the fix the test failed
+1 of 20, 2 of 20 and 1 of 20 phone runs, and 4 of 20 desktop runs. The load average was 4 to 6
+on 4 cores. Every failure was the same: the button did not lose its hold, and it is not
+phone-specific.
 
-`test/hold-rerender.test.ts:9` starts the hold, re-renders the sheet with a fresh view of the
-same terms, and dispatches a pointer exit. It checks that the button and its focus survive
-and that the approval runs once after the full hold. It uses the existing Vitest jsdom
-environment. The test passed before any production edits, so this item adds coverage only.
-The reported intermittent phone failure has no confirmed reproduction on this checkout.
-The 20-run phone check remains with the lead.
+**Cause.** `e2e/browser.ts:10` (old `holdUntil`) held Space until `ready` showed. So one 5 s
+`expect` window covered the 1.2 s hold and then the whole engine turn. Temporary timing logs
+(removed) show the hold always finished at 1.2 s and the button then left the sheet. In the
+worker, "Change the spending mandate" (`src/engine/host/host.ts:996`, which reloads the mandate,
+declines the first ask and buys again through `#buy` at `host.ts:2161`) took 2.5 to 3.6 s. That
+left 0.2 to 1.3 s of margin, and the failing runs overran it: in one, the engine answered 126 ms
+before the deadline. The second hold uses the same window for a 1.5 to 1.9 s turn. The
+`e2e-60-06g` snapshot of an idle "Just this once" button came from the earlier bug, a pointer
+leave cancelling a keyboard hold, which `ff6f9400` fixed.
+
+A Node CPU profile of the same flow puts almost all of the time in `@jeswr/agent-reference`:
+mandate evaluation through `named-values` `entryFor`/N3Store `countQuads`, JSON
+canonicalisation, JSON-LD context cloning and SHACL. App code was under 3 % of the time.
+`packages/` was out of scope.
+
+**Change.** `holdUntil` now holds the key the way a person does. It holds until the control
+confirms (every hold control leaves the page when its hold completes), lets go, then waits for
+`ready` (`e2e/browser.ts:17-27`). The timeout is still Playwright's default 5 s. The engine's
+answer now gets that window from the end of the hold, like the answer to any click. This gives
+the engine about 1.2 s more than before, so the lead should decide whether that is acceptable
+under the "no longer timeouts" rule.
+
+**Vitest.** `test/hold-rerender.test.ts` adds "removes the hold control when the hold completes,
+before the engine answers". It pins the signal the helper relies on. It passed before the change,
+because the fix is in the e2e helper. It fails if the button stays mounted while signing (checked
+by mutation). The Codex re-render test is unchanged.
+
+**Results.** Phone: 4 of 60 failed before (56/60 passed); 40 of 40 passed after (20/20 twice,
+the second at load 5.6 to 6.4). One full Playwright run after the change: 23 of 24. The failure was
+`demo.spec.ts:115` on desktop: a `toContainText` 5 s after `send`, with no hold involved, waiting
+on a whole "Buy a product" turn. Such turns took up to 4.9 s here. The engine's latency under
+load is still the underlying risk for every 5 s wait on an engine turn. It needs a bead against
+`agent-reference` performance.
 
 ## sst-ans.149 · Worker CSP diagnostics
 
