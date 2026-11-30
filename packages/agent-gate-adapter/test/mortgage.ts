@@ -481,6 +481,7 @@ export async function mortgageFixture({
   recorder.step(2);
   return {
     adapter,
+    runtime,
     approvals,
     gateKey: applicantActor,
     applicantKey,

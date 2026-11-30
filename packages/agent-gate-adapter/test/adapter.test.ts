@@ -7,6 +7,7 @@ import { join } from "path";
 import { createInterface } from "readline";
 import { PassThrough } from "stream";
 import { expect, test } from "vitest";
+import { recordMirror } from "../src/adapter.js";
 import { serveMcp } from "../src/mcp.js";
 import { mortgageFixture } from "./mortgage.js";
 
@@ -70,6 +71,18 @@ test("lists the four fixed tools and rejects an uninstalled operation and approv
     ).toBe(-32602);
   } finally {
     await client.close();
+    await fixture.close();
+  }
+});
+
+test("the record mirror check reads the real runtime's gate options", async () => {
+  const fixture = await mortgageFixture();
+  try {
+    // The check depends on the engine keeping its creation options as `options`.
+    const options = (fixture.runtime as unknown as { options?: { gates?: object } }).options;
+    expect(options?.gates).toMatchObject({ taskId: "urn:fixture:mortgage-core" });
+    expect(recordMirror(fixture.runtime)).toBe(false);
+  } finally {
     await fixture.close();
   }
 });

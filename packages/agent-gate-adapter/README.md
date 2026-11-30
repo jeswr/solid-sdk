@@ -107,7 +107,9 @@ The assistant sees four tools.
   action and that answer, `approval-denied` for a deny, the gate's reason when it refused
   the action on re-evaluation, and `not-authorised` or the engine's reason when an
   approved action was not released (for example a final release check refused the
-  message). An approved action that the gate holds again follows the new request.
+  message). An approved action that the gate holds again follows the new request only
+  when the engine reports that hold as the continuation of the same submission; from the
+  record alone (after a restart) the proposal stops instead.
   Refusal messages the engine sends are still handed on. `unknown` carries `interrupted`
   (the adapter stopped while running the proposal and nothing it held could be
   attributed) or `approval-outcome-unknown`: the committed record cannot decide yet,
@@ -167,7 +169,21 @@ later swap, and `serve` says so on standard error at startup.
 
 Answers queued before an upgrade to this version carry no request hash and are refused
 with a notice; sign them again. Saved proposal statuses from earlier versions are
-migrated when the adapter starts.
+migrated when the adapter starts, but only when the record holds exactly one hold of
+their digest; otherwise the status becomes `unknown` and a notice says so.
+
+While the record is unsettled (rows past the saved checkpoint, for example after a failed
+state save) the adapter neither publishes requests nor takes answers: the engine's pending
+entry may belong to a hold that is not on the record yet. Answers wait in the folder. An
+answer that went to the engine stays claimed and `in-flight` until the engine definitively
+refused it with its state saved, or the saved record holds its approval row; a submission
+that throws is submitted again at a later poll, and after a restart the engine's saved
+state decides whether it is still waiting.
+
+The adapter refuses to start with a runtime that has a record mirror (`gates.recordMirror`).
+With a mirror the engine writes `message-out` before its final mirror check and outbox
+insert, so a committed release row would not prove the message was released. `serve`
+never configures one.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the record the way the engine
 trusts it: only rows up to the head saved with the runtime state count as recorded. The
