@@ -4,7 +4,7 @@ import { formatMoney } from "@jeswr/agent-consent";
 import { useEffect, useState } from "react";
 import { AGENT_NAME, PERSONAS, SIGN_INS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type { ActivityEntry, EngineState } from "../engine/types.js";
+import { type ActivityEntry, type EngineState, SAVED_HISTORY } from "../engine/types.js";
 import { HoldToConfirm, MandateRules, useSigning } from "./approval.js";
 import { Icon, Seal } from "./art.js";
 import { CheckList, Meter, useActivityChecks } from "./chat.js";
@@ -171,12 +171,13 @@ export function ActivityDetail({
           {entry.detail && <span className="num">{entry.detail} · </span>}
           {time(entry.at)}
         </p>
+        {entry.savedHistory && <p className="muted">{SAVED_HISTORY}</p>}
         {entry.authority && (
           <div
             className="card card-pad"
             style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 15 }}
           >
-            <Seal /> {entry.authority}
+            {!entry.savedHistory && <Seal />} {entry.authority}
           </div>
         )}
         {!checks && <p role="status">Loading gate checks…</p>}
@@ -464,6 +465,7 @@ export function Activity({
               <span className="grow">
                 <span style={{ display: "block" }}>{a.summary}</span>
                 {a.detail && <span className="sub num">{a.detail}</span>}
+                {a.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
               </span>
               <span className="time">{time(a.at)}</span>
             </button>
@@ -579,9 +581,10 @@ export function Glance({
             className="rail-item"
             onClick={() => onOpenActivity(a.id)}
           >
-            <Icon name="check" size={16} />
+            {!a.savedHistory && <Icon name="check" size={16} />}
             <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
               {a.summary.replace(/^Bought /, "")}
+              {a.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
             <span className="num muted" style={{ marginLeft: "auto" }}>
               {a.detail}

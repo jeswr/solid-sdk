@@ -51,6 +51,7 @@ import {
   type EngineCheckpoint,
   type EngineOpenOptions,
   type EngineSnapshot,
+  type PausedPurchase,
   readSnapshot,
   SAVE_FAILED,
   type SettledPurchase,
@@ -71,6 +72,7 @@ import type {
   PurchaseProgress,
   ShoppingTools,
 } from "./tools.js";
+import { traceForExport } from "./trace.js";
 import {
   actorPeer,
   CATALOGUE,
@@ -81,7 +83,9 @@ import {
   feesFor,
   HOUR,
   INVOICE,
+  isMerchant,
   lenders,
+  type MerchantSessionKeys,
   MORTGAGE,
   newUrn,
   operation,
@@ -163,6 +167,7 @@ const IN_MEMORY = "This session will not be kept.";
 const INTERRUPTED = "A task was interrupted when the page reloaded.";
 const READ_ONLY = "The shopping session is open in another tab.";
 const EMPTY_TRACE: TraceCheckpoint = { events: [], dropped: 0, step: 0, steps: {} };
+const merchantSessions = new WeakMap<EngineStorage, { kid: string; keys: MerchantSessionKeys }>();
 
 const { mortgageApplication, productSearch } = PROFILE_PURPOSE;
 const rejected = (reason: string): StepResult => ({
@@ -228,6 +233,7 @@ export class EngineHost {
   #published: PrincipalAsk[] = [];
   #questionWords: EngineSnapshot["questions"] = {};
   #archive = EMPTY_TRACE;
+  #savedTraceThrough = 0;
   #installedMandate?: string;
   #installedRepresentation?: string;
   #external?: EngineHostOptions;
@@ -263,6 +269,7 @@ export class EngineHost {
     readonly checkout: string;
     readonly invoice: string;
     readonly chatId?: string;
+    readonly merchantProof?: PausedPurchase["merchantProof"];
     payment?: string;
   };
 
@@ -280,11 +287,7 @@ export class EngineHost {
           "Explain spending rules",
           async () => {
             this.#world.shopper.showMandate();
-            return readMeters(
-              this.#mandate,
-              this.#world.shopperState.load().paymentTotals,
-              this.#now(),
-            );
+            return this.meters();
           },
           false,
           instruction,
@@ -355,7 +358,7 @@ export class EngineHost {
   }
 
   meters() {
-    return this.#active && this.#installedMandate
+    return this.#active && this.#installedMandate && !this.#world.shopper.mandateStatus().revoked
       ? readMeters(this.#mandate, this.#world.shopperState.load().paymentTotals, this.#now())
       : [];
   }
@@ -365,7 +368,7 @@ export class EngineHost {
   }
 
   mandateRules() {
-    if (!this.#installedMandate) return [];
+    if (!this.#installedMandate || this.#world.shopper.mandateStatus().revoked) return [];
     return ruleViews(this.#mandate);
   }
 
@@ -384,6 +387,7 @@ export class EngineHost {
       this.#principalRecords.map(async (jws) => {
         try {
           const { protectedHeader } = await compactVerify(jws, key, { algorithms: ["ES256"] });
+          decodeJwt(jws);
           return protectedHeader.kid === principal.kid ? jws : undefined;
         } catch {
           return undefined;
@@ -1104,7 +1108,11 @@ export class EngineHost {
     );
   }
 
-  trace(): Promise<TraceFile & { readonly droppedEvents: number }> {
+  get savedTraceThrough(): number {
+    return this.#savedTraceThrough;
+  }
+
+  trace(forExport = false): Promise<TraceFile & { readonly droppedEvents: number }> {
     return this.#serial(async () => {
       if (this.#halted) throw new Error(SAVE_FAILED);
       if (!this.#options) await this.#recorder.complete();
@@ -1143,7 +1151,7 @@ export class EngineHost {
           core: "scripted",
           notice: dropped === 0 ? NOTICE : `${NOTICE} ${dropped} earlier events were omitted.`,
         },
-        events: recent,
+        events: forExport ? traceForExport(recent, this.#savedTraceThrough) : recent,
         droppedEvents: dropped,
       });
     });
@@ -1333,6 +1341,7 @@ export class EngineHost {
     this.#published = [];
     this.#questionWords = {};
     this.#archive = EMPTY_TRACE;
+    this.#savedTraceThrough = 0;
     this.#usedLive = false;
     this.#receipts = [];
     this.#newReceipt = undefined;
@@ -1354,15 +1363,17 @@ export class EngineHost {
     afterRollback?: () => Promise<void>,
   ): Promise<void> {
     if (this.#closed || !this.#storage) return;
+    const storage = this.#storage;
+    const load = () => (storage.loadCheckpoint ? storage.loadCheckpoint() : storage.load());
     for (;;) {
       let saved: StoredEngine;
       try {
         if (force && this.#writer) {
-          saved = await this.#storage.load();
+          saved = await load();
         } else {
           saved = await this.#storage.loadControl();
           if (!force && saved.generation === this.#generation) return;
-          if (this.#writer) saved = await this.#storage.load();
+          if (this.#writer) saved = await load();
         }
       } catch {
         await this.#halt();
@@ -1400,7 +1411,12 @@ export class EngineHost {
   }
 
   async #install(signer: PrincipalSigner, saved?: EngineSnapshot): Promise<void> {
-    const world = await createWorld(signer, this.#recorder, this.#now, saved);
+    const kid = this.#principal?.kid;
+    const storage = this.#storage;
+    const cached = storage && merchantSessions.get(storage);
+    const keys = cached?.kid === kid ? cached?.keys : new Map();
+    if (storage && kid && keys) merchantSessions.set(storage, { kid, keys });
+    const world = await createWorld(signer, this.#recorder, this.#now, saved, keys);
     this.#active = world;
     this.#currentMandate = world.initialMandate;
     this.#installedMandate = world.shopperMandateJws || undefined;
@@ -1457,8 +1473,12 @@ export class EngineHost {
     }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
     this.#archive = snapshot?.trace ?? EMPTY_TRACE;
+    this.#savedTraceThrough = this.#archive.dropped + this.#archive.events.length;
     this.#usedLive = this.#archive.usedLive === true;
-    this.#receipts = snapshot?.receipts ?? [];
+    this.#receipts =
+      Array.isArray(snapshot?.receipts) && snapshot.receipts.length
+        ? await this.#world.restoreReceipts(snapshot.receipts)
+        : [];
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
     if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
@@ -1554,13 +1574,20 @@ export class EngineHost {
               id,
               { runtime, cursor, actorKey, sourceKey, mandateJws, representationJws },
             ]) => {
+              const mandate = (id === SAM ? installedMandate : mandateJws) ?? "";
+              const representation = id === SAM ? this.#installedRepresentation : representationJws;
+              cursor.prepareCheckpoint(
+                this.#now().toISOString(),
+                mandate,
+                id === SAM ? representation : undefined,
+              );
               if (cursor.needsCheckpoint) await runtime.checkpoint();
               return [
                 id,
                 cursor.delta(
-                  { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
-                  (id === SAM ? installedMandate : mandateJws) ?? "",
-                  id === SAM ? this.#installedRepresentation : representationJws,
+                  isMerchant(id) ? {} : { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
+                  mandate,
+                  representation,
                 ),
               ];
             },
@@ -1568,6 +1595,9 @@ export class EngineHost {
         ),
       );
       const purchase = pending.length ? this.#purchase : undefined;
+      const merchantKey = purchase?.payment
+        ? (purchase.merchantProof ?? checkpoints.get(purchase.product.store)?.actorKey)
+        : undefined;
       const application = this.#application;
       const mortgage =
         application &&
@@ -1594,7 +1624,13 @@ export class EngineHost {
           runtimes,
           trace,
           payments: paymentLedger.entries,
-          ...(receipts.length ? { receipts } : {}),
+          ...(receipts.length
+            ? {
+                receipts: receipts.map(
+                  ({ savedHistory: _saved, restored: _restored, ...receipt }) => receipt,
+                ),
+              }
+            : {}),
           questions,
           ...(mortgage ? { mortgage } : {}),
           ...(purchase
@@ -1606,6 +1642,15 @@ export class EngineHost {
                   invoice: purchase.invoice,
                   ...(purchase.chatId ? { chatId: purchase.chatId } : {}),
                   ...(purchase.payment ? { payment: purchase.payment } : {}),
+                  ...(merchantKey
+                    ? {
+                        merchantProof: {
+                          kid: merchantKey.kid,
+                          alg: merchantKey.alg,
+                          publicJwk: merchantKey.publicJwk,
+                        },
+                      }
+                    : {}),
                 },
               }
             : {}),

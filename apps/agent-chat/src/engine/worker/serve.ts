@@ -77,8 +77,9 @@ function commands(
     recordInstruction: (text: string) => host.recordInstruction(text),
     markLiveUsed: () => host.markLiveUsed(),
     exportRecords: () => host.exportRecords(),
-    compactTrace: async () => compactTrace(await host.trace()),
-    activityChecks: async (entry: TraceLink) => traceChecks((await activityTrace()).events, entry),
+    compactTrace: async () => compactTrace(await host.trace(true)),
+    activityChecks: async (entry: TraceLink) =>
+      traceChecks((await activityTrace()).events, entry, host.savedTraceThrough),
     unlistedTool: (name: string) => host.unlistedTool(name),
     searchProducts: host.tools.searchProducts,
     buyProduct: host.tools.buyProduct,

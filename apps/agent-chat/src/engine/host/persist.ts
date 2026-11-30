@@ -27,7 +27,12 @@ import {
   decodeJwt,
   importJWK,
 } from "jose";
-import type { EngineStorage, SessionPeers, StoredEngine } from "../storage.js";
+import {
+  type EngineStorage,
+  LEDGER_CHECKPOINT_INTERVAL,
+  type SessionPeers,
+  type StoredEngine,
+} from "../storage.js";
 import type { DisclosureField, PurchaseReceipt } from "./tools.js";
 import type { PrincipalSignKind } from "./world.js";
 
@@ -67,12 +72,14 @@ export interface EngineOpenOptions {
 }
 
 export interface RuntimeCheckpoint {
-  readonly actorKey: SigningKey;
+  readonly actorKey?: SigningKey;
   readonly ownerKey?: SigningKey;
   readonly mandate: string;
   readonly representation?: string;
   readonly state: string;
   readonly entries: readonly LedgerEntry[];
+  readonly ledgerFrom?: number;
+  readonly ledgerThrough?: number;
 }
 
 export interface PausedPurchase {
@@ -82,6 +89,7 @@ export interface PausedPurchase {
   readonly invoice: string;
   readonly payment?: string;
   readonly chatId?: string;
+  readonly merchantProof?: Pick<SigningKey, "kid" | "alg" | "publicJwk">;
 }
 
 export interface SettledPurchase {
@@ -89,6 +97,8 @@ export interface SettledPurchase {
   readonly receiptJws: string;
   readonly chatId?: string;
   readonly at: string;
+  readonly savedHistory?: boolean;
+  readonly restored?: boolean;
 }
 
 export interface TraceCheckpoint {
@@ -242,8 +252,10 @@ export async function runtimeCursor(saved?: RuntimeCheckpoint): Promise<RuntimeC
     (saved.representation !== undefined && typeof saved.representation !== "string")
   )
     corrupt();
-  await verifyKey(saved.actorKey);
-  if (saved.actorKey.alg !== "EdDSA") corrupt();
+  if (saved.actorKey) {
+    await verifyKey(saved.actorKey);
+    if (saved.actorKey.alg !== "EdDSA") corrupt();
+  }
   if (saved.ownerKey) {
     await verifyKey(saved.ownerKey);
     if (saved.ownerKey.alg !== "EdDSA") corrupt();
@@ -252,11 +264,66 @@ export async function runtimeCursor(saved?: RuntimeCheckpoint): Promise<RuntimeC
   const restored = state.load();
   const head = restored.ledgerAuditHead;
   if (!head) corrupt();
-  return new RuntimeCursor(
-    state,
-    MemoryLedger.from(saved.entries, { expectedHead: head }),
-    restored,
-  );
+  const ledger = MemoryLedger.from(saved.entries, { expectedHead: head });
+  const cursor = new RuntimeCursor(state, ledger, restored, saved.ledgerFrom);
+  cursor.restoreLedgerState(restored, saved.mandate);
+  return cursor;
+}
+
+interface CheckpointEvidence {
+  readonly totals: Record<string, number>;
+  readonly revocations: RuntimeState["revokedMandates"];
+  readonly grant?: LedgerEntry;
+  readonly verification?: LedgerEntry;
+  readonly verificationMaterial?: Record<string, string>;
+}
+
+function ledgerEvidence(entries: readonly LedgerEntry[], prior?: CheckpointEvidence) {
+  const totals = new Map(Object.entries(prior?.totals ?? {}));
+  const revocations = new Map(prior?.revocations.map((entry) => [entry.id, entry]));
+  const verificationMaterial = new Map(Object.entries(prior?.verificationMaterial ?? {}));
+  for (const { record, at } of entries) {
+    if (record.producer === "core") continue;
+    if (
+      record.type === "verification" &&
+      record.outcome === "valid" &&
+      typeof record.attributedTo === "string" &&
+      typeof record.verificationMaterial === "string"
+    )
+      verificationMaterial.set(record.attributedTo, record.verificationMaterial);
+    if (
+      record.type === "payment-reserved" &&
+      typeof record.period === "string" &&
+      typeof record.amountMinor === "number" &&
+      Number.isSafeInteger(record.amountMinor) &&
+      record.amountMinor > 0
+    ) {
+      const total = (totals.get(record.period) ?? 0) + record.amountMinor;
+      if (!Number.isSafeInteger(total)) corrupt();
+      totals.set(record.period, total);
+    }
+    if (
+      record.type === "mandate-revoked" &&
+      typeof record.mandate === "string" &&
+      typeof record.digest === "string" &&
+      typeof record.version === "number" &&
+      Number.isSafeInteger(record.version)
+    ) {
+      const previous = revocations.get(record.mandate);
+      if (!previous || previous.version <= record.version)
+        revocations.set(record.mandate, {
+          id: record.mandate,
+          digest: record.digest,
+          version: record.version,
+          at,
+        });
+    }
+  }
+  return {
+    totals: Object.fromEntries(totals),
+    revocations: [...revocations.values()],
+    verificationMaterial: Object.fromEntries(verificationMaterial),
+  };
 }
 
 function evidenceDigest({ at: _at, ...record }: { type: string; at?: unknown }): string {
@@ -264,7 +331,7 @@ function evidenceDigest({ at: _at, ...record }: { type: string; at?: unknown }):
 }
 
 function mandateEvidence(
-  ledger: MemoryLedger,
+  entries: readonly LedgerEntry[],
   grant: LedgerEntry | undefined,
   mandate: string | undefined,
   representation: string | undefined,
@@ -277,40 +344,143 @@ function mandateEvidence(
   )
     return;
   const protectedObject = digestContent(mandate);
-  const verification = ledger
-    .entries()
-    .findLast(
-      ({ record }) =>
-        record.type === "verification" &&
-        record.outcome === "valid" &&
-        record.protectedObject === protectedObject,
-    );
+  const verification = entries.findLast(
+    ({ record }) =>
+      record.type === "verification" &&
+      record.outcome === "valid" &&
+      record.protectedObject === protectedObject,
+  );
   if (verification) return { grant, verification };
 }
 
-class RuntimeCursor {
+export class RuntimeCursor {
   #head: LedgerHead;
   #stateHead?: LedgerHead;
   #restored?: RuntimeState;
   #revision: number;
+  #base: LedgerHead & { readonly record?: LedgerEntry["record"] };
+  #evidence?: CheckpointEvidence;
 
   constructor(
     readonly state: MemoryStateStore,
     readonly ledger: MemoryLedger,
     restored?: RuntimeState,
+    ledgerFrom = 1,
   ) {
     this.#head = restored ? ledger.head() : LEDGER_GENESIS;
     this.#revision = restored ? state.revision : -1;
     this.#stateHead = restored?.ledgerAuditHead;
     this.#restored = restored;
+    const boundary =
+      ledgerFrom > 1 ? ledger.entries().find(({ seq }) => seq === ledgerFrom) : undefined;
+    if (
+      ledgerFrom > 1 &&
+      (boundary?.record.type !== "ledger-checkpoint" ||
+        boundary.record.producer === "core" ||
+        boundary.record.lastPrunedSeq !== ledgerFrom - 1 ||
+        boundary.record.lastPrunedHash !== boundary.prev ||
+        !boundary.record.errandEvidence)
+    )
+      corrupt();
+    this.#base = boundary ?? LEDGER_GENESIS;
+    this.#evidence = boundary?.record.errandEvidence as CheckpointEvidence | undefined;
   }
 
-  async createRuntime({
-    savedGrant,
-    ...options
-  }: Omit<AgentRuntimeOptions, "ledger" | "store"> & {
-    savedGrant: LedgerEntry | undefined;
-  }): Promise<AgentRuntime> {
+  restoreLedgerState(state: RuntimeState, signedMandate: string): void {
+    const { totals, revocations } = ledgerEvidence(
+      this.ledger.entriesSince(this.#base),
+      this.#evidence,
+    );
+    const grant = this.mandateGrant;
+    // Preserve the existing discard path for an inconsistent active revocation.
+    if (
+      revocations.some(
+        ({ digest }) =>
+          digest === grant?.record.digest &&
+          !state.revokedMandates?.some((entry) => entry.digest === digest),
+      )
+    )
+      corrupt();
+    state.paymentTotals = totals;
+    state.revokedMandates = revocations;
+    const mandate = signedMandate ? decodeJwt(signedMandate) : undefined;
+    state.mandateVersions =
+      typeof mandate?.id === "string" &&
+      typeof mandate.version === "number" &&
+      grant?.record.digest === digestOf(mandate)
+        ? { [mandate.id]: { version: mandate.version, digest: String(grant.record.digest) } }
+        : {};
+  }
+
+  get mandateGrant(): LedgerEntry | undefined {
+    return (
+      this.ledger
+        .entriesSince(this.#base)
+        .findLast(
+          ({ record }) =>
+            record.type === "grant" &&
+            record.kind === "owner-mandate" &&
+            record.producer !== "core",
+        ) ?? this.#evidence?.grant
+    );
+  }
+
+  verifiedKey(subject: string, kid: string): boolean {
+    return (
+      this.#evidence?.verificationMaterial?.[subject] === kid ||
+      this.ledger
+        .entriesSince(this.#base)
+        .some(
+          ({ record }) =>
+            record.type === "verification" &&
+            record.producer !== "core" &&
+            record.outcome === "valid" &&
+            record.attributedTo === subject &&
+            record.verificationMaterial === kid,
+        )
+    );
+  }
+
+  #startupEvidence(mandate: string | undefined, representation: string | undefined) {
+    const entries = this.ledger.entriesSince(this.#base);
+    const prior = this.#evidence?.verification;
+    return mandateEvidence(
+      prior ? [prior, ...entries] : entries,
+      this.mandateGrant,
+      mandate,
+      representation,
+    );
+  }
+
+  prepareCheckpoint(at: string, mandate: string, representation?: string): void {
+    const head = this.ledger.head();
+    if (head.seq - this.#base.seq < LEDGER_CHECKPOINT_INTERVAL) return;
+    const retained = this.ledger.entriesSince(this.#base);
+    const evidence: CheckpointEvidence = {
+      ...ledgerEvidence(retained, this.#evidence),
+      ...this.#startupEvidence(mandate, representation),
+    };
+    const implementation =
+      retained.findLast(({ record }) => record.type === "implementation-statement") ??
+      this.#base.record?.implementation;
+    // The reference engine verifies this boundary when opening a retained ledger.
+    // IndexedDB still keeps the entire original chain for history reads.
+    this.#base = this.ledger.append(
+      {
+        type: "ledger-checkpoint",
+        lastPrunedSeq: head.seq,
+        lastPrunedHash: head.hash,
+        ...(implementation ? { implementation } : {}),
+        errandEvidence: evidence,
+      },
+      at,
+    );
+    this.#evidence = evidence;
+  }
+
+  async createRuntime(
+    options: Omit<AgentRuntimeOptions, "ledger" | "store">,
+  ): Promise<AgentRuntime> {
     const { state, ledger } = this;
     const store: AgentRuntimeOptions["store"] = {
       load: () => {
@@ -325,12 +495,7 @@ class RuntimeCursor {
       },
       close: () => state.close(),
     };
-    let evidence = mandateEvidence(
-      ledger,
-      savedGrant,
-      options.mandateJws,
-      options.mandateRepresentationJws,
-    );
+    let evidence = this.#startupEvidence(options.mandateJws, options.mandateRepresentationJws);
     if (!evidence) return AgentRuntime.create({ ...options, store, ledger });
     const startupLedger: AgentRuntimeOptions["ledger"] = {
       reloaded: ledger.reloaded,
@@ -378,6 +543,8 @@ class RuntimeCursor {
       mandate,
       ...(representation === undefined ? {} : { representation }),
       entries: this.ledger.entriesSince(this.#head),
+      ...(this.#base.seq > 0 ? { ledgerFrom: this.#base.seq } : {}),
+      ledgerThrough: this.ledger.head().seq,
       ...(this.state.revision !== this.#revision ? { state: this.state.snapshot() } : {}),
     };
   }

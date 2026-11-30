@@ -121,6 +121,7 @@ const fields = (value: unknown): Record<string, unknown> | undefined =>
 const ENGINE_KEY = "engine";
 const CONTROL_KEY = "engine-control";
 const LEDGER_PREFIX = "engine-ledger:";
+export const LEDGER_CHECKPOINT_INTERVAL = 1_024;
 const ledgerRange = () => IDBKeyRange.bound(LEDGER_PREFIX, "engine-ledger;", false, true);
 const ledgerKey = (runtime: string, seq: number) =>
   `${LEDGER_PREFIX}${JSON.stringify([runtime, seq])}`;
@@ -181,6 +182,8 @@ export interface SavedChat {
 
 export interface EngineStorage {
   load(): Promise<StoredEngine>;
+  /** Load the verified runtime's retained suffix when a ledger checkpoint is available. */
+  loadCheckpoint?(): Promise<StoredEngine>;
   /** Read control and checkpoint metadata without loading the history. */
   loadControl(): Promise<StoredEngine>;
   /** Read the control generation without cloning the checkpoint after a commit. */
@@ -236,6 +239,28 @@ function restoreLedgerRows(
   };
 }
 
+function ledgerSuffix(snapshot: Record<string, unknown> | undefined) {
+  const runtimes = fields(snapshot?.runtimes);
+  if (snapshot?.version !== 3 || !runtimes) return;
+  if (!Object.values(runtimes).some((runtime) => fields(runtime)?.ledgerFrom !== undefined)) return;
+  return Object.entries(runtimes).map(([id, runtime]) => {
+    const data = fields(runtime);
+    const from = data?.ledgerFrom ?? 1;
+    const through = data?.ledgerThrough;
+    if (
+      typeof from !== "number" ||
+      !count(from) ||
+      from === 0 ||
+      typeof through !== "number" ||
+      !count(through) ||
+      through < from ||
+      through - from >= LEDGER_CHECKPOINT_INTERVAL
+    )
+      throw new Error("Invalid retained ledger bounds");
+    return { id, from, through };
+  });
+}
+
 /** Runtime checkpoints have their own rows, independent of the legacy gate snapshot. */
 export function indexedDbEngineStorage(
   demoMode: boolean,
@@ -256,7 +281,7 @@ export function indexedDbEngineStorage(
   async function transaction<T>(
     mode: IDBTransactionMode,
     use: (saved: StoredEngine, control: EngineControl, store: IDBObjectStore) => T,
-    includeLedger = false,
+    includeLedger: boolean | "checkpoint" = false,
   ): Promise<T> {
     const db = await connect();
     return new Promise<T>((resolve, reject) => {
@@ -269,16 +294,13 @@ export function indexedDbEngineStorage(
       const checkpointRead = store.get(ENGINE_KEY);
       const controlRead = store.get(CONTROL_KEY);
       const old = includeLedger ? store.get(LEGACY_KEY) : undefined;
-      const keys = includeLedger ? store.getAllKeys(ledgerRange()) : undefined;
-      const entries = includeLedger ? store.getAll(ledgerRange()) : undefined;
-      const reads = [
-        checkpointRead,
-        controlRead,
-        ...(old ? [old] : []),
-        ...(keys && entries ? [keys, entries] : []),
-      ];
+      const reads = [checkpointRead, controlRead, ...(old ? [old] : [])];
       let remaining = reads.length;
       let result: T;
+      const fail = (error: unknown) => {
+        reject(error);
+        tx.abort();
+      };
       const ready = () => {
         if (--remaining) return;
         try {
@@ -287,7 +309,7 @@ export function indexedDbEngineStorage(
           const parsed = readEngineControl(raw);
           const control = parsed ?? { generation: 0 };
           const snapshot = fields(row?.snapshot);
-          let invalid =
+          const invalid =
             (parsed === undefined && controlRead.result !== undefined) ||
             (checkpointRead.result === undefined
               ? control.checkpoint !== undefined
@@ -295,37 +317,84 @@ export function indexedDbEngineStorage(
                 control.checkpoint === undefined ||
                 snapshot.generation !== control.checkpoint ||
                 fields(snapshot.principal)?.kid !== control.principalKid);
-          let restored = row?.snapshot;
-          if (!invalid && keys && entries) {
-            if (snapshot?.version === 3) {
-              try {
-                restored = restoreLedgerRows(snapshot, keys.result, entries.result);
-              } catch {
-                restored = undefined;
-              }
-              invalid = restored === undefined;
-            } else if (keys.result.length !== 0) {
-              invalid = true;
+          const finish = (restored: unknown, invalid: boolean) => {
+            try {
+              result = use(
+                {
+                  generation: control.generation,
+                  principalKid: control.principalKid,
+                  legacy: old?.result !== undefined,
+                  snapshot: restored,
+                  invalid,
+                  halted: control.halted === true,
+                  stopped: raw?.stopped === true,
+                  interrupted: control.interrupted === true,
+                  stops: control.stops ?? [],
+                },
+                control,
+                store,
+              );
+            } catch (error) {
+              fail(error);
+            }
+          };
+          if (invalid || !includeLedger) {
+            finish(row?.snapshot, invalid);
+            return;
+          }
+          function restore(keys: IDBValidKey[], entries: unknown[]) {
+            if (snapshot?.version !== 3) {
+              finish(row?.snapshot, keys.length !== 0);
+              return;
+            }
+            let restored: Record<string, unknown> | undefined;
+            try {
+              restored = restoreLedgerRows(snapshot, keys, entries);
+            } catch {
+              // Invalid ledger rows use the existing discarded-checkpoint path.
+            }
+            finish(restored, restored === undefined);
+          }
+          if (includeLedger === "checkpoint") {
+            let suffix: ReturnType<typeof ledgerSuffix>;
+            try {
+              suffix = ledgerSuffix(snapshot);
+            } catch {
+              finish(row?.snapshot, true);
+              return;
+            }
+            if (suffix) {
+              const size = suffix.reduce((sum, { through }) => sum + through, 0);
+              const keys = suffix.flatMap(({ id, from, through }) =>
+                Array.from({ length: through - from + 1 }, (_, index) =>
+                  ledgerKey(id, from + index),
+                ),
+              );
+              const countRows = store.count(ledgerRange());
+              const entries = keys.map((key) => store.get(key));
+              let remaining = entries.length + 1;
+              const loaded = () => {
+                if (--remaining) return;
+                if (countRows.result === size)
+                  restore(
+                    keys,
+                    entries.map((request) => request.result),
+                  );
+                else finish(row?.snapshot, true);
+              };
+              countRows.onsuccess = loaded;
+              for (const request of entries) request.onsuccess = loaded;
+              return;
             }
           }
-          result = use(
-            {
-              generation: control.generation,
-              principalKid: control.principalKid,
-              legacy: old?.result !== undefined,
-              snapshot: restored,
-              invalid,
-              halted: control.halted === true,
-              stopped: raw?.stopped === true,
-              interrupted: control.interrupted === true,
-              stops: control.stops ?? [],
-            },
-            control,
-            store,
-          );
+          const keys = store.getAllKeys(ledgerRange());
+          const entries = store.getAll(ledgerRange());
+          let remaining = 2;
+          keys.onsuccess = entries.onsuccess = () => {
+            if (!--remaining) restore(keys.result, entries.result);
+          };
         } catch (error) {
-          reject(error);
-          tx.abort();
+          fail(error);
         }
       };
       for (const read of reads) read.onsuccess = ready;
@@ -360,6 +429,7 @@ export function indexedDbEngineStorage(
         store.put({ kid, chat }, CHAT_KEY);
       }),
     load: () => transaction("readonly", (saved) => saved, true),
+    loadCheckpoint: () => transaction("readonly", (saved) => saved, "checkpoint"),
     loadControl: () => transaction("readonly", (saved) => saved),
     loadGeneration: async () =>
       readEngineControl(fields(await readRow(CONTROL_KEY)))?.generation ?? 0,

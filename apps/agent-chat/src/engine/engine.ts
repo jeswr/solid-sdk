@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney } from "@jeswr/agent-consent";
+import { decodeJwt } from "jose";
 import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
 import type { Authorize, EngineOpenOptions, SettledPurchase } from "./host/persist.js";
 import { ruleViews } from "./host/rule-views.js";
@@ -182,14 +183,50 @@ export class Engine {
       !saved.chats.some((chat) => chat?.id === saved.activeChat)
     )
       return;
-    const activity = saved.activity.map((entry) =>
-      entry.authority === "You completed a face check"
-        ? { ...entry, authority: "Simulated face check" }
-        : entry,
+    const records = saved.activity.some(({ consentJws }) => consentJws)
+      ? (await host.exportRecords())?.records
+      : undefined;
+    if (kid !== host.deviceKid || this.#closed) return;
+    const signed = new Set(records);
+    const receipts = new Map(
+      host
+        .receipts()
+        .filter(({ savedHistory }) => !savedHistory)
+        .map(({ receipt }) => [receipt.orderRef, receipt]),
     );
-    const chat = { ...saved, activity, usedLive: host.usedLive || saved.usedLive === true };
+    const activity = saved.activity.map(({ savedHistory: _history, consentJws, ...entry }) => {
+      const verified =
+        !!consentJws &&
+        signed.has(consentJws) &&
+        !!entry.digest &&
+        decodeJwt(consentJws).actionDigest === entry.digest &&
+        (!entry.orderRef || receipts.has(entry.orderRef));
+      return {
+        ...entry,
+        ...(entry.authority === "You completed a face check"
+          ? { authority: "Simulated face check" }
+          : {}),
+        ...(verified ? { consentJws } : { savedHistory: true }),
+      };
+    });
+    const chats = saved.chats.map((chat: Chat) => ({
+      ...chat,
+      messages: chat.messages.map((message) => {
+        if (message.type === "limit-chip") return { ...message, savedHistory: true };
+        if (message.type !== "receipt") return message;
+        const { savedHistory: _history, ...rest } = message;
+        const receipt = receipts.get(message.orderRef);
+        return receipt &&
+          receipt.store === message.store &&
+          JSON.stringify(receipt.items) === JSON.stringify(message.items) &&
+          JSON.stringify(receipt.total) === JSON.stringify(message.total)
+          ? { ...rest, authority: "" }
+          : { ...rest, savedHistory: true };
+      }),
+    }));
+    const chat = { ...saved, activity, chats, usedLive: host.usedLive || saved.usedLive === true };
     if (
-      activity.some((entry, index) => entry !== saved.activity[index]) &&
+      saved.activity.some((entry) => entry.authority === "You completed a face check") &&
       kid &&
       !readOnly &&
       !host.readOnly
@@ -582,7 +619,7 @@ export class Engine {
     const kid = this.#sessionKid;
     const host = this.#getHost();
     const trace =
-      "compactTrace" in host ? await host.compactTrace() : compactTrace(await host.trace());
+      "compactTrace" in host ? await host.compactTrace() : compactTrace(await host.trace(true));
     if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
     return trace;
   }
@@ -592,7 +629,7 @@ export class Engine {
     if ("activityChecks" in host) return host.activityChecks(entry);
     this.#trace ??= host.trace();
     const { events } = await this.#trace;
-    return traceChecks(events, entry);
+    return traceChecks(events, entry, host.savedTraceThrough);
   }
 
   setCore(core: EngineState["core"]) {
@@ -740,7 +777,7 @@ export class Engine {
     if (progress.intervention) this.#blocked(chatId, progress.intervention);
   }
 
-  #projectReceipt({ receipt, receiptJws, chatId, at }: SettledPurchase) {
+  #projectReceipt({ receipt, receiptJws, chatId, at, savedHistory, restored }: SettledPurchase) {
     if (this.#state.activity.some(({ orderRef }) => orderRef === receipt.orderRef)) return;
     const recordId = receipt.orderRef;
     const entry: ActivityEntry = {
@@ -752,14 +789,23 @@ export class Engine {
       detail: formatMoney(receipt.total),
       orderRef: receipt.orderRef,
       receiptJws,
+      ...(restored ? { savedHistory: true } : {}),
     };
     const lines: ChatMessage[] = [
-      { type: "receipt", ...receipt, authority: "", recordId, id: recordId, at },
+      {
+        type: "receipt",
+        ...receipt,
+        authority: "",
+        recordId,
+        id: recordId,
+        at,
+        ...(savedHistory ? { savedHistory } : {}),
+      },
     ];
     const limit = this.#state.rules.find(
       ({ store, kind }) => receipt.storeId === store && kind === "monthly",
     );
-    if (limit)
+    if (limit && !savedHistory)
       lines.push(
         this.#stamp({
           type: "limit-chip",
