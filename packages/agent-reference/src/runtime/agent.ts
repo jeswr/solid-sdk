@@ -7111,12 +7111,6 @@ export class AgentRuntime {
     msg: Extract<AnyMessage, { kind: "refuse" | "challenge" | "unsupported" | "indeterminate" }>,
   ) {
     const notice = peerConfigurationNotice(msg);
-    if (
-      (msg.kind === "refuse" || msg.kind === "unsupported") &&
-      msg.body.accepted?.length &&
-      notice?.body.accepted?.length === 0
-    )
-      this.reject("unsupported-configuration", "The peer listed no known configuration.");
     const admission = await this.admission?.complete(conv, msg);
     if (admission && !admission.ok)
       return {

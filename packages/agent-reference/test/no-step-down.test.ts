@@ -865,18 +865,15 @@ it("lists accepted configurations when signed discovery has no configuration in 
 });
 
 it.each([
-  { known: true, disposition: "accepted" },
-  { known: false, disposition: "rejected" },
-] as const)("handles a signed acceptance list with unknown IDs and known=$known", async ({
-  known,
-  disposition,
-}) => {
+  { known: [CONFIG_ED25519, CONFIG_PUBLIC] },
+  { known: [] },
+])("closes on a signed acceptance list with unknown IDs and known=$known", async ({ known }) => {
   const f = await controlsFixture();
   const onClosed = vi.fn();
   const runtime = await f.make({ handlers: [{ ...f.handler, onClosed }] });
   const request = required((await f.start(runtime)).outbound[0]);
   const unknown = "urn:configuration:peer-only";
-  const accepted = known ? [unknown, CONFIG_ED25519] : [unknown];
+  const accepted = [unknown, ...known];
   const notice: Message<"unsupported"> = {
     ...f.message(1),
     kind: "unsupported",
@@ -890,9 +887,8 @@ it.each([
     verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
     created: notice.createdAt,
   });
-  expect(await runtime.receive(wire)).toMatchObject(
-    known ? { disposition, admitted: true } : { disposition, reason: "unsupported-configuration" },
-  );
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "accepted", admitted: true });
+  expect(runtime.conversation(request.conversation)?.phase).toBe("unsupported");
   const arrival = required(
     f.trace
       .events()
@@ -902,22 +898,55 @@ it.each([
     accepted: expect.arrayContaining(accepted),
   });
   expect(f.store.load().knownIdentifiers[notice.conversation]).not.toContain(unknown);
-  if (known) {
-    expect(arrival.packet?.layers.content.untrusted).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ text: unknown })]),
-    );
-    expect(onClosed).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.objectContaining({
-          body: expect.objectContaining({ accepted: [CONFIG_ED25519] }),
-        }),
+  expect(arrival.packet?.layers.content.untrusted).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ text: unknown })]),
+  );
+  expect(onClosed).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      message: expect.objectContaining({
+        body: expect.objectContaining({ accepted: known }),
       }),
-      "unsupported",
-      "unsupported-configuration",
-    );
-  } else {
-    expect(onClosed).not.toHaveBeenCalled();
-  }
+    }),
+    "unsupported",
+    "unsupported-configuration",
+  );
+});
+
+it.each([
+  "compact JWS",
+  "JSON-LD",
+] as const)("rejects a signed %s notice with a malformed accepted configuration", async (format) => {
+  const f = await controlsFixture();
+  const onClosed = vi.fn();
+  const runtime = await f.make({ handlers: [{ ...f.handler, onClosed }] });
+  const request = required((await f.start(runtime)).outbound[0]);
+  const before = required(runtime.conversation(request.conversation));
+  const notice: Message<"unsupported"> = {
+    ...f.message(1),
+    kind: "unsupported",
+    conversation: request.conversation,
+    inReplyTo: request.id,
+    body: {
+      ref: request.id,
+      reason: "unsupported-configuration",
+      accepted: [CONFIG_ED25519, "not an IRI"],
+    },
+  };
+  const wire =
+    format === "compact JWS"
+      ? await craftSigned(f.peer, notice)
+      : await writeMessagePacket(MessageNode.toNode(notice), {
+          suite: "jws",
+          key: f.peer.actorKey,
+          verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+          created: notice.createdAt,
+        });
+  expect(await runtime.receive(wire)).toMatchObject({
+    disposition: "rejected",
+    reason: "malformed",
+  });
+  expect(runtime.conversation(request.conversation)).toEqual(before);
+  expect(onClosed).not.toHaveBeenCalled();
 });
 
 it("closes the initiating conversation on a signed refusal with no floor-compatible alternatives", async () => {
@@ -979,6 +1008,12 @@ it("closes the initiating conversation on a signed refusal with no floor-compati
 
 it.each([
   { kind: "refuse", accepted: [], reason: "unsupported-configuration", phase: "refused" },
+  {
+    kind: "refuse",
+    accepted: ["urn:configuration:peer-only"],
+    reason: "unsupported-configuration",
+    phase: "refused",
+  },
   { kind: "unsupported", accepted: [], reason: "unsupported-configuration", phase: "unsupported" },
   {
     kind: "indeterminate",

@@ -28,26 +28,42 @@ const deposits = ["mortgage-deposit", "mortgage-deposit-missing-attestation"];
 const north = "https://northbank.example/#org";
 const harbour = "https://harbourbank.example/#org";
 const lantern = "https://lanternbank.example/#org";
+const paywell = "https://paywell.example/#org";
 const depositRule = "urn:rule:mortgage:deposit-total";
+const depositParticipants = [
+  harbour,
+  lantern,
+  north,
+  "https://northbank.example/#deposit-computation",
+];
+const jointClaims = ["message", "keys", "count", "sum"].map((kind) => ({
+  kind: `joint.${kind}`,
+  sources: kind === "count" || kind === "sum" ? [harbour, lantern] : depositParticipants,
+  methods: ["recorded-by-authority"],
+  maxAgeDays: 30,
+}));
 const lenderEvidence = (events: readonly TraceEvent[]) =>
   events
     .filter((event) => event.agent === "north-agent" && event.kind === "message-in")
     .flatMap((event) => (event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? []);
 
 it.each([
-  "mortgage-income-answer",
-  ...deposits,
-])("%s keeps the shared mortgage claim rules in order", (id) => {
+  {
+    id: "mortgage-income-answer",
+    specific: { kind: "income.gross.annual", sources: [paywell], maxAgeDays: 92 },
+    extra: [],
+  },
+  ...deposits.map((id) => ({
+    id,
+    specific: { kind: "deposit.total", sources: [], maxAgeDays: 30 },
+    extra: jointClaims,
+  })),
+])("$id keeps the shared mortgage claim list with its own additions", ({ id, specific, extra }) => {
   const { profile, scenario } = loadCase(root, id);
   const claims = scenario.profileChange?.claims;
-  if (!Array.isArray(claims)) throw new Error(`Missing copied claim list: ${id}`);
+  expect(profile.id).toBe("mortgage");
   expect(profile.claims.length).toBeGreaterThan(0);
-  const sharedKinds = new Set(profile.claims.map(({ kind }) => kind));
-  expect(
-    (claims as JsonObject[]).filter(
-      ({ kind }) => typeof kind === "string" && sharedKinds.has(kind),
-    ),
-  ).toEqual(profile.claims);
+  expect(claims).toEqual([{ ...specific, methods: ["derived"] }, ...profile.claims, ...extra]);
 });
 
 function compareOutline(file: string, trace: TraceFile) {
@@ -94,7 +110,7 @@ it.each([
       expect(lenderEvidence(trace.events)).toEqual([
         expect.objectContaining({
           claimType: "income.gross.annual",
-          issuer: "https://paywell.example/#org",
+          issuer: paywell,
           value: 90000,
           derivation: expect.objectContaining({
             assurance: "by-source",
@@ -153,14 +169,16 @@ it.each(deposits)("%s matches its outline on two verified reads and any live run
     ).toBe(false);
   }
   const registry = await availableAdapters();
+  const [live] = await runScenario(profile, scenario, { registry });
   if (registry.jointProtocols.has("sparq-aggregate/1")) {
-    const [live] = await runScenario(profile, scenario, { registry });
     expect(live?.actual).toEqual(first.actual);
     if (!live?.trace) throw new Error(`Missing live aggregate trace: ${id}`);
     compareOutline(first.trace, live.trace);
     console.info(`${id}: verified recording and live sparq-aggregate/1 run checked`);
   } else {
-    console.info(`${id}: verified recording checked. Live sparq-aggregate/1 adapter unavailable.`);
+    expect(live?.blocked).toBe(missingAggregate);
+    expect(live?.trace).toBeUndefined();
+    console.info(`${id}: verified recording checked. Live execution blocked: ${missingAggregate}`);
   }
 }, 30_000);
 

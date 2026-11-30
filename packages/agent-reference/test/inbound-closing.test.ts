@@ -4,6 +4,49 @@ import type { Message } from "../src/core/types.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { controlsFixture, required } from "./helpers/runtime-controls.js";
+
+it.each([
+  { cite: "unknown", kind: "refuse" },
+  { cite: "another conversation", kind: "unsupported" },
+  { cite: "a description", kind: "indeterminate" },
+] as const)("rejects a closing $kind citing $cite", async ({ cite, kind }) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  try {
+    const { body: _input, ...envelope } = f.message(1);
+    const opening: Message<"describe"> = { ...envelope, kind: "describe", body: {} };
+    const response = await runtime.receive(await craftSigned(f.peer, opening));
+    expect(response).toMatchObject({ disposition: "accepted", phase: "described" });
+    const description = required(response.outbound[0]);
+    expect(description.message.kind).toBe("description");
+    const otherEnvelope = f.message(2);
+    const other: Message<"describe"> = { ...otherEnvelope, kind: "describe", body: {} };
+    expect(await runtime.receive(await craftSigned(f.peer, other))).toMatchObject({
+      disposition: "accepted",
+      phase: "described",
+    });
+    const before = structuredClone(required(runtime.conversation(opening.conversation)));
+    const refs = {
+      unknown: "urn:msg:unknown",
+      "another conversation": other.id,
+      "a description": description.id,
+    };
+    const ref = refs[cite];
+    const notice: Message<typeof kind> = {
+      ...opening,
+      id: "urn:msg:closing",
+      kind,
+      inReplyTo: ref,
+      body: { ref, reason: "not-authorised" },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, notice));
+    expect(result).toMatchObject({ disposition: "rejected", reason: "protocol-violation" });
+    expect(runtime.conversation(opening.conversation)).toEqual(before);
+  } finally {
+    runtime.close();
+  }
+});
 
 it("refuses a signed closing notice without changing the conversation", async () => {
   const now = () => new Date("2026-10-19T08:00:00Z");

@@ -351,16 +351,30 @@ export function transition(
       };
       break;
     }
-    case "refuse": {
-      if (phase === "open" || phase === "discovering") {
-        return fail("protocol-violation", `nothing to refuse in ${phase}`);
-      }
-      next = { ...base, phase: "refused", closedReason: message.body.reason };
-      break;
-    }
+    case "refuse":
     case "unsupported":
     case "indeterminate": {
-      next = { ...base, phase: message.kind, closedReason: message.body.reason };
+      if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
+        return fail("protocol-violation", `nothing to refuse in ${phase}`);
+      }
+      if (
+        direction === "in" &&
+        !state.history.some(
+          ({ id, kind }) =>
+            id === message.body.ref &&
+            (kind === "describe" || kind === "propose" || kind === "invoke"),
+        )
+      ) {
+        return fail(
+          "protocol-violation",
+          "closing notice must refer to a request in this conversation",
+        );
+      }
+      next = {
+        ...base,
+        phase: message.kind === "refuse" ? "refused" : message.kind,
+        closedReason: message.body.reason,
+      };
       break;
     }
     case "invoke": {
