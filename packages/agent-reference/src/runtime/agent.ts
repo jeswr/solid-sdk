@@ -1263,10 +1263,6 @@ export class AgentRuntime {
   }
 
   static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
-    const taskId = options.gates?.taskId;
-    if (taskId !== undefined && !paymentTaskBudgetSchema.shape.task.safeParse(taskId).success)
-      throw new TypeError("gates.taskId must be a valid IRI of 3 to 512 characters.");
-
     const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
@@ -8124,7 +8120,7 @@ export class AgentRuntime {
         [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])],
         overBudget && intent.action === "pay"
           ? {
-              task: this.options.gates?.taskId ?? owner,
+              task: budgetTaskIri(this.options.gates?.taskId ?? owner),
               maxSteps: this.limits.maxStepsPerTask,
               maxActions: this.limits.maxActionsPerTaskWindow,
               actionWindowMs: this.limits.actionWindowMs,
@@ -12447,4 +12443,14 @@ function registerAnswers(
     });
   }
   return out;
+}
+
+/**
+ * The task a signed budget exception names. A configured task ID that is not an IRI (the
+ * daemon uses plain ids) is mapped to a stable derived URN, so the exception stays signable.
+ */
+function budgetTaskIri(task: string): string {
+  return paymentTaskBudgetSchema.shape.task.safeParse(task).success
+    ? task
+    : derivedUrn("task", task);
 }

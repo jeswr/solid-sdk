@@ -35,3 +35,11 @@ Read-only linked replay matched the committed P6 verdicts and held-payment asks 
 Every Vitest invocation used `--maxWorkers=1`.
 
 Errand used the compiled reference package from this worktree. The app's missing local dependency links were supplied from the same-commit checkout. Six tests in the initial run failed to load Ajv from `solid-mcp`. Linking the locked Ajv from the local package store let both affected suites pass all 24 tests, followed by the clean full run with coverage. The temporary dependency links were removed after verification.
+
+## CI follow-up (lead)
+
+The startup rejection of a non-IRI `gates.taskId` broke the agent daemon, which uses plain
+`task-<hex>` ids for gate memory. The runtime no longer rejects them at startup; instead a budget
+exception names `derivedUrn("task", taskId)` when the configured id is not an IRI, so the
+exception stays signable and the daemon keeps its ids. `test/task-budget.test.ts` now pins that
+such ids start.

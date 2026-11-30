@@ -4,12 +4,12 @@ import { controlsFixture, principal, required } from "./helpers/runtime-controls
 
 it.each([
   "relative-task",
+  "task-0123abcd",
   "urn:task#first#second",
-  "",
-])("rejects an invalid configured task ID at startup (%j)", async (taskId) => {
+])("starts with a configured task ID that is not an IRI (%j)", async (taskId) => {
   const f = await controlsFixture();
-  await expect(f.make({ gates: { taskId } })).rejects.toThrow("gates.taskId must be a valid IRI");
-  expect(f.ledger.entries()).toEqual([]);
+  // Plain task ids (the daemon's task-<hex>) stay valid; a budget exception names a derived URN.
+  await expect(f.make({ gates: { taskId } })).resolves.toBeDefined();
 });
 
 it("persists the step budget and gives another task a fresh budget", async () => {
