@@ -31,11 +31,17 @@ import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/c
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { generateKeyPairForSuite } from "@jeswr/solid-vc";
+import { randomUUID } from "crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installGateMandate, type OutboundMapping } from "../src/gate.js";
+import {
+  inspectGateDecisionMismatch,
+  installGateMandate,
+  type OutboundMapping,
+  resolveGateDecisionMismatch,
+} from "../src/gate.js";
 import * as daemon from "../src/index.js";
 import { createOutboundGate } from "../src/outbound.js";
 import { createMemoryPod, createMemoryState, createTestMemory } from "../src/testing.js";
@@ -644,6 +650,54 @@ it("recovers a released receipt as a stop when no ledger write succeeds after it
   } finally {
     await f.close();
   }
+});
+
+it("refuses to resolve outbound records that carry no replay key", async () => {
+  const f = await fixture();
+  const directory = f.options.directory;
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("crashed before the release decision");
+  const transaction = randomUUID();
+  const unkeyed = <T extends { readonly type: string; readonly binding: string }>(record: T) => {
+    const { replayKey: _key, ...rest } = record as T & { replayKey?: unknown };
+    return rest as T;
+  };
+  const writes = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(function (this: AgentRuntime, record) {
+      if (record.direction !== "out") return commit.call(this, record);
+      if (record.type === "suite-gate-decision") return Promise.reject(crash);
+      if (record.type === "suite-gate-attempt") return commit.call(this, unkeyed(record));
+      if (record.type === "suite-gate-result" || record.type === "suite-gate-authorized")
+        return commit.call(this, { ...unkeyed(record), transaction });
+      return commit.call(this, record);
+    });
+  try {
+    await expect(f.gate.release(f.proposal)).rejects.toThrow(crash);
+  } finally {
+    writes.mockRestore();
+    await f.close();
+  }
+  const mismatch = await inspectGateDecisionMismatch(directory);
+  if (!mismatch) throw new Error("Expected a mismatch");
+  expect(mismatch.attempt).toMatchObject({ direction: "out", outcome: "stop" });
+  const ledger = join(directory, "ledger.jsonl");
+  const before = await readFile(ledger, "utf8");
+  const receipts = (await readdir(directory)).filter((name) => name.startsWith("release-"));
+  const sealed = await Promise.all(receipts.map((name) => readFile(join(directory, name), "utf8")));
+  await expect(
+    resolveGateDecisionMismatch({
+      directory,
+      expected: {
+        attempt: mismatch.attempt.transaction,
+        results: mismatch.results.map(({ transaction }) => transaction),
+      },
+    }),
+  ).rejects.toThrow("The outbound attempt has no replay key; restore from backup");
+  expect(await readFile(ledger, "utf8")).toBe(before);
+  expect(
+    await Promise.all(receipts.map((name) => readFile(join(directory, name), "utf8"))),
+  ).toEqual(sealed);
 });
 
 it("records a typed refusal when the gate cannot summarize the signed release", async () => {

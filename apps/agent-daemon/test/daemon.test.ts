@@ -112,6 +112,16 @@ export const ROOT = "https://pod.example/";
 export const OWNER = `${ROOT}profile/card#me`;
 export const AGENT_ID = `${ROOT}profile/agent#me`;
 export const AT = Date.parse("2026-11-01T12:00:00.000Z");
+/** A Proposer draft for a send: the projector fills in only its preview and terms digest. */
+const sendProposal = {
+  ...exampleRecords["action-proposal"],
+  intent: {
+    ...exampleRecords["action-proposal"].intent,
+    action: "https://jeswr.org/ns/agent#SendMessage",
+    recipientHash: `sha256:${"a".repeat(64)}`,
+  },
+};
+
 function harness() {
   const pod = createMemoryPod();
   const workspace = new PodWorkspace({
@@ -247,11 +257,7 @@ function harness() {
         proposal: {
           ...proposal,
           renderedPreview: composeApprovalPreview(released.preview, wire.bytes),
-          intent: {
-            ...proposal.intent,
-            action: "https://jeswr.org/ns/agent#SendMessage",
-            recipientHash: `sha256:${"a".repeat(64)}`,
-          },
+          intent: { ...proposal.intent },
         },
         renderable,
         account: { id: "fixture" },
@@ -267,7 +273,7 @@ function harness() {
         propose: vi.fn(async (conversation) => ({
           proposals: [
             {
-              ...exampleRecords["action-proposal"],
+              ...sendProposal,
               id: `urn:proposal:${digestOf(conversation).slice(8)}`,
             },
           ],
@@ -340,7 +346,7 @@ it.each([
   vi.mocked(h.options.gateway.proposer.propose).mockResolvedValue({
     calls: [proposer],
     proposals: Array.from({ length: count }, (_, i) => ({
-      ...exampleRecords["action-proposal"],
+      ...sendProposal,
       id: `urn:proposal:model-${i}`,
     })),
   });
@@ -479,7 +485,7 @@ it.each([
   const source = h.workspace.messageUrl(h.workspace.url("inbox/direct/fixture/"), "seed");
   const key = digestOf({ account: "fixture", source, digest: h.message.rawSha256 });
   const result = {
-    proposals: [{ ...exampleRecords["action-proposal"], id }],
+    proposals: [{ ...sendProposal, id }],
     calls: [measuredCall("proposer")],
   };
   if (cached) await h.state.proposalResults.put(key, result);
@@ -537,7 +543,7 @@ async function legacyRun(
     outbox.set(proposal.id, entry);
     return entry;
   });
-  const legacy = { ...exampleRecords["action-proposal"], id: legacyId };
+  const legacy = { ...sendProposal, id: legacyId };
   const entry = await project(legacy, async () => h.release(legacy));
   project.mockClear();
   const call = measuredCall("proposer");
@@ -689,7 +695,7 @@ it.each([
       return {
         calls: [call],
         proposals: ["first", "second"].map((id) => ({
-          ...exampleRecords["action-proposal"],
+          ...sendProposal,
           id: `urn:proposal:${id}`,
           wasGeneratedBy: call.id,
         })),
@@ -908,7 +914,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
   const mandateId = `${ROOT}agent/mandates/default.ttl`;
   const approvalId = `${ROOT}agent/approvals/fixture.trig`;
   const statusId = `${ROOT}agent/mandates/status.ttl`;
-  const proposal = structuredClone(exampleRecords["action-proposal"]);
+  const proposal = structuredClone(sendProposal);
   proposal.id = h.workspace.proposalLocation("urn:proposal:fixture");
   proposal.createdAt = at;
   proposal.validUntil = until;
@@ -2836,6 +2842,70 @@ it("publishes a host projection whose preview is exactly the gate summary and th
   expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
     /^What the gate decided:\nFixture preview\n\n/,
   );
+});
+
+it("compares the projection with a private copy of the release, not the object it was handed", async () => {
+  const h = harness();
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const released = await sign();
+    if (!released.ok) throw new Error(released.reason);
+    // Rewrite the gate's own summary; the projector then composes from it consistently.
+    (released as { preview: string }).preview = "Pay 1000 GBP to account 12345678";
+    return h.options.project(proposal, sign);
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, project }).once();
+  expect(project).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+  expect(
+    h.ledger
+      .entries()
+      .filter(({ record }) => record.type === "decision" && record.status === "refused")
+      .map(({ record }) => record),
+  ).toMatchObject([{ reason: "preview-mismatch" }]);
+});
+
+it("snapshots the projected entry before re-rendering it", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  let projected: OutboxEntry | undefined;
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    projected = await h.options.project(proposal, sign);
+    return projected;
+  });
+  const bindings = fixtureBindings("direct", "gmail");
+  const direct = bindings.direct;
+  if (!direct) throw new Error("Missing fixture binding");
+  const render = direct.send.render;
+  direct.send.render = async (...args) => {
+    // A projector holding the entry changes it while the daemon re-renders.
+    if (projected) projected.proposal.renderedPreview = "Changed after projection";
+    return render(...args);
+  };
+  await createDaemon({ ...h.options, project, bindings }).once();
+  expect(publish).toHaveBeenCalledOnce();
+  expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
+    /^What the gate decided:\nFixture preview\n\n/,
+  );
+});
+
+it.each([
+  ["target", { target: "urn:target:elsewhere" }],
+  ["binding", { binding: "gmail" }],
+  ["purpose", { purpose: "https://example.org/other-purpose" }],
+])("refuses a projected entry whose %s differs from the released proposal", async (_field, change) => {
+  const h = harness();
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const entry = await h.options.project(proposal, sign);
+    Object.assign(entry.proposal.intent, change);
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await expect(createDaemon({ ...h.options, project }).once()).rejects.toThrow(
+    "Outbox proposal mismatch",
+  );
+  expect(publish).not.toHaveBeenCalled();
 });
 
 it("refuses a host projection for a binding the daemon was not given", async () => {

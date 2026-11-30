@@ -42,12 +42,14 @@ import { mandateWindowFailure } from "@jeswr/agent-reference/mechanisms/mandate"
 import {
   LEDGER_GENESIS,
   type LedgerHead,
+  LedgerRowError,
+  readLedgerSegment,
   verifyLedgerAtHead,
 } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { randomUUID } from "crypto";
 import { constants } from "fs";
-import { lstat, open, readdir, unlink } from "fs/promises";
+import { lstat, open, readdir, readFile, rename, unlink } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 import { z } from "zod";
 import { readPrivate, syncDirectory, writePrivate } from "./local.js";
@@ -239,6 +241,12 @@ class GateCommitFault extends Error {
   }
 }
 
+async function removeIfPresent(path: string) {
+  await unlink(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+}
+
 async function verdictConfirmed(base: string, digest: string) {
   return (
     (await readPrivate(`${base}.prepared`)) === undefined &&
@@ -273,16 +281,29 @@ function fileVerdicts(directory: string): VerdictStore {
       await writePrivate(directory, name, record);
       const commit = `verdict-${hex}.commit`;
       const confirmed = `verdict-${hex}.confirmed`;
+      let fenceRemoval = false;
       try {
         // Keep the synced fence until both proof files have been synced.
         await writePrivate(directory, commit, digest);
         await writePrivate(directory, confirmed, digest);
+        fenceRemoval = true;
         await unlink(join(directory, staged));
       } catch (error) {
-        // A failed cleanup can leave both proof files visible. The fence still blocks them.
-        await unlink(join(directory, confirmed)).catch(() => {});
-        await unlink(join(directory, commit)).catch(() => {});
-        await syncDirectory(directory).catch(() => {});
+        if (!fenceRemoval) {
+          // The synced fence still blocks both proof files, so cleanup is best effort.
+          await unlink(join(directory, confirmed)).catch(() => {});
+          await unlink(join(directory, commit)).catch(() => {});
+          await syncDirectory(directory).catch(() => {});
+          throw error;
+        }
+        // The fence may be gone. Only a durable withdrawal lets this process answer.
+        try {
+          await removeIfPresent(join(directory, confirmed));
+          await removeIfPresent(join(directory, commit));
+          await syncDirectory(directory);
+        } catch (cleanup) {
+          throw new GateCommitFault(cleanup);
+        }
         throw error;
       }
       try {
@@ -510,9 +531,10 @@ const decisionMismatch =
   "Gate decision does not match its attempt; stop the daemon and run awp gate resolve-mismatch";
 
 async function recoverGateDecision(rt: GateRuntime, entries: ReferenceEntries, directory: string) {
-  const { results, result, attempt, authorized } = unfinishedDecision(entries);
+  const unfinished = unfinishedDecision(entries);
+  const { results, result, attempt, authorized } = unfinished;
   // The serialized gate never writes these. Stop for the operator rather than guess.
-  if (attempt && !indeterminateShape(attempt)) throw new Error("Malformed gate decision attempt");
+  if (malformedAttemptOf(unfinished)) throw new Error("Malformed gate decision attempt");
   if (result && attempt && result.transaction !== attempt.transaction)
     throw new Error(decisionMismatch);
   let final: PendingDecision | undefined;
@@ -757,8 +779,10 @@ export function createGate(
       );
       return { ...decision, ...receipt, digest };
     } catch (error) {
-      // A proof of unknown durability must not be answered in this process.
+      // A proof of unknown durability must not be answered in this process, and nothing may
+      // be appended after a decision write faulted: its row or checkpoint may be half-written.
       if (error instanceof GateCommitFault) throw error;
+      if (decisionFault) throw decisionFault.error;
       try {
         await event("binding-rejection", "indeterminate");
       } catch {
@@ -979,9 +1003,15 @@ function describeDecision({ binding, fields, transaction, completion }: PendingD
   };
 }
 
-function decisionMismatchOf({ result, attempt }: ReturnType<typeof unfinishedDecision>) {
+/** Every unfinished result is shown: the resolution withdraws the proof of each one. */
+function decisionMismatchOf({ results, result, attempt }: ReturnType<typeof unfinishedDecision>) {
   if (result && attempt && result.transaction !== attempt.transaction)
-    return { attempt: describeDecision(attempt), result: describeDecision(result) };
+    return { attempt: describeDecision(attempt), results: results.map(describeDecision) };
+}
+
+/** The serialized gate writes an attempt only as an indeterminate refusal or stop. */
+function malformedAttemptOf({ attempt }: ReturnType<typeof unfinishedDecision>) {
+  if (attempt && !indeterminateShape(attempt)) return describeDecision(attempt);
 }
 
 async function gateStatus(
@@ -1006,27 +1036,57 @@ async function gateStatus(
     else if (verdict) counts[verdict.outcome]++;
   }
   const decisionMismatch = decisionMismatchOf(unfinished);
+  const malformedAttempt = malformedAttemptOf(unfinished);
   return {
     peers,
     ledger: verifyLedger(ledger.entries()),
     verdicts: counts,
     uncertainDigests: [...uncertainDigests],
     ...(decisionMismatch && { decisionMismatch }),
+    // Startup refuses this ledger; the remedy is a restore from backup.
+    ...(malformedAttempt && { malformedAttempt }),
   };
 }
 
+type GateStatusReport = Awaited<ReturnType<typeof gateStatus>>;
+/** Without a verified ledger, status reports the failure and no verdicts. */
+export type GateStatus = Omit<GateStatusReport, "verdicts" | "uncertainDigests"> &
+  Partial<Pick<GateStatusReport, "verdicts" | "uncertainDigests">>;
+
 /** Inspect retained public pins, verdict counts and the ledger without opening the runtime. */
-export async function readGateStatus(directory: string) {
+export async function readGateStatus(directory: string): Promise<GateStatus> {
   const stored = await readGate(directory);
   await TrustStore.load(stored.trust);
-  const ledger = new FileLedger(join(stored.dir, "ledger.jsonl"));
-  const saved = readRuntimeStateFile(join(stored.dir, "state.json")).ledgerAuditHead;
-  return gateStatus(
-    fileVerdicts(stored.dir),
-    ledger,
-    pinnedPeers(stored.trust),
-    savedGateLedger(ledger, saved).entries,
-  );
+  const peers = pinnedPeers(stored.trust);
+  let ledger: FileLedger | undefined;
+  let checkpointed: ReferenceEntries;
+  try {
+    ledger = new FileLedger(join(stored.dir, "ledger.jsonl"));
+    const saved = readRuntimeStateFile(join(stored.dir, "state.json")).ledgerAuditHead;
+    checkpointed = savedGateLedger(ledger, saved).entries;
+  } catch (error) {
+    // Show the failure instead of throwing; no verdict can be trusted without the ledger.
+    return { peers, ledger: failedLedgerCheck(stored.dir, ledger, error) };
+  }
+  return gateStatus(fileVerdicts(stored.dir), ledger, peers, checkpointed);
+}
+
+function failedLedgerCheck(
+  directory: string,
+  ledger: FileLedger | undefined,
+  error: unknown,
+): ReturnType<typeof verifyLedger> {
+  const problem = error instanceof Error ? error.message : "Gate ledger could not be read";
+  if (!ledger) return { ok: false, entries: 0, scope: "gate ledger", problem };
+  const entries = ledger.entries();
+  let saved: LedgerHead | undefined;
+  try {
+    saved = readRuntimeStateFile(join(directory, "state.json")).ledgerAuditHead;
+  } catch {
+    // The verification below reports the chain itself.
+  }
+  const check = saved ? verifyLedgerAtHead(entries, saved) : verifyLedger(entries);
+  return { ...check, ok: false, problem: check.ok ? problem : (check.problem ?? problem) };
 }
 
 export async function openGate(options: GateOptions): Promise<Gate> {
@@ -1090,8 +1150,8 @@ async function openRuntime(
   const trust = await TrustStore.load(stored.trust);
   const store = new FileStateStore(join(stored.dir, "state.json"));
   try {
-    const ledger = new FileLedger(join(stored.dir, "ledger.jsonl"));
     const saved = store.load().ledgerAuditHead;
+    const ledger = await openGateLedger(stored.dir, saved);
     // Verify the same saved prefix that the offline auditor uses before rolling back writes.
     if (savedGateLedger(ledger, saved).hasSuffix && saved) ledger.recoverUncommittedSuffix(saved);
     const runtime = await AgentRuntime.create({
@@ -1113,6 +1173,65 @@ async function openRuntime(
     store.close();
     throw error;
   }
+}
+
+/** The line that ends each RDF record block: the entry hash, moved last when it is written. */
+const entryHashLine =
+  /^\s*<urn:awp:record:[a-f0-9]{64}>[ \t]+<https:\/\/w3id\.org\/jeswr\/awp#entryHash>[ \t]+/;
+const tornLedgerName = "torn-ledger.tmp";
+
+/**
+ * Open the gate ledger. A crash during an append can leave a partial record block at the end
+ * of the current segment, which the ledger refuses to parse. That block was never checkpointed,
+ * so drop it when every row through the saved head survives; recovery then rolls back the rest
+ * of the uncommitted suffix. Damage that reaches the saved head still fails closed.
+ */
+async function openGateLedger(directory: string, saved: LedgerHead | undefined) {
+  const path = join(directory, "ledger.jsonl");
+  try {
+    return new FileLedger(path);
+  } catch (error) {
+    if (!(error instanceof LedgerRowError) || !(await dropTornBlock(directory, saved))) throw error;
+    return new FileLedger(path);
+  }
+}
+
+async function dropTornBlock(directory: string, saved: LedgerHead | undefined) {
+  if (!saved) return false;
+  const path = join(directory, "ledger.jsonl");
+  const text = await readFile(path, "utf8");
+  if (!/^[<#]/.test(text)) return false;
+  let end = 0;
+  let offset = 0;
+  for (const line of text.split("\n")) {
+    offset += line.length + 1;
+    if (offset <= text.length && entryHashLine.test(line)) end = offset;
+  }
+  if (end === text.length) return false;
+  // Parse the surviving prefix exactly as the ledger will before replacing anything.
+  const temporary = join(directory, tornLedgerName);
+  await unlink(temporary).catch(() => {});
+  await writePrivate(directory, tornLedgerName, text.slice(0, end));
+  let accepted = false;
+  try {
+    const archived = (await readdir(directory))
+      .filter((name) => name.startsWith("ledger.jsonl.seg-"))
+      .sort();
+    const last = archived.at(-1);
+    const tail =
+      readLedgerSegment(temporary).at(-1) ??
+      (last === undefined ? undefined : readLedgerSegment(join(directory, last)).at(-1));
+    accepted = tail !== undefined && tail.seq >= saved.seq;
+  } catch {
+    accepted = false;
+  }
+  if (!accepted) {
+    await unlink(temporary).catch(() => {});
+    return false;
+  }
+  await rename(temporary, path);
+  await syncDirectory(directory);
+  return true;
 }
 
 /** The operator holds the daemon process lease while replacing an owner-signed mandate. */
@@ -1208,7 +1327,8 @@ export async function inspectGateDecisionMismatch(directory: string) {
  */
 export async function resolveGateDecisionMismatch(options: {
   directory: string;
-  expected: { attempt: string; result: string };
+  /** The attempt and every result transaction the operator was shown, in ledger order. */
+  expected: { attempt: string; results: readonly string[] };
   now?: () => Date;
 }): Promise<ReturnType<typeof describeDecision>> {
   const stored = await readGate(options.directory);
@@ -1230,25 +1350,33 @@ export async function resolveGateDecisionMismatch(options: {
   }
 }
 
-/** The attempt to record, if the mismatch is the one inspected and names a single operation. */
+/** The attempt to record, if the records are the ones inspected and all name one operation. */
 function resolvableMismatch(
-  { attempt, result }: ReturnType<typeof unfinishedDecision>,
-  expected: { attempt: string; result: string },
+  { attempt, result, results }: ReturnType<typeof unfinishedDecision>,
+  expected: { attempt: string; results: readonly string[] },
 ): PendingDecision {
   if (!attempt || !result || attempt.transaction === result.transaction)
     throw new Error("No mismatched gate decision to resolve");
-  if (attempt.transaction !== expected.attempt || result.transaction !== expected.result)
+  if (
+    attempt.transaction !== expected.attempt ||
+    canonicalJson(results.map(({ transaction }) => transaction)) !==
+      canonicalJson([...expected.results])
+  )
     throw new Error("Gate ledger changed since it was inspected");
   if (!indeterminateShape(attempt))
     throw new Error("The attempt is not an indeterminate refusal or stop; restore from backup");
   const { fields } = attempt;
-  if (
-    fields.direction !== result.fields.direction ||
-    attempt.binding !== result.binding ||
-    attempt.replayKey !== result.replayKey ||
-    (fields.direction === "in" && fields.messageDigest !== result.fields.messageDigest)
-  )
-    throw new Error("The attempt and result name different operations; restore from backup");
+  // An outbound operation is identified only by its replay key.
+  if (fields.direction === "out" && attempt.replayKey === undefined)
+    throw new Error("The outbound attempt has no replay key; restore from backup");
+  for (const staged of results)
+    if (
+      staged.fields.direction !== fields.direction ||
+      staged.binding !== attempt.binding ||
+      staged.replayKey !== attempt.replayKey ||
+      (fields.direction === "in" && staged.fields.messageDigest !== fields.messageDigest)
+    )
+      throw new Error("The attempt and result name different operations; restore from backup");
   return attempt;
 }
 
