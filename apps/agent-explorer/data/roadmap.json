@@ -1,6 +1,6 @@
 {
   "x-authored-by": "Codex GPT-6.2 Sol",
-  "updated": "2026-11-28",
+  "updated": "2026-11-30",
   "note": "Everything to build, in the order it will be done. On 13 Nov 2026 the maintainer reviewed the demo and put three things first: RDF throughout, payment as a contract, and real runs behind every selector option; and paused benchmarking. Set by the maintainer on 13 Nov 2026: the agent work first, then the paper, then zero-knowledge and joint computation, then the thesis, then adoption and the rest of the app suite. One gate, also set by the maintainer: every use case and scenario marked \"not run yet\" becomes a real run, or is listed with the reason, before the last phases start. Careful thinking is done by Fable; building by Codex and Opus to Fable's briefs.",
   "phases": [
     {
@@ -74,7 +74,7 @@
         {
           "id": "P9.10",
           "title": "Proof of a query, and joint computation",
-          "detail": "Joint computation runs and has seven traces. The proof adapters run live. Five proof paths wait on the engine project's catalogue plans for absence, totals and scoped queries (sparq #7412).",
+          "detail": "Joint computation runs, including the mortgage deposit and its missing-attestation refusal. The proof adapters run live. Five proof paths wait on the engine project’s catalogue plans for absence, totals and scoped queries (sparq #7412).",
           "status": "doing",
           "owner": "Engine project, Codex"
         },
@@ -154,8 +154,8 @@
         {
           "id": "P1.9",
           "title": "Joint computation as a data-sharing option",
-          "detail": "Joint computation runs in six use cases. Package 14 adds the option to the mortgage journey.",
-          "status": "doing",
+          "detail": "Joint computation runs in six use cases and on the mortgage journey, which now has the named income answer, deposit (with a missing-attestation refusal) and fee claim scenarios.",
+          "status": "done",
           "owner": "Fable (design), Opus (plumbing)"
         },
         {
@@ -280,7 +280,7 @@
         {
           "id": "P6.2",
           "title": "A real run for every use case",
-          "detail": "278 of 283 paths run; 5 wait on the engine project.",
+          "detail": "290 of 295 paths run; 5 wait on the engine project.",
           "status": "doing",
           "owner": "Fable (design and review), Codex (build)"
         },
