@@ -30,7 +30,9 @@ removed, swallowed errors. The check then returned `admitted` and the ledger rec
 A crash could bring the marker back, so the verdict read back as `checking` while the ledger
 said `admit`. Under item 4, that sync now fails the check as `indeterminate`.
 
-On top of the marker, the gate ledger now overrides the proof files.
+*Superseded in review round 1 (below): the ledger-voiding rule in the next paragraph was
+replaced by an authorization record and durable proof withdrawal.* On top of the marker, the
+gate ledger now overrides the proof files.
 `voidedCompletions(entries)` collects every completion proof (verdict or release receipt digest)
 named by a `suite-gate-result` whose operation was closed by a `suite-gate-decision` with a
 different outcome or transaction. Such a proof never confirms, whatever files a crash leaves
@@ -193,9 +195,64 @@ All commands used Node 24 (`PATH=/opt/node24/bin:$PATH`), `NODE_OPTIONS=--max-ol
 
 ## Remaining limits
 
-- If the last directory sync fails **and** the ledger cannot record the indeterminate decision, the
-  gate fences itself. On restart, recovery uses the proof files that survived. If they are complete,
-  the ledger and the verdict agree on `admit`, even though the in-process check returned
-  `indeterminate`. Nothing is imported in that process.
+- (Corrected in review round 1.) As committed in round 0: if the last directory sync failed
+  **and** the ledger could not record the indeterminate decision, the in-process check rejected
+  ("Inbound gate could not record the check") and returned no verdict; it did not return
+  `indeterminate`. On restart, recovery used the proof files that survived and could admit from
+  complete ones. Round 1 removes this limit: restart admits only an authorized proof.
 - `resolveGateDecisionMismatch` opens the runtime without a Proposer declaration, so it can append an
   `undeclared` activation (the same I4 behaviour as a mandate install).
+
+## Review round 1
+
+Reviews: `reviews/60-80b-gpt-review-1.md` (FAIL: 2 high, 3 medium, 2 low) and
+`reviews/60-80b-claude-review-1.md` (PASS: 6 low). Every new or changed test below was run
+against the round-0 sources (9cfd4363) first and failed there, except where noted.
+
+### Design change: an authorization record is the commit point
+
+- A new gate-ledger record, `suite-gate-authorized`, is written only after a verdict's proof
+  files (or a release receipt) are synced. Recovery finalizes an interrupted positive result
+  only when it is authorized and its proof is complete.
+- Any other interrupted operation is recorded as `indeterminate`. Before that record is written,
+  every proof the operation staged is withdrawn on disk: the verdict's `.confirmed` file is
+  deleted and the directory synced, and a release receipt is rewritten to `checking`.
+- Proof positivity no longer reads the ledger at all. `voidedCompletions` and the in-process
+  voided set are gone, so pruning either record cannot revive a proof.
+- A sync failure after the fence removal throws `GateCommitFault`. The gate stops answering
+  (the check rejects, and so does every later call) until a restart recovers the check. A failed
+  authorization write has the same effect through the existing first-fault fence.
+- The outbound gate updates its in-memory receipt only after the authorization record is
+  written, so the process never honours a receipt that recovery would withdraw.
+
+### Findings
+
+| # | Source | Severity | Finding | Status | Test (fails on 9cfd4363) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | GPT | high | A failed final sync, followed by a crash or failed ledger write, recovered as admit or go | Fixed (design above) | gate-setup "faults on a fence removal that was not durable and recovers it as indeterminate, even if every proof survives"; "recovers an admission as indeterminate when no ledger write succeeds after its proof"; outbound "recovers a released receipt as a stop when no ledger write succeeds after it" |
+| 2 | GPT | high | Ledger pruning could revive a voided proof | Fixed: proofs are withdrawn on disk, and positivity never reads the ledger | gate-setup "stops on a result from another transaction ..." copies the resolved verdict files into a fresh gate with no records for the message (both records pruned) and gets `result-uncertain`. The two recovery tests above also assert that the withdrawal is on disk. A literal pruning test is impractical: `FileLedger` keeps 5000 entries in each of 40 segments. |
+| 3 | GPT | medium | resolve-mismatch copied any attempt outcome, without an operation check | Fixed: the attempt must be an indeterminate refusal (in) or stop (out), with the same direction, binding, replay key and, for inbound, message digest. This is checked on the checkpointed ledger before the runtime opens, and again under the lease. Startup also refuses a malformed attempt (`Malformed gate decision attempt`). | "refuses to resolve or open a malformed attempt that records a positive outcome"; "refuses to resolve an attempt and result that name different operations" (both also assert that the ledger bytes are unchanged) |
+| 4 | GPT | medium / Claude low 1 | The preview check was prefix-only | Fixed: the daemon re-renders the released envelope with the selected binding (new required `DaemonOptions.bindings`), checks the entry's wire, and requires byte equality with `approvalPreview(...)`, now exported from `@jeswr/agent-executor` | daemon CORE-OUT-7 cases "the true summary above a different channel preview", "... followed by more text", "... with the channel preview omitted"; "refuses a host projection for a binding the daemon was not given"; "requires the send bindings it rebuilds approval previews with" |
+| 5 | GPT | medium / Claude low 4 | The identical-mandate no-op reported success for an inactive mandate | Fixed: the saved file is checked as startup would (owner proof, actor, version floor, revocation, validity window). The command returns `already-active` (CLI: "Gate mandate already active") or refuses with the reason. | outbound "refuses to report an identical but inactive gate mandate as active" (expired; below the saved version after a partial update); "treats reinstalling ... as a no-op" now expects `already-active` |
+| 6 | GPT | low | Status counted a mismatched proof as admitted and exited 0 | Fixed: status reads the checkpointed prefix, reports `decisionMismatch`, counts the result's verdict as interrupted, and exits 1 | gate-setup "stops on a result from another transaction ..." (status and CLI exit code) |
+| 7 | GPT | low | The outbound `begin` test did not pin the attempt before signing | Fixed: the test reads the checkpointed ledger when `sendMessage` is entered | outbound "records the release attempt before signing ...". It passes on 9cfd4363 (begin was already first) and fails when `begin` is moved after `sendMessage` (mutation run) |
+| 8 | Claude | low 2 | The resolve-mismatch confirmation was uninformed | Fixed: both records are printed read-only before the prompt, and the recorded outcome is printed afterwards (`Gate decision recorded: <direction> <outcome> <reason> (<transaction>)`) | gate-setup "stops on a result from another transaction ..." |
+| 9 | Claude | low 3 | resolve skipped legacy recovery | Fixed: legacy journal recovery runs first, as at startup. Not done: a separate closing decision for the result's transaction. The one window has one final decision, and the result's proof is withdrawn on disk. | Covered by code order; no legacy-plus-mismatch fixture (that state needs a pre-upgrade journal next to new records) |
+| 10 | Claude | low 5 | The README overstated, and the report said the check "returned indeterminate" | Fixed: README, SKILL and "Remaining limits" corrected | Docs |
+| 11 | Coordinator | note | Outbound gate: check the live voided set at use | Resolved by removal. There is no voided set. The receipt map is the live state, is updated only after authorization, and is rewritten on disk by recovery. | Covered by outbound finding 1 test |
+
+### Verification (round 1)
+
+| Command | Result |
+| --- | --- |
+| New and changed tests against the 9cfd4363 sources (`git checkout 9cfd4363 -- apps/agent-daemon/src packages/agent-executor/src/index.ts`, then restored) | 13 failed as expected, 5 passed (the refactor guards: the begin test, the existing CORE-OUT-7 cases, the positive preview test) |
+| Mutation: `begin` moved after `sendMessage` | The begin test fails |
+| `pnpm -w exec vitest run --root apps/agent-daemon --maxWorkers=2` (all suites, D-2 included) | 20 files, 381 passed, 0 failed, 0 skipped |
+| `pnpm -w exec vitest run --root packages/agent-executor --maxWorkers=2` | 13 files, 616 passed |
+| `tsc -p apps/agent-daemon/tsconfig.json --noEmit`, `apps/agent-daemon/tsconfig.test.json`, `packages/agent-executor/tsconfig.json --noEmit`, `packages/agent-executor/tsconfig.test.json` | Passed |
+| `pnpm -w exec biome check apps/agent-daemon packages/agent-executor` | Passed, 78 files |
+| `git diff --check` | Clean |
+
+Hosts must now pass `bindings` to `createDaemon` (or return them from `prepare`). These are the
+same send bindings the projector and executor use. Construction throws "Missing send bindings for
+approval previews" when they are absent.

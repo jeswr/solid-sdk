@@ -120,13 +120,16 @@ Unassigned legacy counters remain visible separately in JSON and CSV statistics.
 
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80b) -->
 Gate recovery invariants. Write the attempt record before any verdict or release
-receipt can be published. A verdict or receipt confirms only if no gate-ledger
-decision closed its operation with a different outcome or transaction; keep
-`voidedCompletions` and the decision writer's in-process voiding in step. Never
-swallow a directory sync error on the verdict path. A start that stops on
-`Gate decision does not match its attempt` is resolved only by the operator's
-`awp gate resolve-mismatch`, which records the attempt's refusal. The gate
-summary reads only the signed payload; a summary failure is a recorded
-`malformed` refusal. The daemon refuses any projection whose preview does not
-start with the gate's own summary (CORE-OUT-7), and refuses a Proposer
-declaration that a pre-opened gate cannot sign.
+receipt can be published. Write `suite-gate-authorized` only after the proof files
+are synced; recovery finalizes a positive result only from that record plus complete
+proofs, and withdraws every other staged proof on disk before recording
+`indeterminate`. Proof positivity never depends on ledger records, so pruning cannot
+revive a withdrawn proof. A sync failure after the fence removal is a
+`GateCommitFault`: the gate stops answering and restart recovers. Never swallow a
+directory sync error on the verdict path. A start that stops on
+`Gate decision does not match its attempt` or `Malformed gate decision attempt` is
+for the operator: `awp gate resolve-mismatch` records only an indeterminate attempt
+that names the same operation. The gate summary reads only the signed payload; a
+summary failure is a recorded `malformed` refusal. The daemon rebuilds the exact
+approval preview from the release and `DaemonOptions.bindings` and refuses any other
+(CORE-OUT-7), and refuses a Proposer declaration that a pre-opened gate cannot sign.
