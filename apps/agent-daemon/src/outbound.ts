@@ -5,7 +5,9 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import type { ProposalContext } from "@jeswr/agent-channels";
 import {
+  composeApprovalPreview,
   createOutboxProjector,
+  GATE_DECISION_HEADING,
   type ProposalRelease,
   type RenderableProposal,
 } from "@jeswr/agent-executor";
@@ -59,6 +61,13 @@ export interface OutboundMapping {
 
 /** The protocol bound on prose (the reference runtime's own limit). */
 export const MAX_PROSE_REPLY_BYTES = 32_768;
+/** The proposal record's approval preview limit (agent-channels MAX_PREVIEW_LENGTH). */
+export const APPROVAL_PREVIEW_LIMIT = 16_384;
+/**
+ * Room the approval preview keeps for everything but the reply text: the signed envelope's
+ * other fields, the carriage headings and the gate summary's other fields.
+ */
+const PREVIEW_RESERVE = 4_096;
 type Admission = { readonly digest: string; readonly conversation: string };
 
 /** Project using the same summary the daemon gate issues with each release. */
@@ -153,6 +162,19 @@ export async function createOutboundGate(
     const checked = releasedMessage(retained.message);
     if (!checked.ok || checked.message.conversation !== receipt.conversation)
       throw new Error("Unsupported suite message or mismatched conversation");
+    if (checked.reply) {
+      // A sealed prose reply goes only to the peer the operator pins now, not at signing.
+      const peer = rt.conversation?.(receipt.conversation)?.peer;
+      const to = checked.message.to;
+      if (
+        !peer?.actor ||
+        !peer.party ||
+        rt.isPinnedActor?.(peer.actor) !== true ||
+        to?.actor !== peer.actor ||
+        to.party !== peer.party
+      )
+        throw new Error("Prose reply audience is not the conversation's pinned peer");
+    }
     return checked.message;
   }
 
@@ -203,6 +225,28 @@ export async function createOutboundGate(
     const admitted = admission(inReplyTo);
     if (!admitted || admitted.conversation !== conversation)
       return { reason: "protocol-violation" };
+    // The approval preview carries the text in the gate summary, in the signed payload and
+    // possibly as human text. Check its characters and worst-case length before anything is
+    // signed, so a rejected draft leaves the request answerable.
+    const summary = canonicalJson({
+      kind: "deliver",
+      recipient: peer.actor,
+      onBehalfOf: peer.party,
+      purpose: proposal.intent.purpose,
+      contentDigests: [digestContent(text)],
+      inReplyTo,
+      text,
+    });
+    try {
+      composeApprovalPreview(summary, "");
+    } catch {
+      return { reason: "malformed" };
+    }
+    if (
+      GATE_DECISION_HEADING.length + summary.length + 2 * canonicalJson(text).length >
+      APPROVAL_PREVIEW_LIMIT - PREVIEW_RESERVE
+    )
+      return { reason: "bounds-exceeded" };
     return {
       conversation,
       plan: {

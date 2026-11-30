@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { DIRECT, encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
+import { MAX_PREVIEW_LENGTH } from "@jeswr/agent-channels/provider/send";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import * as execution from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
@@ -29,6 +30,7 @@ import { join } from "path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type OutboundMapping, openGate } from "../src/gate.js";
 import * as daemon from "../src/index.js";
+import { APPROVAL_PREVIEW_LIMIT } from "../src/outbound.js";
 
 const AT = "2026-11-21T12:00:00.000Z";
 const UNTIL = "2026-11-22T12:00:00.000Z";
@@ -61,11 +63,14 @@ async function fixture({
   gateMandate = "permit",
   reply = {},
   clearContext = true,
+  autonomous = false,
 }: {
   maxBytes?: number;
   gateMandate?: "permit" | "ask";
   reply?: ReplyOverrides;
   clearContext?: boolean;
+  /** Grant the send in the executor mandate's autonomous set instead of withApproval. */
+  autonomous?: boolean;
 } = {}) {
   const cast = new Cast(now);
   const sender = await cast.add(
@@ -151,7 +156,7 @@ async function fixture({
     handlers: [handler],
     plan: () => undefined,
     reply: (candidate) => ({
-      inReplyTo: inbound.id,
+      inReplyTo: String(candidate.intent.parameters.inReplyTo ?? inbound.id),
       text: String(candidate.intent.parameters.text),
       action: "use",
       ...reply,
@@ -271,13 +276,24 @@ async function fixture({
         subject: agent.actor,
         validFrom: AT,
         validUntil: UNTIL,
-        autonomous: { id: "urn:test:autonomous", permissions: [] },
-        withApproval: {
-          id: "urn:test:reply-policy",
-          permissions: [
-            { type: "permission", action: proposal.intent.action, target: proposal.intent.target },
-          ],
-        },
+        ...(() => {
+          const grant = [
+            {
+              type: "permission" as const,
+              action: proposal.intent.action,
+              target: proposal.intent.target,
+            },
+          ];
+          return autonomous
+            ? {
+                autonomous: { id: "urn:test:autonomous", permissions: grant },
+                withApproval: { id: "urn:test:reply-policy", permissions: [] },
+              }
+            : {
+                autonomous: { id: "urn:test:autonomous", permissions: [] },
+                withApproval: { id: "urn:test:reply-policy", permissions: grant },
+              };
+        })(),
         prohibitions: [],
         limits: [],
       }),
@@ -299,6 +315,8 @@ async function fixture({
     draft,
     direct,
     sender,
+    receiver,
+    account,
     inbound,
     options,
     peerRuntime,
@@ -359,6 +377,15 @@ const part = (message: Prose): Part => {
   if (!first) throw new Error("Missing prose part");
   return first;
 };
+async function unpinPeer(f: Fixture) {
+  await f.gate.close();
+  const stored = await readAgent(root, agent.name);
+  await writeTrustFile(stored.dir, {
+    ...stored.trust,
+    keys: stored.trust.keys.filter(({ subject }) => subject !== peer.actor),
+  });
+  return f.reopen();
+}
 async function refusedRelease(f: Fixture, reason: string, candidate = f.proposal) {
   expect(await f.gate.release(candidate)).toEqual({ ok: false, reason });
   expect(f.sent).toEqual([]);
@@ -499,13 +526,7 @@ it("refuses a reply to a recipient other than the conversation's pinned peer", a
 it("refuses a reply once the operator no longer pins the peer", async () => {
   const f = await fixture();
   try {
-    await f.gate.close();
-    const stored = await readAgent(root, agent.name);
-    await writeTrustFile(stored.dir, {
-      ...stored.trust,
-      keys: stored.trust.keys.filter(({ subject }) => subject !== peer.actor),
-    });
-    const gate = await f.reopen();
+    const gate = await unpinPeer(f);
     expect(await gate.release(f.proposal)).toEqual({ ok: false, reason: "not-authorised" });
     expect(await f.receipts()).toEqual([]);
   } finally {
@@ -554,12 +575,147 @@ it("stops a reply while the peer's own request makes the task context unclear", 
   }
 });
 
-it("answers an admission recorded before a restart", async () => {
+it("refuses a reply to a request the gate admitted in another conversation", async () => {
   const f = await fixture();
   try {
+    // The peer opens a second conversation; the gate admits that request too.
+    const second = await f.peerRuntime.startInvocation({
+      peer: agent,
+      operation: SCHEDULE_OP,
+      input: {},
+      basis: { kind: "public" },
+      purpose: PURPOSE.scheduling,
+      discover: false,
+      configuration: CONFIG_ED25519,
+      models: [],
+    });
+    const other = second.outbound[0];
+    if (other?.message.kind !== "invoke") throw new Error("Expected a second invocation");
+    expect(other.conversation).not.toBe(f.inbound.conversation);
+    const { jws } = await craftSigned(f.receiver, other.message);
+    expect(
+      await f.gate.check({
+        binding: "direct",
+        account: f.account.id,
+        message: f.direct.ingest.parse({ id: other.id, raw: encodeEnvelope(jws) }),
+      }),
+    ).toMatchObject({ outcome: "admitted", messageId: other.id });
+    // A draft in the first conversation cannot answer the second conversation's request.
+    const crossed = f.draft(TEXT, "https://pod.example/agent/proposals/crossed.ttl");
+    const candidate = {
+      ...crossed,
+      intent: { ...crossed.intent, parameters: { text: TEXT, inReplyTo: other.id } },
+    };
+    await refusedRelease(f, "protocol-violation", candidate);
+    expect(await f.receipts()).toEqual([]);
+    // The index survives a restart with the same conversations.
     await f.reopen();
+    await refusedRelease(f, "protocol-violation", candidate);
+    expect(await f.receipts()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("rebuilds the admission index on restart from confirmed verdicts only", async () => {
+  const f = await fixture();
+  try {
+    await f.gate.close();
+    // Withdraw the admission's confirmation proof, as recovery does for an unauthorized one.
+    const proofs = (await readdir(f.options.directory, { recursive: true })).filter((name) =>
+      /verdict-[a-f0-9]{64}\.confirmed$/.test(name),
+    );
+    expect(proofs.length).toBeGreaterThan(0);
+    for (const proof of proofs) await rm(join(f.options.directory, proof));
+    await f.reopen();
+    // The engine still records the request, but the daemon refuses before it signs anything.
+    await refusedRelease(f, "protocol-violation");
+    expect(await f.receipts()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("still waits for an owner approval of the exact text when the mandate sends autonomously", async () => {
+  const f = await fixture({ autonomous: true });
+  try {
     const entry = await f.project();
+    expect(await f.executor.transmit(f.proposal.id)).toEqual({
+      status: "awaiting-approval",
+      reason: "approval-required",
+    });
+    expect(f.sent).toEqual([]);
+    expect(f.tokens.calls.filter(({ access }) => access === "send")).toHaveLength(0);
+    await f.approve(entry);
+    expect(await f.executor.transmit(f.proposal.id)).toMatchObject({ status: "sent" });
+    expect(f.sent).toEqual([encodeEnvelope(entry.renderable.compactJws)]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("refuses to dispatch a sealed reply once the operator unpins the peer", async () => {
+  const f = await fixture();
+  try {
+    const entry = await f.project();
+    await f.approve(entry);
+    const expected = {
+      proposalId: f.proposal.id,
+      conversation: f.proposal.intent.conversation,
+    };
+    await expect(f.gate.verifyOwn(entry.renderable.compactJws, expected)).resolves.toMatchObject({
+      kind: "deliver",
+    });
+    const gate = await unpinPeer(f);
+    await expect(gate.verifyOwn(entry.renderable.compactJws, expected)).rejects.toThrow(
+      /pinned peer/,
+    );
+    expect((await f.executor.transmit(f.proposal.id)).status).not.toBe("sent");
+    expect(f.sent).toEqual([]);
+    expect(f.tokens.calls.filter(({ access }) => access === "send")).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  ["a line separator", "Tuesday works.\u2028Wednesday too.", "malformed"],
+  ["a zero-width character", "Tuesday\u200b works.", "malformed"],
+  ["a preview over the proposal record limit", "x".repeat(5_000), "bounds-exceeded"],
+] as const)("refuses text with %s before signing and keeps the request answerable", async (_label, text, reason) => {
+  const f = await fixture({ maxBytes: 32_768 });
+  try {
+    await refusedRelease(f, reason, f.draft(text));
+    expect(await f.receipts()).toEqual([]);
+    // A corrected draft, a new proposal, still answers the request.
+    const corrected = f.draft(TEXT, "https://pod.example/agent/proposals/corrected.ttl");
+    const entry = await f.project(corrected);
     expect(entry.renderable.message).toMatchObject({ inReplyTo: f.inbound.id });
+  } finally {
+    await f.close();
+  }
+});
+
+it("keeps the gate's preview limit equal to the proposal record limit", () => {
+  expect(APPROVAL_PREVIEW_LIMIT).toBe(MAX_PREVIEW_LENGTH);
+});
+
+it("leaves free-text replies off unless the host configures the reply operation", async () => {
+  const f = await fixture();
+  try {
+    const { reply: _reply, ...structuredOnly } = f.options.outbound;
+    await f.gate.close();
+    const gate = await openGate({ ...f.options, outbound: structuredOnly });
+    try {
+      expect(await gate.release(f.proposal)).toEqual({
+        ok: false,
+        reason: "unsupported-operation",
+      });
+    } finally {
+      await gate.close();
+    }
+    expect(await f.receipts()).toEqual([]);
+    await f.reopen();
   } finally {
     await f.close();
   }
