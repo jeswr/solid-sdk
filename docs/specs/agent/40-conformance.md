@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41) -->
 # Conformance
 
 Draft 0.5, 13 November 2026.
@@ -110,9 +111,10 @@ of a non-null `toJSON` data member, which preserves the object's JSON member ord
   the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.
   The packet document group remains inline if its members are separated by other members.
   A writer MUST leave a value inline if replacing it would exceed the reader's default
-  size or nesting limit. A writer MUST refuse to compact a settlement if it would otherwise
-  replace it with a reference and the value is invalid as a settlement record.
-  The writer omits object members with JavaScript `undefined` values, as `JSON.stringify` does.
+  size or nesting limit. A writer MUST leave a settlement inline if it is invalid as a
+  settlement record. Before measuring size or choosing records, the writer follows
+  `JSON.stringify` for JavaScript `undefined` values. It omits object members with those
+  values and serializes those array elements as `null`.
 - **CF-17.** A reader that takes a trace from an untrusted source MUST work out the expanded
   size before it expands, and MUST refuse a trace over its limit. The calculation MUST
   account for each object, array and primitive value that expansion would materialise.
