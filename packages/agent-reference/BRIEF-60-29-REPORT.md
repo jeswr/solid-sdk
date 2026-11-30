@@ -1350,15 +1350,6 @@ subject sum as one equation, checks linear isolation by exact rational rank, and
 enumerates value assignments for maximum-only histories. The signed probes cover
 mixed calculations where subject knowledge is scoped by field, aggregate and record set.
 
-### Remaining limit of the per-group check
-
-A subject sum can span distinct population groups without matching the person's
-complete record set in any one group. The compiled check admits A's combined
-January–February subject sum after separate January and February population sums
-over A and B. Adding those population sums and subtracting A's sum yields B's
-combined sum. Checking additive combinations of groups would extend the specified
-exact-set check.
-
 ### Validation
 
 | Check | Result |
@@ -1371,3 +1362,44 @@ exact-set check.
 
 The full workspace gate invokes the trace-generating package build and was skipped
 under the brief's build restriction.
+
+## Subject releases in groups (60-29i)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i) -->
+
+The holder groups input occurrences by membership across population evaluations,
+subject answers and co-consented releases to the same reader. It applies the
+largest applicable population minimum to each group. A group read only by
+subject releases has no minimum. A singleton population group needs an exact
+occurrence-set, aggregate and field match for each population evaluation that
+reads it, or sufficient co-consent under DA-16. The holder rechecks the
+candidate and any co-consented releases before saving the answer and spending
+consent caps. Joint values and bounds retain their coverage and still exclude
+the relied-on co-consenters from the count.
+
+DA-11, DA-16 and the conformance matrix now state that the group check can
+refuse a subject-scoped answer. Both grants use `rule-not-accepted` on the wire
+for group failures. This is the existing population reason and the generic
+subject refusal reason required by DA-13.
+
+The signed tests cover the January and February totals and combined subject sum
+in both orders. They also cover a two-person total after one person's answer,
+an answer with no population history, and a ten-person average at minimum nine
+followed by a subject answer. The average uses the existing ratio rule with
+unit weights. Sam's answer after the Sam/Alex total still requires Alex's
+co-consent. The oracle uses one aggregate constraint per accepted subject
+answer, including sums over several records.
+
+Removing subject and co-consent coverage from grouping made both monthly
+regressions fail. Restoring grouping made both pass.
+
+| Check | Result |
+|---|---|
+| Package compile, typecheck and lint | Passed. The RDF pipeline reported zero failures and 215 allowlisted findings. |
+| Agent layer guard, schema export and `git diff --check` | Passed. |
+| No-trace-change replay | Both replays reported 298 runs, zero disagreements and five blocked paths. All six mortgage-income and research paths also matched their recorded events. |
+| Trace generation | Exited zero with the 3 GB heap and wrote five traces. The requested checkout used a temporary copy of the read-only index. Checkout and cleanup restored the trace and manifest paths. No scenario needed re-recording. |
+| Vitest | 406 tests passed across 14 files, run one file at a time with one worker and a 2 GB heap. The signed dataset-query suite passed 141 tests and the aggregate oracle passed four. |
+
+The full workspace gate would invoke the trace-generating package build, so
+validation used the package compile command specified in the brief.

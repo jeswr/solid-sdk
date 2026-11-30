@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
@@ -1144,10 +1145,14 @@ it("uses both co-consents for a three-person group and refuses to split their jo
   expect(await f.subject(0, [alex])).toEqual(ruleNotAccepted);
   expect(consentSpend(f.service, alex)).toBeUndefined();
   expectSum(await f.subject(0, [alex, kim]), 10);
-  expect(f.options.holderState.load().readers["urn:reader"]).toMatchObject({
+  const releases = required(f.options.holderState.load().readers["urn:reader"]);
+  expect(releases).toMatchObject({
     known: [expect.objectContaining({ person: person(0) })],
     excludedPeople: [person(1), person(2)],
   });
+  expect(releases.coConsented?.map(({ records }) => records.map(({ person }) => person))).toEqual([
+    [person(1), person(2)],
+  ]);
   expect(consentSpend(f.service, alex)).toEqual({ count: 1 });
   expect(consentSpend(f.service, kim)).toEqual({ count: 1 });
   expect(await f.population(1)).toEqual(ruleNotAccepted);
@@ -1236,7 +1241,6 @@ it("leaves a co-consent unspent if another release makes it unnecessary during s
 
 it("requires the digests of the root and every dependency rule in a co-consent", async () => {
   const f = await sumFixture([[0, 1]]);
-  expectSum(await f.population(0), 30);
   const sum = f.sum;
   const ratio = {
     id: "urn:co-consent-ratio",
@@ -1254,6 +1258,13 @@ it("requires the digests of the root and every dependency rule in a co-consent",
   const withoutDependency = await f.sumConsent(1, { rules: [digestOf(ratio)] });
   expect(await f.query({ grant, protocol, coConsents: [withoutDependency] })).toEqual(
     ruleNotAccepted,
+  );
+  expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "query-release-check",
+      verdict: "fail",
+      reason: "purpose-not-permitted",
+    }),
   );
   const withExtraRule = await f.sumConsent(1, { rules: [...rules, digestOf("another rule")] });
   expectSum(await f.query({ grant, protocol, coConsents: [withExtraRule] }), 1);
@@ -1559,6 +1570,81 @@ function periodRule(
 it.each([
   "population-first",
   "subject-first",
+] as const)("checks separate monthly totals against a combined subject sum (%s)", async (order) => {
+  const f = await sumFixture([[0, 1]], {
+    date: "2026-01-01",
+    extraRecords: [
+      { person: 0, date: "2026-02-01", value: 5 },
+      { person: 1, date: "2026-02-01", value: 6 },
+    ],
+  });
+  const { service } = f;
+  const january = periodRule(f.sum, "2026-01", "2026-01");
+  const february = periodRule(f.sum, "2026-02", "2026-02");
+  const both = periodRule(f.sum, "2026-01", "2026-02");
+  const ownSum = () => f.subject(0, undefined, service, both);
+  if (order === "population-first") {
+    expectSum(await f.population(0, 2, service, january), 30);
+    expectSum(await f.population(0, 2, service, february), 11);
+    expect(await ownSum()).toEqual(ruleNotAccepted);
+  } else {
+    expectSum(await ownSum(), 15);
+    expect(await f.population(0, 2, service, january)).toEqual(ruleNotAccepted);
+    expect(await f.population(0, 2, service, february)).toEqual(ruleNotAccepted);
+  }
+});
+
+it("refuses a two-person total after an answer about one of those people", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expectSum(await f.subject(0), 10);
+  expect(await f.population(0)).toEqual(ruleNotAccepted);
+});
+
+it("allows a subject answer after a ten-person average", async () => {
+  const cohort = Array.from({ length: 10 }, (_, i) => i);
+  const f = await sumFixture([cohort], { secondInput: cohort });
+  const rows = f.options.rows.map((row) => ({
+    ...row,
+    claims: row.claims.map((claim) =>
+      claim.claimType === "research.second" ? { ...claim, value: 1 } : claim,
+    ),
+  }));
+  const service = new LocalDatasetHolder({ ...f.options, rows });
+  const weight = {
+    ...f.sum,
+    id: "urn:weight-sum",
+    output: "research.weight-sum",
+    params: { ...f.sum.params, input: "research.second" },
+  };
+  const average: DerivationRule = {
+    id: "urn:average",
+    output: "research.average",
+    template: "ratio",
+    inputsFrom: f.sum.inputsFrom,
+    assurances: f.sum.assurances,
+    params: { numerator: f.sum.output, denominator: weight.output },
+  };
+  const protocol = {
+    ...f.populationProtocol(0),
+    rules: [average, f.sum, weight],
+    rule: average.id,
+  };
+  const grant = await f.grant({ protocol: [protocol], minimumPeople: 9 });
+  expectSum(await service.query(await f.request({ grant, protocol })), 55);
+  expectSum(await f.subject(0, undefined, service), 10);
+});
+
+it("requires a singleton's subject aggregate to match each population calculation", async () => {
+  const f = await sumFixture([[0, 1, 2]]);
+  const max = periodRule(f.sum, "2026-11", "2026-11", "max");
+  expectSum(await f.population(0), 60);
+  expectSum(await f.population(0, 2, f.service, max), 30);
+  expect(await f.subject(0)).toEqual(ruleNotAccepted);
+});
+
+it.each([
+  "population-first",
+  "subject-first",
 ] as const)("shares input records across a renamed rule (%s)", async (order) => {
   const f = await sumFixture([[0, 1]]);
   const renamed = { ...f.sum, id: "urn:renamed-sum", output: "research.renamed" };
@@ -1816,7 +1902,8 @@ it("keeps a January co-consenter protected after consenting to a January–Febru
   expectSum(await f.population(0, 2, f.service, both), 41);
   const alex = await f.sumConsent(1, { rules: [digestOf(both)] });
   expectSum(await f.subject(0, [alex], f.service, both), 15);
-  expectSum(await f.population(0, 2, f.service, january), 30);
+  expectSum(await f.population(0, 2, f.service, both), 41);
+  expect(await f.population(0, 2, f.service, january)).toEqual(ruleNotAccepted);
   expect(await f.subject(0, undefined, f.service, january)).toEqual(ruleNotAccepted);
 });
 

@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -103,8 +104,10 @@ request-admission failures for either kind.
   whose records contribute to the calculation after applying the rule's input-kind,
   period and validity checks. A population grant MUST NOT name a subject, and its
   minimum MUST NOT be set below two by any party. The holder MUST also apply the
-  input-record checks in DA-16 and recheck the grant's expiry immediately before
-  recording a release.
+  DA-16 group check, which includes subject-scoped and co-consented releases. That
+  check can refuse either a population or a subject-scoped answer with
+  `rule-not-accepted`. The holder MUST recheck the population grant's expiry
+  immediately before recording a release.
 - **DA-12. Subject-scoped grant.** A subject-scoped grant lets a named reader ask a
   source about one named subject whom the source holds records about. It names the
   dataset, the reader, the purpose, the subject, the rules, a cap on related queries and
@@ -157,7 +160,8 @@ request-admission failures for either kind.
   fields used by the current or earlier releases for that input kind, so that
   the holder can compare them under those projections. When releasing a
   subject-scoped answer, it MUST record the person, the set of occurrence keys,
-  the aggregate and its field for the released value.
+  the aggregate and its field for the released value. It MUST also record the
+  occurrences covered by each co-consented release.
 
   Before grouping, the holder MUST merge keys of the same person and kind that
   have matching field digests and ordinals under a projection of an earlier or
@@ -167,20 +171,20 @@ request-admission failures for either kind.
   keys under that shared projection.
 
   A *group* is a largest set of occurrence classes with the same membership
-  pattern across population evaluations. At least one evaluation reads each
-  group. The group's minimum is the largest minimum of the evaluations that read
-  it. For each evaluation reading a group, knowledge of one person's value
-  requires a recorded subject release to the reader covering exactly that
-  person's contributing record-key set, with the same aggregate and field.
-  Scaling a sum uses the same aggregate. A single record released by sum, min,
-  max or a direct value read establishes its value for any aggregate on that
-  field. The holder may factor out whole known subgroups under the same check.
-  A person is countable if their contribution to the evaluation's group is still
-  unknown and the holder has not excluded them for this reader. After recording a
-  candidate, every group MUST be fully known or meet its countable-person minimum
-  for every evaluation reading it. The holder MUST refuse with
-  `rule-not-accepted` when a group fails, subject to the co-consent procedure
-  below. Sum, count, min, max and scaling use each group's contributing
+  pattern across population evaluations, subject answers and co-consented
+  releases to the reader. A group read by no population evaluation has no
+  minimum. Otherwise, the group's minimum is the largest minimum of the
+  population evaluations that read it. A group belonging to one person is
+  known only when, for every population evaluation that reads it, a subject
+  answer or an individual release under co-consent covers exactly the person's
+  contributing occurrences with the same aggregate and field. Scaling a sum
+  uses the same aggregate. A person is countable if their contribution is
+  unknown and the holder has not excluded them for this reader. The holder MUST
+  check the groups that would result from recording a population or
+  subject-scoped answer. Every group read by a population evaluation MUST be
+  known or meet its countable-person minimum, subject to the co-consent
+  procedure below. The holder MUST refuse with `rule-not-accepted` when a group
+  fails. Sum, count, min, max and scaling use each group's contributing
   occurrences with their multiplicities.
 
   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
@@ -195,11 +199,10 @@ request-admission failures for either kind.
 
   When the unknown contribution in a failing group exposes one aggregate of a
   single countable co-consenter, the holder MUST record that aggregate, field
-  and its exact record-key set as a known release. When co-consent clears the
-  check but the answer does not establish the exact individual aggregate, the
-  holder MUST exclude the relied-on co-consenters from the reader's countable
-  people for later releases. This includes joint values and bounds on an
-  individual contribution.
+  and its exact record-key set as a known release. For a joint value or a bound
+  on an individual contribution, the holder MUST record the set of occurrences
+  in the co-consented release and exclude the relied-on co-consenters from the
+  reader's countable people for later releases.
   The holder MUST apply these exclusions when checking the other groups for this
   release as well. It MUST spend one answer from each relied-on co-consent's cap in
   the same atomic step as the release check and record. The holder MUST recheck

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
@@ -174,6 +175,7 @@ type ReleaseCandidate = { known: SubjectRelease[] } | PopulationRelease;
 interface ReaderReleases {
   known: SubjectRelease[];
   populations: PopulationRelease[];
+  coConsented?: ReleaseCoverage[];
   excludedPeople?: string[];
   legacySubjects?: string[];
   legacyPopulations?: LegacyPopulationRelease[];
@@ -513,13 +515,56 @@ function recordClasses(batches: InputRecord[][]) {
 }
 
 type PopulationEvaluation = PopulationRuleRelease & { minimum: number };
+type ReleaseCoverage = Pick<RuleRelease, "records">;
+
+function releaseGroups(
+  populations: PopulationRelease[],
+  subjectReleases: ReleaseCoverage[],
+): PopulationEvaluation[] {
+  if (!populations.length) return [];
+  const evaluations = populations.flatMap(({ minimumPeople, rules }) =>
+    rules.map((rule) => ({ ...rule, minimum: minimumPeople })),
+  );
+  const subjectBatches = subjectReleases.flatMap(({ records }) => projectionBatches(records));
+  const classOf = recordClasses([...evaluations.map(({ records }) => records), ...subjectBatches]);
+  const groups = recordGroups(evaluations, subjectReleases, classOf);
+
+  // Count and other narrower projections may connect two different versions of a
+  // value. Preserve distinctions visible to releases with that value's projection.
+  const byProjection = new Map<
+    string,
+    { populations: PopulationEvaluation[]; subjects: ReleaseCoverage[] }
+  >();
+  function forProjection(records: InputRecord[]) {
+    const projection = JSON.stringify(required(records[0]).projection);
+    const matching = byProjection.get(projection) ?? { populations: [], subjects: [] };
+    byProjection.set(projection, matching);
+    return matching;
+  }
+  for (const evaluation of evaluations) {
+    if (evaluation.records.length) forProjection(evaluation.records).populations.push(evaluation);
+  }
+  for (const records of subjectBatches) forProjection(records).subjects.push({ records });
+  for (const { populations, subjects } of byProjection.values()) {
+    if (!populations.length || populations.length + subjects.length < 2) continue;
+    const records = new Map(
+      [...populations, ...subjects].flatMap(({ records }) =>
+        records.map((record) => [inputRecordKey(record), record]),
+      ),
+    );
+    if (new Set([...records.values()].map(classOf)).size < records.size)
+      groups.push(...recordGroups(populations, subjects, inputRecordKey));
+  }
+  return groups;
+}
 
 function recordGroups(
   evaluations: PopulationEvaluation[],
+  subjectReleases: ReleaseCoverage[],
   classOf: (record: InputRecord) => string,
 ) {
   const membership = new Map<string, number[]>();
-  for (const [index, { records }] of evaluations.entries()) {
+  for (const [index, { records }] of [...evaluations, ...subjectReleases].entries()) {
     for (const key of new Set(records.map(classOf))) {
       const members = membership.get(key);
       if (members) members.push(index);
@@ -533,7 +578,7 @@ function recordGroups(
     if (!minimums.has(signature))
       minimums.set(
         signature,
-        Math.max(...members.map((index) => required(evaluations[index]).minimum)),
+        members.reduce((minimum, index) => Math.max(minimum, evaluations[index]?.minimum ?? 0), 0),
       );
     groupOf.set(key, signature);
   }
@@ -558,35 +603,29 @@ function distinctPeople(records: InputRecord[]): Set<string> {
   return new Set(records.map(({ person }) => person));
 }
 
-function subjectReleaseKey(release: SubjectRelease): string {
+function mergeReleases<T extends ReleaseCoverage>(releases: T[], additions: T[]): T[] {
   // Retain supplemental digests and order, which can affect later projections.
-  return digestOf(release);
+  return [
+    ...new Map([...releases, ...additions].map((release) => [digestOf(release), release])).values(),
+  ];
 }
 
-function disclosesValue(release: RuleRelease): boolean {
-  return release.records.length === 1 && ["sum", "min", "max", "value"].includes(release.aggregate);
-}
-
-function unknownRecords(group: PopulationEvaluation, releases: SubjectRelease[]): InputRecord[] {
-  if (group.aggregate === "other") return group.records;
-  const unknown = new Map(group.records.map((record) => [inputRecordKey(record), record]));
-  const fields = required(group.records[0]).projection;
-  for (const release of releases) {
-    const sameCalculation = release.aggregate === group.aggregate && release.field === group.field;
-    const sameValue =
-      disclosesValue(release) && (release.field === group.field || group.aggregate === "count");
-    if (!sameCalculation && !sameValue) continue;
-    const keys = projectRecords(release.records, fields).map(({ key }) => key);
-    // A whole released value can be factored out of this group. A sub-set of a
-    // subject release cannot, even if its records all occur in that subject release.
+function groupKnown(group: PopulationEvaluation, releases: SubjectRelease[]): boolean {
+  const { person, projection } = required(group.records[0]);
+  if (group.aggregate === "other" || group.records.some((record) => record.person !== person))
+    return false;
+  const groupKeys = new Set(group.records.map(inputRecordKey));
+  return releases.some((release) => {
     if (
-      keys.length &&
-      keys.length === release.records.length &&
-      keys.every((key) => unknown.has(key))
+      release.person !== person ||
+      release.aggregate !== group.aggregate ||
+      release.field !== group.field ||
+      release.records.length !== group.records.length
     )
-      for (const key of keys) unknown.delete(key);
-  }
-  return [...unknown.values()];
+      return false;
+    const keys = new Set(projectRecords(release.records, projection).map(({ key }) => key));
+    return keys.size === release.records.length && [...groupKeys].every((key) => keys.has(key));
+  });
 }
 
 /** Check the groups formed by recording this candidate alongside all earlier releases. */
@@ -603,46 +642,20 @@ function releaseBasis(
   ]),
   offered: InputRecord[][] = [],
 ) {
-  const known = (
-    "known" in candidate ? [...releases.known, ...candidate.known] : releases.known
-  ).toSorted((a, b) => b.records.length - a.records.length);
+  const known = "known" in candidate ? [...releases.known, ...candidate.known] : releases.known;
+  const subjectReleases = [...known, ...(releases.coConsented ?? [])];
   const populations =
     "known" in candidate ? releases.populations : [...releases.populations, candidate];
-  const evaluations = populations.flatMap(({ minimumPeople, rules }) =>
-    rules.map((rule) => ({ ...rule, minimum: minimumPeople })),
-  );
-  const batches = [...evaluations, ...known].flatMap(({ records }) => projectionBatches(records));
-  const classOf = recordClasses(batches);
-  const groups = recordGroups(evaluations, classOf);
-
-  // Count and other narrower projections may connect two different versions of a
-  // value. Preserve distinctions visible to evaluations with that value's projection.
-  const byProjection = new Map<string, PopulationEvaluation[]>();
-  for (const evaluation of evaluations) {
-    if (!evaluation.records.length) continue;
-    const projection = JSON.stringify(required(evaluation.records[0]).projection);
-    const matching = byProjection.get(projection);
-    if (matching) matching.push(evaluation);
-    else byProjection.set(projection, [evaluation]);
-  }
-  for (const matching of byProjection.values()) {
-    if (matching.length < 2) continue;
-    const records = new Map(
-      matching.flatMap(({ records }) => records.map((record) => [inputRecordKey(record), record])),
-    );
-    if (new Set([...records.values()].map(classOf)).size < records.size)
-      groups.push(...recordGroups(matching, inputRecordKey));
-  }
+  const groups = releaseGroups(populations, subjectReleases);
 
   const reliedOn = new Set<string>();
   const newlyKnown: SubjectRelease[] = [];
+  const newlyConsented: ReleaseCoverage[] = [];
   const newlyExcluded = new Set<string>();
-  let pending = groups
-    .map((group) => ({
-      group,
-      unknown: unknownRecords(group, known),
-    }))
-    .filter(({ unknown }) => unknown.length > 0);
+  const meetsMinimum = (group: PopulationEvaluation, people = distinctPeople(group.records)) =>
+    [...people].filter((person) => !excluded.has(person) && !newlyExcluded.has(person)).length >=
+    group.minimum;
+  let pending = groups.filter((group) => !groupKnown(group, known));
   const offeredKeys = new Map<string, Set<string>>();
 
   // Excluding joint co-consenters can lower the count in other groups.
@@ -650,17 +663,14 @@ function releaseBasis(
   do {
     changed = false;
     const remaining = [];
-    for (const entry of pending) {
-      const { group, unknown } = entry;
-      const people = distinctPeople(unknown);
-      const countable = [...people].filter(
-        (person) => !excluded.has(person) && !newlyExcluded.has(person),
-      );
-      if (countable.length >= group.minimum) {
-        remaining.push(entry);
+    for (const group of pending) {
+      const { records } = group;
+      const people = distinctPeople(records);
+      if (meetsMinimum(group, people)) {
+        remaining.push(group);
         continue;
       }
-      const fields = required(unknown[0]).projection;
+      const fields = required(records[0]).projection;
       const projection = JSON.stringify(fields);
       let keys = offeredKeys.get(projection);
       if (!keys) {
@@ -669,18 +679,19 @@ function releaseBasis(
         );
         offeredKeys.set(projection, keys);
       }
-      if (!unknown.every((record) => keys.has(inputRecordKey(record)))) return undefined;
+      if (!records.every((record) => keys.has(inputRecordKey(record)))) return undefined;
 
       for (const person of people) reliedOn.add(person);
-      const person = required(unknown[0]).person;
+      const person = required(records[0]).person;
       // A direct additive answer can establish the residual aggregate. A bound
       // from an extremum or a compound output does not establish that value.
       const additiveOutput =
         group.output && (group.aggregate === "sum" || group.aggregate === "count");
       if (people.size === 1 && !excluded.has(person) && additiveOutput) {
         const { aggregate, field } = group;
-        newlyKnown.push({ person, aggregate, field, records: unknown });
+        newlyKnown.push({ person, aggregate, field, records });
       } else {
+        newlyConsented.push({ records });
         for (const person of people) {
           if (excluded.has(person) || newlyExcluded.has(person)) continue;
           newlyExcluded.add(person);
@@ -690,9 +701,33 @@ function releaseBasis(
     }
     pending = remaining;
   } while (changed);
+  for (const release of newlyKnown) {
+    if (newlyExcluded.has(release.person)) newlyConsented.push({ records: release.records });
+  }
+  const knownCoConsents = newlyKnown.filter(({ person }) => !newlyExcluded.has(person));
+  if (reliedOn.size) {
+    const coConsentReleases = [...knownCoConsents, ...newlyConsented];
+    const covered = new Set(
+      coConsentReleases.flatMap(({ records }) => records.map(inputRecordKey)),
+    );
+    const finalKnown = [...known, ...knownCoConsents];
+    // A co-consented release can refine another projection's groups. Check the
+    // history as it will be saved using only the co-consents already relied on.
+    const finalGroups = releaseGroups(populations, [...subjectReleases, ...coConsentReleases]);
+    if (
+      finalGroups.some(
+        (group) =>
+          !groupKnown(group, finalKnown) &&
+          !meetsMinimum(group) &&
+          group.records.some((record) => !covered.has(inputRecordKey(record))),
+      )
+    )
+      return undefined;
+  }
   return {
     reliedOn,
-    newlyKnown: newlyKnown.filter(({ person }) => !newlyExcluded.has(person)),
+    newlyKnown: knownCoConsents,
+    newlyConsented,
     newlyExcluded,
   };
 }
@@ -726,6 +761,7 @@ function fieldsReadByKind(
   for (const { records } of [
     ...releases.populations.flatMap(({ rules }) => rules),
     ...releases.known,
+    ...(releases.coConsented ?? []),
   ])
     for (const { kind, projection } of records) add(kind, projection);
   for (const { kind, rule } of inputs) add(kind, ruleInputProjection(rule));
@@ -1477,12 +1513,15 @@ export class LocalDatasetHolder {
         committed.requests[r.id] = requestDigest;
         latest.domain[key] = committed as unknown as Json;
         latest.domain[capKey] = { count: spent + 1 };
-        const known = new Map(
-          latestReleases.known.map((entry) => [subjectReleaseKey(entry), entry]),
-        );
-        for (const entry of [...candidate.known, ...checked.newlyKnown])
-          known.set(subjectReleaseKey(entry), entry);
-        latestReleases.known = [...known.values()];
+        latestReleases.known = mergeReleases(latestReleases.known, [
+          ...candidate.known,
+          ...checked.newlyKnown,
+        ]);
+        if (checked.newlyConsented.length)
+          latestReleases.coConsented = mergeReleases(
+            latestReleases.coConsented ?? [],
+            checked.newlyConsented,
+          );
         if (checked.newlyExcluded.size)
           latestReleases.excludedPeople = [
             ...new Set([...(latestReleases.excludedPeople ?? []), ...checked.newlyExcluded]),

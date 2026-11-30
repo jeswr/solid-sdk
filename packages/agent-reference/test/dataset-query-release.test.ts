@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
@@ -205,6 +206,21 @@ it("detects isolation by rational coefficients over overlapping records", () => 
   ).toBe(true);
 });
 
+it("uses a combined subject sum as one observation across two periods", () => {
+  const universe = [
+    { person: "A", kind: "X", period: 1, value: 1 },
+    { person: "B", kind: "X", period: 1, value: 2 },
+    { person: "A", kind: "X", period: 2, value: 3 },
+    { person: "B", kind: "X", period: 2, value: 4 },
+  ];
+  const january: Evaluation = { aggregate: "sum", reads: [0, 1], minimum: 2 };
+  const february: Evaluation = { aggregate: "sum", reads: [2, 3], minimum: 2 };
+  const subject: Evaluation = { aggregate: "sum", reads: [0, 2], minimum: 0 };
+  expect(sumIsolates(universe, [january], [subject])).toBe(false);
+  expect(sumIsolates(universe, [february], [subject])).toBe(false);
+  expect(sumIsolates(universe, [january, february], [subject])).toBe(true);
+});
+
 it("detects when max fixes an unknown record and distinguishes a value-dependent limit", () => {
   const universe = [
     { person: "A", kind: "X", period: 1, value: 1 },
@@ -344,6 +360,8 @@ it("allows no below-minimum isolation across generated multiset histories", () =
         releasedSubjects++;
         history.known.push(...candidate.known);
         subjects.push(observation.subject);
+        // Use the observed aggregate as one constraint, even when it reads
+        // several records of the same person or includes duplicate occurrences.
         subjectOnly = constrain(observation.subject, subjectOnly);
         consistent = constrain(observation.subject, consistent);
       } else if ("evaluations" in observation && "rules" in candidate) {
