@@ -203,7 +203,15 @@ export async function paymentFixture(
   };
   // Each restart loads the same independently provisioned anchors.
   const make = async (
-    { address, mandateJws = p.mandateJws }: { address?: string; mandateJws?: string } = {
+    {
+      address,
+      mandateJws = p.mandateJws,
+      limits: currentLimits = limits,
+    }: {
+      address?: string;
+      mandateJws?: string;
+      limits?: Partial<PilotLimits>;
+    } = {
       address: descriptionUrl,
     },
   ) => {
@@ -223,7 +231,7 @@ export async function paymentFixture(
       ledger,
       now,
       gates,
-      limits,
+      limits: currentLimits,
       effects: [
         {
           id: "urn:adapter:bank",

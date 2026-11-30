@@ -2,6 +2,16 @@
 import { expect, it } from "vitest";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
+it.each([
+  "relative-task",
+  "urn:task#first#second",
+  "",
+])("rejects an invalid configured task ID at startup (%j)", async (taskId) => {
+  const f = await controlsFixture();
+  await expect(f.make({ gates: { taskId } })).rejects.toThrow("gates.taskId must be a valid IRI");
+  expect(f.ledger.entries()).toEqual([]);
+});
+
 it("persists the step budget and gives another task a fresh budget", async () => {
   const f = await controlsFixture();
   const limits = { maxStepsPerTask: 2, maxActionsPerTaskWindow: 10 };

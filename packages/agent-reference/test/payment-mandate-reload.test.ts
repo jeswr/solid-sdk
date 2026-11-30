@@ -18,7 +18,7 @@ import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
-import { op, paymentFixture, purpose, task } from "./helpers/payment.js";
+import { descriptionUrl, op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
   controlsFixture,
   operation,
@@ -195,10 +195,242 @@ it("holds an over-budget payment until the signed approval names the task budget
   expect(savedScope).toMatchObject({ taskBudget: { task, maxSteps: 1 } });
   expect(savedScope).toEqual(scope);
   const combined = await f.cast.approval("payer", actionDigest, conversation, "approve", "", scope);
+  // The rolling action window has advanced, but the step budget is still exceeded.
+  f.advance("2026-11-13T09:01:01.000Z");
   expect(await reopened.submitApproval(combined)).toMatchObject({ disposition: "accepted" });
   expect(f.effects()).toBe(1);
   expect(reopened.pendingApprovals()).toEqual([]);
   expect(await reopened.submitApproval(combined)).toMatchObject({ disposition: "rejected" });
+  expect(f.effects()).toBe(1);
+});
+
+it.each([
+  "current",
+  "used",
+  "expired",
+  "refused",
+] as const)("allows only a current, unused owner binding at P6 when the person check passes (%s)", async (status) => {
+  const f = await paymentFixture(
+    "pay",
+    true,
+    { personDecisions: [{ action: "pay", decider: { role: "urn:role:finance" } }] },
+    false,
+    ["urn:payee"],
+  );
+  const held = await f.pay(f.rt, "stored-binding", 600);
+  const { actionDigest, conversation, intent } = required(f.rt.pendingApprovals()[0]);
+  const stored = {
+    id: "urn:approval:stored-binding",
+    decision: status === "refused" ? ("deny" as const) : ("approve" as const),
+    issuedAt: "2026-11-13T09:00:00.000Z",
+    validUntil: "2026-11-13T09:01:00.000Z",
+    payment: required(f.rt.paymentApprovalBinding(actionDigest)),
+  };
+  const jws = await signApproval(f.payer.ownerKey, {
+    ...stored,
+    type: "OwnerApproval",
+    issuer: f.payer.identity.party,
+    actor: f.payer.identity.actor,
+    actionDigest,
+    conversation,
+  });
+  const snapshot = f.store.load();
+  snapshot.approvals[actionDigest] = { ...stored, jws };
+  if (status === "used") snapshot.usedApprovals[stored.id] = true;
+  if (status === "expired") f.advance(stored.validUntil);
+  f.replaceStore(MemoryStateStore.from(snapshot));
+  const reopened = await f.make();
+
+  // Supply a positive person decision independently of the stored owner signature.
+  // Exercise the runtime's payment binding predicate through the real P6 check.
+  const gate = reopened["outbound"];
+  vi.spyOn(gate["deps"], "personApproved").mockReturnValue(true);
+  const decision = { ...required(held.decisions.at(-1)), outcome: "permit" as const };
+  const checked = gate.release(intent, decision);
+  if (status === "current") {
+    expect(checked.outcome).toBe("go");
+    expect(checked.verdicts).toContainEqual(
+      expect.objectContaining({ check: "P6", verdict: "pass" }),
+    );
+  } else {
+    expect(checked.outcome).toBe("ask-principal");
+    expect(checked.verdicts).toContainEqual(
+      expect.objectContaining({ check: "P6", verdict: "ask-principal" }),
+    );
+    await expect(gate.paymentOrder(intent)).rejects.toThrow("Payment was not checked");
+  }
+  expect(f.effects()).toBe(0);
+});
+
+it.each([
+  ["maxSteps", "maxStepsPerTask", 2],
+  ["maxActions", "maxActionsPerTaskWindow", 2],
+  ["actionWindowMs", "actionWindowMs", 120_000],
+] as const)("asks again when only the live %s changes after signing", async (scopeKey, limit, value) => {
+  const limits = { maxStepsPerTask: 1, maxActionsPerTaskWindow: 1 };
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], limits);
+  await f.pay(f.rt, "changed-budget", 600);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  const signedScope = required(f.rt.paymentApprovalBinding(actionDigest));
+  const signed = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    signedScope,
+  );
+
+  const reopened = await f.make({
+    address: descriptionUrl,
+    limits: { ...limits, [limit]: value },
+  });
+  const before = f.recorder.events().length;
+  const result = await reopened.submitApproval(signed);
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [] });
+  expect(reopened.pendingApprovals().map((pending) => pending.actionDigest)).toEqual([
+    actionDigest,
+  ]);
+  expect(reopened.paymentApprovalBinding(actionDigest)).toEqual({
+    ...signedScope,
+    taskBudget: { ...required(signedScope.taskBudget), [scopeKey]: value },
+  });
+  expect(
+    f.recorder
+      .events()
+      .slice(before)
+      .filter((e) => e.kind === "ask-principal"),
+  ).toEqual([
+    expect.objectContaining({
+      actionDigest,
+      chat: { who: "agent", text: expect.stringContaining("task budget") },
+    }),
+  ]);
+  expect(f.effects()).toBe(0);
+});
+
+it("re-parks an approved payment when another action fills the budget while it waits", async () => {
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], {
+    maxActionsPerTaskWindow: 3,
+  });
+  await f.pay(f.rt, "waiting", 600);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  const paymentOnly = required(f.rt.paymentApprovalBinding(actionDigest));
+  expect(paymentOnly.taskBudget).toBeUndefined();
+  const signed = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    paymentOnly,
+  );
+
+  expect((await f.pay(f.rt, "fills-budget")).effect?.conclusion).toBe("completed");
+  expect(f.store.load().taskBudgets?.[`configured:${task}`]?.actions).toHaveLength(3);
+  const result = await f.rt.submitApproval(signed);
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [] });
+  expect(f.rt.pendingApprovals().map((pending) => pending.actionDigest)).toEqual([actionDigest]);
+  expect(f.effects()).toBe(1);
+  const combined = required(f.rt.paymentApprovalBinding(actionDigest));
+  expect(combined).toEqual({
+    ...paymentOnly,
+    taskBudget: {
+      task,
+      maxSteps: DEFAULT_LIMITS.maxStepsPerTask,
+      maxActions: 3,
+      actionWindowMs: DEFAULT_LIMITS.actionWindowMs,
+    },
+  });
+  expect(f.recorder.events().findLast((e) => e.kind === "ask-principal")).toMatchObject({
+    actionDigest,
+    chat: { text: expect.stringContaining("task budget") },
+  });
+  const missingBudget = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    paymentOnly,
+  );
+  expect(await f.rt.submitApproval(missingBudget)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+  });
+  expect(f.effects()).toBe(1);
+
+  const approved = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    combined,
+  );
+  expect(await f.rt.submitApproval(approved)).toMatchObject({ disposition: "accepted" });
+  expect(f.rt.pendingApprovals()).toEqual([]);
+  expect(f.effects()).toBe(2);
+});
+
+it("asks again for an over-budget held payment restored from a pre-scope snapshot", async () => {
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], { maxStepsPerTask: 1 });
+  await f.pay(f.rt, "legacy-hold", 600);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  const scope = required(f.rt.paymentApprovalBinding(actionDigest));
+  const legacy = f.store.load();
+  delete required(required(legacy.pending[actionDigest]).releaseBinding).paymentBudget;
+  const snapshot = readStateSnapshot(new SnapshotMemo().write(legacy));
+  f.replaceStore(MemoryStateStore.from(snapshot));
+  const reopened = await f.make();
+  const paymentOnly = required(reopened.paymentApprovalBinding(actionDigest));
+  expect(paymentOnly.taskBudget).toBeUndefined();
+  const signed = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    paymentOnly,
+  );
+  const before = f.recorder.events().length;
+  expect(await reopened.submitApproval(signed)).toMatchObject({
+    disposition: "accepted",
+    outbound: [],
+  });
+  expect(reopened.pendingApprovals().map((pending) => pending.actionDigest)).toEqual([
+    actionDigest,
+  ]);
+  expect(reopened.paymentApprovalBinding(actionDigest)).toEqual(scope);
+  expect(
+    f.recorder
+      .events()
+      .slice(before)
+      .filter((e) => e.kind === "ask-principal"),
+  ).toEqual([
+    expect.objectContaining({
+      actionDigest,
+      chat: { who: "agent", text: expect.stringContaining("task budget") },
+    }),
+  ]);
+  expect(f.effects()).toBe(0);
+});
+
+it("releases an otherwise autonomous payment with a combined budget approval", async () => {
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], { maxStepsPerTask: 1 });
+  const held = await f.pay(f.rt, "autonomous-over-budget", 400);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  expect(held.pendingApproval).toBe(actionDigest);
+  expect(f.effects()).toBe(0);
+  expect(f.recorder.events().findLast((e) => e.kind === "ask-principal")).toMatchObject({
+    actionDigest,
+    chat: { text: expect.stringContaining("task budget of 1 proposal") },
+  });
+  const binding = required(f.rt.paymentApprovalBinding(actionDigest));
+  expect(binding.taskBudget).toBeDefined();
+  const signed = await f.cast.approval("payer", actionDigest, conversation, "approve", "", binding);
+  expect(await f.rt.submitApproval(signed)).toMatchObject({ disposition: "accepted" });
+  expect(f.rt.pendingApprovals()).toEqual([]);
   expect(f.effects()).toBe(1);
 });
 

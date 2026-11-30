@@ -147,6 +147,7 @@ import {
 } from "../mechanisms/selective.js";
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
 import {
+  paymentTaskBudgetSchema,
   principalInstructionSchema,
   type RepresentationStatement,
   representationSchema,
@@ -1041,12 +1042,9 @@ export class AgentRuntime {
         : {}),
       settlement: this.options.settlement,
       paymentApprovalMatches: (facts, intent) => {
-        const approval = this.state.approvals[actionDigest(intent)];
-        const binding = approval?.payment;
+        const binding = this.usableOwnerApproval(intent)?.payment;
         return (
-          (!this.retrying || !this.approvalBeforeStop(approval?.issuedAt)) &&
-          binding?.termsDigest === facts.agreement &&
-          binding?.orderDigest === paymentDigest(facts)
+          binding?.termsDigest === facts.agreement && binding?.orderDigest === paymentDigest(facts)
         );
       },
       paymentRecord: (facts, intent) => {
@@ -1189,13 +1187,7 @@ export class AgentRuntime {
               at: this.now(),
             }) === "pass"
           );
-        const approval = this.state.approvals[actionDigest(intent)];
-        return (
-          approval?.decision === "approve" &&
-          Date.parse(approval.validUntil) > Date.parse(this.now()) &&
-          (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
-          (this.reauthorising || !this.state.usedApprovals[approval.id])
-        );
+        return this.usableOwnerApproval(intent) !== undefined;
       },
       demandedApproval: (intent) => {
         if (!intent.recipient) return undefined;
@@ -1271,6 +1263,10 @@ export class AgentRuntime {
   }
 
   static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
+    const taskId = options.gates?.taskId;
+    if (taskId !== undefined && !paymentTaskBudgetSchema.shape.task.safeParse(taskId).success)
+      throw new TypeError("gates.taskId must be a valid IRI of 3 to 512 characters.");
+
     const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
@@ -10218,6 +10214,18 @@ export class AgentRuntime {
         this.resuming = false;
       }
     });
+  }
+
+  private usableOwnerApproval(intent: ActionIntent) {
+    const approval = this.state.approvals[actionDigest(intent)];
+    if (
+      approval?.decision === "approve" &&
+      Date.parse(approval.validUntil) > Date.parse(this.now()) &&
+      (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
+      (this.reauthorising || !this.state.usedApprovals[approval.id])
+    )
+      return approval;
+    return undefined;
   }
 
   private approvalBeforeStop(issuedAt?: string): boolean {

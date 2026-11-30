@@ -69,6 +69,13 @@ export function signPrincipalInstruction(key: SigningKey, instruction: Principal
   return signStatement(key, TYP.principalInstruction, instruction);
 }
 
+export const paymentTaskBudgetSchema = z.strictObject({
+  task: iri,
+  maxSteps: z.number().positive(),
+  maxActions: z.number().positive(),
+  actionWindowMs: z.number().positive(),
+});
+
 export const approvalSchema = z
   .object({
     type: z.literal("OwnerApproval"),
@@ -80,14 +87,7 @@ export const approvalSchema = z
       .strictObject({
         termsDigest: z.string().max(128),
         orderDigest: z.string().max(128),
-        taskBudget: z
-          .strictObject({
-            task: iri,
-            maxSteps: z.number().positive(),
-            maxActions: z.number().positive(),
-            actionWindowMs: z.number().positive(),
-          })
-          .optional(),
+        taskBudget: paymentTaskBudgetSchema.optional(),
       })
       .optional(),
     conversation: iri,

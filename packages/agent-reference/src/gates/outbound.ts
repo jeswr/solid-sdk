@@ -1274,7 +1274,7 @@ export class OutboundGate {
       : {};
 
     let verifiedPayee: Iri | undefined;
-    let askPayment: ((budget?: PaymentTaskBudget) => Release) | undefined;
+    let askPayment: ((budget?: PaymentTaskBudget, roleNotice?: string) => Release) | undefined;
     let paymentApprovalReason: string | undefined;
     let paymentApproved = false;
     if (scope.action === "pay") {
@@ -1405,7 +1405,7 @@ export class OutboundGate {
         };
       }
       // The payment gate supplies the exact-order ask once the generic checks allow it.
-      askPayment = (budget) => {
+      askPayment = (budget, roleNotice) => {
         const reason = budget ? "budget-exceeded" : (paymentApprovalReason ?? "approval-required");
         const detail = budget
           ? this.budgetVerdict(subject, verdicts, true)
@@ -1416,6 +1416,14 @@ export class OutboundGate {
           reason,
         };
         const text = this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
+        const budgetNotice = budget
+          ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
+          : undefined;
+        const demanded = this.deps.demandedApproval?.(intent);
+        const strongerNotice =
+          demanded && !demanded.approvedBy
+            ? `After you approve, ${demanded.label} is still required.`
+            : undefined;
         this.decide("ask-principal", detail, reason);
         this.emit({
           part: "principal",
@@ -1430,9 +1438,7 @@ export class OutboundGate {
             : "The gate asks for approval of the agreement and exact order.",
           chat: {
             who: "agent",
-            text: budget
-              ? `${text} This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. Do you also approve this exception?`
-              : text,
+            text: [text, budgetNotice, roleNotice, strongerNotice].filter(Boolean).join(" "),
           },
         });
         return {
@@ -1988,7 +1994,12 @@ export class OutboundGate {
           },
         },
       );
-      if (holdPayment) return holdPayment(paymentBudgetToAsk);
+      if (holdPayment) {
+        const roleNotice = roles.length
+          ? `After you approve, approval from ${roles.join(", ")} is still required.`
+          : undefined;
+        return holdPayment(paymentBudgetToAsk, roleNotice);
+      }
       this.decide(
         "ask-principal",
         "The action is held for the named decision makers.",
