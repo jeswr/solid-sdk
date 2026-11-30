@@ -6,8 +6,9 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     environment: "node",
     // The host tests run the full reference engine (several signed agents per flow). In CI
-    // they share the runner with the whole engine suite and took over 30 s, so allow 120 s.
-    testTimeout: 120_000,
+    // they share the runner with the whole engine suite: the slowest took 98 s on one gate run
+    // and over 120 s on a runner about 1.5 times slower across every app, so allow 300 s.
+    testTimeout: 300_000,
     coverage: {
       provider: "v8",
       include: ["src/engine/**/*.ts"],

@@ -1,5 +1,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
@@ -1080,3 +1082,59 @@ awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
 
 <https://w3id.org/jeswr/awp#item-kind/content> a owl:NamedIndividual; rdfs:label "content";
     rdfs:comment "An item admitted under the content memory kind." .
+
+awp:RememberedConfiguration a owl:Class;
+    rdfs:label "Remembered configuration";
+    rdfs:comment "The strongest configuration recorded for one verified sender." .
+
+awp:ConfigurationHold a owl:Class;
+    rdfs:label "Configuration hold";
+    rdfs:comment "An inbound message awaiting the principal's decision on a weaker configuration." .
+
+awp:ConfigurationMemoryEviction a owl:Class;
+    rdfs:label "Configuration memory eviction";
+    rdfs:comment "Records the party, last qualifying contact and time its configuration floor was evicted." .
+
+awp:ConfigurationRefusal a owl:Class;
+    rdfs:label "Configuration refusal";
+    rdfs:comment "The expiry of a principal refusal for one held message digest." .
+
+awp:rememberedConfiguration a rdf:Property;
+    rdfs:label "Remembered configuration identifier";
+    rdfs:comment "Identifies the strongest remembered configuration.";
+    rdfs:domain awp:RememberedConfiguration; rdfs:range rdfs:Resource .
+
+awp:configurationLastSeenAt a rdf:Property;
+    rdfs:label "Configuration memory last seen";
+    rdfs:comment "When a message from the verified party last qualified for configuration memory.";
+    rdfs:domain rdfs:Resource; rdfs:range xsd:dateTime .
+
+awp:configurationHoldSettlement a rdf:Property;
+    rdfs:label "Configuration hold for settlement ingress";
+    rdfs:comment "The held message resumes through the host-only settlement gate.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:boolean .
+
+awp:configurationHoldIntent a rdf:Property;
+    rdfs:label "Configuration approval intent";
+    rdfs:comment "The gate-built scope of the pending principal decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
+
+awp:configurationHoldWire a rdf:Property;
+    rdfs:label "Held message bytes";
+    rdfs:comment "The protected wire message retained inside the inbound gate.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
+
+awp:configurationHoldBinding a rdf:Property;
+    rdfs:label "Held message binding";
+    rdfs:comment "The binding over which the gate received the held message.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+
+awp:configurationHoldReceipt a rdf:Property;
+    rdfs:label "Held message receipt";
+    rdfs:comment "The host receipt that correlates the held message with its final decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+
+awp:configurationHoldMessage a rdf:Property;
+    rdfs:label "Held message identifier";
+    rdfs:comment "Identifies the exact inbound message awaiting the principal's decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .

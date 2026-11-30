@@ -191,9 +191,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "98ca8990ba6fa5805332fd0c8669531d194c5843",
     "core": "scripted",
-    "statement": "sha-256:e9228de7cf1e4830c380c2ab87d65f721458245a9b1e9bd9925dce4ea33862d5"
+    "statement": "sha-256:a4280cb1e71ede0a3087a0fe1c5cf2f55292b16cc84cd30d4a9d8e1ee826325c"
   },
   "standIns": [
     {
@@ -236,7 +236,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:3b31237194cee057eed5522c9a131fb1134cdb952fa2827bd6aa8450a4ffff97"
+        "sha-256:1aff567ba22868ae41b40a8d2235c143fe580520aaf4ac3b696ee52919133aa5"
       ]
     },
     {
@@ -426,7 +426,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f76db2604d6263d1adeb469dcc45b12e3b49e5c99cedcd4d981eafd253ed5be4"
+        "sha-256:e53ea81c52aedae56886675c7352ea4b645d73243db51b645c3efce7c6ea3958"
       ]
     },
     {
@@ -636,7 +636,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c96728e4d2b9ff529170c29d029a234d09060e337e9eb9b0cda78eca0f77f520"
+        "sha-256:8f9593b464481f344d205944a28fe366c8cd55d2513fe540154a3d36f198c89b"
       ]
     },
     {
@@ -938,7 +938,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:27a61ce0e3318a5270c95074a6380e55faa4b6be0684e3796bd7245da1ddcb26"
+        "sha-256:fdfda192c94f49ee823256f3204181de986ea733acda50debb2ff12f68963e5c"
       ]
     },
     {
@@ -1290,7 +1290,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5b6388f4ff811b5b358629af0fad14c566b59fdc8a5813fdf07a978cf9a2e922"
+        "sha-256:9aecf8de70aa4669c3e7bddb4c0f056247ac8e508aa987e76a53a40c6bd2ddc7"
       ]
     },
     {
@@ -1670,7 +1670,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4e41251b0b111c031127b2bfb01dbfd04ce235bc2b1a4eee53fded07dc510464"
+        "sha-256:4bf7c0b95f3c59de9f5f1c95f6716233cac1afa6b21b552b5b1d0270fda99a8b"
       ]
     },
     {
@@ -2524,7 +2524,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:77b8d730c6a828da9645b2ad7e676e88957e94770c9564353000b31c6db875bd"
+        "sha-256:85380fb3aead657764483cd62784b494df8b69f3d96e07672f1dc84e805242c8"
       ]
     },
     {
@@ -2828,7 +2828,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4cb74bce9b0c4e67a82908735c2ddc1548187cac01552124fbfd7d15468e3a9f"
+        "sha-256:1249b712a24b7fbb785770855a18cf89653be1f04e46812a47aa58e56fe60e8e"
       ]
     },
     {
@@ -3153,7 +3153,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:63192b1b46f6561e9d17a1726cf691879f569182e0629dc61519caa2f0353f2c"
+        "sha-256:5e97aff961003224a3064e2890aa2aa5d23767166a503344d9e77a03a34d509b"
       ]
     },
     {
@@ -3365,7 +3365,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e01352ba0fc90c5b037b5308562de14dd772bdddedfd631b35915ab54b8dd1dc"
+        "sha-256:6f83d2c4e594e1146cc0230613715876ee5a18eb2cbb9b33f634e2eb1643890a"
       ]
     },
     {
@@ -4766,7 +4766,7 @@
       "caption": "The message is refused (sender-key-mismatch: The resolved identity document does not match the independently signed key commitment.); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:256b790d3585677d0c98a40c9ae5372879a316d85118b5af2b770d35a76a5c15"
+        "sha-256:3e99b2b588c17804472e1b68949f584b81b52e2036012e8ee78070d92435b950"
       ]
     }
   ],

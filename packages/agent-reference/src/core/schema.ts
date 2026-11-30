@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /**
  * Structural validation of decoded messages. Strict: an unknown field anywhere in the
  * envelope or a core body is refused (`unsupported-term`), because an unrecognised
@@ -43,6 +44,7 @@ const jsonObject = z.record(z.string(), z.unknown());
 const reason = z.enum(REASON_CODES as unknown as [ReasonCode, ...ReasonCode[]]);
 const operationRef = z.strictObject({ id, version: z.string().min(1).max(32) });
 const detail = z.string().max(1024).optional();
+const accepted = z.array(id).max(64).optional();
 
 const basis = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("agreement"), agreement: id }),
@@ -68,7 +70,7 @@ const bodies = {
     selection: jsonObject.optional(),
     agreement: id,
   }),
-  refuse: z.strictObject({ ref: id, reason, detail }),
+  refuse: z.strictObject({ ref: id, reason, detail, accepted }),
   // CORE-M-8: a challenge says what would satisfy it.
   challenge: z.strictObject({
     ref: id,
@@ -100,8 +102,8 @@ const bodies = {
     observed: jsonObject.optional(),
     final: z.boolean().optional(),
   }),
-  unsupported: z.strictObject({ ref: id, reason, detail }),
-  indeterminate: z.strictObject({ ref: id, reason, detail }),
+  unsupported: z.strictObject({ ref: id, reason, detail, accepted }),
+  indeterminate: z.strictObject({ ref: id, reason, detail, accepted }),
 } satisfies Record<MessageKind, z.ZodType>;
 
 const evidenceItem = z

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
@@ -278,6 +279,7 @@ const party = z.strictObject({
       z.enum([
         "baseline",
         "public-read",
+        "entry-email",
         TRANSPORT_DIRECT_HTTP_LIVE,
         ...LAYER_IDS.flatMap((layer) =>
           scenarioRegistry()

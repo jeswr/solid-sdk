@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 
 import {
@@ -69,6 +72,7 @@ import type { ConversationState } from "../core/conversation.js";
 import { BoundsError, jointLimits, type PilotLimits, parseBoundedJson } from "../core/limits.js";
 import { instantClockTick, validateMessage } from "../core/schema.js";
 import type {
+  ActionIntent,
   AnyMessage,
   EvidenceItem,
   Iri,
@@ -95,11 +99,19 @@ import {
   verifyStatement,
 } from "../mechanisms/statements.js";
 import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
-import { CONFIG_WEBID, configurationById } from "../profile/configurations.js";
+import {
+  CONFIG_ENTRY_EMAIL,
+  CONFIG_WEBID,
+  CONFIGURATION_STEP_DOWN,
+  configurationAtLeast,
+  configurationById,
+  ENTRY_EMAIL_LAYERS,
+} from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
 import { AWP } from "../profile/vocabulary.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import type { OperationHandler } from "../runtime/operations.js";
+import { BASELINE } from "../suites/baseline.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
@@ -142,6 +154,8 @@ export interface InboundDeps {
   ) => { order: PaymentFacts; provider: string } | undefined;
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
+  readonly configurationFloor?: (message: AnyMessage) => string | undefined;
+  readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
 }
 
 export type IntegrityResult =
@@ -149,7 +163,7 @@ export type IntegrityResult =
       readonly ok: true;
       readonly message: AnyMessage;
       readonly verification: VerificationResult;
-      readonly signedBy?: { readonly subject: Iri; readonly alg: KeyAlg; readonly kid: string };
+      readonly signedBy?: VerifiedSender;
     }
   | {
       readonly ok: false;
@@ -161,7 +175,16 @@ export type IntegrityResult =
       readonly kid?: string;
       readonly rateRefused?: true;
       readonly unverified?: true;
+      readonly configurationFloorMismatch?: true;
+      readonly unsupportedSender?: VerifiedSender;
     };
+
+interface VerifiedSender {
+  readonly subject: Iri;
+  readonly party?: Iri;
+  readonly alg: KeyAlg;
+  readonly kid: string;
+}
 
 export const INBOUND_RATE_REFUSAL = {
   ok: false,
@@ -440,7 +463,7 @@ export class InboundGate {
     const w = wire as Record<string, unknown>;
     let payload: unknown;
     let verification: VerificationResult;
-    let signedBy: { subject: Iri; alg: KeyAlg; kid: string } | undefined;
+    let signedBy: VerifiedSender | undefined;
     const rawDigest = digestBytes(JSON.stringify(w).slice(0, limits.maxEnvelopeBytes * 2));
     const directory = this.deps.gate.webId;
     const selectsDiscovery = (configuration: unknown) =>
@@ -515,7 +538,12 @@ export class InboundGate {
       if (declared.signed && !pinned)
         return { ok: false, reason: "unknown-key", detail: "message key is not pinned" };
       if (pinned) {
-        signedBy = { subject: pinned.subject, alg: pinned.alg, kid: pinned.kid };
+        signedBy = {
+          subject: pinned.subject,
+          party: pinned.party,
+          alg: pinned.alg,
+          kid: pinned.kid,
+        };
         rate?.verified(pinned);
       }
       verification = {
@@ -595,7 +623,7 @@ export class InboundGate {
       }
       rate?.verified(v.pinned);
       payload = v.payload;
-      signedBy = { subject: v.pinned.subject, alg: v.alg, kid: v.kid };
+      signedBy = { subject: v.pinned.subject, party: v.pinned.party, alg: v.alg, kid: v.kid };
     } else if (w.format === "awp-unsigned-json/0.1" && typeof w.payload === "string") {
       try {
         payload = parseBoundedJson(w.payload, limits);
@@ -648,23 +676,17 @@ export class InboundGate {
 
     // Sender ↔ key binding and configuration ↔ mechanism binding.
     const config = configurationById(envelope.configuration ?? "");
-    if (!alternativeInstalled(this.deps.gate, envelope.configuration ?? ""))
-      return fail(
-        "unsupported-configuration",
-        "The selected identity or authority adapter is not installed.",
-      );
-    if (
-      config?.acceptedDidMethods &&
-      [sender.actor, sender.onBehalfOf, sender.operator].some(
-        (id) =>
-          id &&
-          (!id.startsWith("did:") || !config.acceptedDidMethods!.includes(id.split(":")[1] ?? "")),
-      )
-    )
-      return fail(
-        "unsupported-configuration",
-        "The declared identity method is not listed in this configuration.",
-      );
+    const methods = config?.acceptedDidMethods;
+    const unsupported = !alternativeInstalled(this.deps.gate, msg.configuration)
+      ? "The selected identity or authority adapter is not installed."
+      : methods &&
+          [sender.actor, sender.onBehalfOf, sender.operator].some(
+            (id) => id && (!id.startsWith("did:") || !methods.includes(id.split(":")[1] ?? "")),
+          )
+        ? "The declared identity method is not listed in this configuration."
+        : undefined;
+    if (unsupported && (!signedBy || sender.actor !== signedBy.subject))
+      return fail("unsupported-configuration", unsupported);
     if (signedBy) {
       if (sender.actor !== signedBy.subject) {
         return fail(
@@ -782,7 +804,99 @@ export class InboundGate {
     if ((msg.evidence ?? []).length > limits.maxEvidenceItems) {
       return fail("bounds-exceeded", "too many evidence items");
     }
+    const floor = this.deps.configurationFloor?.(msg);
+    if (floor && !configurationAtLeast(msg.configuration, floor)) {
+      return {
+        ...fail(
+          "configuration-mismatch",
+          "the offered configuration does not meet the conversation configuration floor",
+        ),
+        configurationFloorMismatch: true,
+      };
+    }
+    if (unsupported) {
+      return { ...fail("unsupported-configuration", unsupported), unsupportedSender: signedBy };
+    }
     return { ok: true, message: msg, verification, ...(signedBy ? { signedBy } : {}) };
+  }
+
+  configurationDecision(
+    message: AnyMessage,
+    digest: string,
+    party: Iri,
+    comparison: string,
+    previous?: string,
+  ): ActionIntent {
+    const stack = (id: string) => {
+      const gate = this.deps.gate;
+      const installed =
+        gate.configurations?.[id] ??
+        (gate.configuration?.pilotConfiguration === id ? gate.configuration : undefined);
+      if (installed) return installed.layers;
+      if (id === CONFIG_ENTRY_EMAIL) return { ...BASELINE.layers, ...ENTRY_EMAIL_LAYERS };
+
+      const layers = { ...BASELINE.layers };
+      const name = id.split("/").at(-2) ?? "";
+      for (const layer of Object.keys(layers) as (keyof typeof layers)[]) {
+        if (name.startsWith(`${layer}-`)) layers[layer] = name.slice(layer.length + 1);
+      }
+      const integrity = configurationById(id)?.integrity;
+      if (integrity?.status === "selected" && integrity.alg !== "EdDSA")
+        layers.authenticity = `${integrity.mechanism}/${integrity.alg}`;
+      return layers;
+    };
+    const before = stack(comparison);
+    const after = stack(message.configuration);
+    const layers = (Object.keys(before) as (keyof typeof before)[])
+      .filter((layer) => before[layer] !== after[layer])
+      .map((layer) => ({
+        layer,
+        ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
+        offered: after[layer],
+      }));
+    return {
+      action: "use",
+      target: CONFIGURATION_STEP_DOWN,
+      operation: CONFIGURATION_STEP_DOWN,
+      recipient: party,
+      conversation: message.conversation,
+      parameters: {
+        party,
+        ...(previous ? { previous } : { stronger: comparison }),
+        offered: message.configuration,
+        layers,
+        message: digest,
+      },
+    };
+  }
+
+  askConfigurationDecision(intent: ActionIntent, digest: string): void {
+    const { party, previous, stronger, offered, layers } = intent.parameters;
+    const changes = (
+      layers as { layer: string; previous?: string; stronger?: string; offered: string }[]
+    )
+      .map((change) => `${change.layer}: ${change.previous ?? change.stronger} → ${change.offered}`)
+      .join(", ");
+    const rule = {
+      id: CONFIGURATION_STEP_DOWN,
+      text: "A weaker configuration in a new conversation requires the principal’s approval.",
+    };
+    this.verdictEvent("authority", "ask-principal", rule.text, { reason: "approval-required" });
+    this.decisionEvent("ask-principal", rule.text, "approval-required");
+    this.emit({
+      part: "principal",
+      kind: "ask-principal",
+      reason: "approval-required",
+      actionDigest: digest,
+      rule,
+      chat: {
+        who: "agent",
+        text: previous
+          ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
+          : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
+      },
+      caption: rule.text,
+    });
   }
 
   /**
@@ -2644,6 +2758,7 @@ export class InboundGate {
 /** One message's passage through the inbound gate. */
 export class Admission {
   private outcome: InboundOutcome | undefined;
+  private signedBy?: VerifiedSender;
   private readonly done = new Set<InboundCheck>();
   private readonly sources = new Map<string, Verdict>();
   private readonly claimCache = new Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>();
@@ -2709,6 +2824,7 @@ export class Admission {
 
   passIntegrity(result: Extract<IntegrityResult, { ok: true }>): void {
     this.done.add("integrity");
+    this.signedBy = result.signedBy;
     const m = result.message;
     const signer = result.signedBy
       ? `signed with ${this.name(result.signedBy.subject)}'s pinned key (${result.signedBy.alg})`
@@ -2991,6 +3107,15 @@ export class Admission {
     );
   }
 
+  private rememberConfiguration(msg: AnyMessage, representedParty?: Iri): void {
+    const sender = this.signedBy;
+    if (!sender || msg.kind === "unsupported") return;
+    // The key binding or an accepted representation can identify the party.
+    if (representedParty && sender.party && representedParty !== sender.party) return;
+    const party = sender.party ?? representedParty;
+    if (party) this.deps.rememberConfiguration?.(party, msg.configuration);
+  }
+
   /** Authority: the representation statement (the pilot's check). Runs source first. */
   async authority(
     conv: ConversationState,
@@ -3081,6 +3206,7 @@ export class Admission {
         );
         return rep;
       }
+      this.rememberConfiguration(msg, rep.party);
       if (rep.statement)
         this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
       this.gate.verdictEvent(
@@ -3091,6 +3217,7 @@ export class Admission {
       );
       return rep;
     }
+    if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
     this.gate.verdictEvent(
@@ -3127,7 +3254,8 @@ export class Admission {
       this.refuse(this.sourceFailure.reason, this.sourceFailure.detail);
       return { ok: false, ...this.sourceFailure };
     }
-    if (!this.done.has("authority")) {
+    const noAuthorityCheck = !this.done.has("authority");
+    if (noAuthorityCheck) {
       this.done.add("authority");
       const earlier = this.authorityByConversation.get(conv.id);
       if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
@@ -3472,6 +3600,8 @@ export class Admission {
       }
       if (receipt) this.deps.recordReceipt?.(receipt, claim.payment);
     }
+    if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
+      this.rememberConfiguration(msg);
     this.outcome = "admit";
     this.gate.decisionEvent(
       "admit",

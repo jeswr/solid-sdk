@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c) -->
 # Baseline configuration
 
 Draft 0.5, 13 November 2026.
@@ -154,8 +155,16 @@ run the reference agent.
   `unsupported-configuration`.
 - **BL-9.** Once two parties have exchanged messages under a configuration, an agent MUST
   NOT accept a message under a weaker one in the same conversation, and MUST ask its
-  principal before accepting one in a new conversation with the same party. Otherwise an
-  attacker would simply ask for the weakest.
+  principal before accepting one in a new conversation with a party whose stronger
+  configuration it remembers. Otherwise an attacker would simply ask for the weakest. The
+  per-party memory survives restarts and uses the configured replay-set capacity as its size
+  limit. Time alone never expires an entry. When the memory is full and a new verified
+  party needs an entry, the agent evicts only the least recently seen entry older than the
+  replay window (the maximum message lifetime plus two clock-skew allowances). If no entry
+  qualifies, the agent refuses with `capacity`.
+  The agent records each eviction with the party, its last-seen time and the eviction time.
+  A first contact through a verified key without a party binding requires approval only
+  if the host accepts a configuration declared stronger than the offer.
 - **BL-10.** Moving up changes suites, never the checks. A record made under the entry
   configuration and one made under the baseline are read the same way.
 - **BL-11.** The footer supplies no evidence of identity, authority or capability. Readable-copy

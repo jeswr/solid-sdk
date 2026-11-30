@@ -17213,6 +17213,27 @@
         }
       ],
       "trace": "wearable-data--branch-1--baseline.json"
+    },
+    {
+      "scenario": "mortgage-main",
+      "useCase": "mortgage-in-principle",
+      "path": "step-down-refused",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "configuration-mismatch",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "configuration-mismatch"
+      },
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-main--step-down-refused--transport-email.json"
     }
   ]
 }

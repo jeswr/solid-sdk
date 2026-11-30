@@ -1,20 +1,27 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 import { expect, it } from "vitest";
 import { digestOf } from "../../src/core/canonical.js";
 import type { AnyMessage } from "../../src/core/types.js";
 import { MessageNode } from "../../src/model/message-nodes.js";
-import { CONFIG_ED25519 } from "../../src/profile/configurations.js";
+import {
+  CONFIG_ED25519,
+  CONFIG_ENTRY_EMAIL,
+  CONFIGURATION_STEP_DOWN,
+} from "../../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../../src/profile/vocabulary.js";
-import { Cast, mandateOf, signClaim } from "../../src/scenarios/common.js";
+import { Cast, craftSigned, mandateOf, signClaim } from "../../src/scenarios/common.js";
 import { publishProtocolKey } from "../../src/settlement/adapter.js";
 import type { SettlementSuite } from "../../src/settlement/types.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
 import { writeMessagePacket } from "../../src/wire/message-packet.js";
+import { required } from "../helpers/runtime-controls.js";
 
 it.each([
   "accepted",
   "no source authority",
   "no source statement",
+  "configuration floor",
 ])("admits a published protocol key only through its pinned identity and source check: %s", async (mode) => {
   const at = "2026-11-13T09:00:00.000Z";
   const cast = new Cast(() => new Date(at));
@@ -25,11 +32,11 @@ it.each([
   );
   const b = await cast.add(
     { name: "b", actor: "urn:test:b-agent", party: "urn:test:b" },
-    mandateOf("keys", []),
+    mandateOf("keys", [], [{ type: "permission", action: "use", target: CONFIGURATION_STEP_DOWN }]),
     [],
   );
   cast.introduce("a", "b");
-  if (mode === "accepted")
+  if (mode === "accepted" || mode === "configuration floor")
     cast.rule("b", {
       id: "urn:test:key-source",
       version: "1",
@@ -50,7 +57,7 @@ it.each([
       throw new Error("No unchecked lift");
     },
   };
-  const { runtime } = await cast.runtime("b", [], [], [CONFIG_ED25519], {
+  const { runtime } = await cast.runtime("b", [], [], [CONFIG_ED25519, CONFIG_ENTRY_EMAIL], {
     settlement: suite,
     gates: {
       sink: recorder.sink("b"),
@@ -137,13 +144,55 @@ it.each([
             },
           ],
   } as AnyMessage;
-  const wire = await writeMessagePacket(MessageNode.toNode(message), {
-    suite: "jws",
-    key: a.actorKey,
-    verificationMethod: `urn:awp:key:${a.actorKey.kid}`,
-    created: at,
-  });
-  if (mode === "accepted") {
+  const sign = (value: AnyMessage) =>
+    writeMessagePacket(MessageNode.toNode(value), {
+      suite: "jws",
+      key: a.actorKey,
+      verificationMethod: `urn:awp:key:${a.actorKey.kid}`,
+      created: at,
+    });
+  const wire = await sign(message);
+  if (mode === "configuration floor") {
+    const opening = {
+      ...message,
+      id: "urn:test:opening",
+      kind: "describe",
+      body: {},
+      evidence: [],
+    };
+    expect(await runtime.receive(await craftSigned(a, opening))).toMatchObject({ admitted: true });
+    const switched = { ...message, id: "urn:test:switched", configuration: CONFIG_ENTRY_EMAIL };
+    await expect(runtime.admitSettlementMessage(await sign(switched))).rejects.toMatchObject({
+      reason: "configuration-mismatch",
+    });
+    expect(recorder.events()).toContainEqual(
+      expect.objectContaining({
+        check: "integrity",
+        verdict: "fail",
+        reason: "configuration-mismatch",
+      }),
+    );
+    const weaker = {
+      ...switched,
+      id: "urn:test:weaker",
+      conversation: "urn:test:fresh",
+    };
+    const weakerWire = await sign(weaker);
+    await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
+      reason: "approval-required",
+    });
+    expect(runtime.conversation(weaker.conversation)).toBeUndefined();
+    const [held] = runtime.pendingApprovals();
+    expect(held).toMatchObject({ conversation: weaker.conversation });
+    expect(
+      await runtime.submitApproval(
+        await cast.approval("b", required(held).actionDigest, weaker.conversation),
+      ),
+    ).toMatchObject({ admitted: true });
+    await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
+      reason: "replay-conflict",
+    });
+  } else if (mode === "accepted") {
     const results = await Promise.allSettled([
       runtime.admitSettlementMessage(wire),
       runtime.admitSettlementMessage(wire),
@@ -160,6 +209,16 @@ it.each([
           .map((e) => e.check),
       ),
     ).toEqual(new Set(["integrity", "source", "authority", "terms", "fitness"]));
+    await expect(
+      runtime.admitSettlementMessage(
+        await sign({
+          ...message,
+          configuration: CONFIG_ENTRY_EMAIL,
+          id: "urn:test:fresh-weak-key",
+          conversation: "urn:test:fresh",
+        }),
+      ),
+    ).rejects.toMatchObject({ reason: "approval-required" });
   } else {
     await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
       reason: "source-not-authoritative",

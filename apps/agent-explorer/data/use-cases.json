@@ -1597,6 +1597,15 @@
      "mortgage": "mortgage-main"
     },
     {
+     "path": "step-down-refused",
+     "label": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration. (transport-email)",
+     "status": "runs",
+     "configuration": "transport-email",
+     "scenario": "mortgage-main--step-down-refused",
+     "traceFile": "mortgage-main--step-down-refused--transport-email.json",
+     "mortgage": "mortgage-main"
+    },
+    {
      "path": "main",
      "label": "The core flow",
      "status": "runs",

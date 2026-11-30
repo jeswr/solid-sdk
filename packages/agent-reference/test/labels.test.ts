@@ -93,16 +93,17 @@ it("keeps generated captions and rule explanations free of identifiers in every 
     ].sort(),
   );
   // Brief 60-03 adds five runnable scenarios in baseline and data integrity, ten runs in all;
-  // brief 60-09 adds the mortgage-core transport-direct-http-live run.
-  expect(manifest.paths).toHaveLength(294);
-  expect(traces).toBe(289 - missingPaths.length);
+  // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
+  // mortgage-main step-down-refused run.
+  expect(manifest.paths).toHaveLength(295);
+  expect(traces).toBe(290 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "runs")).toHaveLength(173 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
   );
-  expect(alternatives).toHaveLength(116);
-  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(116);
+  expect(alternatives).toHaveLength(117);
+  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(117);
   expect(alternatives.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(
     alternatives.find(
@@ -116,7 +117,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(
-    11,
+    12,
   );
   expect(
     alternatives.filter((path) => path.configuration === "authenticity-data-integrity"),

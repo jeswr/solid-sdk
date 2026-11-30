@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 /** A vocabulary types values, not field names guessed to contain prose (UNS-8..13). */
 
 import type { z } from "zod";
 import { isIri } from "../core/canonical.js";
 import { REASON_CODES } from "../core/types.js";
+import { CONFIGURATION_PREFERENCE } from "./configurations.js";
 
 export interface ContentType {
   readonly type: "identifier" | "code" | "number" | "date" | "term";
@@ -174,6 +176,7 @@ export const CORE_CONTENT_VOCABULARY: ContentVocabulary = {
   "operation.id": { type: "identifier" },
   "operation.version": { type: "code", values: ["0.1", "0.2", "1"] },
   reason: { type: "code", values: REASON_CODES },
+  "accepted.*": { type: "code", values: CONFIGURATION_PREFERENCE },
   termsDigest: { type: "identifier" },
   purpose: { type: "identifier" },
   ref: { type: "identifier" },

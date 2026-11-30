@@ -184,9 +184,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "98ca8990ba6fa5805332fd0c8669531d194c5843",
     "core": "scripted",
-    "statement": "sha-256:07d3e8577d30ffc89de424b0eb027ec7e51bfb2ede37143697e7ac7512997ccb"
+    "statement": "sha-256:75b5c6d027def0edb4a1f8278184667bf9f539962ca7b671d176bd6fb8c3a802"
   },
   "standIns": [
     {
@@ -225,7 +225,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:8e42814ee11e3a239b3d7e8f9a28bcb55e82ae87077f2a747d4ba490513938ea"
+        "sha-256:8274ed9ed866d0880ca320cb2780ca6ce547ab047431eec6d42317d68ee7ac46"
       ]
     },
     {
@@ -427,7 +427,7 @@
       "caption": "The fictional lender's unsigned product record is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8e0acc313e8007d46cf99b3b34034664a2b670e4836220c8c72bfb260ed31741"
+        "sha-256:0a08d27285a165325f9643f11892c8ca8f73ac8e33ecab6848b17479e7f1b6ef"
       ]
     },
     {
@@ -637,7 +637,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:145a5d092049a8b07d59c0342fff8069364ea04e1f55e2341ba3b7e35ab34268"
+        "sha-256:29366cc0f8419c832faad0b0bf57541c38633928d471d3075210e6b241174933"
       ]
     },
     {
@@ -939,7 +939,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5b06662a986af094e4e3b7278155c6a475e21cd19f8411696833da3298b4d1b0"
+        "sha-256:2a46a91e0c0bcf55023cde8af843ba61f7cbc393c70dcbbc34e3793dca10d9b2"
       ]
     },
     {
@@ -1291,7 +1291,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:3db4aa25a15254c8404f7d058b2d3a10f980443d1ff757be24a5f5830c779979"
+        "sha-256:5f640b4a7a903e3b42f60bd5bb7887e417cc6f2cb953e820d9430c7b9e9ddc52"
       ]
     },
     {
@@ -1671,7 +1671,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8c20b8133029d132cc75c78544f5e7ab2d072071a0b00da15ab232060cf6445b"
+        "sha-256:08609284e5617fe7c7a1f0d577bb46253727910bf92fffa1df49fa52b4dfafa0"
       ]
     },
     {
@@ -2425,7 +2425,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91e412c0ff6e5a4db134763edd21a91b1295fb137a4e266c1d174a7f2c98a35a"
+        "sha-256:5a03ad4c8e0896fd4280c794a4a58517e18fae6a08afa4d2531d1838d5b48472"
       ]
     },
     {
@@ -2729,7 +2729,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ed390f49661d8af5b97d7ccd44708e79e7ff3f8495fc1267afbafa4951017fa3"
+        "sha-256:7ab9f7698f544316b3ec4547c9fee9635274801d9c07b7ae431f214ae1961fc9"
       ]
     },
     {
@@ -3054,7 +3054,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac4530da51dc4fc6769ff7ee3f3293a9b5f0c2e33989b789c03b41723fa6591e"
+        "sha-256:90aabc566bc8ecb1e63dc8e51f35caf803c3a920e176aab937dd81f40a2379f2"
       ]
     },
     {
@@ -3266,7 +3266,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:80cd94459c3f701cd3b396823fa33b99c2fc193ea115ee66df4e33fc499f488e"
+        "sha-256:32df5a36e5ffca062dc465f93a35191ac88a844e99b086b17b48a7cd2ba97f3d"
       ]
     },
     {
@@ -4743,7 +4743,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:411b23de1190d61c987dc445d3687b435207cb1bdef9df7e8efbed10a4baffd8"
+        "sha-256:97e4dca850357e3e37bcdcf4c4a20a744a6a55a1f096e340004aa11ed70cb877"
       ]
     },
     {
@@ -5034,7 +5034,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f3a1e9e57606657d57666ad99d2bf94f8762ccabc4fc89c1670a8a449ba4fa39"
+        "sha-256:814c65396a2e76208158abcbadad2a11a20b5a77b7c44ed09c5b333550fee231"
       ]
     },
     {
@@ -5490,7 +5490,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:df2ea6f451557a2e8dd88b79a2c1045fbf0acd212d996f6e5f9c75fab254467a"
+        "sha-256:c59d08c80e41366f59944d31bb8c5d28454b46f2b53a8d38da778c27ca53199f"
       ]
     },
     {
@@ -5773,7 +5773,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6f1df8a24dd2f351440bd9d748178519a7d5bd6b94c2b3376f761e28e21f9d25"
+        "sha-256:83c1dae96ece83264d179027f35c0222e3663023cdae35aa9cf72f49254b8ba3"
       ]
     },
     {
@@ -6286,7 +6286,7 @@
       "caption": "The invoke message goes to Sam’s fictional bank’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:d49118011dbe23ea0da40a9ed8efbc9aee5d6b386c10872b58999e05a23ed68d"
+        "sha-256:6f2224963038f6f37733caf656d5f07c9bcc0ebd52358014819a3e27c1cfd698"
       ]
     },
     {
@@ -6676,7 +6676,7 @@
       "caption": "The request is held; the gate answers with a challenge that asks for a certified face check.",
       "gateRun": 1,
       "linked": [
-        "sha-256:04b89b3e239ca99cf3f5677896cb0061e92f9f7951a98417c20efd31ad72e2f3"
+        "sha-256:60dd6495a1020d97f902b0109bf38d7f563d477f6350b6ed6cb982c35870b5a8"
       ]
     },
     {
@@ -6915,7 +6915,7 @@
       "caption": "The challenge message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f071284a814e38bc480b3d135be2bfc721a8f7e5ee98b1f6f7f3794dbcb2da5c"
+        "sha-256:569e19c1225208cf9656f62db774ff0491eb8cc82b55483f452d8bdea9d1eab6"
       ]
     },
     {
@@ -7307,7 +7307,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:69ff069d24e7a720587bf3a6b6465f83c6d5d73a8a72b46dc8f78d215b0200e3"
+        "sha-256:32f9bae076ea78e83df4cc4499848dfee4614260f4d054362f7b0a3a7ecb6f76"
       ]
     },
     {
@@ -7513,7 +7513,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 5,
       "linked": [
-        "sha-256:009b93fff5aa516450c38af04ad5419c5b56ca80b7ea18d3259c3b878419ab12"
+        "sha-256:1f3db8a290c1036a4a537cbd2ca1227d52bc8153cc667913780ef79bc9636189"
       ]
     },
     {
@@ -7693,7 +7693,7 @@
       "caption": "The fictional identity provider's identity approval statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ad25a26afa96294c8423ee772aaa38750d0416f2d55c599d1556e3e361b4d90f"
+        "sha-256:4dbd0eb500e9fec8b375487d379ae49c6ef70acb9d44339bf946e0888eb4a89a"
       ]
     },
     {
@@ -8063,7 +8063,7 @@
       "caption": "The invoke message goes to Sam’s fictional bank’s agent.",
       "gateRun": 6,
       "linked": [
-        "sha-256:765b62d5428d2ca8268f38c5ce90896740105b42ad3448a057d19ae58889fa5a"
+        "sha-256:23ca13a864f5fc501738824ee1568e7bd7ce780351015c621da8c8dba183585b"
       ]
     },
     {
@@ -8698,7 +8698,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e645518ae05274da3a6f9aa807bc0bee1ce1f22d385b434fe05d5f6092d53b0f"
+        "sha-256:cdc7073ad48b20f1efeacc35eeeb3ae02bd9e7a85e3f4601a9b98de89211fe45"
       ]
     },
     {
@@ -9003,7 +9003,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a286bb5176cdfe623d7f1fd1d6ede79b7e3cddaf8c4c6add7c98ec1bdddadd4f"
+        "sha-256:03c741d16011a99766bfbcc8601e587170eba528caf92fb32931860288151843"
       ]
     },
     {
@@ -9647,7 +9647,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:74cfff094c8981d76dcf71ecdffe097948e44e709abfa11b77be9d7501a06b44"
+        "sha-256:dde99453a98a2994761a211a056b7b8f0156eb2a0afa139d37029eea702561a3"
       ]
     },
     {
@@ -9836,7 +9836,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement is admitted.",
       "gateRun": 6,
       "linked": [
-        "sha-256:181c5f872c1041704c7d9924fbbba7348e49536e4653f8b7ddb9caf8a831b808"
+        "sha-256:fae27de7f03800a2d713e86cb7029e4ba5f29022ef9a6ec5f1d28263bd27f943"
       ]
     },
     {
@@ -10331,7 +10331,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 7,
       "linked": [
-        "sha-256:df0a2c5cc27d0bf79ae9285cffe3039af53cfe4f4cbf9c82bc8d96264427bbc2"
+        "sha-256:ec3a7442aed184914aa22275c0180b35ce495560c1ae1edefcf72153976fd29e"
       ]
     },
     {
@@ -10636,7 +10636,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 7,
       "linked": [
-        "sha-256:af072f437ca7b5050e22fc634d03d451b67ab3fe6206d552bb2db26d66dc837f"
+        "sha-256:92ca7f117a8cd2bb924105ba8301f8fa81023d2653c8f096dd081689215731d6"
       ]
     },
     {
@@ -10999,7 +10999,7 @@
       "caption": "The accept message goes to The fictional lender’s agent.",
       "gateRun": 8,
       "linked": [
-        "sha-256:01d029fcf3c722c10db95ff6cbe317ced8acd07260c6da07a467c6a8d2f12465"
+        "sha-256:d00261048c79720d5dc0ee640afcb652515372de349b3879b796656e3ca4364d"
       ]
     },
     {
@@ -11662,7 +11662,7 @@
       "caption": "The deliver message goes to The fictional lender’s agent.",
       "gateRun": 9,
       "linked": [
-        "sha-256:3dc7b2ffadedd04eac804ee9de3f6610a3e9c253b060798217ef10737bb876f6"
+        "sha-256:5a27f9950e0a6af3c48d1c827e3c82a03e8572e6591a35045d71f1ba3aa66873"
       ]
     },
     {
@@ -12335,7 +12335,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:68a89c116920ad98c568a056d234c8ba2fdbfc2c4ade661c2f6cdaecb8a2075c"
+        "sha-256:41207080b8a36de88f29b65fc590a7799afd179ff7d661e6165e2f3079d55d06"
       ]
     },
     {
@@ -12988,7 +12988,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:b47d0b77367979252740b5cba48944a10c1e215cff06b169024c309dc815a643"
+        "sha-256:d8713d522f85e844e8415faa56db5d99e2ace87bdce6e147b2a9473d93b9d506"
       ]
     },
     {
@@ -13335,7 +13335,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:74e518c43ca9b913a0dd52cbda678ce5415fc45ac657a83d372f355f599c5478"
+        "sha-256:aedfc93bec67cd43cef685626f7108f4f8042e6b9f0229fef7edd5e55dc061db"
       ]
     },
     {
@@ -13811,7 +13811,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 8,
       "linked": [
-        "sha-256:6183a2ac64de6adca88cf9721cd1fddbb6565ec2df62101a3d81e23d98f39643"
+        "sha-256:f83dc5867c3148c81b7e5f69aac94e1b86c0116af89ea4184af3187ab0158aaa"
       ]
     },
     {
@@ -14102,7 +14102,7 @@
       "caption": "The invoke message goes to The fictional lender’s agent.",
       "gateRun": 10,
       "linked": [
-        "sha-256:71b70b0c49ce9dac3de74ac78e6f1fa5e02b431bccdb5a287bc87ec3e0319865"
+        "sha-256:a1e8c7adf1de53fc6430cfb6600ddbe90528b9e5bb12b15375f99014a58cf8f1"
       ]
     },
     {
@@ -14546,7 +14546,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:fefca8cb5f51e1384e243f15822328de0b8eaca8c73758ac974f4945ea9a0776"
+        "sha-256:d65c049cb2451e7cfeb02d7aeada46ce175674b5e5e3d0d6a7becfdbab7869b2"
       ]
     },
     {
@@ -14829,7 +14829,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ce19f484f3717d373e6ffe9739b3f4e71ac41504e901728adbd4e98914d7a291"
+        "sha-256:9a6fde2c269494bedbd8f912d91f120c5f3fbce87c9dea49f5e6ff7e36634984"
       ]
     },
     {
@@ -15324,7 +15324,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 9,
       "linked": [
-        "sha-256:c32f0accc6e63baf506d82a0c8d06ee13824f41e93417931dff80d4af7916487"
+        "sha-256:17080cc4a5945cdc9968df39449f198888074e64c2b4bcd36207ccd40b9f3334"
       ]
     },
     {
@@ -15590,7 +15590,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:14d02b1a63faac6f69cdabe620665ef1897f681e06992246156a818b64b79f65"
+        "sha-256:731c600d8583320d9d5468c7fa4f1b2847bfa6862ad572934108bd4a402ebf8d"
       ]
     },
     {
@@ -15974,7 +15974,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 10,
       "linked": [
-        "sha-256:813f56a5be73e74ff1cf137155c0d9972a2f2cd02d04e7f83108f6a22f32ce44"
+        "sha-256:fb21966e013622e0788af12683894bbe04226013a21fe3dfa4ca889365fefe1a"
       ]
     },
     {
@@ -15985,7 +15985,7 @@
       "kind": "record",
       "caption": "211 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:39d780916c3b527eac5d11ffeae98d6a0ce1dcb210eca7e84cbc2797d4e973fb"
+        "sha-256:06d2ea4f0580d6a5bbfc4674ee21cea3b5ba881fe1420695aba0a2bbba30dccb"
       ]
     },
     {
@@ -15996,7 +15996,7 @@
       "kind": "record",
       "caption": "108 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:14d02b1a63faac6f69cdabe620665ef1897f681e06992246156a818b64b79f65"
+        "sha-256:731c600d8583320d9d5468c7fa4f1b2847bfa6862ad572934108bd4a402ebf8d"
       ]
     },
     {
@@ -16007,7 +16007,7 @@
       "kind": "record",
       "caption": "43 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:8c20b8133029d132cc75c78544f5e7ab2d072071a0b00da15ab232060cf6445b"
+        "sha-256:08609284e5617fe7c7a1f0d577bb46253727910bf92fffa1df49fa52b4dfafa0"
       ]
     },
     {
@@ -16018,7 +16018,7 @@
       "kind": "record",
       "caption": "42 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:a286bb5176cdfe623d7f1fd1d6ede79b7e3cddaf8c4c6add7c98ec1bdddadd4f"
+        "sha-256:03c741d16011a99766bfbcc8601e587170eba528caf92fb32931860288151843"
       ]
     },
     {
@@ -16183,7 +16183,7 @@
       "caption": "The fictional valuation register's valuer registration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:848ec720c49f0cf79ffaecd28eaf704bd7aa01e60777701987c80677b622c83d"
+        "sha-256:b192eb88a9f8f0968fd2e4ee6afbb006db808fd96f472d680b12e79a0300bf0b"
       ]
     },
     {
@@ -16486,7 +16486,7 @@
       "caption": "The invoke message goes to The valuation register’s agent.",
       "gateRun": 11,
       "linked": [
-        "sha-256:14fa17d32f1f9422f86972000b00e4fefc4e3935a74f1699bd9130a51cb4f29d"
+        "sha-256:6a3e9ae4e5761bb2bbea634c7dcdc5e69183f21724faeb72b3daa04cc9b9ccdc"
       ]
     },
     {
@@ -16918,7 +16918,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a666cd52fa0d761db1571d5a19561777b67689fe01fc6aa2d6681b366fba7002"
+        "sha-256:bc11fefab7a8c22eb5ab3cda974676c94c37704713172e869398130652d0198d"
       ]
     },
     {
@@ -17223,7 +17223,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d1b1b24c2943322df65de96f0d118cf784bfef6c5334380d00cc189c4f6043fd"
+        "sha-256:f2cc39638c3133ea473db90527d6bd5a75949cab2d87572ec9575723ba8596f9"
       ]
     },
     {
@@ -17730,7 +17730,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 11,
       "linked": [
-        "sha-256:5b96720e56858f782e8c28e54ac3c30ebf0ac815f63cc89cd44914ea0ef192de"
+        "sha-256:0292e9cb41d79e97867f4047387a686e6d9c346fb163dbdccab006562eda6494"
       ]
     },
     {
@@ -17920,7 +17920,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 12,
       "linked": [
-        "sha-256:302aaadc32e0138680476ede7e64116a1afae72fee4b6db97868f6d088c1af43"
+        "sha-256:68e8859d9db945321543360beb7427c06bac438730ea7b75d73419ed78dfc30a"
       ]
     },
     {
@@ -18110,7 +18110,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 13,
       "linked": [
-        "sha-256:bb70f649c237e5e3b1f7b40718f41558a886db748524ab4b45efceb1f8840e63"
+        "sha-256:c6e1c52c33b5d7a37f9792d774c5b273efe24c44b0147721c58d8252f668f29a"
       ]
     },
     {
@@ -18548,7 +18548,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:fdd1b34cec6112176215d4b2703cb720fdffbb023020933b1d44130714b49850"
+        "sha-256:dba46e0e8b1943658cfc64a82b861f164a356d2017fbfe1f509b41ff48be475b"
       ]
     },
     {
@@ -19614,7 +19614,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:51b3e48933f01734065481f66340fd57ab25092e9e6171e698e3e1ab88e321b7"
+        "sha-256:ff5298b65d0a664f35166796f74e4806d89b2afa21ba277b88f8bf28b55af7b4"
       ]
     },
     {
@@ -19844,7 +19844,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 12,
       "linked": [
-        "sha-256:8ed929f4b2b55df09e07feb7b60f0167222c97629532398546dc9f745400e6bd"
+        "sha-256:1581e885fcea993f06e9f763dfe84adb89d9a18c82e67db8d344d0bef8857381"
       ]
     },
     {
@@ -20128,7 +20128,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 13,
       "linked": [
-        "sha-256:dfd59a127f4eb7bdfd5babc3a79ee326123fd6896412daeb73aa8274375c0246"
+        "sha-256:63dad2405300eac119cda414c7e4cc6589d9bbc4c90ff8c569af1e9b1156d5ee"
       ]
     },
     {
@@ -20562,7 +20562,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bbb2eb486c416642595992aca2f2444fcdf34840e4bcb52462e3f4831b5aebe9"
+        "sha-256:7864fc71abd2de83639fde0ec5835d3b62dbd38cc69327729a6801116597c4e9"
       ]
     },
     {
@@ -20795,7 +20795,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:848c5c7f18f56e3ff2ce833f98d483e6bb9427eaf38e5c117bdc630e6b27f0e6"
+        "sha-256:6ebe569a74f1edab00da737a24f57dbac8ff508d21ff9970ffd501af8b1a5e2a"
       ]
     },
     {
@@ -21147,7 +21147,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 15,
       "linked": [
-        "sha-256:8ff7be78d55614e76e1d2c7ecc99b488ab2dde6b29ec76fb70dfcac3b7bc8248"
+        "sha-256:8962d1a90d56c1cff1cab3d657643ac32d5597fc1e4625cb544976e7a28ad313"
       ]
     },
     {
@@ -21524,7 +21524,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:496e023280d9e01b966217061fbea75e3ed5aa9e55bc82a1e000380b6417c693"
+        "sha-256:ee821141d777a1f318f189821f2c8bc9baad4fdbb631ff9d2f1722696de06cbd"
       ]
     },
     {
@@ -22252,7 +22252,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4cfd33fce45365120a43ccdda14a8573830a2d2f785ddbe4b8057729fafcd3b8"
+        "sha-256:b20c0b68097bda5b6ce925d84d69f9d7f23d9ec11bd9463b1503ed4b6d366cd7"
       ]
     },
     {
@@ -22769,7 +22769,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:b1e6fb048784349814579d403c34f6c5aeb638a09ea2dacd5ca220d096b67b1a"
+        "sha-256:4a3be8d565b19fcd9a5e9c0b59647905dcc63cfa9730b4b05b5d3f4de64e2080"
       ]
     },
     {
@@ -24901,7 +24901,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:cdf54801aa2ee28a6966d9d9efe71afbec57b57cc31bc92eafd476b515421144"
+        "sha-256:08962f8d0faebb5ad3a9256dacd389cb7a23fa4f17ffaaad87e97d5ab1594652"
       ]
     },
     {
@@ -26514,7 +26514,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:30d31c2c77b6ea6d914aa52a191d3994c3f7010b8092c5d9b471b6f174272189"
+        "sha-256:7070124858de994e10b78086ebea4dbf2578f956fc4921a8f611e673a0005084"
       ]
     },
     {
@@ -26761,7 +26761,7 @@
       "caption": "The action goes: take the next step in Settle the checked payment with Mossbridge Payment Desk.",
       "gateRun": 1,
       "linked": [
-        "sha-256:22da06d645aba74db74384fa888343680abe29cf7d0b246811e948a02da2724f"
+        "sha-256:feeb855176c63aae9e4d1942c2df6243210312b92bc2b98a7550909d0ea422b3"
       ]
     },
     {
@@ -27309,7 +27309,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:15ead9ab94621956786baf5ac8eeff3c7f2f6a7911e6354e416bcec5f5c1f771"
+        "sha-256:186c40bc24a59ca6ef969148bfc46c0f714bcf19e8bfa835718c84fb48c5b50f"
       ]
     },
     {
@@ -28250,7 +28250,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:158233a892da2c5191ed095dc3b9f8790a1d84fedae4e502f84c146d4c0c71ae"
+        "sha-256:81f0478ad1f57e0c82eeccc1c36755f5d246b23e24e87a77e4d50e93408156b2"
       ]
     },
     {
@@ -28975,7 +28975,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:dd8579db5077a316201981986ac49040ca579d2005d6885fa89a2ffa070de859"
+        "sha-256:184c9c9dbb6e051d962e5ce272d1aaf70ab827aa59423a1bf7c954cf51d311ca"
       ]
     },
     {
@@ -29922,7 +29922,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:582cd3686b0b187f29ba613d190862ab53e02f54c332208c12279c080532dd03"
+        "sha-256:feda8e8adb3dfa7d160726d11c8121ce606cc705ca379d616702cc66f05a6083"
       ]
     },
     {
@@ -30219,7 +30219,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:f30640dc41621b6c276a73162281e8df1513b165b1bdb37d971df7def1222f17"
+        "sha-256:e085ead27be11d853698128320d10b7b8e597d93b2b0c711f90f9bb8083c4609"
       ]
     },
     {
@@ -30582,7 +30582,7 @@
       "gateRun": 18,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:12e9550772b92c5e5465e288f1e88deefb9534db157abec1a99e8a83c5403c9e"
+        "sha-256:c3ec3da7dfce7a4630153fbef28682964942855e093f9f722c0b1e213286c12b"
       ]
     }
   ],

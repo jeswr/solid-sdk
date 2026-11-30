@@ -8,6 +8,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
@@ -159,8 +162,11 @@ import { mandateDataset, policySubject } from "../model/store/policy.js";
 import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
 import {
   alternativeWireId,
+  CONFIG_ENTRY_EMAIL,
   CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
+  CONFIGURATION_PREFERENCE,
   CONFIGURATIONS,
+  configurationAtLeast,
   configurationById,
   POLICY_PROFILE,
 } from "../profile/configurations.js";
@@ -203,6 +209,7 @@ import {
   verifyLedgerRange,
 } from "../store/ledger.js";
 import type {
+  ConfigurationHold,
   EffectState,
   EmailChallenge,
   OutboxEntry,
@@ -380,6 +387,19 @@ interface ReceiveMetadata {
   readonly checkEmailParity?: (message: AnyMessage) => string | undefined;
 }
 
+interface ConfigurationDecision {
+  readonly digest: string;
+  readonly approve: boolean;
+  readonly previous?: string;
+}
+
+interface ConfigurationIngress {
+  readonly gate: InboundGate;
+  readonly admission: Admission;
+  readonly meta: ReceiveMetadata;
+  readonly settlement?: true;
+}
+
 export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-approval" | "local";
 
 export type MandateReloadResult =
@@ -473,6 +493,11 @@ export class ReentrantCallError extends Error {
 }
 /** Idle limit for conversations with an anonymous peer (public-readonly configuration). */
 const ANONYMOUS_IDLE_MS = 15 * 60_000;
+
+function interactionOperation(msg: AnyMessage): OperationRef | undefined {
+  if (msg.kind === "invoke" || msg.kind === "propose" || msg.kind === "deliver")
+    return msg.body.operation;
+}
 
 export class RejectError extends Error {
   constructor(
@@ -854,6 +879,9 @@ export class AgentRuntime {
       record: (r) => this.record(r),
       gate,
       memory,
+      configurationFloor: (msg) => this.configurationFloor(msg),
+      rememberConfiguration: (party, configuration) =>
+        this.rememberConfiguration(party, configuration),
       requestPurpose: (ref) => {
         const sent = peekWire(this.state.outbox[ref]?.wire);
         const purpose = (sent?.body as { purpose?: unknown } | undefined)?.purpose;
@@ -1235,6 +1263,15 @@ export class AgentRuntime {
         })
       : options.trust;
     const rt = new AgentRuntime({ ...options, conformance, trust });
+    // Use first load as the last-seen time for undated legacy entries.
+    const configurationMemory = rt.state.strongestConfigurations;
+    if (configurationMemory) {
+      const lastSeenAt = rt.now();
+      for (const [party, entry] of Object.entries(configurationMemory)) {
+        if (entry.lastSeenAt) continue;
+        configurationMemory[party] = { ...entry, lastSeenAt };
+      }
+    }
     rt.#implementationKey =
       options.gateKey ??
       rt.keysByAlg.get("EdDSA") ??
@@ -1975,6 +2012,8 @@ export class AgentRuntime {
   private buildRuntimeDescription(): ImplementationDescription {
     const implemented = Object.values(CONFIGURATIONS)
       .filter((c) => alternativeInstalled(this.options.gates ?? {}, c.id))
+      // Entry email is advertised only by hosts that explicitly enable it.
+      .filter((c) => c.id !== CONFIG_ENTRY_EMAIL || this.options.accepted.includes(c.id))
       .filter(
         (c) =>
           c.id !== CONFIG_TRANSPORT_DIRECT_HTTP_LIVE ||
@@ -2095,10 +2134,22 @@ export class AgentRuntime {
   /** In-process protocol carriage still admits a complete signed RDF message through all five checks.
    * This host-only ingress has no core dispatch and cannot execute an effect.
    */
-  admitSettlementMessage(wire: WireMessage): Promise<AnyMessage> {
+  async admitSettlementMessage(wire: WireMessage): Promise<AnyMessage> {
+    const result = await this.queueSettlementMessage(wire);
+    if ("disposition" in result) {
+      const reason =
+        result.disposition === "pending-approval"
+          ? "approval-required"
+          : "unsupported-configuration";
+      throw new RejectError(reason, reason);
+    }
+    return result;
+  }
+
+  private queueSettlementMessage(wire: WireMessage, decision?: ConfigurationDecision) {
     const admitted = this.settlementIngress.then(async () => {
       try {
-        return await this.admitSettlementMessageInner(wire);
+        return await this.admitSettlementMessageInner(wire, decision);
       } catch (error) {
         if (!(error instanceof RejectError && error.reason === "bounds-exceeded")) this.persist();
         throw error;
@@ -2111,7 +2162,10 @@ export class AgentRuntime {
     return admitted;
   }
 
-  private async admitSettlementMessageInner(wire: WireMessage): Promise<AnyMessage> {
+  private async admitSettlementMessageInner(
+    wire: WireMessage,
+    decision?: ConfigurationDecision,
+  ): Promise<AnyMessage | StepResult> {
     const gate = new InboundGate({
       identity: this.identity,
       trust: this.trust,
@@ -2121,6 +2175,7 @@ export class AgentRuntime {
       gate: this.options.gates ?? {},
       memory: this.gateMemory,
       agreementTerms: () => ({ purpose: "urn:purpose:valuation" }),
+      configurationFloor: (msg) => this.configurationFloor(msg),
     });
     if (await this.preflightSender(wire))
       throw new RejectError("bounds-exceeded", "bounds-exceeded");
@@ -2137,11 +2192,15 @@ export class AgentRuntime {
     const admission = gate.arrive(wire, "direct-local/0.1", checked.message);
     if (!checked.ok) {
       admission.failIntegrity(checked.reason, checked.detail);
+      if (checked.configurationFloorMismatch) {
+        admission.refuse(checked.reason, checked.detail);
+        throw new RejectError(checked.reason, checked.reason);
+      }
       throw new Error(checked.reason);
     }
-    admission.passIntegrity(checked);
     const message = checked.message;
-    if (this.state.seen[message.id]) {
+    const now = this.clock().getTime();
+    if (this.liveReplay(message.id, now)) {
       admission.failIntegrity(
         "replay-conflict",
         "The protocol message identifier has already been admitted.",
@@ -2155,6 +2214,23 @@ export class AgentRuntime {
       message.body.observed?.suite !== this.options.settlement?.id
     )
       throw new SettlementError("evidence-invalid");
+    this.pruneSeen(now);
+    if (Object.keys(this.state.seen).length >= this.limits.maxSeenMessages) {
+      const detail = "replay set is full; refusing new input";
+      admission.failIntegrity("capacity", detail);
+      admission.refuse("capacity", detail);
+      throw new RejectError("capacity", detail);
+    }
+    admission.passIntegrity(checked);
+    const blocked = await this.checkInboundConfiguration(
+      message,
+      digestOf(message),
+      wire,
+      checked.signedBy,
+      { gate, admission, meta: { binding: "direct-local/0.1" }, settlement: true },
+      decision,
+    );
+    if (blocked) return blocked;
     const conv = openConversation({
       id: message.conversation,
       role: "responder",
@@ -2190,6 +2266,8 @@ export class AgentRuntime {
       claim.objectDigest !== digestOf(message.body.observed)
     )
       throw new SettlementError("source-not-authoritative");
+    if (checked.signedBy?.party === claim.issuer)
+      this.rememberConfiguration(claim.issuer, message.configuration);
     this.record({
       type: "settlement-message-admitted",
       message: message.id,
@@ -2262,11 +2340,20 @@ export class AgentRuntime {
     intent: ActionIntent;
     conversation: Iri;
   }> {
-    return Object.values(this.state.pending).map((p) => ({
-      actionDigest: p.actionDigest,
-      intent: copyData(p.intent),
-      conversation: p.conversation,
-    }));
+    return [
+      ...Object.values(this.state.pending).map((p) => ({
+        actionDigest: p.actionDigest,
+        intent: copyData(p.intent),
+        conversation: p.conversation,
+      })),
+      ...Object.entries(this.state.configurationHolds ?? {})
+        .filter(([, hold]) => Date.parse(hold.expiresAt) > Date.parse(this.now()))
+        .map(([actionDigest, { intent }]) => ({
+          actionDigest,
+          intent: copyData(intent),
+          conversation: intent.conversation,
+        })),
+    ];
   }
 
   domainState(key: string): Json | undefined {
@@ -5786,10 +5873,11 @@ export class AgentRuntime {
     wire: unknown,
     meta: ReceiveMetadata,
     check?: () => IntegrityResult | Promise<IntegrityResult>,
+    configurationDecision?: ConfigurationDecision,
   ): Promise<StepResult> {
     this.gateMemory.receivingReceipt = meta.admissionReceipt;
     try {
-      return await this.receiveInner(wire, meta, check);
+      return await this.receiveInner(wire, meta, check, configurationDecision);
     } catch (error) {
       this.admission = undefined;
       if (error instanceof RejectError) {
@@ -5824,6 +5912,7 @@ export class AgentRuntime {
     wire: unknown,
     meta: ReceiveMetadata,
     check?: () => IntegrityResult | Promise<IntegrityResult>,
+    configurationDecision?: ConfigurationDecision,
   ): Promise<StepResult> {
     const at = this.now();
     try {
@@ -5846,6 +5935,17 @@ export class AgentRuntime {
       if (checked.message)
         this.current = { id: checked.message.id, ...(checked.kid ? { kid: checked.kid } : {}) };
       admission.failIntegrity(checked.reason, checked.detail);
+      if (checked.configurationFloorMismatch) {
+        admission.refuse(checked.reason, checked.detail);
+        this.record({ type: "rejection", reason: checked.reason, at });
+        this.persist();
+        return this.result("rejected", { reason: checked.reason, outbound: [] });
+      }
+      if (checked.unsupportedSender)
+        return this.refuseConfiguration(
+          checked.message!,
+          checked.unsupportedSender.party ?? checked.unsupportedSender.subject,
+        );
       if (checked.unverified) {
         admission.refuse(checked.reason, checked.detail);
         this.record({
@@ -6052,6 +6152,15 @@ export class AgentRuntime {
         return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
       }
     }
+    const blocked = await this.checkInboundConfiguration(
+      msg,
+      msgDigest,
+      wire as WireMessage,
+      checked.signedBy,
+      { gate: this.inbound, admission, meta },
+      configurationDecision,
+    );
+    if (blocked) return blocked;
     this.gateMemory.rememberIdentifiers(msg.conversation, msg);
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
@@ -6149,6 +6258,282 @@ export class AgentRuntime {
     });
   }
 
+  private configurationFloor(msg: AnyMessage): string | undefined {
+    const conv = this.state.conversations[msg.conversation];
+    // The intended peer may answer an opening it could not join with a closing notice.
+    if (
+      conv &&
+      conv.peer.actor === msg.from.actor &&
+      this.isUnsupportedClosingNotice(msg) &&
+      !conv.history.some((h) => h.direction === "in")
+    )
+      return undefined;
+    return conv?.configuration;
+  }
+
+  private configurationMemorySlot(
+    party: Iri,
+    at: string,
+    admission?: Admission,
+  ): { party: Iri; lastSeenAt: string } | undefined {
+    const memory = this.state.strongestConfigurations ?? {};
+    if (Object.hasOwn(memory, party) || Object.keys(memory).length < this.limits.maxSeenMessages)
+      return undefined;
+
+    // The replay window covers a clock-skew allowance at both ends of a message's lifetime.
+    const replayWindow = this.limits.maxMessageLifetimeMs + 2 * this.limits.maxClockSkewMs;
+    let oldestTime = Date.parse(at) - replayWindow;
+    let oldest: { party: Iri; lastSeenAt: string } | undefined;
+    for (const [candidate, { lastSeenAt }] of Object.entries(memory)) {
+      if (!lastSeenAt) continue;
+      const time = Date.parse(lastSeenAt);
+      if (time < oldestTime) {
+        oldestTime = time;
+        oldest = { party: candidate, lastSeenAt };
+      }
+    }
+    if (oldest) return oldest;
+
+    const detail = "sender configuration memory is full";
+    admission?.refuse("capacity", detail);
+    this.record({ type: "rejection", reason: "capacity", detail, at });
+    throw new RejectError("capacity", detail);
+  }
+
+  private rememberConfiguration(party: Iri, configuration: string): void {
+    if (!this.options.accepted.includes(configuration)) return;
+    const at = this.now();
+    const eviction = this.configurationMemorySlot(party, at);
+    this.state.strongestConfigurations ??= {};
+    const memory = this.state.strongestConfigurations;
+    // Claim the slot only once the new party has passed the authority check.
+    if (eviction) {
+      this.record({ type: "configuration-memory-evicted", ...eviction, at });
+      delete memory[eviction.party];
+    }
+    const previous = memory[party]?.configuration;
+    memory[party] = {
+      configuration:
+        previous && !configurationAtLeast(configuration, previous) ? previous : configuration,
+      lastSeenAt: at,
+    };
+  }
+
+  private async checkInboundConfiguration(
+    msg: AnyMessage,
+    messageDigest: string,
+    wire: WireMessage,
+    sender: Extract<IntegrityResult, { ok: true }>["signedBy"],
+    ingress: ConfigurationIngress,
+    decision?: ConfigurationDecision,
+  ): Promise<StepResult | undefined> {
+    if (
+      !sender ||
+      !this.options.accepted.includes(msg.configuration) ||
+      this.isUnsupportedClosingNotice(msg)
+    )
+      return undefined;
+    const at = this.now();
+    const { party, subject } = sender;
+    if (party) this.configurationMemorySlot(party, at, ingress.admission);
+    const previous = party
+      ? (this.state.strongestConfigurations?.[party]?.configuration ?? decision?.previous)
+      : undefined;
+    const refused = this.state.configurationRefusals?.[messageDigest];
+    if (decision?.approve === false || (refused && Date.parse(refused) > Date.parse(at))) {
+      this.state.configurationRefusals ??= {};
+      this.state.configurationRefusals[messageDigest] = msg.expiresAt;
+      return this.refuseConfigurationStepDown(msg, ingress, party);
+    }
+    const conv = this.state.conversations[msg.conversation];
+    if (conv && (conv.peer.actor !== subject || conv.history.some((h) => h.direction === "in")))
+      return undefined;
+    const floor = party
+      ? previous
+      : this.acceptedConfigurationList().find(
+          (id) =>
+            configurationAtLeast(id, msg.configuration) &&
+            !configurationAtLeast(msg.configuration, id),
+        );
+    if (!floor || configurationAtLeast(msg.configuration, floor)) return undefined;
+    return this.checkConfigurationStepDown(
+      msg,
+      messageDigest,
+      wire,
+      ingress,
+      sender,
+      floor,
+      previous,
+      decision,
+    );
+  }
+
+  private async checkConfigurationStepDown(
+    msg: AnyMessage,
+    messageDigest: string,
+    wire: WireMessage,
+    ingress: ConfigurationIngress,
+    sender: { party?: Iri; subject: Iri },
+    floor: string,
+    previous: string | undefined,
+    decision?: ConfigurationDecision,
+  ): Promise<StepResult | undefined> {
+    const now = Date.parse(this.now());
+    this.state.configurationHolds ??= {};
+    this.state.configurationRefusals ??= {};
+    const holds = this.state.configurationHolds;
+    const refusals = this.state.configurationRefusals;
+    for (const [digest, hold] of Object.entries(holds))
+      if (Date.parse(hold.expiresAt) <= now) delete holds[digest];
+    for (const [digest, expiresAt] of Object.entries(refusals))
+      if (Date.parse(expiresAt) <= now) delete refusals[digest];
+
+    const { gate, meta } = ingress;
+    const identity = sender.party ?? sender.subject;
+    const intent = gate.configurationDecision(msg, messageDigest, identity, floor, previous);
+    const digest = actionDigest(intent);
+    const allowed =
+      !this.stopped &&
+      Date.parse(msg.expiresAt) > now &&
+      this.mandateDecision(intent, this.now(), new Map()).outcome === "approval-required";
+    if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party);
+    if (decision?.digest === digest && decision.approve) return undefined;
+    const prior = Object.values(holds).find((hold) => hold.messageId === msg.id);
+    if (prior && prior.intent.parameters.message !== messageDigest)
+      this.reject("replay-conflict", "held message id reused with different content");
+    if (!holds[digest]) {
+      if (
+        Object.keys(holds).length >= this.limits.maxOpenConversations ||
+        Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
+      )
+        return this.refuseConfigurationStepDown(msg, ingress, sender.party);
+      holds[digest] = {
+        intent,
+        messageId: msg.id,
+        wire: copyData(wire),
+        ...(meta.binding ? { binding: meta.binding } : {}),
+        ...(meta.admissionReceipt ? { admissionReceipt: meta.admissionReceipt } : {}),
+        ...(ingress.settlement ? { settlement: true } : {}),
+        expiresAt: msg.expiresAt,
+      };
+      gate.askConfigurationDecision(intent, digest);
+      this.record({
+        type: "configuration-approval-requested",
+        actionDigest: digest,
+        conversation: msg.conversation,
+        party: identity,
+        ...(previous ? { previous } : { stronger: floor }),
+        offered: msg.configuration,
+        at: this.now(),
+      });
+    }
+    this.persist();
+    return this.result("pending-approval", {
+      conversation: msg.conversation,
+      reason: "approval-required",
+      pendingApproval: { actionDigest: digest, intent: copyData(intent) },
+      outbound: [],
+    });
+  }
+
+  private refuseConfigurationStepDown(
+    msg: AnyMessage,
+    ingress: ConfigurationIngress,
+    party?: Iri,
+  ): Promise<StepResult> {
+    if (!ingress.settlement) return this.refuseConfiguration(msg, party, msg.configuration);
+    const reason = "unsupported-configuration";
+    ingress.admission.refuse(
+      reason,
+      "The offered configuration is outside the receiver’s acceptance policy.",
+    );
+    this.persist();
+    return Promise.resolve(this.result("rejected", { reason, outbound: [] }));
+  }
+
+  private async refuseConfiguration(
+    msg: AnyMessage,
+    party?: Iri,
+    refusedConfiguration?: string,
+  ): Promise<StepResult> {
+    const reason = "unsupported-configuration";
+    this.admission?.refuse(
+      reason,
+      "The offered configuration is outside the receiver’s acceptance policy.",
+    );
+    const configuration =
+      this.options.accepted.includes(msg.configuration) &&
+      this.canReplyWithConfiguration(msg.configuration)
+        ? msg.configuration
+        : this.acceptedConfigurationList().find((id) => this.canReplyWithConfiguration(id));
+    const outbound: OutboundMessage[] = [];
+    const actor = msg.from.actor;
+    const conv = this.state.conversations[msg.conversation];
+    const opening =
+      msg.kind === "describe" ||
+      msg.kind === "invoke" ||
+      (msg.kind === "propose" && msg.body.round === 1);
+    if (
+      !this.stopped &&
+      configuration &&
+      actor &&
+      (conv
+        ? conv.peer.actor === actor &&
+          !isTerminal(conv.phase) &&
+          !["unsupported", "refuse", "indeterminate"].includes(msg.kind)
+        : opening)
+    ) {
+      if (!conv) {
+        this.guardCapacity();
+        this.saveConversation(
+          openConversation({
+            id: msg.conversation,
+            role: "responder",
+            peer: { actor, ...(party ? { party } : {}) },
+            at: this.now(),
+          }),
+        );
+      }
+      outbound.push(
+        await this.emit(
+          msg.conversation,
+          "unsupported",
+          { ref: this.registerIdentifier(msg.id), reason },
+          {
+            configuration,
+            inReplyTo: msg.id,
+            force: true,
+            refusalOperation: interactionOperation(msg),
+            refusedConfiguration,
+          },
+        ),
+      );
+    }
+    this.persist();
+    return this.result("rejected", { reason, outbound });
+  }
+
+  private acceptedConfigurationList(operation?: OperationRef): string[] {
+    const handler = operation && this.handlers.get(operationKey(operation));
+    if (operation && !handler) return [];
+    return CONFIGURATION_PREFERENCE.filter(
+      (id) =>
+        this.options.accepted.includes(id) &&
+        alternativeInstalled(this.options.gates ?? {}, id) &&
+        (handler?.description.access !== "represented" ||
+          configurationById(id)?.requesterAuthentication === "selected"),
+    );
+  }
+
+  private canReplyWithConfiguration(id: string): boolean {
+    const suite = configurationById(id)?.integrity;
+    return (
+      suite?.status === "selected" &&
+      this.keysByAlg.has(suite.alg) &&
+      alternativeInstalled(this.options.gates ?? {}, id)
+    );
+  }
+
   private async dispatch(msg: AnyMessage): Promise<{
     disposition: Disposition;
     outbound: OutboundMessage[];
@@ -6184,6 +6569,7 @@ export class AgentRuntime {
             inReplyTo: msg.id,
             configuration: this.pickReplyConfiguration(msg),
             force: true,
+            refusalOperation: interactionOperation(msg),
           },
         );
         return { disposition: "accepted", outbound: [out], reason };
@@ -9516,6 +9902,52 @@ export class AgentRuntime {
     }
   }
 
+  private async resumeConfigurationHold(
+    hold: ConfigurationHold,
+    approval: { id: Iri; actionDigest: string; conversation: Iri; decision: "approve" | "deny" },
+  ): Promise<StepResult> {
+    const conv = this.state.conversations[hold.intent.conversation];
+    if (
+      approval.conversation !== hold.intent.conversation ||
+      Date.parse(hold.expiresAt) <= Date.parse(this.now()) ||
+      (conv && (isTerminal(conv.phase) || conv.history.some((h) => h.direction === "in")))
+    )
+      return this.result("rejected", { reason: "approval-denied", outbound: [] });
+    this.state.usedApprovals[approval.id] = true;
+    delete this.state.configurationHolds?.[approval.actionDigest];
+    this.persist();
+    const previous = hold.intent.parameters.previous;
+    const decision = {
+      digest: approval.actionDigest,
+      approve: approval.decision === "approve",
+      previous: typeof previous === "string" ? previous : undefined,
+    };
+    if (hold.settlement) {
+      try {
+        const result = await this.queueSettlementMessage(hold.wire, decision);
+        return "disposition" in result
+          ? result
+          : this.result("accepted", {
+              admitted: true,
+              messageId: result.id,
+              conversation: result.conversation,
+              kind: result.kind,
+              outbound: [],
+            });
+      } catch (error) {
+        if (error instanceof RejectError || error instanceof SettlementError)
+          return this.result("rejected", { reason: error.reason, outbound: [] });
+        throw error;
+      }
+    }
+    return this.receiveGuarded(
+      hold.wire,
+      { binding: hold.binding, admissionReceipt: hold.admissionReceipt },
+      undefined,
+      decision,
+    );
+  }
+
   private async submitApprovalInner(
     jws: string,
     extra: { evidence?: readonly EvidenceItem[]; consumeOnly?: boolean } = {},
@@ -9569,6 +10001,8 @@ export class AgentRuntime {
         detail: "approval already used",
         outbound: [],
       });
+    const held = this.state.configurationHolds?.[a.actionDigest];
+    if (held) return this.resumeConfigurationHold(held, a);
     if (!waiting)
       return this.result("rejected", {
         reason: "approval-denied",
@@ -9955,6 +10389,8 @@ export class AgentRuntime {
       evidence?: readonly EvidenceItem[];
       content?: readonly import("../core/types.js").ContentPart[];
       configuration?: string;
+      refusalOperation?: OperationRef;
+      refusedConfiguration?: string;
       force?: boolean;
       /** The action authorised for this message; re-authorised at provider transmission. */
       intent?: ActionIntent;
@@ -10009,6 +10445,18 @@ export class AgentRuntime {
       (body as { operation?: OperationRef }).operation ??
       conv.operation ??
       (this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined)?.operation;
+    if (
+      (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
+      (body as { reason?: string }).reason === "unsupported-configuration"
+    ) {
+      body = {
+        ref: (body as { ref: Iri }).ref,
+        reason: "unsupported-configuration",
+        accepted: this.acceptedConfigurationList(opts.refusalOperation ?? operation).filter(
+          (id) => id !== opts.refusedConfiguration,
+        ),
+      };
+    }
     const content: ContentProfile | undefined =
       (operation ? this.contentProfiles.get(operationKey(operation)) : undefined) ??
       (kind === "description"

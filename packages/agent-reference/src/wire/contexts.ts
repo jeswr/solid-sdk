@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import type { DocumentLoader } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { createHash, packageFile } from "../platform/index.js";
 
 export const ANSWERABLE_CONTEXT = "https://w3id.org/jeswr/awp/context/v1";
+export const ANSWERABLE_REFUSAL_CONTEXT = "https://w3id.org/jeswr/awp/context/v1.1";
 export const VC_CONTEXT = "https://www.w3.org/ns/credentials/v2";
 export const DI_CONTEXT = "https://w3id.org/security/data-integrity/v2";
 /** The SDK's supported ODRL context, versioned here; not a copy of the full W3C context. */
@@ -15,6 +17,13 @@ const pins = new Map<string, readonly [read: () => ReturnType<typeof packageFile
     [
       () => packageFile("vocab/context/v1.jsonld"),
       "ddc44834897a9cf76e108dc63327355c0aad63cafac264947cf554c8e77cd13f",
+    ],
+  ],
+  [
+    ANSWERABLE_REFUSAL_CONTEXT,
+    [
+      () => packageFile("vocab/context/v1.1.jsonld"),
+      "ebc9eafb44719c92e522f3a73e6362759b300040018b0440c51bb86e687973cb",
     ],
   ],
   [
