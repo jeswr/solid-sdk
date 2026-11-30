@@ -130,6 +130,12 @@ export interface EffectState {
   readonly attempts: number;
   readonly receiptSent: boolean;
   readonly uncertainReported?: boolean;
+  /**
+   * Set once a final receipt that was never sent can no longer be sent because its
+   * conversation closed (a failed release moved it to `failed`, or it expired idle). The
+   * runtime records `receipt-undeliverable` in the ledger when it sets this.
+   */
+  readonly receiptDisposition?: "conversation-closed";
   readonly emailChallenge?: EmailChallenge;
   readonly startedAt: string;
   readonly endedAt?: string;

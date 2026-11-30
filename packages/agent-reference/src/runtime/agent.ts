@@ -248,6 +248,7 @@ import {
 } from "../wire/message-packet.js";
 import {
   liftPaymentObjects,
+  offsetInstants,
   readPaymentObjects,
   readPaymentOffer,
   verifyPaymentProofs,
@@ -949,6 +950,7 @@ export class AgentRuntime {
         if (!agreement || receipt.payee !== this.identity.party || !receipt.order) return undefined;
         const order = new PaymentFacts(receipt.order, receipt.dataset);
         if (
+          !offsetInstants(order.validUntil) ||
           order.agreement !== agreement.digest ||
           order.payee !== agreement.duty?.payee ||
           !sameAmount(order.amount, agreement.duty?.constraint?.amount) ||
@@ -3300,14 +3302,24 @@ export class AgentRuntime {
         at: this.now(),
       });
       if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
+        const reason: ReasonCode = "stopped-by-principal";
         this.record({
           type: "approval-refused",
-          reason: "stopped-by-principal",
+          reason,
           id: approval.approval.id,
           at: this.now(),
         });
         this.persist();
-        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+        // Same principal-facing event as the action-approval path (sst-ans.112).
+        this.options.gates?.sink?.emit({
+          part: "principal",
+          kind: "record",
+          outcome: "refuse",
+          reason,
+          actionDigest: approval.approval.actionDigest,
+          caption: "The signed trust approval is refused because of the principal's stop.",
+        });
+        return this.result("rejected", { reason, outbound: [] });
       }
       if (
         !hold ||
@@ -9302,6 +9314,7 @@ export class AgentRuntime {
     effect: EffectState,
     result: EffectResult,
     method: "direct-response" | "reconciliation" | "recovery",
+    final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     this.record({
@@ -9318,7 +9331,7 @@ export class AgentRuntime {
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
         challenge.nonce;
-    const status = result.conclusion === "uncertain" ? "attempting" : "concluded";
+    const status = final ? "concluded" : "attempting";
     let updated: EffectState = {
       ...effect,
       status,
@@ -9326,10 +9339,23 @@ export class AgentRuntime {
       ...(result.conclusion === "completed" ? { observed: result.observed } : {}),
       ...(status === "concluded" ? { endedAt: at } : {}),
     };
+    // The local conclusion is saved before the receipt is released, so a refused or held
+    // release can never leave the effect open (sst-ans.98).
+    this.state.effects[effect.key] = updated;
+    const task = this.state.tasks[effect.conversation];
+    if (task) {
+      this.state.tasks[task.id] = {
+        ...task,
+        status: status === "concluded" ? "concluded" : "running",
+        conclusion: result.conclusion,
+        updatedAt: at,
+      };
+    }
+    this.persist();
     const out: OutboundMessage[] = [];
     const conv = this.state.conversations[effect.conversation];
-    if (!updated.receiptSent && conv && !isTerminal(conv.phase)) {
-      const final = result.conclusion !== "uncertain";
+    // Under a stop nothing leaves: the receipt stays owed and recovery sends it after resume.
+    if (!this.stopped && !updated.receiptSent && conv && !isTerminal(conv.phase)) {
       if (final || !updated.uncertainReported) {
         const body = {
           ref: effect.basis,
@@ -9342,31 +9368,58 @@ export class AgentRuntime {
         updated = final
           ? { ...updated, receiptSent: true }
           : { ...updated, uncertainReported: true };
+        this.state.effects[effect.key] = updated;
+        this.persist();
       }
     }
-    this.state.effects[effect.key] = updated;
-    const task = this.state.tasks[effect.conversation];
-    if (task) {
-      this.state.tasks[task.id] = {
-        ...task,
-        status: status === "concluded" ? "concluded" : "running",
-        conclusion: result.conclusion,
-        updatedAt: at,
-      };
-    }
-    this.persist();
     return out;
+  }
+
+  /**
+   * A concluded effect's final receipt that was never sent cannot be sent once its
+   * conversation has closed: a failed release (the record flush) can move the conversation
+   * to `failed` before the receipt is published, and an idle expiry can close it before
+   * recovery runs. Rather than drop it silently, record it once in the ledger and mark the
+   * effect, so the owed receipt ends in a defined, auditable state.
+   */
+  private settleUnsendableReceipt(key: string): void {
+    const effect = this.state.effects[key];
+    if (
+      !effect ||
+      effect.status !== "concluded" ||
+      !effect.conclusion ||
+      effect.receiptSent ||
+      effect.receiptDisposition
+    )
+      return;
+    const owner = this.state.conversations[effect.conversation];
+    if (!owner || !isTerminal(owner.phase)) return;
+    this.record({
+      type: "receipt-undeliverable",
+      effect: key,
+      activity: effect.activity,
+      conversation: owner.id,
+      phase: owner.phase,
+      outcome: effect.conclusion,
+      at: this.now(),
+    });
+    this.state.effects[key] = { ...effect, receiptDisposition: "conversation-closed" };
+    this.persist();
   }
 
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
     const intent = this.findEffectIntent(effect);
     const plan = this.planOf(effect);
+    // Without its adapter the effect can never be reconciled: conclude it once as
+    // uncertain, so later reconciles neither refuse it again nor leave it open (sst-ans.98).
+    const unreconcilable = (reason: string) =>
+      this.conclude(effect, { conclusion: "uncertain", reason }, "reconciliation", true);
     if (
       plan
         ? this.rejectUnlistedEffect(plan)
         : !this.outbound.checkTool("effects", effect.adapter, effect.key)
     )
-      return [];
+      return unreconcilable("adapter-removed: the implementation statement no longer lists it");
     if (this.stopped) {
       if (intent) this.authorise(intent, true);
       else this.outbound.stopBoundary(effect.key, effect.conversation);
@@ -9462,7 +9515,8 @@ export class AgentRuntime {
    *  - `planned` effects (never attempted) run now, after re-authorisation, unless an owner
    *    approval is pending for them or their conversation has closed;
    *  - `attempting` effects are reconciled with the adapter first;
-   *  - concluded effects whose receipt never reached the outbox get it now;
+   *  - concluded effects whose receipt never reached the outbox get it now, or, when their
+   *    conversation has closed meanwhile, a recorded `receipt-undeliverable` disposition;
    *  - replay entries still `processing` are marked `interrupted` (duplicates return the
    *    responses recorded so far; the message is not dispatched a second time).
    */
@@ -9497,12 +9551,20 @@ export class AgentRuntime {
                 "recovery",
               )),
             );
+            // Its conversation is already closed: settle the receipt in this same pass.
+            this.settleUnsendableReceipt(effect.key);
             continue;
           }
           outbound.push(...(await this.runEffect(effect.conversation, plan, effect.basis)));
         } else if (effect.status === "attempting") {
           outbound.push(...(await this.reconcileOne(effect)));
-        } else if (!effect.receiptSent && owner && !isTerminal(owner.phase) && effect.conclusion) {
+        } else if (
+          !this.stopped &&
+          !effect.receiptSent &&
+          owner &&
+          !isTerminal(owner.phase) &&
+          effect.conclusion
+        ) {
           const body = {
             ref: effect.basis,
             activity: effect.activity,
@@ -9516,6 +9578,7 @@ export class AgentRuntime {
           this.state.effects[effect.key] = { ...effect, receiptSent: true };
           this.persist();
         }
+        this.settleUnsendableReceipt(effect.key);
       }
       let interrupted = 0;
       for (const [id, s] of Object.entries(this.state.seen)) {
@@ -10063,6 +10126,9 @@ export class AgentRuntime {
   }
 
   private compactNow(): CompactionReport {
+    // Retention removes a closed conversation with its settled effects: settle any receipt
+    // they still owe first, so pruning never drops one silently.
+    for (const key of Object.keys(this.state.effects)) this.settleUnsendableReceipt(key);
     const report = compactState(this.state, Date.parse(this.now()), this.retention, {
       trackHandOff: this.options.trackHandOff ?? false,
       maxClockSkewMs: this.limits.maxClockSkewMs,
