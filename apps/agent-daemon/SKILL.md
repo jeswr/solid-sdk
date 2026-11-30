@@ -98,14 +98,17 @@ digests for declared identities, configured block and register IRIs only, and ac
 lookups only when the runtime verified with that key. After each admitting receive, check the
 envelope's verified sender (the one verification over the compact bytes the seam saw, never a
 credential's) and declared party against the own list; while any block exists, refuse a signed
-admission without that single envelope verification, which includes every signed document.
+admission without that single envelope verification, which includes every signed document;
+with no block, keep a pin basis for a signed document attributed to one pinned sender key.
 Record the admission basis (`trust-admission`) under the receive's admission receipt; reuse a
-saved admission only while the basis for its own receipt is retained in the ledger and still
-holds (pin thumbprint and identities, or register IRI, scope and root keys), never without one.
+saved admission, or recall its facts, only while the basis for its own receipt is retained in
+the ledger and still holds (pin thumbprint and identities, or register IRI, scope and root keys
+with the actor still unpinned), never without one.
 Register answers authenticate senders only; never grant source authority from them, because the
-effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits: a key
-the runtime never verified for the party spends the window's total only, and a failed fetch
-belongs to the key that missed. All lookup state stays in ES private
+effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits: charge
+a party's count only after the runtime verified the message with the fetched key; a failed
+fetch belongs to the key that missed; a "no entry" answer drops that register's chains for the
+party and purpose. All lookup state stays in ES private
 fields: the reference runtime walks the gate context for known identifiers.
 
 Maintain 30-second authority reconciliation independent of ingest and 60-second

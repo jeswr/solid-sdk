@@ -233,3 +233,20 @@ reads it once per verdict.
 Commands: `tsc` (src and tests) pass; `biome check apps/agent-daemon` clean (53 files);
 `test/trust-registers.test.ts` 57 passed (7 failed and 50 passed with the round 2 sources
 swapped in); full daemon suite (`--maxWorkers=2`) 21 files, 412 tests passed.
+
+## Review round 4
+
+Review: `reviews/60-80c-gpt-review-4.md` (FAIL). Coordinator items 1 to 5, each fail-closed:
+
+| Item | Status | Change | Test (fails first on round 3) |
+| --- | --- | --- | --- |
+| 1 [medium] A newer "no entry" leaves an older chain usable | Fixed | A "no entry" answer removes every chain cached from that register for the party and purpose; transport failures stay per key | "drops a party's cached chains once the register answers that it has no entry" |
+| 2 [medium] Signed-document facts lost on restart with unchanged trust | Fixed | With no block configured, a signed document whose one sender-attributed verification used that sender's pinned key records a pin basis (thumbprint, actor, pinned party, declared party). An ambiguous or unpinned attribution still records none | "records a pin basis for a signed document when no block is configured" (offline status still counts the admission) |
+| 3 `facts()` trusts the in-memory receipt set | Fixed | `createGate` takes a basis check; the opened gate's `facts()` reads the retained ledger on each call and recalls a fact only while its receipt's basis is retained and holds | "stops recalling a live fact once its admission's basis is pruned" |
+| 4 Register verdict survives a later pin of the actor | Fixed | A register basis is reused only while the actor is still unpinned (no pinned key with it as subject or party), matching the fresh path that never looks up a pinned actor | "does not reuse a register admission once the operator pins that actor under another key" |
+| 5 Unverified message naming a known kid spends the party's refresh budget | Fixed | Every fetch spends the window's total and needs room in the party's count, but the party's count grows only after the runtime verified that receive's message with the fetched key | "charges a refresh that an unverified message triggers to the window, not the party"; the budget test is now "charges the party only for fetches its verified messages used, never a cached sender" |
+
+
+Commands: `tsc` (src and tests) pass; `biome check apps/agent-daemon` clean (53 files);
+`test/trust-registers.test.ts` 62 passed (6 failed and 56 passed with the round 3 sources
+swapped in); full daemon suite (`--maxWorkers=2`) 21 files, 417 tests passed.
