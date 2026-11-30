@@ -149,6 +149,7 @@ it("accepts only a joint suppression outcome for the stopped session and its req
     event as Omit<T, "actionDigest">;
   const stop = keyless(keyed);
   const reply = keyless(keyedReply);
+  if (!reply.packet) throw new Error("Missing archived reply packet");
   const before = keyedBefore.map(keyless);
   expect(hasRefusalCorrelation(before, stop)).toBe(false);
   expect(afterRefusalProblem([...before, reply], stop)).toBeUndefined();
