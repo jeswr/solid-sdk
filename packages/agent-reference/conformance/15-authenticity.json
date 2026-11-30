@@ -71,14 +71,14 @@
     },
     {
       "id": "AY-7",
-      "status": "met",
+      "status": "partly",
       "code": ["src/wire/authenticity.ts", "src/gates/inbound.ts"],
       "tests": ["test/wire.test.ts", "test/authenticity-selective-mortgage.test.ts"],
       "traces": [
         "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json"
       ],
       "reasons": ["bad-signature"],
-      "note": "A statement that fails verification fails integrity with its reason and is never passed through, and an unknown suite is refused rather than replaced by a weaker one, as the selective-disclosure branch trace shows."
+      "note": "An unknown suite is refused without fallback in test/wire.test.ts and a changed selective disclosure fails integrity with bad-signature in a published run, but no verifier test or outline shows the unknown-suite refusal, and carried-statement failures surface at the source check rather than integrity."
     }
   ]
 }

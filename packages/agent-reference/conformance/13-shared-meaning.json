@@ -23,7 +23,7 @@
     },
     {
       "id": "SM-3",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/quality.ts", "src/suites/meaning-registry.ts"],
       "tests": ["test/terms-rulings.test.ts", "test/meaning-registry.test.ts"],
       "traces": [
@@ -31,7 +31,7 @@
         "no-training-terms--branch-1--baseline.json"
       ],
       "reasons": ["unsupported-term"],
-      "note": "An unknown decision-relevant term or code gives indeterminate with unsupported-term, which leads to a request for more in the meaning-registry branch and to a refusal in the no-training-terms branch."
+      "note": "An unknown policy term or registry code gives indeterminate with unsupported-term and published runs show it leading to an ask and to a refusal, but an unrecognised field in strict operation input takes the unsupported-term reply path without an indeterminate check."
     },
     {
       "id": "SM-4",

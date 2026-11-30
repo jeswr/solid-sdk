@@ -124,7 +124,7 @@
         "mortgage-replay--baseline.json"
       ],
       "reasons": ["replay-conflict"],
-      "note": "The signed envelope carries a per-sender identifier, creation and expiry times and the audience, a public delivery omits the audience, and the published replay run refuses a reused identifier with changed content as replay-conflict."
+      "note": "The signed envelope carries a per-sender identifier, creation and expiry times and the audience, the anonymous-identity run publishes public deliveries without an audience, and the published replay run refuses a reused identifier with changed content as replay-conflict."
     },
     {
       "id": "CORE-M-3",
@@ -440,7 +440,7 @@
     },
     {
       "id": "CORE-IN-7",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/inbound.ts",
         "src/mechanisms/authority-chain.ts",
@@ -471,7 +471,7 @@
         "representation-out-of-scope",
         "mandate-withdrawn"
       ],
-      "note": "Mandate coverage, key binding, status and the representation window are checked, and a published run refuses a message received after the mandate window ends."
+      "note": "The representation check verifies the principal's signature, actor key, validity window and operation, and a published run refuses a representation received after its window, but no test or trace shows mandate coverage of the requested action, purpose and recipient being checked inbound."
     },
     {
       "id": "CORE-IN-8",
@@ -681,7 +681,7 @@
     },
     {
       "id": "CORE-OUT-2",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/outbound.ts",
         "src/mechanisms/mandate.ts",
@@ -700,7 +700,7 @@
         "mortgage-approval-refusals--mandate-invalid--baseline.json"
       ],
       "reasons": ["not-authorised", "within-mandate", "mandate-invalid"],
-      "note": "Actions are evaluated as proposed, prohibitions prevail, and a published run stops an action taken under a mandate that fails its own check with mandate-invalid."
+      "note": "Actions are evaluated as proposed and a published run stops an action under a mandate that fails its own check with mandate-invalid, but no committed trace shows a mandate prohibition overriding an otherwise applicable permission."
     },
     {
       "id": "CORE-OUT-2a",
@@ -917,7 +917,7 @@
     },
     {
       "id": "CORE-S-1",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/mechanisms/mandate-status.ts",
         "src/mechanisms/current-status.ts",
@@ -940,7 +940,7 @@
         "invoice-finance--branch-1--baseline.json"
       ],
       "reasons": ["status-withdrawn", "mandate-withdrawn"],
-      "note": "Mandates, credentials, register entries, single-use items and agreements each have a signed status check with a stated maximum age, unit tests exercise withdrawal and staleness, and the withdrawn-mandate, suspended-mandate and invoice-finance traces show the status refusals."
+      "note": "Mandates, credentials, register entries, single-use items and agreements carry signed status checks with a maximum age in unit tests, but the published outlines show only mandate withdrawal and single-use status decisions, and no trace shows an agreement or register status decision."
     },
     {
       "id": "CORE-S-2",
@@ -1290,7 +1290,7 @@
     },
     {
       "id": "CORE-L-12",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/profile/configurations.ts",
         "src/suites/baseline.ts",
@@ -1318,7 +1318,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "The reference engine implements the baseline configuration, and all nine required baseline scenarios and the live direct HTTP run are published."
+      "note": "All nine required baseline scenarios and a live direct HTTP run are published, but no test or trace shows that ordinary ledger entries are signed as the local-ledger suite requires."
     },
     {
       "id": "CORE-L-13",

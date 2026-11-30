@@ -32,7 +32,7 @@ The file has an `x-authored-by` marker, the schema `agent-conformance/0.1`, the 
 For a reason surfaced in a published run, cite a trace from the relevant check or
 outcome. A `partly` row can cite a published success and a unit test for an untraced
 failure. The test checks recorded reason codes against the same-named outlines, so
-the full trace corpus stays off the test's read path. The seven registered codes with
+the full trace corpus stays off the test's read path. The registered codes with
 no producer are listed in the test. Update that list as work adds producers and evidence.
 
 Run `pnpm exec vitest run test/conformance-matrix.test.ts` from this package.
