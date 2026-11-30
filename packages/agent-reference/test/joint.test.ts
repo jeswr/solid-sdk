@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -15,7 +16,11 @@ import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { GateContext } from "../src/gates/common.js";
 import { JointParty, jointPayloadSchema } from "../src/mechanisms/joint.js";
-import { buildAttestation, JOINT_INPUT_ATTESTATION } from "../src/mechanisms/joint-attestation.js";
+import {
+  buildAttestation,
+  JOINT_INPUT_ATTESTATION,
+  jointInputFailure,
+} from "../src/mechanisms/joint-attestation.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -25,8 +30,10 @@ import type { HandlerContext } from "../src/runtime/operations.js";
 import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import type { TraceEventInput } from "../src/trace/types.js";
 import { ToyJointProtocol } from "./doubles/joint.js";
 import {
+  completeness,
   gateFixture,
   item,
   jointFacts,
@@ -361,8 +368,15 @@ async function openingFixture() {
   const fixed = f.fixed;
   const records: JsonObject[] = [];
   const facts = jointFacts(party);
-  const local = { entry: f.gate.acceptedJoint?.[0], facts };
+  const local = {
+    entry: f.gate.acceptedJoint?.[0],
+    facts,
+    order: ["recorded-by-authority"] as string[],
+  };
   const release = vi.fn(() => true);
+  const sign = vi.fn(async (statement: JsonObject) =>
+    signClaim(required(f.holderKeys[0]), { id: "urn:attestation:local", ...statement }),
+  );
   const make = (binding = fixed, store = new MemoryStateStore(), localParty = party) =>
     new JointParty({
       fixed: binding,
@@ -378,6 +392,13 @@ async function openingFixture() {
         ({
           acceptedJointPolicy: () => local.entry,
           admittedStatements: () => local.facts,
+          jointInputFailure: (
+            facts: unknown[],
+            question: Parameters<typeof jointInputFailure>[1],
+          ) => jointInputFailure(facts, question, now),
+          jointMethodOrder: () => local.order,
+          jointCompleteness: () => undefined,
+          signJointInputAttestation: sign,
           derivationRelease: release,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
@@ -395,7 +416,7 @@ async function openingFixture() {
   };
   const receive = (holder: JointParty, opening: JsonObject = message) =>
     holder.receive(from(fixed.question.receiver), "urn:op:joint:open", opening);
-  return { ...f, records, local, make, message, receive, party, from, release };
+  return { ...f, records, local, make, message, receive, party, from, release, sign };
 }
 
 it("refuses to finish when durable state lacks one holder attestation", async () => {
@@ -849,10 +870,97 @@ it("admits no total when the requester signs different subjects under one sessio
       reason: "rule-not-accepted",
     }),
   );
-  expect(
-    events.some(({ kind, fact }) => kind === "store" && fact?.claimType === "cohort-count.total"),
-  ).toBe(false);
+  // The engine fixes one question for every agent, so the run cannot go further than this
+  // refusal. The test below runs a real split, where each holder fixed a different question.
 }, 30_000);
+
+it("admits no total from holders that fixed different subjects under one session ID", async () => {
+  const other = "urn:another";
+  // Every holder is an accepted source about both subjects, so only the question binding refuses.
+  const f = await gateFixture({ otherSubjects: [other] });
+  const p0 = required(f.parties[0]);
+  const p1 = required(f.parties[1]);
+  // Holder 1 fixed, and attests under, the same session with a different subject.
+  const split: FixedJointSession = {
+    ...f.fixed,
+    question: { ...f.fixed.question, subject: other },
+  };
+  const splitToken = await signClaim(required(f.holderKeys[1]), {
+    id: "urn:attestation:split",
+    ...required(
+      buildAttestation(
+        jointFacts(p1).map((fact) => ({ ...fact, subject: other })),
+        split,
+        required(f.contributions[1]),
+        undefined,
+        f.methods,
+      ),
+    ),
+  });
+  const party = async (tokens: readonly string[]) => {
+    const release = vi.fn(() => true);
+    const holder = new JointParty({
+      fixed: f.fixed,
+      party: p0,
+      protocol: f.protocol,
+      requester: f.fixed.question.receiver,
+      secretKeys: required(f.keys[0]).secretKeys,
+      purpose: f.fixed.purpose,
+      recipient: f.fixed.question.receiver,
+      store: new MemoryStateStore(),
+      inputs: jointFacts(p0).map(({ id }) => id),
+      runtime: () =>
+        ({
+          acceptedJointPolicy: () => f.gate.acceptedJoint?.[0],
+          admittedStatements: () => jointFacts(p0),
+          jointInputFailure: (
+            facts: unknown[],
+            question: Parameters<typeof jointInputFailure>[1],
+          ) => jointInputFailure(facts, question, now),
+          derivationRelease: release,
+          verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
+        }) as unknown as AgentRuntime,
+    });
+    const from = (sender: string) =>
+      ({ peer: { party: sender }, record: () => {} }) as unknown as HandlerContext;
+    const sessionId = String(f.fixed.session.sessionId);
+    await holder.receive(from(f.fixed.question.receiver), "urn:op:joint:open", {
+      sessionId,
+      session: f.fixed.session,
+      ruleDigest: f.fixed.ruleDigest,
+      question: f.fixed.question,
+    });
+    for (const [i, contribution] of f.contributions.entries())
+      await holder.receive(from(String(contribution.party)), "urn:op:joint:contribute", {
+        sessionId,
+        contribution,
+        ...(required(f.all[i]).shares[p0] ? { share: required(f.all[i]).shares[p0] } : {}),
+        attestation: required(tokens[i]),
+      });
+    return { holder, release };
+  };
+  // With one question every party makes its partial, so a total could follow from here.
+  const agreed = await party(f.attestations);
+  expect(await agreed.holder.partial()).toMatchObject({ ok: true });
+  const tokens = f.attestations.map((token, i) => (i === 1 ? splitToken : token));
+  const divided = await party(tokens);
+  expect(await divided.holder.partial()).toEqual({ ok: false, reason: "derivation-not-verified" });
+  expect(divided.release).toHaveBeenCalledWith(
+    expect.objectContaining({ evidenceOk: false, way: "joint partial", partyAtFault: p1 }),
+    undefined,
+  );
+  // A finisher that went on anyway gets no total admitted: the receiver checks every
+  // attestation against the question it fixed.
+  ((f.statement.derivation as JsonObject).joint as JsonObject).attestations = tokens;
+  expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14" }),
+      verdict: "fail",
+      caption: "Input attestation did not verify.",
+    }),
+  );
+});
 
 it("refuses to commit inputs with different currencies at a single holder", async () => {
   const f = await openingFixture();
@@ -860,4 +968,266 @@ it("refuses to commit inputs with different currencies at a single holder", asyn
   expect(await f.receive(holder)).toEqual({ ok: true });
   f.local.facts = f.local.facts.map((fact, i) => (i === 1 ? { ...fact, currency: "EUR" } : fact));
   await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+});
+
+// 60-28c: a real holder runtime whose clock the test moves.
+async function holderRuntime(start: string) {
+  const f = await jointFixture();
+  const party = required(f.parties[0]);
+  const purpose = "urn:purpose:test";
+  const clock = { at: new Date(start) };
+  const events: TraceEventInput[] = [];
+  const cast = new Cast(() => clock.at);
+  const actor = await cast.add(
+    { name: "holder", actor: "urn:holder:actor", party },
+    mandateOf("joint", [], []),
+    [],
+  );
+  cast.rule("holder", {
+    id: "urn:rule:data",
+    version: "1",
+    source: party,
+    claimTypes: ["joint.count", "joint.sum", completeness],
+    subjects: [subject, "urn:subject:other"],
+  });
+  const gates: GateContext = {
+    taskId: "urn:task",
+    purposes: { [purpose]: ["joint.count", "joint.sum", completeness] },
+    reliance: {
+      id: "urn:reliance",
+      rules: [
+        ...["joint.count", "joint.sum"].map((claimType) => ({
+          id: `urn:r:${claimType}`,
+          claimType,
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 400,
+          text: "Test data.",
+        })),
+        {
+          id: "urn:r:complete",
+          claimType: completeness,
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 31,
+          text: "Test completeness statement.",
+        },
+      ],
+    },
+    sink: { agent: "holder", emit: (e) => events.push(e) },
+  };
+  const runtime = await AgentRuntime.create({
+    identity: actor.identity,
+    actorKeys: [actor.actorKey],
+    sourceKey: actor.ownerKey,
+    trust: await TrustStore.load(cast.trust.get("holder")),
+    mandateJws: actor.mandateJws,
+    representationJws: actor.representationJws,
+    accepted: [CONFIG_ED25519],
+    handlers: [],
+    store: new MemoryStateStore(),
+    ledger: new MemoryLedger(),
+    now: () => clock.at,
+    gates,
+  });
+  const terms = {
+    policy: {
+      id: "urn:terms",
+      permissions: [
+        { type: "permission", action: "use" },
+        { type: "permission", action: "distribute" },
+      ],
+    },
+  };
+  const admit = async (statement: JsonObject) =>
+    runtime.admitStatements(
+      [
+        {
+          jws: await signClaim(actor.ownerKey, {
+            issuer: party,
+            subject,
+            method: "recorded-by-authority",
+            asOf: clock.at.toISOString(),
+            terms,
+            ...statement,
+          }),
+        },
+      ],
+      { task: "urn:task", purpose },
+    );
+  const fixed = (notBefore?: string): FixedJointSession => ({
+    method: f.protocol.method,
+    rule: "urn:rule:joint",
+    session: f.made.session,
+    ruleDigest: f.made.ruleDigest,
+    purpose,
+    assurances: ["joint"],
+    question: {
+      rule: "urn:rule:joint",
+      receiver: "urn:requester",
+      purpose,
+      subject,
+      item,
+      ...(notBefore ? { notBefore } : {}),
+    },
+  });
+  return { f, party, clock, runtime, admit, fixed, events };
+}
+
+const completeStatement = (id: string, extra: JsonObject = {}) => ({
+  id,
+  claimType: completeness,
+  complete: true,
+  forClaim: item,
+  value: { complete: true, forClaim: item },
+  ...extra,
+});
+
+it("references only a completeness statement fit under the profile, the question's floor and its expiry", async () => {
+  const h = await holderRuntime("2025-01-15T09:00:00.000Z");
+  expect((await h.admit(completeStatement("urn:complete:2025"))).admitted).toBe(1);
+  h.clock.at = new Date(now);
+  // A 2025 statement is past the 31-day profile and below the question's floor.
+  expect(h.runtime.jointCompleteness(h.fixed(), completeness)).toBeUndefined();
+  expect(h.runtime.jointCompleteness(h.fixed("2026-11-01T00:00:00.000Z"), completeness)).toBe(
+    undefined,
+  );
+  // Within 31 days but below the floor: not referenced under the floor, referenced without it.
+  h.clock.at = new Date("2026-10-25T09:00:00.000Z");
+  expect((await h.admit(completeStatement("urn:complete:october"))).admitted).toBe(1);
+  h.clock.at = new Date(now);
+  expect(h.runtime.jointCompleteness(h.fixed("2026-11-01T00:00:00.000Z"), completeness)).toBe(
+    undefined,
+  );
+  expect(h.runtime.jointCompleteness(h.fixed(), completeness)).toMatchObject({
+    id: "urn:complete:october",
+  });
+  // An expired statement is never referenced.
+  expect(
+    (
+      await h.admit(
+        completeStatement("urn:complete:expiring", { validUntil: "2026-11-13T10:00:00.000Z" }),
+      )
+    ).admitted,
+  ).toBe(1);
+  h.clock.at = new Date("2026-11-13T11:00:00.000Z");
+  expect(
+    h.runtime.jointCompleteness(h.fixed("2026-11-01T00:00:00.000Z"), completeness),
+  ).toBeUndefined();
+  // A fresh one is referenced, with its method in the attestation.
+  expect((await h.admit(completeStatement("urn:complete:fresh"))).admitted).toBe(1);
+  const fresh = required(
+    h.runtime.jointCompleteness(h.fixed("2026-11-01T00:00:00.000Z"), completeness),
+  );
+  expect(fresh).toMatchObject({ id: "urn:complete:fresh" });
+  const attestation = required(
+    buildAttestation(
+      jointFacts(h.party, "2026-11-13T09:00:00.000Z"),
+      h.fixed("2026-11-01T00:00:00.000Z"),
+      required(h.f.contributions[0]),
+      fresh,
+      ["recorded-by-authority"],
+    ),
+  );
+  expect(attestation.value.completeness).toEqual({
+    claimType: completeness,
+    method: "recorded-by-authority",
+    asOf: "2026-11-13T11:00:00.000Z",
+    digest: digestOf(fresh),
+  });
+});
+
+it("keeps a contribution about another subject at the outbound gate (DA-8)", async () => {
+  const h = await holderRuntime(now);
+  for (const [name, value] of [
+    ["count", 5],
+    ["sum", 500],
+  ] as const) {
+    expect(
+      (await h.admit({ id: `urn:input:${name}`, claimType: `joint.${name}`, value })).admitted,
+    ).toBe(1);
+    expect(
+      (
+        await h.admit({
+          id: `urn:other:${name}`,
+          claimType: `joint.${name}`,
+          value,
+          subject: "urn:subject:other",
+        })
+      ).admitted,
+    ).toBe(1);
+  }
+  const release = (inputs: string[]) =>
+    h.runtime.derivationRelease(
+      {
+        subject,
+        purpose: h.fixed().purpose,
+        recipient: "urn:requester",
+        minimumGroup: 10,
+        inputs,
+        way: "joint contribution",
+      },
+      h.fixed(),
+    );
+  const da8 = () => h.events.filter((e) => e.rule?.id === "DA-8");
+  expect(release(["urn:input:count", "urn:other:sum"])).toBe(false);
+  expect(da8().at(-1)).toMatchObject({ verdict: "fail", reason: "prohibited" });
+  release(["urn:input:count", "urn:input:sum"]);
+  expect(da8().at(-1)).toMatchObject({ verdict: "pass" });
+});
+
+it("refuses an expired input at opening and at contribution, and attests the earliest expiry", async () => {
+  const f = await openingFixture();
+  const correct = f.local.facts;
+  f.local.facts = correct.map((fact, i) =>
+    i === 1 ? { ...fact, validUntil: "2026-11-13T08:00:00.000Z" } : fact,
+  );
+  expect(await f.receive(f.make())).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "validUntil");
+  const holder = f.make();
+  f.local.facts = correct;
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  f.local.facts = correct.map((fact, i) =>
+    i === 1 ? { ...fact, validUntil: "2026-11-13T08:00:00.000Z" } : fact,
+  );
+  await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+  expect(f.sign).not.toHaveBeenCalled();
+  const later = f.make();
+  f.local.facts = correct.map((fact, i) => ({
+    ...fact,
+    validUntil: i === 1 ? "2026-11-20T09:00:00.000Z" : "2026-12-20T09:00:00.000Z",
+  }));
+  expect(await f.receive(later)).toEqual({ ok: true });
+  expect(await later.contribute()).toMatchObject({ ok: true });
+  expect(f.sign).toHaveBeenCalledWith(
+    expect.objectContaining({ validUntil: "2026-11-20T09:00:00.000Z" }),
+  );
+});
+
+it.each([
+  [[], undefined],
+  [["recorded-by-authority", "self-reported"], "self-reported"],
+  [["recorded-by-authority"], "self-reported"],
+])("attests the weakest method with the holder's order %j, refusing when it cannot rank them", async (order, expected) => {
+  const f = await openingFixture();
+  f.local.order = order;
+  f.local.facts = f.local.facts.map((fact, i) =>
+    i === 1 ? { ...fact, method: "self-reported" } : fact,
+  );
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  if (expected === undefined) {
+    await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+    expect(f.sign).not.toHaveBeenCalled();
+  } else {
+    expect(await holder.contribute()).toMatchObject({ ok: true });
+    expect(f.sign).toHaveBeenCalledWith(expect.objectContaining({ method: expected }));
+  }
+});
+
+it("attests the one method present when the holder has no order for the item", async () => {
+  const f = await openingFixture();
+  f.local.order = [];
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  expect(await holder.contribute()).toMatchObject({ ok: true });
+  expect(f.sign).toHaveBeenCalledWith(expect.objectContaining({ method: "recorded-by-authority" }));
 });

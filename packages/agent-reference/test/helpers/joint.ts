@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 import { digestOf } from "../../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../../src/core/limits.js";
 import type { JsonObject } from "../../src/core/types.js";
@@ -107,6 +108,14 @@ export async function gateFixture(
     nonIdentityFirst?: boolean;
     notBefore?: string;
     localParty?: string;
+    /** When the first holder's completeness statement was made. */
+    completenessAsOf?: string;
+    /** The first holder is not an accepted source for the completeness kind. */
+    missingCompletenessSource?: boolean;
+    /** The second holder's inputs expire at this time. */
+    secondValidUntil?: string;
+    /** Further subjects every holder is an accepted source for. */
+    otherSubjects?: string[];
   } = {},
 ) {
   const f = await jointFixture(3, 5, options.computeOnly),
@@ -178,10 +187,10 @@ export async function gateFixture(
         id: `${party}:source`,
         version: "1",
         source: party,
-        subjects: [subject],
+        subjects: [subject, ...(options.otherSubjects ?? [])],
         claimTypes: [
           JOINT_INPUT_ATTESTATION,
-          completeness,
+          ...(options.missingCompletenessSource && i === 0 ? [] : [completeness]),
           ...(options.missingSource && i === 0 ? [] : [item]),
         ],
       })),
@@ -196,13 +205,18 @@ export async function gateFixture(
           index === 1 ? (options.secondTime ?? oldest) : now,
           index === 1 ? options.secondMethod : undefined,
           index === 1 ? options.secondCurrency : undefined,
+        ).map((fact) =>
+          index === 1 && options.secondValidUntil
+            ? { ...fact, validUntil: options.secondValidUntil }
+            : fact,
         ),
         fixed,
         required(f.contributions[index]),
         options.attestCompleteness
           ? {
               claimType: completeness,
-              asOf: now,
+              method: "recorded-by-authority",
+              asOf: index === 0 ? (options.completenessAsOf ?? now) : now,
               complete: true,
               forClaim: item,
               issuer: party,
@@ -244,6 +258,13 @@ export async function gateFixture(
           text: "Test joint result.",
         },
         { id: "urn:reliance:input", claimType: item, methods, maxAgeDays: 1, text: "Test item." },
+        {
+          id: "urn:reliance:complete",
+          claimType: completeness,
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 31,
+          text: "Test completeness statement.",
+        },
       ],
     },
     sink: { agent: "receiver", emit: (e) => events.push(e) },
@@ -256,6 +277,7 @@ export async function gateFixture(
     claimType: "joint.total",
     value: options.computeOnly ? { count: 10, sum: 1000 } : { count: 15, sum: 1500 },
     asOf: quality?.asOf ?? now,
+    ...(quality?.validUntil ? { validUntil: quality.validUntil } : {}),
     currency: quality?.currency ?? "GBP",
     ...(quality ? { terms: quality.terms } : {}),
     derivation: {

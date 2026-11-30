@@ -18,6 +18,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -119,6 +120,8 @@ import { jointPayloadSchema } from "../mechanisms/joint.js";
 import {
   attestedQuality,
   JOINT_INPUT_ATTESTATION,
+  type JointQuestion,
+  jointInputFailure,
   jointMethodOrder,
   jointPolicy,
   jointQuestionSchema,
@@ -3471,6 +3474,33 @@ export class AgentRuntime {
   jointMethodOrder(fixed: FixedJointSession) {
     return jointMethodOrder(this.options.gates?.reliance, fixed.question.item);
   }
+  /** The holder's check of its own facts against the question, expiry included (DA-9). */
+  jointInputFailure(facts: readonly unknown[], question: JointQuestion) {
+    return jointInputFailure(facts, question, this.now());
+  }
+  /**
+   * The holder's own completeness statement for the item, only when it is fit now: within the
+   * question's floor and expiry, and fit under this agent's reliance profile for its kind, so
+   * its age and method are judged as any input's would be (60-28c M1). Without a reliance rule
+   * for the kind nothing is fit, and the holder attests no reference.
+   */
+  jointCompleteness(fixed: FixedJointSession, kind: string): JsonObject | undefined {
+    const at = this.now();
+    return this.admittedStatements().find(
+      (fact) =>
+        fact.issuer === this.identity.party &&
+        fact.subject === fixed.question.subject &&
+        fact.claimType === kind &&
+        fact.complete === true &&
+        fact.forClaim === fixed.question.item &&
+        !jointInputFailure([fact], fixed.question, at) &&
+        fitnessOf(
+          StatementQualityNode.from(fact as unknown as import("../gates/quality.js").QualityClaim),
+          this.options.gates?.reliance,
+          at,
+        ).verdict === "pass",
+    );
+  }
   async signJointInputAttestation(statement: UnsignedJointAttestation) {
     const key = this.options.sourceKey;
     if (
@@ -3578,6 +3608,7 @@ export class AgentRuntime {
       claimType: rule.output,
       method: "derived",
       asOf: quality.asOf,
+      ...(quality.validUntil ? { validUntil: quality.validUntil } : {}),
       ...(quality.currency === null ? {} : { currency: quality.currency }),
       terms: quality.terms,
       value: value as Json,

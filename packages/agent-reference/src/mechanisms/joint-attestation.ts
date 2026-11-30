@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 import { z } from "zod";
 import { digestOf, isIri } from "../core/canonical.js";
+import { instantClockTick } from "../core/schema.js";
 import type { FixedJointSession, JointProtocol } from "../derive/verifiers.js";
 import type { GateContext, RelianceProfile } from "../gates/common.js";
 
@@ -9,11 +11,16 @@ const name = z.string().min(1);
 const instant = z.iso.datetime({ offset: true });
 const digest = z.string().regex(/^sha-256:[0-9a-f]{64}$/);
 const terms = z.record(z.string(), z.json());
-const observationSchema = z.object({ subject: z.unknown(), asOf: z.unknown() });
+const observationSchema = z.object({
+  subject: z.unknown(),
+  asOf: z.unknown(),
+  validUntil: z.unknown().optional(),
+});
 const inputMetadataSchema = z.object({
   id: name,
   method: name,
   asOf: instant,
+  validUntil: instant.nullish(),
   currency: name.nullish(),
   terms: terms.nullish(),
 });
@@ -28,14 +35,26 @@ export const jointQuestionSchema = z.strictObject({
 });
 export type JointQuestion = z.infer<typeof jointQuestionSchema>;
 export const JOINT_INPUT_ATTESTATION = "joint.input-attestation";
-const completenessMetadataSchema = z.object({ claimType: name, asOf: instant });
-const completenessSchema = z.strictObject({ ...completenessMetadataSchema.shape, digest });
+/** The completeness statement's kind, method, time and expiry, checked like any input (DER-14c). */
+const completenessMetadataSchema = z.object({
+  claimType: name,
+  method: name,
+  asOf: instant,
+  validUntil: instant.nullish(),
+});
+const completenessSchema = z.strictObject({
+  ...completenessMetadataSchema.shape,
+  validUntil: instant.optional(),
+  digest,
+});
 const attestationBodySchema = z.strictObject({
   issuer: iri,
   subject: iri,
   claimType: z.literal(JOINT_INPUT_ATTESTATION),
   method: name,
   asOf: instant,
+  /** The earliest expiry among the attested inputs, when any input has one. */
+  validUntil: instant.optional(),
   value: z.strictObject({
     sessionId: name,
     question: digest,
@@ -74,13 +93,26 @@ export function jointMethodOrder(profile: RelianceProfile | undefined, item: str
   );
 }
 
-/** Profiles list accepted methods strongest first. Unlisted methods rank below accepted ones. */
-function weakest(methods: readonly string[], order: readonly string[]) {
+/**
+ * Profiles list accepted methods strongest first. Unlisted methods rank below accepted ones.
+ * With `strict`, two different methods tied at the weakest rank (both unlisted) give no
+ * answer: the suite has no normative default order to break the tie, and a name order would
+ * let a self-reported input hide behind a stronger method (60-28c L2).
+ */
+function weakest(methods: readonly string[], order: readonly string[], strict = false) {
   const rank = (method: string) => {
     const index = order.indexOf(method);
     return index === -1 ? order.length : index;
   };
-  return [...methods].sort((a, b) => rank(b) - rank(a) || a.localeCompare(b))[0];
+  const sorted = [...new Set(methods)].sort((a, b) => rank(b) - rank(a) || a.localeCompare(b));
+  if (strict && sorted.length > 1 && rank(sorted[0]!) === rank(sorted[1]!)) return undefined;
+  return sorted[0];
+}
+
+function earliest(times: readonly (string | null | undefined)[]) {
+  return times
+    .filter((time): time is string => typeof time === "string")
+    .sort((a, b) => instantClockTick(a) - instantClockTick(b) || a.localeCompare(b))[0];
 }
 
 function oldest(times: readonly string[]) {
@@ -96,7 +128,12 @@ function inheritedTerms(
   };
 }
 
-export function jointInputFailure(facts: readonly unknown[], question: JointQuestion) {
+/**
+ * A holder's own check of a fact against the fixed question: the subject, the `notBefore`
+ * floor and, given the current time, the fact's expiry. An expiry that is not an offset
+ * instant always fails.
+ */
+export function jointInputFailure(facts: readonly unknown[], question: JointQuestion, at?: string) {
   const observations = facts.map((fact) => observationSchema.safeParse(fact).data);
   if (observations.some((fact) => fact?.subject !== question.subject)) return "subject";
   const floor = question.notBefore ? Date.parse(question.notBefore) : -Infinity;
@@ -109,6 +146,16 @@ export function jointInputFailure(facts: readonly unknown[], question: JointQues
     )
   )
     return "notBefore";
+  if (
+    observations.some(
+      (fact) =>
+        fact?.validUntil !== undefined &&
+        fact.validUntil !== null &&
+        (!Number.isFinite(instantClockTick(fact.validUntil)) ||
+          (at !== undefined && instantClockTick(fact.validUntil) <= Date.parse(at))),
+    )
+  )
+    return "validUntil";
   return undefined;
 }
 
@@ -125,7 +172,9 @@ export function buildAttestation(
   const method = weakest(
     inputs.map((fact) => fact.method),
     methodOrder,
+    true,
   );
+  const validUntil = earliest(inputs.map((fact) => fact.validUntil));
   const currencies = new Set(inputs.map((fact) => fact.currency ?? null));
   if (!asOf || !method || currencies.size !== 1) return undefined;
   const reference = completenessMetadataSchema.safeParse(completeness).data;
@@ -137,6 +186,7 @@ export function buildAttestation(
     claimType: JOINT_INPUT_ATTESTATION,
     method,
     asOf,
+    ...(validUntil ? { validUntil } : {}),
     value: {
       sessionId: fixed.session.sessionId,
       question: digestOf(fixed.question),
@@ -144,7 +194,15 @@ export function buildAttestation(
       item: fixed.question.item,
       commitment,
       currency: currencies.values().next().value,
-      completeness: reference ? { ...reference, digest: digestOf(completeness) } : null,
+      completeness: reference
+        ? {
+            claimType: reference.claimType,
+            method: reference.method,
+            asOf: reference.asOf,
+            ...(reference.validUntil ? { validUntil: reference.validUntil } : {}),
+            digest: digestOf(completeness),
+          }
+        : null,
       terms: inheritedTerms(inputs.map((fact) => ({ target: fact.id, terms: fact.terms ?? null }))),
     },
   }).data;
@@ -193,7 +251,7 @@ export function attestedQuality(
   const currencies = new Set(attestations.map((a) => a.value.currency));
   if (!asOf || !basis || currencies.size !== 1) return undefined;
   const currency = attestations[0]!.value.currency;
-  const inputs = attestations.map(({ issuer, method, asOf, value }) => ({
+  const inputs = attestations.map(({ issuer, method, asOf, validUntil, value }) => ({
     id: value.commitment,
     digest: value.commitment,
     issuer,
@@ -202,13 +260,26 @@ export function attestedQuality(
     asOf,
     period: null,
     currency: value.currency,
-    validUntil: null,
+    validUntil: validUntil ?? null,
   }));
   const completeness = attestations.flatMap(({ issuer, value }) =>
     value.completeness ? [{ issuer, ...value.completeness }] : [],
   );
+  // Like an ordinary derivation, the result expires with its first input or completeness reference.
+  const validUntil = earliest([
+    ...attestations.map((a) => a.validUntil),
+    ...completeness.map((reference) => reference.validUntil),
+  ]);
   const terms = inheritedTerms(
     attestations.map(({ value }) => ({ target: value.commitment, terms: value.terms })),
   );
-  return { inputs, asOf, basis: [basis], currency, completeness, terms };
+  return {
+    inputs,
+    asOf,
+    basis: [basis],
+    currency,
+    completeness,
+    terms,
+    ...(validUntil ? { validUntil } : {}),
+  };
 }

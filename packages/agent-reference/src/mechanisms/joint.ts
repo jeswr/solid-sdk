@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 /** One party's durable state machine. Network scheduling belongs to the binding.
  * No method runs another party's protocol function. All receive calls must follow
  * that party's ordinary inbound gate (the operation handler supplies its peer).
@@ -19,7 +20,7 @@ import type { FixedJointSession, JointOutcome, JointProtocol } from "../derive/v
 import type { AgentRuntime } from "../runtime/agent.js";
 import type { HandlerContext } from "../runtime/operations.js";
 import type { StateStore } from "../store/state.js";
-import { buildAttestation, jointInputFailure, jointQuestionSchema } from "./joint-attestation.js";
+import { buildAttestation, jointQuestionSchema } from "./joint-attestation.js";
 
 export const JOINT_OPERATIONS = ["open", "contribute", "partial", "outcome"].map(
   (s) => `urn:op:joint:${s}`,
@@ -212,7 +213,7 @@ export class JointParty {
           const attestations = checked.ok
             ? await this.options
                 .runtime()
-                .verifyInputAttestations(fixed, contributions, message.attestations)
+                .verifyInputAttestations(fixed, contributions, message.attestations, ctx.peer.party)
             : undefined;
           if (!checked.ok || !attestations?.ok) {
             this.release("joint outcome", {
@@ -278,7 +279,7 @@ export class JointParty {
     if (this.slot()?.computeOnly !== true) {
       const facts = this.inputFacts();
       if (facts.length !== this.options.inputs.length || !facts.length) return "inputs";
-      const failed = jointInputFailure(facts, question);
+      const failed = this.options.runtime().jointInputFailure(facts, question);
       if (failed) return failed;
       if (
         facts.some(
@@ -315,12 +316,14 @@ export class JointParty {
 
   private async verifyInputs(state: JointState, way: "joint partial" | "joint outcome") {
     const attestations = Object.values(state.attestations);
+    // Each token is kept under the party that sent it, and a failure is blamed on that sender.
     const checked = await this.options
       .runtime()
       .verifyInputAttestations(
         this.options.fixed,
         Object.values(state.contributions),
         attestations,
+        Object.keys(state.attestations),
       );
     if (checked.ok) return attestations;
     this.release(way, {
@@ -379,22 +382,14 @@ export class JointParty {
             new Set(facts.map((fact) => fact.currency ?? null)).size > 1))
       )
         throw new Error("joint inputs are unavailable or invalid");
-      if (!computeOnly && jointInputFailure(facts, fixed.question)) {
+      if (!computeOnly && runtime.jointInputFailure(facts, fixed.question)) {
         this.release("joint contribution", {}, fixed);
         throw new Error("joint inputs are unavailable or invalid");
       }
+      // Only a completeness statement fit under the profile and the question is referenced.
       const completeness =
         entry.completeness && !computeOnly
-          ? runtime
-              .admittedStatements()
-              .find(
-                (fact) =>
-                  fact.issuer === this.options.party &&
-                  fact.subject === fixed.question.subject &&
-                  fact.claimType === entry.completeness &&
-                  fact.complete === true &&
-                  fact.forClaim === fixed.question.item,
-              )
+          ? runtime.jointCompleteness(fixed, entry.completeness)
           : undefined;
       const count = computeOnly ? 0 : facts.find((f) => f.claimType === "joint.count")?.value;
       const sum = computeOnly ? 0 : facts.find((f) => f.claimType === "joint.sum")?.value;

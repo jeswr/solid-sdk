@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -120,17 +121,26 @@ partial sums and gets the total. No share and no partial sum says anything on it
   that identifies it to the receiver, an input attestation for the session. It states:
   the session; a digest of the question (DA-7); the item and the subject, which MUST be
   the question's; the observation time, which is the time of the oldest statement the
-  committed value was read from; the method of the weakest such statement; the currency
-  or unit, where the item has one; a reference to the holder's statement of completeness
-  for that item and subject, where the holder makes one (DER-25); the terms the output
-  must carry on account of this input (DER-22); and a digest of the holder's signed
-  commitment in the computation. It does not state the value. A party that only computes
-  signs no attestation.
+  committed value was read from; the method of the weakest such statement; the earliest
+  expiry among those statements, where any has one; the currency or unit, where the item
+  has one; a reference to the holder's statement of completeness for that item and
+  subject, with that statement's kind, method, observation time and any expiry, where the
+  holder makes one (DER-25); the terms the output must carry on account of this input
+  (DER-22); and a digest of the holder's signed commitment in the computation. It does not
+  state the value. A party that only computes signs no attestation. The holder MUST NOT
+  commit a statement past its expiry or observed before the question's `notBefore`, and
+  MUST refer only to a statement of completeness that is fit under its reliance profile
+  for that kind, within the same floor and not past its expiry. The weakest method is
+  read from the holder's reliance profile for the item, where unlisted methods rank below
+  listed ones; if two different methods cannot be ranked against each other, the holder
+  MUST refuse to attest rather than choose one.
 - **DA-10. Attestations reach the receiver.** Each holder sends its attestation with its
   commitment to every computing party. A computing party MUST NOT release a partial
   result unless it holds a valid attestation from every holder on the roster, each naming
   the same question digest. The party that sends the output to the receiver sends every
-  attestation with it.
+  attestation with it. Each holder sends only its own attestation. When an attestation is
+  missing or fails, the party at fault in the record is the party that sent it, or that
+  sent the message missing it, never the party the attestation names.
 - The result MUST NOT be sent back to the holders when that would let one work out another's
   input. With two holders and a sum, it would.
 - Assumptions (DA-6): the parties follow the protocol, and no two computing parties share
