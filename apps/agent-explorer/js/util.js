@@ -342,25 +342,17 @@
       optional(e.linked, function (keys) { return list(keys, text); }) &&
       optional(e.resolution, validResolution);
   }
-  function checkDepth(value, depth) {
-    if (value === null || typeof value !== 'object') return;
-    if (depth > 100) throw new Error('This trace has too many nested JSON levels.');
-    Object.values(value).forEach(function (child) { checkDepth(child, depth + 1); });
-  }
   async function parseLocalTrace(input, originalBytes) {
     if (input.length > maxTraceBytes) throw new Error(traceSizeError);
     const fileBytes = Math.max(originalBytes ?? 0, new TextEncoder().encode(input).length);
     if (fileBytes > maxTraceBytes) {
       throw new Error(traceSizeError);
     }
-    var t;
-    try { t = JSON.parse(input); }
-    catch (e) { throw new Error('This trace is not valid JSON.'); }
+    let t = window.AXTraceData.parseTraceJson(input);
     if (!record(t) || (t.schema !== 'agent-trace/0.1' && t.schema !== 'agent-trace/0.2'))
       throw new Error('Choose an agent-trace/0.1 or agent-trace/0.2 file.');
     if (!Array.isArray(t.events) || !t.events.length) throw new Error('This trace has no events.');
     if (t.events.length > maxTraceEvents) throw new Error('A trace can have at most 20,000 events.');
-    checkDepth(t, 0);
     if (t.schema === 'agent-trace/0.2') {
       t = await window.AXTraceData.expandRecords(t, maxExpandedBytes, fileBytes);
     } else {

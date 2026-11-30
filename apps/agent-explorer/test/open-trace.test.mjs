@@ -195,6 +195,77 @@ test("refuses a small compact file before expanding repeated large records", asy
   assert.equal(setup.AX.explore.state.trace, null);
 });
 
+test("rejects duplicate schema, record and reference members in both local entry points", async (t) => {
+  const { trace } = compactPayment();
+  const input = JSON.stringify(trace);
+  const setup = await browser();
+  const digest = t.mock.method(crypto.subtle, "digest");
+  for (const [member, duplicate] of [
+    ["schema", input.replace('"schema":', '"schema":"agent-trace/0.1","schema":')],
+    ["suite", input.replace('"suite":"rdf-order"', '"su\\u0069te":"other","suite":"rdf-order"')],
+    [
+      "settlementRef",
+      input.replace('"settlementRef":', '"settlementRef":"other","settlementRef":'),
+    ],
+  ]) {
+    assert.notEqual(duplicate, input);
+    await openText(setup, duplicate);
+    const session = await browser("#/explore?local=session", { stored: duplicate });
+    for (const { AX, node } of [setup, session]) {
+      assert.match(
+        node("#trace-status").textContent,
+        new RegExp(`Duplicate JSON member.*${member}`),
+      );
+      assert.equal(AX.explore.state.trace, null);
+    }
+  }
+  assert.equal(digest.mock.callCount(), 0);
+});
+
+test("shows a depth message for JSON-LD inside a verified packet document record", async () => {
+  const trace = JSON.parse(errand);
+  trace.schema = "agent-trace/0.2";
+  const event = trace.events[0];
+  const setup = await browser();
+  async function openDocument(jsonld) {
+    const document = { attachments: [], context: "urn:test", jsonld, rdf: "# Recorded RDF" };
+    const key = `sha-256:${createHash("sha256").update(JSON.stringify(document)).digest("hex")}`;
+    trace.records = { [key]: document };
+    trace.events = [
+      {
+        ...event,
+        kind: "message-out",
+        packet: {
+          id: "packet",
+          from: trace.agents[0].id,
+          to: trace.agents[0].id,
+          kind: "test",
+          carriage: { suite: "test", summary: "Test packet" },
+          documentRef: key,
+        },
+      },
+    ];
+    await openText(setup, JSON.stringify(trace));
+  }
+  await openDocument(`${"[".repeat(12_000)}0${"]".repeat(12_000)}`);
+  assert.match(setup.node("#inspector").innerHTML, /JSON-LD is too deeply nested/);
+  assert.match(setup.node("#inspector").innerHTML, /Recorded RDF/);
+  await openDocument(JSON.stringify({ title: `Quoted braces "${"{".repeat(120)}` }));
+  assert.match(setup.node("#inspector").innerHTML, /Quoted braces/);
+  assert.doesNotMatch(setup.node("#inspector").innerHTML, /too deeply nested/);
+});
+
+test("renders markup from a verified settlement record as escaped text", async () => {
+  const markup = '<script>alert("fictional")</script>';
+  const { trace } = compactPayment({ facts: { note: markup }, suite: markup });
+  const setup = await browser();
+  await openText(setup, JSON.stringify(trace));
+  const html = setup.node("#inspector").innerHTML;
+  assert.match(html, /Payment: &lt;script&gt;/);
+  assert.match(html, /&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<\/?script\b/);
+});
+
 test("rejects wrong schema, invalid JSON, missing fields and too many events with plain messages", async () => {
   const setup = await browser();
   const trace = JSON.parse(errand);

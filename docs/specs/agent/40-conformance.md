@@ -80,8 +80,9 @@ A long run repeats large values, above all the payment document that each check 
 was run against. The compact form writes each such value once.
 
 A compact trace has `schema` `"agent-trace/0.2"` and may have `records`: a map from a key to
-a value. A key is `sha-256:` and the SHA-256 digest, in lowercase hex, of the value's
-canonical JSON (RFC 8785).
+a value. A key is `sha-256:` and the SHA-256 digest, in lowercase hex, of the UTF-8 bytes
+produced by the engine's existing `canonicalJson` serializer. This includes its handling
+of a non-null `toJSON` data member, which preserves the object's JSON member order.
 
 | Place | Inline member | Reference member |
 |---|---|---|
@@ -94,14 +95,17 @@ canonical JSON (RFC 8785).
 - **CF-14.** Before it uses any event, a reader MUST check that every key is the digest of
   its value, that every reference has a record, that every record is referenced, and that no
   place holds both the inline member and the reference. If a check fails, the reader MUST
-  refuse the whole trace.
+  refuse the whole trace. A reader of trace text MUST also reject duplicate JSON member names.
 - **CF-15.** Expanding a compact trace replaces each reference with its record and gives an
   `agent-trace/0.1` trace. A compact trace is evidence of exactly what its expansion is
-  evidence of. CF-1 to CF-9 apply to the expansion.
+  evidence of. CF-1 to CF-9 apply to the expansion. Compacting and expanding MUST preserve
+  the original JSON serialization, including member order.
 - **CF-16.** A writer MUST produce a compact trace only by replacing values in a complete
   trace. It MUST NOT leave out an event or a value. So that CF-4 holds, it replaces every
-  value in the three places whose canonical JSON is 256 bytes or longer, and writes
-  `records` in key order.
+  eligible value in the three places whose canonical JSON is 256 bytes or longer, and
+  writes `records` in key order. When a key already has a record, a writer MUST leave
+  the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.
+  The packet document group remains inline if its members are separated by other members.
 - **CF-17.** A reader that takes a trace from an untrusted source MUST work out the expanded
   size before it expands, and MUST refuse a trace over its limit.
 

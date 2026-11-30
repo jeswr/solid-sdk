@@ -99,8 +99,14 @@ export {
 export { MemoryStateStore, type RuntimeState, type WireMessage } from "./store/state.js";
 export { BASELINE } from "./suites/baseline.js";
 export { PUBLIC_READ } from "./suites/public-read.js";
-export type { TraceReadOptions } from "./trace/compact.js";
-export { compactTrace, expandTrace, readTrace, TraceRecordError } from "./trace/compact.js";
+export {
+  compactTrace,
+  expandTrace,
+  readTrace,
+  readTraceText,
+  type TraceReadOptions,
+  TraceRecordError,
+} from "./trace/compact.js";
 export { TraceRecorder, type TraceSink } from "./trace/recorder.js";
 export type * from "./trace/types.js";
 export { TRACE_SCHEMA_COMPACT } from "./trace/types.js";

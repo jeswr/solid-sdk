@@ -2,18 +2,27 @@
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createRequire } from "module";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { isDeepStrictEqual } from "util";
 import { expect, it, vi } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
+import * as canonical from "../src/core/canonical.js";
+import { canonicalJson, digestBytes, digestOf } from "../src/core/canonical.js";
 import * as copy from "../src/model/copy.js";
-import { compactTrace, expandTrace, readTrace, TraceRecordError } from "../src/trace/compact.js";
-import { traceFileSchema, traceFileSchemaWithLinkedTable } from "../src/trace/schema.js";
+import {
+  compactTrace,
+  expandTrace,
+  readTrace,
+  readTraceText,
+  TraceRecordError,
+} from "../src/trace/compact.js";
+import {
+  compactTraceFileShapeSchema,
+  traceFileSchema,
+  traceFileSchemaWithLinkedTable,
+} from "../src/trace/schema.js";
 import {
   type CompactTraceFile,
   outlineOf,
@@ -71,7 +80,7 @@ const synthetic: TraceFile = {
   ],
 };
 
-it("round-trips every committed trace and detects any new byte differences", () => {
+it("round-trips every committed trace byte for byte", () => {
   const files = readdirSync(traces)
     .filter((name) => name.endsWith(".json") && name !== "index.json")
     .map((name) => ({
@@ -81,29 +90,43 @@ it("round-trips every committed trace and detects any new byte differences", () 
     }))
     .sort((a, b) => b.bytes - a.bytes);
   expect(files.length).toBeGreaterThanOrEqual(5);
-  const reordered: string[] = [];
   for (const [i, { name, path, bytes }] of files.entries()) {
     const original = read(path);
     const trace: TraceFile = JSON.parse(original);
     const compact = compactTrace(trace);
     const expanded = expandTrace(compact);
     expect(isDeepStrictEqual(expanded, trace), name).toBe(true);
-    if (pretty(expanded) !== original) reordered.push(name);
+    expect(pretty(expanded) === original, name).toBe(true);
     if (i === 0) console.info(name, bytes, Buffer.byteLength(pretty(compact)));
   }
-  // A canonical key identifies values regardless of their object member order. These
-  // recordings repeat canonically equal values in multiple orders.
-  expect(reordered.sort()).toEqual(
-    [
-      "mortgage-main--graph-reordered--authenticity-data-integrity.json",
-      ...["acp", "ap2", "mpp", "x402"].flatMap((suite) => [
-        `mortgage-main--settlement-${suite}.json`,
-        `mortgage-main--${suite}-fee-amount-differs--settlement-${suite}.json`,
-        `mortgage-main--${suite}-object-tampered--settlement-${suite}.json`,
-      ]),
-    ].sort(),
-  );
 }, 200_000);
+
+it("keeps different member orders inline even when the record digest matches", () => {
+  const [event] = synthetic.events;
+  if (!event) throw new Error("Expected an event");
+  const reordered = {
+    facts: settlement.facts,
+    objects: settlement.objects,
+    suite: settlement.suite,
+  };
+  const events = [event, { ...event, seq: 2, settlement: reordered }];
+  const trace = { ...synthetic, events };
+  expect(digestOf(reordered)).toBe(digestOf(settlement));
+  const compact = compactTrace(trace);
+  expect(compact.events[0]?.settlementRef).toBe(digestOf(settlement));
+  expect(compact.events[1]?.settlement).toBe(reordered);
+  expect(pretty(expandTrace(compact))).toBe(pretty(trace));
+});
+
+it("keeps a packet document group inline when other members separate it", () => {
+  const [event] = synthetic.events;
+  if (!event) throw new Error("Expected an event");
+  const { jsonld, id, ...rest } = packet;
+  const trace = { ...synthetic, events: [{ ...event, packet: { jsonld, id, ...rest } }] };
+  const compact = compactTrace(trace);
+  expect(compact.events[0]?.packet).not.toHaveProperty("documentRef");
+  expect(pretty(readTrace(compact))).toBe(pretty(trace));
+});
 
 it("writes a deterministic fixed point with sorted digest keys and the same outline", () => {
   const trace = load(invoice);
@@ -263,18 +286,23 @@ it("recognises references only in place and gives every occurrence its own recor
   expect(readTrace(compact).events).toEqual(original.events);
 });
 
-it("refuses expanded size above the limit before copying any record", () => {
+it("refuses expanded size above default and explicit limits before copying any record", () => {
   const [event] = synthetic.events;
   if (!event) throw new Error("Expected an event");
   const big = { ...settlement, facts: { text: "x".repeat(1_000_000) } };
   const trace = {
     ...synthetic,
-    events: Array.from({ length: 100 }, (_, i) => ({ ...event, seq: i + 1, settlement: big })),
+    events: Array.from({ length: 140 }, (_, i) => ({ ...event, seq: i + 1, settlement: big })),
   };
   const compact = compactTrace(trace);
   expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(2_000_000);
-  const clone = vi.spyOn(copy, "copyData");
+  const clone = vi.spyOn(copy, "copyData").mockImplementation(() => {
+    throw new Error("Record was copied before the size check");
+  });
   try {
+    expect(() => readTrace(compact)).toThrow(
+      /events\[\d+\]\.settlementRef: Expanded trace exceeds the byte limit/,
+    );
     expect(() => readTrace(compact, { maxExpandedBytes: 50_000_000 })).toThrow(
       /events\[\d+\]\.settlementRef: Expanded trace exceeds the byte limit/,
     );
@@ -286,6 +314,118 @@ it("refuses expanded size above the limit before copying any record", () => {
     expect(clone).not.toHaveBeenCalled();
   } finally {
     clone.mockRestore();
+  }
+});
+
+it("limits inline trace bytes, including the original file whitespace", () => {
+  const text = JSON.stringify(synthetic);
+  const bytes = Buffer.byteLength(text);
+  refuses(() => readTrace(synthetic, { maxExpandedBytes: bytes - 1 }), "$", "byte limit");
+  expect(readTrace(synthetic, { maxExpandedBytes: bytes })).toBe(synthetic);
+  refuses(() => readTraceText(`${text}\n`, { maxExpandedBytes: bytes }), "$", "byte limit");
+  expect(readTraceText(`${text}\n`, { maxExpandedBytes: bytes + 1 })).toEqual(synthetic);
+});
+
+it("rejects a deeply nested record before hashing or copying and allows a higher depth limit", () => {
+  const compact = compactTrace(synthetic);
+  const deep = `${"[".repeat(110)}0${"]".repeat(110)}`;
+  const key = digestBytes(deep);
+  const trace = {
+    ...compact,
+    events: [
+      {
+        ...compact.events[0],
+        packet: {
+          ...packet,
+          layers: { ...packet.layers, content: { ...layer, rawRef: key } },
+        },
+      },
+    ],
+    records: { [digestOf(settlement)]: settlement, [key]: JSON.parse(deep) },
+  };
+  const digest = vi.spyOn(canonical, "digestOf");
+  const clone = vi.spyOn(copy, "copyData");
+  try {
+    refuses(() => readTrace(trace), "$", "nested JSON levels");
+    refuses(() => readTraceText(JSON.stringify(trace)), "$", "nested JSON levels");
+    expect(digest).not.toHaveBeenCalled();
+    expect(clone).not.toHaveBeenCalled();
+  } finally {
+    digest.mockRestore();
+    clone.mockRestore();
+  }
+  expect(readTrace(trace, { maxDepth: 120 }).events[0]?.packet?.layers.content.raw).toEqual(
+    JSON.parse(deep),
+  );
+  expect(() =>
+    readTraceText(
+      JSON.stringify(synthetic).replace('"commit":"test"', `"extra":${deep},"commit":"test"`),
+    ),
+  ).toThrow("nested JSON levels");
+});
+
+it("rejects duplicate member names before verifying a trace from text", () => {
+  const compact = compactTrace(synthetic);
+  const text = JSON.stringify(compact);
+  const ref = compact.events[0]?.settlementRef;
+  if (!ref) throw new Error("Expected a settlement reference");
+  for (const duplicate of [
+    text.replace('"schema":', '"schema":"agent-trace/0.1","schema":'),
+    text.replace('"suite":"rdf-order"', '"su\\u0069te":"other","suite":"rdf-order"'),
+    text.replace('"settlementRef":', '"settlementRef":"other","settlementRef":'),
+  ]) {
+    expect(duplicate).not.toBe(text);
+    refuses(() => readTraceText(duplicate), "$", "duplicate JSON member");
+  }
+  expect(readTraceText(new TextEncoder().encode(text))).toEqual(synthetic);
+});
+
+it("rejects correctly hashed records with invalid shapes or forbidden own members", () => {
+  const compact = compactTrace(synthetic);
+  const event = compact.events[0];
+  if (!event?.packet) throw new Error("Expected a packet");
+  const withoutRaw = { ...event.packet.layers, content: layer };
+  for (const candidate of [
+    { field: "settlementRef", value: { ...settlement, objects: false } },
+    { field: "settlementRef", value: { ...settlement, ["__proto__"]: null } },
+    { field: "settlementRef", value: { ...settlement, extra: true } },
+    { field: "documentRef", value: { ...document, rdf: false } },
+    { field: "documentRef", value: { ...document, ["__proto__"]: null } },
+    {
+      field: "documentRef",
+      value: {
+        ...document,
+        attachments: [
+          { digest: digestOf("x"), mediaType: "text/plain", byteLength: 1, ["__proto__"]: null },
+        ],
+      },
+    },
+    { field: "rawRef", value: { ["__proto__"]: null } },
+  ] as const) {
+    const { field, value } = candidate;
+    const key = digestOf(value);
+    const { settlementRef: _settlement, packet: _packet, ...base } = event;
+    const { documentRef: _document, ...packetBase } = event.packet;
+    const cases = {
+      settlementRef: [{ ...base, settlementRef: key }, "events[0].settlementRef"],
+      documentRef: [
+        { ...base, packet: { ...packetBase, layers: withoutRaw, documentRef: key } },
+        "events[0].packet.documentRef",
+      ],
+      rawRef: [
+        {
+          ...base,
+          packet: { ...packet, layers: { ...withoutRaw, content: { ...layer, rawRef: key } } },
+        },
+        "events[0].packet.layers.content.rawRef",
+      ],
+    } as const;
+    const [referencing, path] = cases[field];
+    refuses(
+      () => readTrace({ ...compact, events: [referencing], records: { [key]: value } }),
+      path,
+      "Record must",
+    );
   }
 });
 
@@ -330,30 +470,29 @@ it("uses a 256-byte UTF-8 threshold for writers and accepts either form on read"
   expect(accepted.events[0]?.packet?.layers.content.raw).toBe(small);
 });
 
-it("matches the shared RFC 8785 vectors", () => {
+it("matches the shared engine digest vectors, including legacy serialization", () => {
   const { vectors } = JSON.parse(
     read(new URL("./fixtures/trace-digest-vectors.json", import.meta.url)),
   );
-  for (const { value, repeat, key } of vectors)
-    expect(digestOf(repeat ? repeat.text.repeat(repeat.count) : value)).toBe(key);
+  for (const { value, repeat, key, canonical } of vectors) {
+    const input = repeat ? repeat.text.repeat(repeat.count) : value;
+    if (canonical !== undefined) expect(canonicalJson(input)).toBe(canonical);
+    expect(digestOf(input)).toBe(key);
+  }
   const compact = compactTrace(synthetic);
   const ref = compact.events[0]?.settlementRef;
   if (!ref) throw new Error("Expected a reference");
-  for (const value of [Infinity, "\ud800", undefined]) {
+  for (const value of [Infinity, undefined, { nested: Infinity }]) {
     const malformed = { ...compact, records: { ...compact.records, [ref]: value } };
     refuses(() => expandTrace(malformed), `records["${ref}"]`, "not canonicalisable");
   }
 });
 
-it("exports a JSON Schema that accepts compact traces and rejects mixed reference members", () => {
-  const require = createRequire(new URL("../../solid-mcp/package.json", import.meta.url));
-  const { default: Ajv2020 } = require("ajv/dist/2020");
-  const schema = JSON.parse(
-    read(new URL("../schemas/agent-trace-0.2.schema.json", import.meta.url)),
-  );
-  const validate = new Ajv2020({ strict: false }).compile(schema);
+// The published JSON Schema is generated from this shape (`export-schemas.mjs --check`).
+it("the compact trace shape accepts compact traces and rejects mixed reference members", () => {
+  const validate = (value: unknown) => compactTraceFileShapeSchema.safeParse(value).success;
   const compact = compactTrace(load(invoice));
-  expect(validate(compact), JSON.stringify(validate.errors)).toBe(true);
+  expect(validate(compact)).toBe(true);
   for (const event of compact.events) {
     if (event.settlementRef)
       expect(validate({ ...compact, events: [{ ...event, settlement }] })).toBe(false);

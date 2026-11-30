@@ -3,7 +3,13 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { CORE_REASON_CODES } from "@jeswr/agent-reference";
-import { AgentRuntime, expandTrace, readTrace, type TraceEvent } from "@jeswr/agent-reference/host";
+import {
+  AgentRuntime,
+  expandTrace,
+  readTrace,
+  readTraceText,
+  type TraceEvent,
+} from "@jeswr/agent-reference/host";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -165,7 +171,8 @@ it("exports all five flows within budget and displays the engine's payment gate 
       values.set("agent-explorer:local-trace", json);
       const opened = await take();
       // Compare the file's events after removing the explorer's display annotations.
-      const { events } = JSON.parse(JSON.stringify(expanded));
+      const { events } = readTraceText(json);
+      expect(events).toEqual(JSON.parse(JSON.stringify(expanded)).events);
       expect(opened.events.map(({ _i, outcomeKey, pFrom, pTo, leg, ...event }) => event)).toEqual(
         events,
       );

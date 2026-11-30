@@ -33,7 +33,21 @@
         "toJSON": "ordinary data",
         "a": true
       },
-      "key": "sha-256:077ea95644a04dd5d731a993f877fad5fd66ce74ab76e59e7daae034d8c4e192"
+      "canonical": "{\"z\":1,\"toJSON\":\"ordinary data\",\"a\":true}",
+      "key": "sha-256:6f79a75580d42d1492507d4a6d09d679cd25e09bbcecb9328dd52953e142d5f0"
+    },
+    {
+      "value": "\ud800",
+      "canonical": "\"\\ud800\"",
+      "key": "sha-256:8c0c59dd0d275aadcd462a5fe12eb352cbdfeaf961eae4f85a4660521df7d2f5"
+    },
+    {
+      "value": {
+        "a\"toJSON": 1,
+        "z": "\ud800"
+      },
+      "canonical": "{\"a\\\"toJSON\":1,\"z\":\"\\ud800\"}",
+      "key": "sha-256:ecf26c4324a0e7fd7ad5ece74e937be8e377da19106d9f1765b1911a9beb1fcd"
     },
     {
       "repeat": {

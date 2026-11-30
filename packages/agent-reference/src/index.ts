@@ -185,6 +185,7 @@ export {
   compactTrace,
   expandTrace,
   readTrace,
+  readTraceText,
   type TraceReadOptions,
   TraceRecordError,
 } from "./trace/compact.js";
