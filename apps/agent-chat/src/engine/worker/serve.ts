@@ -1,0 +1,168 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
+import { EngineHost } from "../host/host.js";
+import type { AuthorizationResult, Authorize } from "../host/persist.js";
+import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
+import { lenders, PRODUCTS } from "../host/world.js";
+import type { Catalogue, Command, CommandArgs, HostEndpoint, ToHost } from "./protocol.js";
+
+export function readHostView(host: EngineHost) {
+  const pending = host.pending();
+  const meters = host.meters();
+  const parties = new Set([
+    ...meters.map(({ store }) => store),
+    ...lenders.flatMap(({ id, party }) => [id, party]),
+  ]);
+  const items: Record<string, ReturnType<EngineHost["purchaseItem"]>> = {};
+  const limits: Record<string, ReturnType<EngineHost["limitOption"]>> = {};
+  for (const ask of pending) {
+    if (ask.kind === "trust") {
+      parties.add(ask.intent.party);
+      continue;
+    }
+    const { recipient, target, parameters } = ask.intent;
+    const limit = host.limitOption(ask);
+    parties.add(limit?.store ?? recipient ?? target);
+    limits[ask.actionDigest] = limit;
+    if (Array.isArray(parameters.onward))
+      for (const party of parameters.onward) if (typeof party === "string") parties.add(party);
+    items[ask.actionDigest] = host.purchaseItem(ask);
+  }
+  return {
+    deviceKid: host.deviceKid,
+    hasMandate: host.hasMandate,
+    readOnly: host.readOnly,
+    usedLive: host.usedLive,
+    halted: host.halted,
+    stopped: host.stopped,
+    notices: host.notices,
+    meters,
+    receipts: host.receipts(),
+    mandateRules: host.mandateRules(),
+    pending,
+    items,
+    limits,
+    names: Object.fromEntries([...parties].map((id) => [id, host.partyName(id)])),
+  };
+}
+
+function commands(
+  host: EngineHost,
+  activityTrace: () => ReturnType<EngineHost["trace"]>,
+  authorize?: Authorize,
+) {
+  return {
+    close: () => host.close(),
+    startOver: (restart: boolean) => host.startOver(restart),
+    stop: () => host.stop(),
+    resume: () => host.resume(authorize),
+    mandateDraft: (...args: Parameters<EngineHost["mandateDraft"]>) => host.mandateDraft(...args),
+    setMandate: (draft: Parameters<EngineHost["setMandate"]>[0]) =>
+      host.setMandate(draft, authorize),
+    signApproval: (ask: Parameters<EngineHost["signApproval"]>[0], decision: "approve" | "deny") =>
+      host.signApproval(ask, decision, authorize),
+    answerApproval: async (
+      ask: Parameters<EngineHost["answerApproval"]>[0],
+      decision: "approve" | "deny",
+    ) => {
+      // The underlying step can contain live RDF objects. The window uses the outcome only.
+      const { signedDecision, mortgage, purchase } = await host.answerApproval(
+        ask,
+        decision,
+        authorize,
+      );
+      return { signedDecision, mortgage, purchase };
+    },
+    admitFaceCheck: (jws: string) => host.admitFaceCheck(jws),
+    shareLess: (...args: Parameters<EngineHost["shareLess"]>) => host.shareLess(...args),
+    recordInstruction: (text: string) => host.recordInstruction(text),
+    markLiveUsed: () => host.markLiveUsed(),
+    exportRecords: () => host.exportRecords(),
+    compactTrace: async () => compactTrace(await host.trace()),
+    activityChecks: async (entry: TraceLink) => traceChecks((await activityTrace()).events, entry),
+    unlistedTool: (name: string) => host.unlistedTool(name),
+    searchProducts: host.tools.searchProducts,
+    buyProduct: host.tools.buyProduct,
+    explainRules: host.tools.explainRules,
+    compareLenders: host.tools.compareLenders,
+    applyForDecision: host.tools.applyForDecision,
+  };
+}
+
+export type HostCommands = ReturnType<typeof commands>;
+
+export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open): void {
+  let opening: Promise<EngineHost> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  let closing = false;
+  let trace: ReturnType<EngineHost["trace"]> | undefined;
+  let verificationId = 0;
+  const verifications = new Map<number, (result: AuthorizationResult) => void>();
+
+  const authorize =
+    (callId: number): Authorize =>
+    (...args) =>
+      new Promise((resolve) => {
+        if (closing) {
+          resolve({ status: "cancelled" });
+          return;
+        }
+        const id = ++verificationId;
+        verifications.set(id, resolve);
+        endpoint.postMessage({ type: "verify", id, callId, args });
+      });
+
+  async function dispatch(message: Exclude<ToHost, { type: "verification" }>) {
+    const { id } = message;
+    const verify = message.type === "call" && message.verify ? authorize(id) : undefined;
+    try {
+      if (closing) throw new Error("The shopping session is closed.");
+      if (message.type === "open") {
+        if (opening) throw new Error("The shopping session is already open.");
+        opening = open(message.options);
+        const host = await opening;
+        const publish = () => {
+          trace = undefined;
+          endpoint.postMessage({ type: "state", view: readHostView(host) });
+        };
+        unsubscribe = host.subscribe(publish);
+        publish();
+        const catalogue: Catalogue = Object.fromEntries(
+          PRODUCTS.map(({ id }) => [id, host.describeProduct(id)]),
+        );
+        endpoint.postMessage({ type: "result", id, value: catalogue });
+        return;
+      }
+      if (!opening) throw new Error("The agent is not ready");
+      const host = await opening;
+      const allowed = commands(host, () => (trace ??= host.trace()), verify);
+      const { command, args } = message;
+      if (!Object.hasOwn(allowed, command)) throw new Error("Unknown engine command.");
+      if (command === "close") {
+        closing = true;
+        unsubscribe?.();
+        for (const complete of verifications.values()) complete({ status: "cancelled" });
+        verifications.clear();
+      }
+      // The discriminated call pairs each command with that command's parameter tuple.
+      const execute = allowed[command] as (...args: CommandArgs<Command>) => unknown;
+      endpoint.postMessage({ type: "result", id, value: await execute(...args) });
+    } catch (failure) {
+      const error =
+        failure instanceof Error
+          ? { name: failure.name, message: failure.message }
+          : { name: "Error", message: String(failure) };
+      endpoint.postMessage({ type: "error", id, error });
+    }
+  }
+
+  endpoint.addEventListener("message", ({ data }) => {
+    if (data.type === "verification") {
+      const complete = verifications.get(data.id);
+      verifications.delete(data.id);
+      complete?.(data.result);
+    } else {
+      // Stop and verification replies must be deliverable during another in-flight call.
+      void dispatch(data);
+    }
+  });
+}

@@ -217,7 +217,22 @@ export function MandateRules({ rules }: { rules: readonly MandateRuleView[] }) {
 }
 
 export function SetupSheet({ engine }: { engine: Engine }) {
-  const [draft] = useState(() => engine.draftSetup());
+  const [draft, setDraft] = useState<Awaited<ReturnType<Engine["draftSetup"]>>>();
+  const [draftError, setDraftError] = useState<string>();
+  useEffect(() => {
+    let mounted = true;
+    void engine.draftSetup().then(
+      (draft) => {
+        if (mounted) setDraft(draft);
+      },
+      (error: unknown) => {
+        if (mounted) setDraftError(error instanceof Error ? error.message : String(error));
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [engine]);
   const signing = useSigning(engine.demoMode);
   return (
     <div className="sheet-wrap">
@@ -226,20 +241,26 @@ export function SetupSheet({ engine }: { engine: Engine }) {
         <div className="sheet-body">
           <h2>Set up Errand</h2>
           <p>Review the rules and the operations Errand can represent you for.</p>
-          <MandateRules rules={engine.setupRules(draft)} />
-          <p>Valid until {draft.mandate.validUntil.slice(0, 10)}</p>
-          <details>
-            <summary>Mandate and representation to sign</summary>
-            <pre>{JSON.stringify(draft, null, 2)}</pre>
-          </details>
-          <button
-            type="button"
-            className="btn primary block"
-            disabled={signing.locked}
-            onClick={() => void signing.sign((authorize) => engine.setup(draft, authorize))}
-          >
-            Confirm setup
-          </button>
+          {draft ? (
+            <>
+              <MandateRules rules={engine.setupRules(draft)} />
+              <p>Valid until {draft.mandate.validUntil.slice(0, 10)}</p>
+              <details>
+                <summary>Mandate and representation to sign</summary>
+                <pre>{JSON.stringify(draft, null, 2)}</pre>
+              </details>
+              <button
+                type="button"
+                className="btn primary block"
+                disabled={signing.locked}
+                onClick={() => void signing.sign((authorize) => engine.setup(draft, authorize))}
+              >
+                Confirm setup
+              </button>
+            </>
+          ) : (
+            <p role="status">{draftError ?? "Preparing the mandate…"}</p>
+          )}
           <SigningError error={signing.error} />
         </div>
         {signing.dialog}
