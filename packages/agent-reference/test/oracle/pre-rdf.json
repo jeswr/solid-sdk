@@ -67974,6 +67974,22 @@
       "agent": "sams-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "P6",
       "verdict": "ask-principal",
       "reason": "approval-required"
@@ -84332,6 +84348,22 @@
       "check": "P4",
       "verdict": "pass",
       "reason": "source-accepted"
+    },
+    {
+      "agent": "business-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "business-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
     },
     {
       "agent": "business-agent",
@@ -119786,6 +119818,22 @@
       "check": "P4",
       "verdict": "pass",
       "reason": "source-accepted"
+    },
+    {
+      "agent": "business-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "business-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
     },
     {
       "agent": "business-agent",
