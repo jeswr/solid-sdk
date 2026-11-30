@@ -1876,7 +1876,7 @@
       "verdict": "pass",
       "reason": "approval-given",
       "rule": {
-        "id": "urn:uuid:00000000-0000-4000-8000-000000000051",
+        "id": "urn:awp:gate-answer:eaaac646d14f5c5e641127fe8627bde48a45432192fd4923c043678ace85a553:00000000-0000-4000-8000-000000000051",
         "text": "Sam's signed approval, bound to digest sha-256:e182203a…."
       },
       "caption": "Sam approved this exact action.",
@@ -2171,7 +2171,7 @@
       "verdict": "pass",
       "reason": "approval-given",
       "rule": {
-        "id": "urn:uuid:00000000-0000-4000-8000-000000000051",
+        "id": "urn:awp:gate-answer:eaaac646d14f5c5e641127fe8627bde48a45432192fd4923c043678ace85a553:00000000-0000-4000-8000-000000000051",
         "text": "Sam's signed approval, bound to digest sha-256:e182203a…."
       },
       "caption": "Sam approved this exact action.",
