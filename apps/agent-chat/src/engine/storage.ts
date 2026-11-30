@@ -364,26 +364,26 @@ export function indexedDbEngineStorage(
               return;
             }
             if (suffix) {
-              const size = suffix.reduce((sum, { through }) => sum + through, 0);
               const keys = suffix.flatMap(({ id, from, through }) =>
                 Array.from({ length: through - from + 1 }, (_, index) =>
                   ledgerKey(id, from + index),
                 ),
               );
-              const countRows = store.count(ledgerRange());
+              // Read only the retained rows. A row after a runtime's saved end, or a missing
+              // retained row, uses the discard path; older rows are not walked.
+              const after = suffix.map(({ id, through }) => store.get(ledgerKey(id, through + 1)));
               const entries = keys.map((key) => store.get(key));
-              let remaining = entries.length + 1;
+              let remaining = entries.length + after.length;
               const loaded = () => {
                 if (--remaining) return;
-                if (countRows.result === size)
+                if (after.every((request) => request.result === undefined))
                   restore(
                     keys,
                     entries.map((request) => request.result),
                   );
                 else finish(row?.snapshot, true);
               };
-              countRows.onsuccess = loaded;
-              for (const request of entries) request.onsuccess = loaded;
+              for (const request of [...after, ...entries]) request.onsuccess = loaded;
               return;
             }
           }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-37)
 import { vi } from "vitest";
 import { EngineHost } from "../../src/engine/host/host.js";
 import type { EngineSnapshot } from "../../src/engine/host/persist.js";
@@ -28,9 +29,16 @@ export function trustStorage() {
       )
       .sort();
   let ledgerReads = 0;
+  let ledgerKeys = 0;
   const readRow = (key: string) => {
     if (key.startsWith("engine-ledger:")) ledgerReads++;
     return rows.get(key);
+  };
+  // A range read or count walks every key in its range, even when it returns no values.
+  const walk = (range: Range) => {
+    const found = keys(range);
+    ledgerKeys += found.filter((key) => key.startsWith("engine-ledger:")).length;
+    return found;
   };
   const storage = indexedDbEngineStorage(false, {
     open: () => {
@@ -58,9 +66,9 @@ export function trustStorage() {
               },
               objectStore: () => ({
                 get: (key: string) => read(() => readRow(key)),
-                getAll: (range: Range) => read(() => keys(range).map(readRow)),
-                getAllKeys: (range: Range) => read(() => keys(range)),
-                count: (range: Range) => read(() => keys(range).length),
+                getAll: (range: Range) => read(() => walk(range).map(readRow)),
+                getAllKeys: (range: Range) => read(() => walk(range)),
+                count: (range: Range) => read(() => walk(range).length),
                 add: (value: unknown, key: string) =>
                   writes.push(() => {
                     if (rows.has(key)) throw new Error("Duplicate ledger key");
@@ -104,5 +112,6 @@ export function trustStorage() {
     checkpoint: () => (rows.get("engine") as { snapshot: EngineSnapshot }).snapshot,
     control: () => rows.get("engine-control") as { stopped: boolean },
     countLedgerReads: () => ledgerReads,
+    countLedgerKeys: () => ledgerKeys,
   };
 }

@@ -5,6 +5,7 @@ import { formatMoney } from "@jeswr/agent-consent";
 import { decodeJwt } from "jose";
 import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
 import type { Authorize, EngineOpenOptions, SettledPurchase } from "./host/persist.js";
+import { sameReceipt } from "./host/receipt-match.js";
 import { ruleViews } from "./host/rule-views.js";
 import type {
   GateStop,
@@ -55,6 +56,29 @@ export interface EngineOptions extends Omit<EngineOpenOptions, "commit"> {
 }
 
 export class StoppedError extends Error {}
+
+const SIGNED_AUTHORITY = {
+  approve: "You approved this on this device",
+  deny: "You declined this on this device",
+} as const;
+
+/** The decision in a device-signed approval record for this action, when it is one. */
+function signedDecision(
+  jws: string | undefined,
+  signed: ReadonlySet<string>,
+  digest: string | undefined,
+): "approve" | "deny" | undefined {
+  if (!jws || !digest || !signed.has(jws)) return;
+  try {
+    const record = decodeJwt(jws);
+    if (record.type !== "OwnerApproval" || record.actionDigest !== digest) return;
+    return record.decision === "approve" || record.decision === "deny"
+      ? record.decision
+      : undefined;
+  } catch {
+    return;
+  }
+}
 
 const newChat = (): Chat => ({
   id: globalThis.crypto?.randomUUID?.() ?? "new-chat",
@@ -195,18 +219,20 @@ export class Engine {
         .map(({ receipt }) => [receipt.orderRef, receipt]),
     );
     const activity = saved.activity.map(({ savedHistory: _history, consentJws, ...entry }) => {
+      const decision = signedDecision(consentJws, signed, entry.digest);
+      // The row's outcome and authority must be what the signed record decided.
       const verified =
-        !!consentJws &&
-        signed.has(consentJws) &&
-        !!entry.digest &&
-        decodeJwt(consentJws).actionDigest === entry.digest &&
-        (!entry.orderRef || receipts.has(entry.orderRef));
+        !!decision &&
+        entry.outcome === (decision === "approve" ? "go" : "stop") &&
+        (!entry.orderRef || (decision === "approve" && receipts.has(entry.orderRef)));
       return {
         ...entry,
         ...(entry.authority === "You completed a face check"
           ? { authority: "Simulated face check" }
           : {}),
-        ...(verified ? { consentJws } : { savedHistory: true }),
+        ...(verified
+          ? { consentJws, authority: SIGNED_AUTHORITY[decision] }
+          : { savedHistory: true }),
       };
     });
     const chats = saved.chats.map((chat: Chat) => ({
@@ -216,10 +242,7 @@ export class Engine {
         if (message.type !== "receipt") return message;
         const { savedHistory: _history, ...rest } = message;
         const receipt = receipts.get(message.orderRef);
-        return receipt &&
-          receipt.store === message.store &&
-          JSON.stringify(receipt.items) === JSON.stringify(message.items) &&
-          JSON.stringify(receipt.total) === JSON.stringify(message.total)
+        return receipt && sameReceipt(receipt, message)
           ? { ...rest, authority: "" }
           : { ...rest, savedHistory: true };
       }),

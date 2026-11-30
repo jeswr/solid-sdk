@@ -51,13 +51,17 @@ import {
   type EngineCheckpoint,
   type EngineOpenOptions,
   type EngineSnapshot,
+  LEDGER_SEAL_TYP,
   type PausedPurchase,
   readSnapshot,
   SAVE_FAILED,
   type SettledPurchase,
+  STORE_KEYS_TYP,
+  savedEngineStop,
   sessionPrincipal,
   sign,
   signingChallenge,
+  storeKeysPayload,
   TRACE_LIMIT,
   type TraceCheckpoint,
 } from "./persist.js";
@@ -72,7 +76,7 @@ import type {
   PurchaseProgress,
   ShoppingTools,
 } from "./tools.js";
-import { traceForExport } from "./trace.js";
+import { stepsForExport, traceForExport } from "./trace.js";
 import {
   actorPeer,
   CATALOGUE,
@@ -82,8 +86,8 @@ import {
   encodePayload,
   feesFor,
   HOUR,
+  hasSessionKeys,
   INVOICE,
-  isMerchant,
   lenders,
   type MerchantSessionKeys,
   MORTGAGE,
@@ -234,6 +238,7 @@ export class EngineHost {
   #questionWords: EngineSnapshot["questions"] = {};
   #archive = EMPTY_TRACE;
   #savedTraceThrough = 0;
+  #savedStepThrough = 0;
   #installedMandate?: string;
   #installedRepresentation?: string;
   #external?: EngineHostOptions;
@@ -269,7 +274,7 @@ export class EngineHost {
     readonly checkout: string;
     readonly invoice: string;
     readonly chatId?: string;
-    readonly merchantProof?: PausedPurchase["merchantProof"];
+    storeKeys?: PausedPurchase["storeKeys"];
     payment?: string;
   };
 
@@ -704,7 +709,7 @@ export class EngineHost {
         return { ...question, kind: "approval", ...(disclosure ? { disclosure } : {}) };
       }),
 
-      ...Object.entries(shopper.pendingTrustRequests()).map(
+      ...this.#trustHolds().map(
         ([requestId, hold]): PrincipalAsk => ({
           kind: "trust",
           requestId,
@@ -1130,7 +1135,11 @@ export class EngineHost {
         schema: "agent-trace/0.1",
         useCase: "shopping-agent",
         path: "main",
-        scenario: { id: "errand-session", title: "Errand session", steps },
+        scenario: {
+          id: "errand-session",
+          title: "Errand session",
+          steps: forExport ? stepsForExport(steps, this.#savedStepThrough) : steps,
+        },
         configuration: BASELINE,
         parties: traceParties(),
         agents: traceAgents(),
@@ -1342,6 +1351,7 @@ export class EngineHost {
     this.#questionWords = {};
     this.#archive = EMPTY_TRACE;
     this.#savedTraceThrough = 0;
+    this.#savedStepThrough = 0;
     this.#usedLive = false;
     this.#receipts = [];
     this.#newReceipt = undefined;
@@ -1450,7 +1460,8 @@ export class EngineHost {
       if (snapshot && saved && this.#isStopped() !== saved.stopped)
         throw new Error("The saved stop does not match the engine checkpoint");
     } catch (error) {
-      stoppedOnReload ||= this.#isStopped();
+      // The shopper may never have been installed: read a saved engine Stop from the raw state.
+      stoppedOnReload ||= this.#isStopped() || savedEngineStop(saved?.snapshot, SAM);
       this.#discard();
       if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
       this.#notices.add(DISCARDED);
@@ -1472,8 +1483,11 @@ export class EngineHost {
       await this.#install(this.#signer(this.#principal));
     }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
+    const trustHolds = Object.keys(this.#world.shopper.pendingTrustRequests()).length;
+    if (snapshot && this.#trustHolds().length < trustHolds) this.#notices.add(INTERRUPTED);
     this.#archive = snapshot?.trace ?? EMPTY_TRACE;
     this.#savedTraceThrough = this.#archive.dropped + this.#archive.events.length;
+    this.#savedStepThrough = snapshot ? this.#archive.step : 0;
     this.#usedLive = this.#archive.usedLive === true;
     this.#receipts =
       Array.isArray(snapshot?.receipts) && snapshot.receipts.length
@@ -1576,16 +1590,19 @@ export class EngineHost {
             ]) => {
               const mandate = (id === SAM ? installedMandate : mandateJws) ?? "";
               const representation = id === SAM ? this.#installedRepresentation : representationJws;
-              cursor.prepareCheckpoint(
+              await cursor.prepareCheckpoint(
                 this.#now().toISOString(),
                 mandate,
                 id === SAM ? representation : undefined,
+                (payload) => sign(principal, payload, LEDGER_SEAL_TYP),
               );
               if (cursor.needsCheckpoint) await runtime.checkpoint();
               return [
                 id,
                 cursor.delta(
-                  isMerchant(id) ? {} : { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
+                  hasSessionKeys(id)
+                    ? {}
+                    : { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
                   mandate,
                   representation,
                 ),
@@ -1595,9 +1612,20 @@ export class EngineHost {
         ),
       );
       const purchase = pending.length ? this.#purchase : undefined;
-      const merchantKey = purchase?.payment
-        ? (purchase.merchantProof ?? checkpoints.get(purchase.product.store)?.actorKey)
-        : undefined;
+      // A parked trust question or payment approval holds messages signed by the store's
+      // session keys, which are not saved. Seal their public halves once, for a reload.
+      const store = purchase && checkpoints.get(purchase.product.store);
+      if (purchase && !purchase.storeKeys && store?.sourceKey)
+        purchase.storeKeys = await sign(
+          principal,
+          storeKeysPayload({
+            store: purchase.product.store,
+            checkout: purchase.checkout,
+            actor: store.actorKey,
+            source: store.sourceKey,
+          }),
+          STORE_KEYS_TYP,
+        );
       const application = this.#application;
       const mortgage =
         application &&
@@ -1642,15 +1670,7 @@ export class EngineHost {
                   invoice: purchase.invoice,
                   ...(purchase.chatId ? { chatId: purchase.chatId } : {}),
                   ...(purchase.payment ? { payment: purchase.payment } : {}),
-                  ...(merchantKey
-                    ? {
-                        merchantProof: {
-                          kid: merchantKey.kid,
-                          alg: merchantKey.alg,
-                          publicJwk: merchantKey.publicJwk,
-                        },
-                      }
-                    : {}),
+                  ...(purchase.storeKeys ? { storeKeys: purchase.storeKeys } : {}),
                 },
               }
             : {}),
@@ -1790,15 +1810,22 @@ export class EngineHost {
   }
 
   #waiting(): boolean {
-    const { shopperState, shopper } = this.#world;
+    const { shopperState } = this.#world;
     const at = this.#now().getTime();
     return (
       Object.values(shopperState.load().pending).some(
         (pending) => Date.parse(this.#approvalExpiry(pending.createdAt, pending.intent)) > at,
-      ) ||
-      Object.values(shopper.pendingTrustRequests()).some(
-        ({ expiresAt }) => Date.parse(expiresAt) > at,
-      )
+      ) || this.#trustHolds().some(([, { expiresAt }]) => Date.parse(expiresAt) > at)
+    );
+  }
+
+  /**
+   * Trust questions the principal can still answer. A store's session key does not survive a
+   * reload, so a question about its earlier key could only pin a key the store no longer uses.
+   */
+  #trustHolds() {
+    return Object.entries(this.#world.shopper.pendingTrustRequests()).filter(
+      ([, hold]) => !this.#world.staleSessionKey(hold.party, hold.kid),
     );
   }
 
