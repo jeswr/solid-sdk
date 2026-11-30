@@ -168,18 +168,24 @@ run the reference agent.
   time and the eviction time. It separately retains the most recent evicted parties and
   their floors across restarts, up to the replay-set capacity. A party with neither an active
   entry nor a retained eviction has no remembered floor. A retained eviction supplies the
-  same floor as an active entry. If a legacy eviction lacks the configuration, every offer
-  in a new conversation requires approval. When a party returns to the active memory, the
-  agent carries its floor forward and removes the eviction from the list. It records when an
-  eviction supplied the floor for an approval request. On upgrade, the reference engine
-  seeds a missing list from verified retained eviction records. If verification fails, it
-  issues a warning and saves an empty list.
+  same floor as an active entry. An eviction without a configuration supplies an unknown floor.
+  An offer from a key bound to that party requires approval in a new conversation while the floor
+  is unknown. The first approved offer eligible to update the memory establishes the party's floor.
+  When a party returns to the active memory, the agent carries its known floor forward and removes
+  the eviction from the list. The agent leaves the configuration field absent when recording an
+  eviction of an unknown floor.
+  It records when an eviction supplied the floor for an approval request. On upgrade, the reference
+  engine seeds a missing list from retained eviction records. If ledger verification fails, it
+  warns before saving the migration and restores identifiable evicted parties with unknown floors.
+  These records can require approval and leave active floors and the eviction budget intact.
 
   The agent caps evictions in a rolling replay window and records an alert when the
-  configured burst threshold is reached. When the cap prevents an eviction, the agent holds
-  a new party's offer for approval if the host accepts a configuration declared stronger
-  than the offer. An offer that still requires an eviction to proceed is refused with
-  `capacity` while the cap prevents it.
+  configured burst threshold is reached. The configured cap MUST be a positive integer below
+  the replay-set capacity. The reference engine defaults to one quarter of that capacity,
+  rounded down and bounded between 1 and 32, with evictions disabled when the capacity is at
+  most 1. If the cap prevents an eviction known to be required, the agent refuses with
+  `capacity` before requesting configuration approval. If a held offer hits this capacity
+  check on replay, the hold and unused approval remain available for retry while valid.
 
   When a new conversation starts through a verified key without a party binding, the agent
   requires approval if the host accepts a configuration declared stronger than the offer.
