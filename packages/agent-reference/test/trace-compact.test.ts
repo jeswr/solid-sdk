@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -20,6 +21,7 @@ import {
   readTraceText,
   TraceRecordError,
 } from "../src/trace/compact.js";
+import { DEFAULT_MAX_EXPANDED_NODES } from "../src/trace/records.js";
 import {
   compactTraceFileShapeSchema,
   traceFileSchema,
@@ -37,6 +39,10 @@ import {
 const traces = new URL("../traces/", import.meta.url);
 const read = (path: string | URL) => readFileSync(path, "utf8");
 const pretty = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+const countJsonNodes = (value: unknown): number =>
+  value !== null && typeof value === "object"
+    ? 1 + Object.values(value).reduce<number>((total, child) => total + countJsonNodes(child), 0)
+    : 1;
 const load = (name: string): TraceFile => JSON.parse(read(new URL(`${name}.json`, traces)));
 const resolveLinkedTable = (ref: string): unknown => JSON.parse(read(new URL(ref, traces)));
 const invoice = "pay-an-invoice--baseline";
@@ -355,7 +361,7 @@ it("reports malformed event shapes from expandTrace as typed errors", () => {
   }
 });
 
-it("refuses settlements outside the record shape when writing a valid inline trace", () => {
+it("keeps large settlements outside the record shape inline", () => {
   for (const invalid of [
     { ...settlement, extra: true },
     { ...settlement, objects: [{ name: "invoice", status: "x".repeat(300) }] },
@@ -363,11 +369,10 @@ it("refuses settlements outside the record shape when writing a valid inline tra
   ]) {
     const trace = { ...synthetic, events: [{ ...synthetic.events[0], settlement: invalid }] };
     expect(traceFileSchema.safeParse(trace).success).toBe(true);
-    refuses(
-      () => compactTrace(trace as TraceFile),
-      "events[0].settlement",
-      "Record must contain a settlement object",
-    );
+    const compact = compactTrace(trace as TraceFile);
+    expect(compact.events[0]?.settlementRef).toBeUndefined();
+    expect(compact.events[0]?.settlement).toEqual(invalid);
+    expect(JSON.stringify(readTraceText(JSON.stringify(compact)))).toBe(JSON.stringify(trace));
   }
 });
 
@@ -380,8 +385,24 @@ it("keeps an extended settlement inline when it is below the record threshold", 
   expect(JSON.stringify(readTraceText(JSON.stringify(compact)))).toBe(JSON.stringify(trace));
 });
 
-it("interns nested undefined members with the JSON round trip's digest", () => {
-  const raw = { pad: "z".repeat(256), opt: undefined, items: [{ keep: "yes", opt: undefined }] };
+it("keeps a small settlement with an undefined array element inline", () => {
+  const [event] = synthetic.events;
+  if (!event) throw new Error("Expected an event");
+  const settlement = { suite: "x402", objects: [], facts: { items: [undefined] } };
+  const trace = { ...synthetic, events: [{ ...event, settlement }] };
+  const compact = compactTrace(trace);
+  expect(compact.events[0]?.settlementRef).toBeUndefined();
+  const expanded = readTraceText(JSON.stringify(compact));
+  expect(expanded.events[0]?.settlement?.facts.items).toEqual([null]);
+  expect(pretty(expanded)).toBe(pretty(trace));
+});
+
+it("interns nested undefined members and array elements with the JSON round trip's digest", () => {
+  const raw = {
+    pad: "z".repeat(256),
+    opt: undefined,
+    items: [{ keep: "yes", opt: undefined }, undefined],
+  };
   const payment = { ...settlement, optional: undefined, facts: raw };
   const trace = {
     ...synthetic,
@@ -508,11 +529,7 @@ it("charges input values and every occurrence against the explicit node limit", 
     records: { [key]: value },
     events: [{ packet: packetWithRef }, { packet: packetWithRef }],
   };
-  const count = (item: unknown): number =>
-    item !== null && typeof item === "object"
-      ? 1 + Object.values(item).reduce<number>((total, child) => total + count(child), 0)
-      : 1;
-  const limit = count(compact) + 2 * 7;
+  const limit = countJsonNodes(compact) + 2 * 7;
   expect(
     readTrace(compact, { maxExpandedNodes: limit }).events[1]?.packet?.layers.content.raw,
   ).toEqual(value);
@@ -527,6 +544,52 @@ it("charges input values and every occurrence against the explicit node limit", 
   );
   refuses(() => readTrace(synthetic, { maxExpandedNodes: 1 }), "$", "node limit");
 });
+
+it.each([
+  // A reference, the records table and the five nodes in the settlement record.
+  { representation: "interned", addedNodes: 7, errorPath: "events[0].settlementRef" },
+  { representation: "inline", addedNodes: 0, errorPath: "$" },
+])("writes an $representation settlement at the default node limit after normalization", ({
+  representation,
+  addedNodes,
+  errorPath,
+}) => {
+  const [event] = synthetic.events;
+  if (!event) throw new Error("Expected an event");
+  const base = {
+    ...synthetic,
+    events: [
+      {
+        ...event,
+        packet: undefined,
+        settlement: {
+          suite: "x402",
+          objects: [],
+          facts: { text: "x".repeat(256) },
+          omitted: undefined,
+        },
+      },
+    ],
+    padding: [],
+  };
+  const baseNodes = countJsonNodes(JSON.parse(JSON.stringify(base)));
+  const padding = Array<number | undefined>(
+    DEFAULT_MAX_EXPANDED_NODES - baseNodes - addedNodes,
+  ).fill(0);
+  padding[0] = undefined; // Serializes as a node.
+  const trace = { ...base, padding };
+  const compact = compactTrace(trace);
+  expect(Boolean(compact.events[0]?.settlementRef)).toBe(representation === "interned");
+  const text = JSON.stringify(compact);
+  const original = JSON.stringify(trace);
+  expect(JSON.stringify(readTrace(compact)) === original).toBe(true);
+  expect(JSON.stringify(readTraceText(text)) === original).toBe(true);
+  refuses(
+    () => readTraceText(text, { maxExpandedNodes: DEFAULT_MAX_EXPANDED_NODES - 1 }),
+    errorPath,
+    "node limit",
+  );
+}, 10_000);
 
 it("leaves a million-number raw array inline when interning would exceed the node budget", () => {
   const [event] = synthetic.events;
