@@ -19,6 +19,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -11873,6 +11874,7 @@ export class AgentRuntime {
       );
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
+    const relayed = bindings.length > 0;
     const prepareRelease = async (pointers?: ReadonlyMap<string, EvidenceItem>) => {
       if (opts.compactJws && pointers)
         throw new MessageReleaseError(
@@ -11915,7 +11917,7 @@ export class AgentRuntime {
           );
         compact = { format: "awp-jws-compact/0.1", jws };
       }
-      if (!pointers && opts.intent?.purpose)
+      if (!relayed && !pointers && opts.intent?.purpose)
         this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
       let nextConversation = replyState;
       if (!replyState && (!opts.force || !isTerminal(conv.phase))) {
@@ -11945,7 +11947,7 @@ export class AgentRuntime {
           }
           if (!opts.force)
             throw new Error(`internal: outbound ${kind} violates state machine: ${next.detail}`);
-        } else if (pointers) nextConversation = next.state;
+        } else if (pointers || relayed) nextConversation = next.state;
         else this.saveConversation(next.state);
       }
       let wire: WireMessage;
@@ -11984,8 +11986,15 @@ export class AgentRuntime {
         if (!read.ok) throw new Error(`internal: signed document refused: ${read.detail}`);
         await rememberMessagePacket(wire, new MessageNode(read.root, read.dataset));
       }
-      if (kind === "propose")
-        this.setDomain(`_offer:${message.id}`, (body as JsonObject).terms as Json, conversationId);
+      const rememberOffer = () => {
+        if (kind === "propose")
+          this.setDomain(
+            `_offer:${message.id}`,
+            (body as JsonObject).terms as Json,
+            conversationId,
+          );
+      };
+      if (!relayed) rememberOffer();
       const entry: OutboxEntry = {
         id: message.id,
         conversation: conversationId,
@@ -12013,9 +12022,20 @@ export class AgentRuntime {
         if (!(await this.outbound.ensureRecord(message.id)))
           throw new Error("The reference delivery record is unavailable");
       } else this.record({ type: "message-out", ...deliveryRecord });
+      if (relayed) {
+        // Mirror the write-ahead record before committing any release state or ledger entries.
+        // Recovery can wait too, so recheck the bindings only once the record is ready.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        const failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (failure) {
+          this.outbound.discardPendingRelease(opts.intent);
+          this.record({ type: "message-release-aborted", id: message.id, reason: failure });
+          if (ready) refuseBinding(failure);
+          throw new MessageReleaseError(this.result("rejected", { reason: failure, outbound: [] }));
+        }
+        rememberOffer();
+      }
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
-      const actionsBefore = [...this.taskBudget(conversationId).actions];
-      const identifiersBefore = this.gateMemory.identifiers[message.conversation];
       this.countAction(conversationId);
       const announce = this.outbound.seal(message, wire, {
         vocabulary,
@@ -12033,7 +12053,7 @@ export class AgentRuntime {
           this.record({ type: "message-out", ...deliveryRecord });
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!bindings.length) announce();
+      } else if (!relayed) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -12067,39 +12087,18 @@ export class AgentRuntime {
         };
       this.retainedMessageViews.set(message.id, message);
       this.recordItemTransfer(message, conv, false);
-      // Mirror the staged records before exposing the message to carriage.
-      if (!(await this.outbound.ensureRecord(message.id)))
+      // Releases without relayed content mirror their staged records here.
+      if (!relayed && !(await this.outbound.ensureRecord(message.id)))
         throw new MessageReleaseError(
           this.result("rejected", { reason: "record-unavailable", outbound: [] }),
         );
-      // Relayed content is announced only after this last recheck, with no wait in between, so
-      // a refusal here leaves no go decision, consumed approval or carriage event behind.
-      const lateFailure = recheckBindings(message);
-      if (lateFailure) {
-        // The staged release never reaches the outbox; undo what it staged.
-        this.saveConversation(conv);
-        delete this.state.recordMessages[message.id];
-        this.retainedMessageViews.delete(message.id);
-        this.state.duties.transfers = this.state.duties.transfers.filter(
-          (transfer) => transfer.message !== message.id,
-        );
-        for (const [id, duty] of Object.entries(this.state.notificationDuties))
-          if (duty.use === message.id) delete this.state.notificationDuties[id];
-        const budget = this.taskBudget(conversationId);
-        budget.actions.splice(0, budget.actions.length, ...actionsBefore);
-        if (identifiersBefore === undefined)
-          delete this.gateMemory.identifiers[message.conversation];
-        else this.gateMemory.identifiers[message.conversation] = identifiersBefore;
-        this.record({ type: "message-release-aborted", id: message.id, reason: lateFailure });
-        refuseBinding(lateFailure);
-      }
-      if (!pointers && bindings.length) announce();
-      if (pointers) {
+      if (pointers || relayed) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
+      if (!pointers && relayed) announce();
       return entry;
     };
 

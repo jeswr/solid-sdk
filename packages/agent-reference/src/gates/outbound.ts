@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 
 import {
   accessRequests,
@@ -490,10 +491,29 @@ export class OutboundGate {
   }
 
   /** Independent record availability is an evidence precondition, never a core assertion. */
-  async ensureRecord(subject: string): Promise<boolean> {
+  async ensureRecord(subject: string, { retryBeforeDecision = false } = {}): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
-    if (await mirror.flush()) return true;
+    if (retryBeforeDecision) {
+      // The authorisation and message are already in the record. An ask-more would close
+      // their audit correlation, so report a wait only if the release cannot proceed.
+      const flush = async () => {
+        try {
+          return await mirror.flush();
+        } catch {
+          return false;
+        }
+      };
+      if (await flush()) return true;
+      if (mirror.recover) {
+        try {
+          await mirror.recover();
+          if (await flush()) return true;
+        } catch {
+          // A recovery failure leaves the record unavailable.
+        }
+      }
+    } else if (await mirror.flush()) return true;
     this.verdict(
       [],
       subject,
@@ -507,7 +527,7 @@ export class OutboundGate {
       "The action waits for the independent record store.",
       "record-unavailable",
     );
-    if (!mirror.recover) return false;
+    if (retryBeforeDecision || !mirror.recover) return false;
     await mirror.recover();
     return mirror.flush();
   }
@@ -3984,7 +4004,7 @@ export class OutboundGate {
     const verdicts: CheckVerdict[] = [];
     if (opts.intent) {
       this.deps.reservePayment?.(opts.intent, envelope.id);
-      this.pendingGo.delete(actionDigest(opts.intent));
+      this.discardPendingRelease(opts.intent);
     }
     const signed =
       wire.format === "awp-jws-compact/0.1" ||
@@ -4036,6 +4056,10 @@ export class OutboundGate {
         { kind: "payload", value: { message, wire } },
       );
     };
+  }
+
+  discardPendingRelease(intent: ActionIntent | undefined): void {
+    if (intent) this.pendingGo.delete(actionDigest(intent));
   }
 
   stopDisclosure(subject: string, reason = "excessive-scope"): void {

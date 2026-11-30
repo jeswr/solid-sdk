@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d) -->
 
 # Brief 60-35 report
 
@@ -338,4 +339,47 @@ list and I did not run it, and `check-no-trace-change.mjs` replays only `mortgag
 `pay-an-invoice`. It now passes, as do `generate-traces.mjs` (its rewritten traces differed
 only in the commit, the authorship marker and the index, and were restored) and
 `run-scenarios.mjs --scenario=mortgage-main`.
+
+## Review fix (60-35d)
+
+The final flush for a relayed message mirrors the `message-out` write-ahead row. The runtime
+then rechecks the bindings before committing the conversation transition, purpose and offer,
+payment reservation, task budget, identifiers, proof, transfer and notification duties. The
+outbound `go`, approval use and carriage follow the recheck. If the flush stays unavailable
+or the recheck refuses the release, the runtime appends `message-release-aborted` and leaves
+the staged release unpublished. Releases without relayed content retain their original order.
+
+The final relayed flush tries recovery before recording an outbound `ask-more`. A successful
+retry preserves the authorisation-to-release correlation, and the runtime audit judges the
+released action inside its mandate. A subject-bearing approved release test covers expiry,
+an unavailable mirror and a rejected flush. A second test covers successful recovery and
+checks the committed transfer, purpose and proof alongside the audit result.
+
+### Mutations
+
+Each mutation ran once against its focused regression test with `--maxWorkers=1` and a 2 GB
+heap.
+
+| Mutation | Result |
+| --- | --- |
+| Stage proof, transfer and other release effects before the final flush | Killed by the expiry test |
+| Proceed after the final flush reports an unavailable record | Killed by the unavailable mirror test |
+| Skip the binding recheck after a successful final flush | Killed by the expiry test |
+| Record `ask-more` before attempting recovery | Killed by the record audit test |
+| Write the purpose before the final flush | Killed by the expiry test |
+| Advance the conversation before the final flush | Killed by the expiry test |
+| Propagate a rejected mirror flush | Killed by the rejected flush test |
+
+### Verification
+
+- `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, package typecheck,
+  package lint (with warnings), and `node scripts/check-agent-layers.mjs` passed.
+- `node scripts/check-no-trace-change.mjs` verified the traces, outlines and manifest rows
+  for `mortgage-core` and `pay-an-invoice`. Trace generation exited zero with a 3 GB heap.
+  The generated trace paths were restored with a temporary Git index because the worktree
+  index is read-only. The trace and manifest paths are clean.
+- All 164 Vitest tests passed, running one file at a time with `--maxWorkers=1` and a 2 GB
+  heap. Suite totals were outbound-content-binding 34/34, record-audit 7/7, traces 16/16,
+  prose-reply 48/48, conformance-matrix 16/16, approval-release 9/9, solid-by-reference
+  25/25, and mortgage-suite-scenarios 9/9.
 

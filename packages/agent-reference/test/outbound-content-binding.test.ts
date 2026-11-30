@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 import { expect, it } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
@@ -635,7 +636,11 @@ function saveLegacyAdmission(
   f.store.save(state);
 }
 
-it("announces nothing when the statement expires during the final flush of an approved release", async () => {
+it.each([
+  { failure: "expiry", reason: "stale-data" },
+  { failure: "unavailable", reason: "record-unavailable" },
+  { failure: "rejected flush", reason: "record-unavailable" },
+])("leaves an approved release unstaged on final flush $failure", async ({ failure, reason }) => {
   let armed = false;
   const f = await fixture({
     gates: (controls) => ({
@@ -649,6 +654,8 @@ it("announces nothing when the statement expires during the final flush of an ap
             controls.ledger.entries().some(({ record }) => record.type === "message-out")
           ) {
             armed = false;
+            if (failure === "unavailable") return false;
+            if (failure === "rejected flush") throw new Error("mirror unavailable");
             controls.advance(1000);
           }
           return true;
@@ -656,7 +663,10 @@ it("announces nothing when the statement expires during the final flush of an ap
       },
     }),
   });
-  const admitted = await f.admit("urn:statement:catalogue", { validUntil: f.nextTick });
+  const admitted = await f.admit("urn:statement:catalogue", {
+    subject,
+    validUntil: f.nextTick,
+  });
   const held = await f.send(admitted);
   const pending = required(held.pendingApproval);
   const approval = await f.cast.approval(
@@ -665,27 +675,81 @@ it("announces nothing when the statement expires during the final flush of an ap
     pending.intent.conversation,
   );
   const eventsBefore = f.trace.events().length;
-  const budgetsBefore = f.store.load().taskBudgets;
+  const before = f.store.load();
+  expect(before.domain[`_purpose:${releaseConversation}`]).toBeUndefined();
   armed = true;
-  refused(await f.runtime.submitApproval(approval), "stale-data", f.runtime);
+  refused(await f.runtime.submitApproval(approval), reason, f.runtime);
   expect(armed).toBe(false);
   const types = ledgerTypes(f);
   expect(types).toContain("message-out");
-  expect(types).toContain("message-release-aborted");
+  expect(records(f)).toContainEqual(
+    expect.objectContaining({ type: "message-release-aborted", reason }),
+  );
+  expect(types).not.toContain("item-released");
   // No go decision, no consumed approval and no carriage event for the packet.
   expect(records(f)).not.toContainEqual(
     expect.objectContaining({ type: "gate-decision", gate: "outbound-gate", outcome: "go" }),
   );
   expect(types).not.toContain("approval-consumed");
   const id = required(records(f).find((record) => record.type === "approval")?.id as string);
-  expect(f.store.load().usedApprovals[id]).toBeUndefined();
+  const after = f.store.load();
+  expect(after.usedApprovals[id]).toBeUndefined();
   expect(f.trace.events().slice(eventsBefore)).not.toContainEqual(
     expect.objectContaining({ part: "transport", kind: "message-out" }),
   );
-  expect(f.store.load().outbox).toEqual({});
-  // The refused release does not count against the task's action budget.
-  expect(f.store.load().taskBudgets).toEqual(budgetsBefore);
-  expect((await f.runtime.auditRecord()).ok).toBe(true);
+  expect(after.outbox).toEqual({});
+  expect(after.taskBudgets).toEqual(before.taskBudgets);
+  expect(after.conversations).toEqual(before.conversations);
+  expect(after.domain[`_purpose:${releaseConversation}`]).toBeUndefined();
+  expect(after.recordMessages).toEqual(before.recordMessages);
+  expect(after.duties.transfers).toEqual(before.duties.transfers);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
+});
+
+it("audits a relayed release after the final record flush recovers", async () => {
+  let finalFlushes = 0;
+  let recoveries = 0;
+  const f = await fixture({
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          if (!ledgerTypes(controls).includes("message-out")) return true;
+          finalFlushes++;
+          return finalFlushes > 1;
+        },
+        recover: async () => {
+          recoveries++;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const result = await f.send(evidence);
+  released(result, evidence);
+  expect(finalFlushes).toBe(2);
+  expect(recoveries).toBe(1);
+  const message = required(result.outbound[0]).id;
+  expect(records(f)).toContainEqual(
+    expect.objectContaining({
+      type: "item-released",
+      message,
+      subject,
+      to: { actor: sender.actor, party: sender.party },
+    }),
+  );
+  const state = f.store.load();
+  expect(state.recordMessages[message]?.direction).toBe("out");
+  expect(state.domain[`_purpose:${releaseConversation}`]).toEqual({
+    owner: releaseConversation,
+    value: purpose,
+  });
+  expect(await f.runtime.auditRecord()).toMatchObject({
+    ok: true,
+    judged: 1,
+    inside: 1,
+    unjudged: 0,
+    outside: [],
+  });
 });
 
 it("refuses content whose distribution terms lapse while the recipient is verified", async () => {
