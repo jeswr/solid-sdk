@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
+// AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-34b re-review)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -23,12 +25,14 @@ import {
   CONFIGURATION_PREFERENCE,
   CONFIGURATIONS,
   configurationAtLeast,
+  UNKNOWN_EVICTED_CONFIGURATION,
 } from "../src/profile/configurations.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import { decodeJws } from "../src/wire/inspect.js";
 import {
   isMessagePacket,
   verifyMessagePacket,
@@ -482,6 +486,7 @@ it("keeps only the newest floor evictions across startup and a further eviction"
   const state = f.store.load();
   const at = f.now().toISOString();
   const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
+  const previousEvictionAt = lastSeenAt;
   const oldestParty = f.attacker.identity.party;
   state.strongestConfigurations = {
     [oldestParty]: { configuration: CONFIG_ED25519, lastSeenAt },
@@ -489,16 +494,11 @@ it("keeps only the newest floor evictions across startup and a further eviction"
   };
   const entries = ["oldest", "middle", "newest"].map((name) => ({
     party: `urn:party:${name}`,
-    lastSeenAt,
-    at,
+    lastSeenAt: new Date(Date.parse(previousEvictionAt) - replayWindow - 1).toISOString(),
+    at: previousEvictionAt,
   }));
   f.store.save({ ...state, configurationEvictions: entries });
-  const runtime = await f.make(
-    undefined,
-    f.store,
-    { limits: { maxSeenMessages: 2 } },
-    { maxConfigurationEvictionsPerReplayWindow: 4 },
-  );
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
   expect(f.store.load().configurationEvictions).toEqual(entries.slice(1));
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
   expect(f.store.load().configurationEvictions).toEqual([
@@ -518,13 +518,13 @@ it("keeps only the newest floor evictions across startup and a further eviction"
   });
 });
 
-it("restores the newest distinct evictions from a legacy ledger and holds a returning party", async () => {
+it("restores the newest distinct legacy evictions and resolves an unknown floor on approval", async () => {
   const f = await fixture();
-  const at = f.now().toISOString();
-  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
+  const at = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
+  const lastSeenAt = new Date(Date.parse(at) - replayWindow - 1_000).toISOString();
   const state = f.store.load();
   state.strongestConfigurations = {
-    [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
+    [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: f.now().toISOString() },
   };
   const older = "urn:party:older";
   const newer = "urn:party:newer";
@@ -534,18 +534,13 @@ it("restores the newest distinct evictions from a legacy ledger and holds a retu
   f.store.save({ ...state, ledgerAuditHead: f.ledger.head() });
   f.ledger.append({ type: evictionType, party: "urn:party:uncommitted", lastSeenAt, at }, at);
 
-  const runtime = await f.make(
-    undefined,
-    f.store,
-    { limits: { maxSeenMessages: 2 } },
-    { maxConfigurationEvictionsPerReplayWindow: 6 },
-  );
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
   expect(f.store.load().configurationEvictions).toEqual([
     { party: newer, lastSeenAt, at },
     { party: sender.party, lastSeenAt, at },
   ]);
-  const weak = f.invoke(1);
-  expect(await f.send(runtime, weak)).toMatchObject({ disposition: "pending-approval" });
+  const offer = f.invoke(1);
+  expect(await f.send(runtime, offer)).toMatchObject({ disposition: "pending-approval" });
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "configuration-approval-requested",
@@ -556,71 +551,215 @@ it("restores the newest distinct evictions from a legacy ledger and holds a retu
   const held = required(runtime.pendingApprovals()[0]);
   expect(
     await runtime.submitApproval(
-      await f.cast.approval(principal.name, held.actionDigest, weak.conversation),
+      await f.cast.approval(principal.name, held.actionDigest, offer.conversation),
     ),
   ).toMatchObject({ admitted: true });
-  expect(await f.send(runtime, f.invoke(2))).toMatchObject({ disposition: "pending-approval" });
+  expect(f.store.load().strongestConfigurations?.[sender.party]?.configuration).toBe(
+    CONFIG_ED25519,
+  );
+  expect(f.store.load().configurationEvictions).toEqual([{ party: newer, lastSeenAt, at }]);
+  expect(await f.send(runtime, f.invoke(2))).toMatchObject({ admitted: true });
+  f.advance(replayWindow + 1);
+  const weak = f.invoke(3, entry);
+  const result = await f.send(runtime, weak);
+  expect(result).toMatchObject({ disposition: "pending-approval" });
+  const request = required(result.pendingApproval);
+  expect(request.intent.parameters.previous).toBe(CONFIG_ED25519);
+  const denied = await runtime.submitApproval(
+    await f.cast.approval(principal.name, request.actionDigest, weak.conversation, "deny"),
+  );
+  expect(denied).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
+  expect(denied.outbound[0]?.message.body).toMatchObject({ accepted: [CONFIG_ED25519] });
 });
 
-it("warns once and saves an empty eviction list when the ledger cannot be verified", async () => {
+it("omits the unknown floor from new evictions of an older active sentinel", async () => {
   const f = await fixture();
   const at = f.now().toISOString();
-  f.ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
+  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
+  f.store.save({
+    ...f.store.load(),
+    strongestConfigurations: {
+      [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
+      [f.attacker.identity.party]: { configuration: UNKNOWN_EVICTED_CONFIGURATION, lastSeenAt },
+    },
+  });
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
+  const eviction = { party: f.attacker.identity.party, lastSeenAt, at };
+  expect(f.store.load().configurationEvictions).toEqual([eviction]);
+  expect(f.ledger.entries().filter(({ record }) => record.type === evictionType)).toMatchObject([
+    { record: { type: evictionType, ...eviction } },
+  ]);
+  expect(
+    f.ledger.entries().find(({ record }) => record.type === evictionType)?.record,
+  ).not.toHaveProperty("configuration");
+});
+
+it("preserves an unknown floor when an unbound key acts for the evicted party", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
+  const evictions = [{ party: sender.party, lastSeenAt, at }];
+  f.store.save({ ...f.store.load(), configurationEvictions: evictions });
+  const unbound = await f.make(undefined, f.store, {}, {}, f.peer.actorKey.kid);
+  expect(await f.send(unbound, f.invoke(1))).toMatchObject({ admitted: true });
+  expect(f.store.load().configurationEvictions).toEqual(evictions);
+  expect(f.store.load().strongestConfigurations?.[sender.party]).toBeUndefined();
+  unbound.close();
+
+  const bound = await f.make();
+  expect((await f.send(bound, f.invoke(2))).pendingApproval?.intent.parameters.previous).toBe(
+    UNKNOWN_EVICTED_CONFIGURATION,
+  );
+});
+
+it("warns once and preserves unknown floors when the ledger cannot be verified", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.ledger.append(
+    { type: evictionType, party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+    at,
+  );
+  f.ledger.append({ type: evictionType, party: principal.party, lastSeenAt: at, at }, at);
+  const active = { [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at } };
+  f.store.save({ ...f.store.load(), strongestConfigurations: active });
   const entries = f.ledger.entries.bind(f.ledger);
   const corrupted = vi
     .spyOn(f.ledger, "entries")
     .mockImplementation(() =>
-      entries().map((entry) =>
-        entry.seq === 1 ? { ...entry, record: { ...entry.record, party: principal.party } } : entry,
+      entries().map((row) =>
+        row.seq === 1 ? { ...row, record: { ...row.record, configuration: entry } } : row,
       ),
     );
   onTestFinished(() => {
     corrupted.mockRestore();
   });
   await f.make();
-  expect(f.store.load().configurationEvictions).toEqual([]);
+  expect(f.store.load().configurationEvictions).toEqual([
+    { party: sender.party, lastSeenAt: at, at },
+  ]);
+  expect(f.store.load().configurationEvictionTimes).toEqual([]);
+  expect(f.store.load().strongestConfigurations).toEqual(active);
   const warnings = () =>
     entries().filter(({ record }) => record.type === "configuration-eviction-seed-warning");
   expect(warnings()).toMatchObject([{ record: { detail: "hash mismatch" } }]);
-  await f.make();
+  const runtime = await f.make();
   expect(warnings()).toHaveLength(1);
-  expect(await f.send(await f.make(), f.invoke(1, entry))).toMatchObject({ admitted: true });
+  expect((await f.send(runtime, f.invoke(1))).pendingApproval?.intent.parameters.previous).toBe(
+    UNKNOWN_EVICTED_CONFIGURATION,
+  );
 });
 
-it("reports a failed file-ledger seed without advancing the saved checkpoint", async () => {
+it("restores the verified prefix of a headless legacy record and only unknown floors after it", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.ledger.append(
+    { type: evictionType, party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+    at,
+  );
+  f.ledger.append(
+    {
+      type: evictionType,
+      party: "urn:party:later",
+      configuration: CONFIG_ED25519,
+      lastSeenAt: at,
+      at,
+    },
+    at,
+  );
+  const entries = f.ledger.entries.bind(f.ledger);
+  const corrupted = vi
+    .spyOn(f.ledger, "entries")
+    .mockImplementation(() =>
+      entries().map((row) =>
+        row.seq === 2 ? { ...row, record: { ...row.record, lastSeenAt: entry } } : row,
+      ),
+    );
+  onTestFinished(() => {
+    corrupted.mockRestore();
+  });
+  // A legacy ledger with no head of its own and no saved checkpoint.
+  expect(f.store.load().ledgerAuditHead).toBeUndefined();
+  Object.defineProperty(f.ledger, "head", { value: undefined, configurable: true });
+  await f.make();
+  expect(f.store.load().configurationEvictions).toEqual([
+    { party: "urn:party:later", lastSeenAt: at, at },
+    { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+  ]);
+  expect(f.store.load().configurationEvictionTimes).toEqual([Date.parse(at)]);
+});
+
+it("trusts no row before a failure under a checkpoint, and fabricated rows take only spare slots", async () => {
   const f = await fixture();
   const directory = mkdtempSync(join(tmpdir(), "agent-eviction-seed-"));
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const ledger = new FileLedger(join(directory, "ledger.nq"));
   const at = f.now().toISOString();
-  ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
+  const genuineAt = new Date(f.now().getTime() - 1).toISOString();
+  const genuine = {
+    party: sender.party,
+    configuration: CONFIG_ED25519,
+    lastSeenAt: genuineAt,
+    at: genuineAt,
+  };
+  ledger.append({ type: evictionType, ...genuine }, genuineAt);
+  for (let i = 0; i < 3; i++)
+    ledger.append({ type: evictionType, party: `urn:party:original:${i}`, lastSeenAt: at, at }, at);
   const checkpoint = ledger.head();
   f.store.save({ ...f.store.load(), ledgerAuditHead: checkpoint });
   const entries = ledger.entries.bind(ledger);
+  const substitutions = [sender.party, "urn:party:fabricated:1", "urn:party:fabricated:2"];
   const corrupted = vi
     .spyOn(ledger, "entries")
     .mockImplementation(() =>
-      entries().map((entry) => ({ ...entry, record: { ...entry.record, party: principal.party } })),
+      entries().map((row) =>
+        row.seq === 1
+          ? row
+          : { ...row, record: { ...row.record, party: substitutions[row.seq - 2] } },
+      ),
     );
   onTestFinished(() => {
     corrupted.mockRestore();
   });
-  await f.make(undefined, f.store, { ledger });
-  expect(f.store.load()).toMatchObject({
-    configurationEvictions: [],
-    ledgerAuditHead: checkpoint,
-  });
-  expect(ledger.head()).toEqual(checkpoint);
   const warnings = () =>
     f.trace.events().filter(({ reason }) => reason === "configuration-eviction-seed-warning");
+  const save = f.store.save.bind(f.store);
+  const warningsAtSave: number[] = [];
+  const saveSpy = vi.spyOn(f.store, "save").mockImplementation((snapshot) => {
+    warningsAtSave.push(warnings().length);
+    save(snapshot);
+  });
+  onTestFinished(() => saveSpy.mockRestore());
+  const load = vi.fn(() => {
+    throw new Error("startup interrupted");
+  });
+  const options = { ledger, limits: { maxSeenMessages: 2 } };
+  await expect(
+    f.make(undefined, f.store, options, {
+      authorizationGrant: { load, check: async () => undefined },
+    }),
+  ).rejects.toThrow("startup interrupted");
+  expect(warningsAtSave).toEqual([1]);
   expect(warnings()).toMatchObject([
     { kind: "record", caption: expect.stringContaining("hash mismatch") },
   ]);
-  await f.make(undefined, f.store, { ledger });
+  // The checkpoint does not authenticate the intact first row once a later row fails, so it
+  // gives only an unknown floor and no eviction budget; the overflow takes the one spare slot.
+  expect(f.store.load()).toMatchObject({
+    configurationEvictions: [
+      { party: sender.party, lastSeenAt: genuineAt, at: genuineAt },
+      { party: substitutions[1], lastSeenAt: at, at },
+    ],
+    configurationEvictionTimes: [],
+    ledgerAuditHead: checkpoint,
+  });
+  expect(f.store.load().configurationEvictions?.[0]).not.toHaveProperty("configuration");
+  expect(ledger.head()).toEqual(checkpoint);
+  await f.make(undefined, f.store, options);
   expect(warnings()).toHaveLength(1);
 });
 
-it("alerts once at the burst threshold and holds weaker new parties when the cap is reached", async () => {
+it("alerts once at the burst threshold and refuses both weak and strong offers when the cap binds", async () => {
   const f = await fixture();
   const limits = { maxSeenMessages: 4 };
   const gates = {
@@ -661,11 +800,9 @@ it("alerts once at the burst threshold and holds weaker new parties when the cap
   runtime = await f.make(undefined, f.store, { limits }, gates);
   const before = f.store.load();
   const weak = await describe(3, newcomer, entry);
-  expect(weak).toMatchObject({ disposition: "pending-approval", outbound: [] });
-  expect(required(weak.pendingApproval).intent.parameters).toMatchObject({
-    stronger: CONFIG_ED25519,
-    offered: entry,
-  });
+  expect(weak).toMatchObject({ disposition: "rejected", reason: "capacity", outbound: [] });
+  expect(runtime.pendingApprovals()).toHaveLength(0);
+  expect(f.trace.events()).not.toContainEqual(expect.objectContaining({ kind: "ask-principal" }));
   expect(await describe(4, newcomer)).toMatchObject({
     disposition: "rejected",
     reason: "capacity",
@@ -673,6 +810,8 @@ it("alerts once at the burst threshold and holds weaker new parties when the cap
   expect(f.store.load().strongestConfigurations).toEqual(before.strongestConfigurations);
   expect(f.store.load().configurationEvictions).toEqual(before.configurationEvictions);
   expect(f.store.load().seen[f.invoke(3).id]).toBeUndefined();
+  expect(f.store.load().seen[f.invoke(4).id]).toBeUndefined();
+  expect(f.store.load().recordMessages[f.invoke(4).id]).toBeUndefined();
   expect(
     f.ledger.entries().filter(({ record }) => record.type === "configuration-eviction-burst"),
   ).toMatchObject([{ record: { count: 1 } }]);
@@ -694,6 +833,254 @@ it("does not refill an initialized empty eviction list from the ledger on restar
   const runtime = await f.make();
   expect(f.store.load().configurationEvictions).toEqual([]);
   expect(await f.send(runtime, f.invoke(1, entry))).toMatchObject({ admitted: true });
+});
+
+it.each([
+  0,
+  -1,
+  1.5,
+  NaN,
+  Infinity,
+  4,
+  Number.MAX_SAFE_INTEGER,
+])("rejects a configured eviction cap of %s for replay capacity 4", async (cap) => {
+  const f = await fixture();
+  const expected =
+    Number.isSafeInteger(cap) && cap >= 4
+      ? "maxConfigurationEvictionsPerReplayWindow must be less than maxSeenMessages"
+      : "maxConfigurationEvictionsPerReplayWindow must be a positive safe integer";
+  await expect(
+    f.make(
+      undefined,
+      f.store,
+      { limits: { maxSeenMessages: 4 } },
+      { maxConfigurationEvictionsPerReplayWindow: cap },
+    ),
+  ).rejects.toThrow(new RangeError(expected));
+});
+
+it.each([
+  0,
+  -1,
+  1.5,
+  NaN,
+  Infinity,
+])("rejects an invalid burst alert threshold of %s", async (threshold) => {
+  const f = await fixture();
+  await expect(
+    f.make(undefined, f.store, {}, { configurationEvictionAlertThreshold: threshold }),
+  ).rejects.toThrow(
+    new RangeError("configurationEvictionAlertThreshold must be a positive safe integer"),
+  );
+});
+
+it.each([
+  { capacity: 2, cap: 1 },
+  { capacity: 8, cap: 2 },
+  { capacity: 256, cap: 32 },
+])("allows exactly $cap evictions by default for replay capacity $capacity", async ({
+  capacity,
+  cap,
+}) => {
+  const f = await fixture();
+  const now = f.now().getTime();
+  const lastSeenAt = new Date(now - replayWindow - 1).toISOString();
+  f.store.save({
+    ...f.store.load(),
+    strongestConfigurations: Object.fromEntries(
+      Array.from({ length: capacity }, (_, i) => [
+        `urn:party:existing:${i}`,
+        { configuration: CONFIG_ED25519, lastSeenAt },
+      ]),
+    ),
+    configurationEvictionTimes: Array<number>(cap - 1).fill(now),
+  });
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: capacity } });
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
+  const offer = {
+    ...f.invoke(2),
+    kind: "describe" as const,
+    from: { actor: f.attacker.identity.actor, onBehalfOf: f.attacker.identity.party },
+    body: {},
+    evidence: [],
+  };
+  expect(await runtime.receive(await craftSigned(f.attacker, offer))).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+  });
+  expect(f.store.load().configurationEvictionTimes).toHaveLength(cap);
+  expect(f.store.load().configurationEvictions).toHaveLength(1);
+});
+
+it("disables evictions by default when replay capacity is one", async () => {
+  const f = await fixture();
+  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
+  const memory = { [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt } };
+  f.store.save({ ...f.store.load(), strongestConfigurations: memory });
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 1 } });
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+  });
+  expect(f.store.load().strongestConfigurations).toEqual(memory);
+  expect(f.store.load().configurationEvictions).toEqual([]);
+});
+
+it("rejects a fractional replay capacity of 1.5", async () => {
+  const f = await fixture();
+  await expect(
+    f.make(
+      undefined,
+      f.store,
+      { limits: { maxSeenMessages: 1.5 } },
+      { maxConfigurationEvictionsPerReplayWindow: 1 },
+    ),
+  ).rejects.toThrow(new RangeError("limit maxSeenMessages must be a positive safe integer"));
+});
+
+it.each([
+  CONFIG_ED25519,
+  entry,
+])("enforces the eviction cap for an unbound representative offering %s", async (configuration) => {
+  const f = await fixture();
+  const now = f.now().getTime();
+  const lastSeenAt = new Date(now - replayWindow - 1).toISOString();
+  const state = f.store.load();
+  state.strongestConfigurations = {
+    [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt },
+    [f.attacker.identity.party]: { configuration: CONFIG_ED25519, lastSeenAt },
+  };
+  state.configurationEvictions = [];
+  state.configurationEvictionTimes = [now];
+  f.store.save(state);
+  const runtime = await f.make(
+    undefined,
+    f.store,
+    { limits: { maxSeenMessages: 2 } },
+    {},
+    f.peer.actorKey.kid,
+  );
+  const offer = f.invoke(1, configuration);
+  const result = await f.send(runtime, offer);
+  expect(result).toMatchObject({ disposition: "rejected", reason: "capacity", outbound: [] });
+  expect(result.admitted).toBeUndefined();
+  expect(f.store.load().strongestConfigurations).toEqual(state.strongestConfigurations);
+  expect(f.store.load().configurationEvictions).toEqual([]);
+  expect(runtime.pendingApprovals()).toHaveLength(0);
+  expect(f.trace.events()).not.toContainEqual(expect.objectContaining({ kind: "ask-principal" }));
+  if (configuration === entry) {
+    expect(f.store.load().seen[offer.id]).toBeUndefined();
+    expect(f.store.load().recordMessages[offer.id]).toBeUndefined();
+  }
+  expect(f.onInvoke).not.toHaveBeenCalled();
+});
+
+it("seeds recent eviction times when upgrading a snapshot that only has a list", async () => {
+  const f = await fixture();
+  const now = f.now().getTime();
+  const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
+  f.store.save({
+    ...f.store.load(),
+    strongestConfigurations: {
+      [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt },
+      [f.attacker.identity.party]: { configuration: CONFIG_ED25519, lastSeenAt },
+    },
+    configurationEvictions: [
+      { party: "urn:party:expired", lastSeenAt, at: new Date(now - replayWindow).toISOString() },
+      { party: "urn:party:recent", lastSeenAt, at: new Date(now - replayWindow + 1).toISOString() },
+    ],
+  });
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  expect(f.store.load().configurationEvictionTimes).toEqual([now - replayWindow + 1]);
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+  });
+  expect(f.store.load().seen[f.invoke(1).id]).toBeUndefined();
+  f.advance(1);
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
+});
+
+it.each([
+  false,
+  true,
+])("preserves a capacity-blocked approval and durably consumes it once on retry (unbound signer: %s)", async (unbound) => {
+  const f = await fixture();
+  const now = f.now().getTime();
+  const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
+  const evictionTime = now - replayWindow + 1;
+  f.store.save({
+    ...f.store.load(),
+    strongestConfigurations: Object.fromEntries(
+      [principal.party, f.attacker.identity.party, "urn:party:existing"].map((party) => [
+        party,
+        { configuration: CONFIG_ED25519, lastSeenAt },
+      ]),
+    ),
+    configurationEvictions: [
+      {
+        party: sender.party,
+        configuration: CONFIG_ED25519,
+        lastSeenAt,
+        at: new Date(evictionTime).toISOString(),
+      },
+    ],
+    configurationEvictionTimes: [evictionTime],
+  });
+  const limits = { maxSeenMessages: 3 };
+  const unboundKid = unbound ? f.peer.actorKey.kid : undefined;
+  const runtime = await f.make(
+    undefined,
+    f.store,
+    { limits },
+    {
+      maxConfigurationEvictionsPerReplayWindow: 2,
+    },
+    unboundKid,
+  );
+  const offer = f.invoke(1, entry);
+  const { pendingApproval } = await f.send(runtime, offer);
+  const request = required(pendingApproval);
+  const approval = await f.cast.approval(principal.name, request.actionDigest, offer.conversation);
+  runtime.close();
+
+  const restarted = await f.make(undefined, f.store, { limits }, {}, unboundKid);
+  const before = f.store.load();
+  expect(await restarted.submitApproval(approval)).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+    outbound: [],
+  });
+  expect(f.store.load().usedApprovals).toEqual(before.usedApprovals);
+  expect(restarted.pendingApprovals()).toEqual([{ ...request, conversation: offer.conversation }]);
+  expect(f.store.load().seen[offer.id]).toBeUndefined();
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  f.advance(1);
+  const approvalId = String(required(decodeJws(approval).payload?.id));
+  const append = f.ledger.append.bind(f.ledger);
+  const savedAtIngress = vi.fn(() => f.store.load());
+  const ledgerSpy = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (record.type === "message-in" && "id" in record && record.id === offer.id) savedAtIngress();
+    return append(record, ...args);
+  });
+  onTestFinished(() => ledgerSpy.mockRestore());
+  const [first, second] = await Promise.all([
+    restarted.submitApproval(approval),
+    restarted.submitApproval(approval),
+  ]);
+  expect(first).toMatchObject({ admitted: true });
+  expect(savedAtIngress).toHaveBeenCalledTimes(1);
+  const saved = required(savedAtIngress.mock.results[0]?.value);
+  expect(saved.usedApprovals[approvalId]).toBe(true);
+  expect(saved.configurationHolds?.[request.actionDigest]).toBeUndefined();
+  expect(saved.seen[offer.id]).toBeUndefined();
+  expect(second).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    detail: "approval already used",
+  });
+  expect(restarted.pendingApprovals()).toHaveLength(0);
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
 });
 
 it("refuses an evicted party at capacity without asking or consuming an approval", async () => {
