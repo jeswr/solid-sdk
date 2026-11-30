@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -200,16 +200,16 @@
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The writer replaces only eligible values of 256 bytes or more in the three places, writes records in key order and keeps byte-different occurrences and separated document groups inline. It omits undefined object members when interning and refuses settlements that violate the record shape."
+      "note": "The writer replaces eligible values of 256 bytes or more in the three places, within the default reader budgets. It writes records in key order, keeps byte-different occurrences and separated document groups inline, and applies the settlement record predicate only to settlements it would intern."
     },
     {
       "id": "CF-17",
       "status": "met",
-      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
+      "code": ["src/trace/compact.ts", "src/trace/records.ts", "src/wire/strict-json.ts"],
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Before copying any record, the reader enforces byte, node and depth limits. Every reference is charged for all object, array and primitive nodes in its record."
+      "note": "The text reader counts encoded values before parsing the full document. Before copying any record, the reader charges all resolved values against the byte and node budgets and checks each record's nesting at its destination."
     },
     {
       "id": "CF-12",

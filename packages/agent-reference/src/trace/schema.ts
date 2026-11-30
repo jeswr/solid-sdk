@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 /** Trace contract; legacy hostile-input inspector entries remain readable. */
 import { z } from "zod";
 import {
-  countTraceNodes,
+  DEFAULT_MAX_DEPTH,
   DEFAULT_MAX_EXPANDED_BYTES,
   DEFAULT_MAX_EXPANDED_NODES,
+  isObject,
+  measureTrace,
+  measureTraceStructure,
   packetDocumentSchema,
   recordKeyPattern,
   TraceRecordError,
@@ -185,28 +189,36 @@ const traceShapeWithInlineTable = withLinkedTable(anyTraceFileSchema);
 export function traceFileSchemaWithLinkedTable(resolve?: (reference: string) => unknown) {
   const shape = traceShapeSchemaWithLinkedTable(resolve);
   return z.unknown().transform((value, ctx) => {
-    const result = shape.safeParse(value);
-    if (!result.success) {
-      for (const { path, message } of result.error.issues) {
-        ctx.addIssue({ code: "custom", path, message });
-      }
-      return z.NEVER;
-    }
-    if (result.data.schema === TRACE_SCHEMA_COMPACT) {
-      try {
-        // Inspect the original packet layers, including extension layers removed by the shape schema.
-        const nodes = countTraceNodes(value, "records", DEFAULT_MAX_EXPANDED_NODES);
-        verifyCompactRecords(value as CompactTraceFile, {
-          bytes: DEFAULT_MAX_EXPANDED_BYTES,
-          nodes: DEFAULT_MAX_EXPANDED_NODES - nodes,
-        });
-      } catch (error) {
-        if (!(error instanceof TraceRecordError)) throw error;
-        ctx.addIssue({ code: "custom", message: error.message });
+    try {
+      const compact = isObject(value) && value.schema === TRACE_SCHEMA_COMPACT;
+      const { nodes } = measureTraceStructure(
+        value,
+        compact ? "records" : "$",
+        DEFAULT_MAX_EXPANDED_NODES,
+      );
+      const bytes = measureTrace(value, DEFAULT_MAX_EXPANDED_BYTES);
+      const result = shape.safeParse(value);
+      if (!result.success) {
+        for (const { path, message } of result.error.issues) {
+          ctx.addIssue({ code: "custom", path, message });
+        }
         return z.NEVER;
       }
+      if (result.data.schema === TRACE_SCHEMA_COMPACT) {
+        // Verify and keep the original packet layers, including extensions.
+        verifyCompactRecords(value as CompactTraceFile, {
+          bytes: DEFAULT_MAX_EXPANDED_BYTES - bytes,
+          nodes: DEFAULT_MAX_EXPANDED_NODES - nodes,
+          maxDepth: DEFAULT_MAX_DEPTH,
+        });
+        return value as typeof result.data;
+      }
+      return result.data;
+    } catch (error) {
+      if (!(error instanceof TraceRecordError)) throw error;
+      ctx.addIssue({ code: "custom", message: error.message });
+      return z.NEVER;
     }
-    return result.data;
   });
 }
 

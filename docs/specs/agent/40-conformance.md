@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c) -->
 # Conformance
 
 Draft 0.5, 13 November 2026.
@@ -108,11 +109,16 @@ of a non-null `toJSON` data member, which preserves the object's JSON member ord
   writes `records` in key order. When a key already has a record, a writer MUST leave
   the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.
   The packet document group remains inline if its members are separated by other members.
-  A writer MUST refuse to compact a settlement that would be invalid as a settlement record.
+  A writer MUST leave a value inline if replacing it would exceed the reader's default
+  size or nesting limit. A writer MUST refuse to compact a settlement if it would otherwise
+  replace it with a reference and the value is invalid as a settlement record.
   The writer omits object members with JavaScript `undefined` values, as `JSON.stringify` does.
 - **CF-17.** A reader that takes a trace from an untrusted source MUST work out the expanded
   size before it expands, and MUST refuse a trace over its limit. The calculation MUST
   account for each object, array and primitive value that expansion would materialise.
+  A text reader MUST check the input node count before parsing the full JSON document.
+  A reader MUST apply its nesting limit to both the input and the expanded trace,
+  including each record at the depth where it is placed.
 
 A reference shows that an event and a record belong together. Like the rest of a trace, it
 does not show who wrote the file.

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -106,6 +107,39 @@ test("accepts 100 trace JSON container levels including the root and refuses 101
     `{"schema":"agent-trace/0.1","events":[],"extra":${"[".repeat(levels - 1)}0${"]".repeat(levels - 1)}}`;
   assert.equal(traceData.parseTraceJson(atDepth(100)).schema, "agent-trace/0.1");
   assert.throws(() => traceData.parseTraceJson(atDepth(101)), /too many nested JSON levels/);
+});
+
+test("checks the nesting limit where a raw record lands", async (t) => {
+  function atDepth(depth) {
+    const json = `${"[".repeat(depth)}0${"]".repeat(depth)}`;
+    const key = `sha-256:${createHash("sha256").update(json).digest("hex")}`;
+    return traceData.parseTraceJson(
+      `{"schema":"agent-trace/0.2","records":{"${key}":${json}},` +
+        `"events":[{"packet":{"layers":{"content":{"rawRef":"${key}"}}}}]}`,
+    );
+  }
+  const allowed = await traceData.expandRecords(atDepth(94), 100_000);
+  assert.equal(traceData.parseTraceJson(JSON.stringify(allowed)).schema, "agent-trace/0.1");
+  const clone = t.mock.method(globalThis, "structuredClone");
+  const digest = t.mock.method(crypto.subtle, "digest");
+  await assert.rejects(
+    traceData.expandRecords(atDepth(95), 100_000),
+    /events\[0\]\.packet\.layers\.content\.rawRef: Too many nested JSON levels after expansion/,
+  );
+  assert.equal(clone.mock.callCount(), 0);
+  assert.equal(digest.mock.callCount(), 0);
+});
+
+test("refuses over-budget inline trace text before parsing in either format", (t) => {
+  const parse = t.mock.method(JSON, "parse");
+  const start = performance.now();
+  for (const version of ["0.1", "0.2"]) {
+    const text = `{"schema":"agent-trace/${version}","events":[],"extra":[${"{},".repeat(2_000_000)}{}]}`;
+    assert.ok(text.length < 12_000_000);
+    assert.throws(() => traceData.parseTraceJson(text), /node limit/);
+  }
+  assert.equal(parse.mock.callCount(), 0);
+  assert.ok(performance.now() - start < 3_000);
 });
 
 test("refuses too many records before hashing any of them", async (t) => {

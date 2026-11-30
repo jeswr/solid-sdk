@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 // Lossless explorer-copy decoding, shared by the browser accessor and the bundler.
 (function (root) {
   "use strict";
@@ -57,21 +58,31 @@
   const maxTraceRecords = 20_000;
   const maxExpandedNodes = 2_000_000;
   const maxTraceDepth = 100;
+  const recordParentDepth = { settlementRef: 3, documentRef: 3, rawRef: 6 };
   function object(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
   }
 
   function parseTraceJson(text) {
-    let value;
     try {
-      value = JSON.parse(text);
-    } catch {
-      throw new Error("This trace is not valid JSON.");
+      scanTraceJson(text);
+      return JSON.parse(text);
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new Error("This trace is not valid JSON.");
+      throw error;
     }
+  }
+
+  function scanTraceJson(text) {
     const stack = [];
+    let nodes = 0;
+    function countValue() {
+      if (++nodes > maxExpandedNodes) throw new Error("Expanded trace exceeds the node limit.");
+    }
     for (let i = 0; i < text.length; i++) {
       const char = text[i];
       if (char === "{" || char === "[") {
+        countValue();
         if (stack.length >= maxTraceDepth)
           throw new Error("This trace has too many nested JSON levels.");
         stack.push(char === "{" ? new Set() : null);
@@ -79,32 +90,54 @@
         stack.pop();
       } else if (char === '"') {
         const start = i++;
-        while (text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+        let escaped = false;
+        while (i < text.length && text[i] !== '"') {
+          if (text[i] === "\\") {
+            escaped = true;
+            i += 2;
+          } else i++;
+        }
         const names = stack.at(-1);
-        if (!names) continue;
-        let next = i + 1;
-        while (/\s/.test(text[next] ?? "")) next++;
-        if (text[next] !== ":") continue;
-        const name = JSON.parse(text.slice(start, i + 1));
-        if (names.has(name)) throw new Error("Duplicate JSON member " + JSON.stringify(name) + ".");
-        names.add(name);
+        if (names) {
+          let next = i + 1;
+          while (/\s/.test(text[next] ?? "")) next++;
+          if (text[next] === ":") {
+            const name = escaped ? JSON.parse(text.slice(start, i + 1)) : text.slice(start + 1, i);
+            if (names.has(name))
+              throw new Error("Duplicate JSON member " + JSON.stringify(name) + ".");
+            names.add(name);
+            i = next;
+            continue;
+          }
+        }
+        countValue();
+      } else if (char === "t" || char === "f" || char === "n") {
+        countValue();
+        i += char === "f" ? 4 : 3;
+      } else if (char === "-" || (char >= "0" && char <= "9")) {
+        countValue();
+        const start = i;
+        while (/[0-9.eE+-]/.test(text[i + 1] ?? "")) i++;
+        if (Math.abs(Number(text.slice(start, i + 1))) === Infinity)
+          throw new Error("Non-finite JSON number.");
       }
     }
-    if (value?.schema !== "agent-trace/0.2") countNodes(value, maxExpandedNodes, "$");
-    return value;
   }
 
-  // The text reader checks container depth before this traversal.
-  function countNodes(value, limit, path) {
+  function measureStructure(value, limit, path) {
     let nodes = 0;
-    function visit(item) {
+    let depth = 0;
+    function visit(item, parents) {
       if (++nodes > limit) throw new Error(path + ": Expanded trace exceeds the node limit.");
       if (item !== null && typeof item === "object") {
-        for (const child of Array.isArray(item) ? item : Object.values(item)) visit(child);
+        if (parents >= maxTraceDepth) throw new Error(path + ": Too many nested JSON levels.");
+        depth = Math.max(depth, parents + 1);
+        for (const child of Array.isArray(item) ? item : Object.values(item))
+          visit(child, parents + 1);
       }
     }
-    visit(value);
-    return nodes;
+    visit(value, 0);
+    return { nodes, depth };
   }
 
   function canonicalJson(value) {
@@ -215,7 +248,7 @@
     if (!object(table)) fail("records", "Expected an object.");
     const keys = Object.keys(table);
     if (keys.length > maxTraceRecords) fail("records", "A trace can have at most 20,000 records.");
-    let expandedNodes = countNodes(trace, maxExpandedNodes, "records");
+    let expandedNodes = measureStructure(trace, maxExpandedNodes, "records").nodes;
     for (const key of keys) {
       const value = table[key];
       const path = "records[" + JSON.stringify(key) + "]";
@@ -223,7 +256,7 @@
       records[key] = {
         value: value,
         bytes: encoder.encode(JSON.stringify(value)).length,
-        nodes: countNodes(value, maxExpandedNodes, path),
+        ...measureStructure(value, maxExpandedNodes, path),
       };
     }
     const documents = new Map();
@@ -238,12 +271,14 @@
       const key = owner[ref];
       if (typeof key !== "string" || !recordKey.test(key)) fail(path, "Invalid record key.");
       if (!Object.hasOwn(records, key)) fail(path, "Missing record.");
+      const { bytes, nodes, depth, value } = records[key];
+      if (depth > 0 && recordParentDepth[ref] + depth > maxTraceDepth)
+        fail(path, "Too many nested JSON levels after expansion.");
       used.add(key);
-      expandedBytes += records[key].bytes;
+      expandedBytes += bytes;
       checkSize(path);
-      expandedNodes += records[key].nodes;
+      expandedNodes += nodes;
       if (expandedNodes > maxExpandedNodes) fail(path, "Expanded trace exceeds the node limit.");
-      const value = records[key].value;
       if (object(value) && Object.hasOwn(value, "__proto__"))
         fail(path, "Record must have no own __proto__ member.");
       return key;

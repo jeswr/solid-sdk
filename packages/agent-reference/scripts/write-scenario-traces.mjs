@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 import {
   closeSync,
   lstatSync,
@@ -119,7 +120,8 @@ export class ScenarioTraceWriter {
       const { actionDigest: _digest, rule: _rule, ...published } = event;
       return published;
     });
-    const bytes = json(this.#compact ? compactTrace(plain) : plain);
+    // The compact writer budgets the serialized form without whitespace.
+    const bytes = this.#compact ? JSON.stringify(compactTrace(plain)) : json(plain);
     writeFileSync(join(this.#stage, file), bytes);
     this.#files.add(file);
     return bytes;

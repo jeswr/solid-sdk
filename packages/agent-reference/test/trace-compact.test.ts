@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -99,6 +100,10 @@ it("round-trips every committed trace byte for byte", () => {
     const expanded = expandTrace(compact, { resolveLinkedTable });
     expect(isDeepStrictEqual(expanded, trace), name).toBe(true);
     expect(pretty(expanded) === original, name).toBe(true);
+    expect(
+      pretty(readTraceText(JSON.stringify(compact), { resolveLinkedTable })) === original,
+      name,
+    ).toBe(true);
     if (i === 0) console.info(name, bytes, Buffer.byteLength(pretty(compact)));
   }
 }, 200_000);
@@ -197,6 +202,38 @@ it("validates compact record integrity through the linked-table schema", () => {
   }
 });
 
+it("keeps verified references in extension packet layers in the linked-table schema result", () => {
+  const [event] = synthetic.events;
+  if (!event) throw new Error("Expected an event");
+  const raw = { text: "x".repeat(256) };
+  const trace = {
+    ...synthetic,
+    events: [
+      {
+        ...event,
+        packet: { ...packet, layers: { ...packet.layers, extension: { ...layer, raw } } },
+      },
+    ],
+  };
+  const compact = compactTrace(trace);
+  expect(compact.records?.[digestOf(raw)]).toEqual(raw);
+  const result = traceFileSchemaWithLinkedTable().parse(compact);
+  expect(result).toBe(compact);
+  expect(readTrace(result)).toEqual(trace);
+});
+
+it("counts input nodes before shape parsing and resolving linked tables", () => {
+  const resolve = vi.fn(() => ({}));
+  const schema = traceFileSchemaWithLinkedTable(resolve);
+  const trace = {
+    ...compactTrace(synthetic),
+    linkedTable: "linked/empty.json",
+    extra: new Array(2_000_000),
+  };
+  expect(schema.safeParse(trace).error?.issues[0]?.message).toContain("node limit");
+  expect(resolve).not.toHaveBeenCalled();
+});
+
 it("compacts a scenario write only when requested and after rewriting principal questions", async () => {
   // @ts-expect-error Standalone trace writer is deliberately JavaScript.
   const { ScenarioTraceWriter } = await import("../scripts/write-scenario-traces.mjs");
@@ -214,13 +251,15 @@ it("compacts a scenario write only when requested and after rewriting principal 
     using compact = new ScenarioTraceWriter(directory, "test", "baseline", { compact: true });
     const file = "test--baseline.json";
     const ordinary = JSON.parse(plain.write(file, trace));
-    const packed = JSON.parse(compact.write(file, trace));
+    const packedText = compact.write(file, trace);
+    const packed = JSON.parse(packedText);
     expect(ordinary.schema).toBe(TRACE_SCHEMA);
     expect(ordinary.events[0]).not.toHaveProperty("actionDigest");
     expect(ordinary.events[0]).not.toHaveProperty("rule");
     expect(packed.schema).toBe(TRACE_SCHEMA_COMPACT);
     expect(packed.events[0].settlementRef).toBe(digestOf(question.settlement));
-    expect(pretty(readTrace(packed))).toBe(pretty(ordinary));
+    expect(packedText).toBe(JSON.stringify(packed));
+    expect(pretty(readTraceText(packedText))).toBe(pretty(ordinary));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -332,6 +371,15 @@ it("refuses settlements outside the record shape when writing a valid inline tra
   }
 });
 
+it("keeps an extended settlement inline when it is below the record threshold", () => {
+  const settlement = { suite: "x402", extra: 1 };
+  const trace = { ...synthetic, events: [{ ...synthetic.events[0], settlement }] };
+  const compact = compactTrace(trace as unknown as TraceFile);
+  expect(compact.events[0]?.settlement).toEqual(settlement);
+  expect(compact.events[0]?.settlementRef).toBeUndefined();
+  expect(JSON.stringify(readTraceText(JSON.stringify(compact)))).toBe(JSON.stringify(trace));
+});
+
 it("interns nested undefined members with the JSON round trip's digest", () => {
   const raw = { pad: "z".repeat(256), opt: undefined, items: [{ keep: "yes", opt: undefined }] };
   const payment = { ...settlement, optional: undefined, facts: raw };
@@ -378,24 +426,21 @@ it("refuses expanded size above default and explicit limits before copying any r
   const [event] = synthetic.events;
   if (!event) throw new Error("Expected an event");
   const big = { ...settlement, facts: { text: "x".repeat(1_000_000) } };
-  const trace = {
-    ...synthetic,
-    events: Array.from({ length: 140 }, (_, i) => ({ ...event, seq: i + 1, settlement: big })),
-  };
-  const compact = compactTrace(trace);
-  expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(2_000_000);
+  const compact = compactTrace({ ...synthetic, events: [{ ...event, settlement: big }] });
+  const oversized = { ...compact, events: Array(140).fill(compact.events[0]) };
+  expect(Buffer.byteLength(JSON.stringify(oversized))).toBeLessThan(2_000_000);
   const clone = vi.spyOn(copy, "copyData").mockImplementation(() => {
     throw new Error("Record was copied before the size check");
   });
   try {
-    expect(() => readTrace(compact)).toThrow(
+    expect(() => readTrace(oversized)).toThrow(
       /events\[\d+\]\.settlementRef: Expanded trace exceeds the byte limit/,
     );
-    expect(() => readTrace(compact, { maxExpandedBytes: 50_000_000 })).toThrow(
+    expect(() => readTrace(oversized, { maxExpandedBytes: 50_000_000 })).toThrow(
       /events\[\d+\]\.settlementRef: Expanded trace exceeds the byte limit/,
     );
     refuses(
-      () => readTrace(compact, { maxExpandedBytes: 50_000_000, fileBytes: 50_000_001 }),
+      () => readTrace(oversized, { maxExpandedBytes: 50_000_000, fileBytes: 50_000_001 }),
       "records",
       "Expanded trace exceeds the byte limit",
     );
@@ -471,6 +516,10 @@ it("charges input values and every occurrence against the explicit node limit", 
   expect(
     readTrace(compact, { maxExpandedNodes: limit }).events[1]?.packet?.layers.content.raw,
   ).toEqual(value);
+  expect(
+    readTraceText(JSON.stringify(compact), { maxExpandedNodes: limit }).events[1]?.packet?.layers
+      .content.raw,
+  ).toEqual(value);
   refuses(
     () => readTrace(compact, { maxExpandedNodes: limit - 1 }),
     "events[1].packet.layers.content.rawRef",
@@ -479,13 +528,84 @@ it("charges input values and every occurrence against the explicit node limit", 
   refuses(() => readTrace(synthetic, { maxExpandedNodes: 1 }), "$", "node limit");
 });
 
-it("accepts 100 JSON container levels including the root and refuses 101", () => {
-  const atDepth = (levels: number) =>
+it("leaves a million-number raw array inline when interning would exceed the node budget", () => {
+  const [event] = synthetic.events;
+  if (!event) throw new Error("Expected an event");
+  const raw = Array<number>(1_000_000).fill(0);
+  const trace = {
+    ...synthetic,
+    events: [
+      {
+        ...event,
+        packet: { ...packet, layers: { ...packet.layers, content: { ...layer, raw } } },
+      },
+    ],
+  };
+  const original = JSON.stringify(trace);
+  expect(readTraceText(original).schema).toBe(TRACE_SCHEMA);
+  const compact = compactTrace(trace);
+  expect(compact.events[0]?.settlementRef).toBeDefined();
+  expect(compact.events[0]?.packet?.layers.content.rawRef).toBeUndefined();
+  expect(JSON.stringify(readTrace(compact)) === original).toBe(true);
+  expect(JSON.stringify(readTraceText(JSON.stringify(compact))) === original).toBe(true);
+}, 5_000);
+
+it("refuses over-budget inline input before materialising it", () => {
+  const text = `{"schema":"agent-trace/0.1","events":[],"extra":[${"{},".repeat(2_000_000)}{}]}`;
+  const parse = vi.spyOn(JSON, "parse");
+  const start = performance.now();
+  try {
+    refuses(() => readTraceText(text), "$", "node limit");
+    expect(parse).not.toHaveBeenCalled();
+    expect(performance.now() - start).toBeLessThan(3_000);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+it("counts all scalar values and containers without counting member names", () => {
+  const text =
+    '{"schema":"agent-trace/0.1","events":[],"extra":{"__proto__":[false,true,null,-1.25e+2,"{\\\"}"]}}';
+  const value = readTraceText(text, { maxExpandedNodes: 10 });
+  expect(Object.hasOwn((value as TraceFile & { extra: object }).extra, "__proto__")).toBe(true);
+  refuses(() => readTraceText(text, { maxExpandedNodes: 9 }), "$", "node limit");
+  refuses(() => readTraceText(text.replace("-1.25e+2", "1e400")), "$", "non-finite JSON number");
+});
+
+it("enforces the 100-level boundary on input and at the raw record's destination", () => {
+  const inlineAtDepth = (levels: number) =>
     `{"schema":"agent-trace/0.1","events":[],"extra":${"[".repeat(levels - 1)}0${"]".repeat(levels - 1)}}`;
-  expect(readTraceText(atDepth(100)).schema).toBe(TRACE_SCHEMA);
-  expect(readTrace(JSON.parse(atDepth(100))).schema).toBe(TRACE_SCHEMA);
-  refuses(() => readTraceText(atDepth(101)), "$", "nested JSON levels");
-  refuses(() => readTrace(JSON.parse(atDepth(101))), "$", "nested JSON levels");
+  expect(readTraceText(inlineAtDepth(100)).schema).toBe(TRACE_SCHEMA);
+  expect(readTrace(JSON.parse(inlineAtDepth(100))).schema).toBe(TRACE_SCHEMA);
+  refuses(() => readTraceText(inlineAtDepth(101)), "$", "nested JSON levels");
+  refuses(() => readTrace(JSON.parse(inlineAtDepth(101))), "$", "nested JSON levels");
+
+  function compactRecordAtDepth(depth: number) {
+    const json = `${"[".repeat(depth)}0${"]".repeat(depth)}`;
+    const key = digestBytes(json);
+    return {
+      schema: TRACE_SCHEMA_COMPACT,
+      records: { [key]: JSON.parse(json) },
+      events: [
+        {
+          packet: { ...packet, layers: { ...packet.layers, content: { ...layer, rawRef: key } } },
+        },
+      ],
+    };
+  }
+  const schema = traceFileSchemaWithLinkedTable();
+  const allowed = compactRecordAtDepth(94);
+  expect(schema.safeParse(allowed).success).toBe(true);
+  const expanded = readTraceText(JSON.stringify(allowed));
+  expect(readTrace(expanded)).toBe(expanded);
+
+  const deep = compactRecordAtDepth(95);
+  const path = "events[0].packet.layers.content.rawRef";
+  refuses(() => readTrace(deep), path, "nested JSON levels after expansion");
+  refuses(() => readTraceText(JSON.stringify(deep)), path, "nested JSON levels after expansion");
+  expect(schema.safeParse(deep).error?.issues[0]?.message).toContain("after expansion");
+  const withHigherLimit = readTrace(deep, { maxDepth: 101 });
+  expect(readTrace(withHigherLimit, { maxDepth: 101 })).toBe(withHigherLimit);
 });
 
 it("rejects a deeply nested record before hashing or copying and allows a higher depth limit", () => {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 ((root) => {
   const maxJsonDepth = 100;
   const contextFiles = new Map([
@@ -88,7 +89,7 @@
 
   function validateInline(trace) {
     try {
-      checkKeys(trace, validateTable(trace.linked));
+      checkKeys(trace, trace.linked === undefined ? {} : validateTable(trace.linked));
     } catch {
       throw new Error("This trace has an invalid inline RDF table.");
     }

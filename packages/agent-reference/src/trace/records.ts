@@ -1,15 +1,19 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
-import type { CompactTraceFile, TraceRecordKey } from "./types.js";
+import { Buffer } from "../platform/index.js";
+import { type CompactTraceFile, TRACE_SCHEMA_COMPACT, type TraceRecordKey } from "./types.js";
 
 export const recordKeyPattern = /^sha-256:[a-f0-9]{64}$/;
 export const DEFAULT_MAX_EXPANDED_BYTES = 128_000_000;
 export const DEFAULT_MAX_EXPANDED_NODES = 2_000_000;
 export const DEFAULT_MAX_DEPTH = 100;
-const encoder = new TextEncoder();
 const settlementFields = ["suite", "objects", "facts", "from", "sameDocument", "note"];
 const settlementObjectFields = ["name", "form", "shown", "raw"];
+
+// Containers above the value after expansion. The document group's wrapper is the packet.
+export const recordParentDepth = { settlementRef: 3, documentRef: 3, rawRef: 6 } as const;
 
 export const packetDocumentSchema = z
   .object({
@@ -85,7 +89,7 @@ export function validSettlement(value: unknown): boolean {
   );
 }
 
-function validDocument(value: unknown): boolean {
+export function validDocument(value: unknown): boolean {
   return (
     isObject(value) &&
     Object.keys(value).length === documentFields.length &&
@@ -99,19 +103,21 @@ function validDocument(value: unknown): boolean {
 }
 
 // Keep the traversal stack proportional to depth, even for wide arrays.
-export function countTraceNodes(
+export function measureTraceStructure(
   value: unknown,
   path: string,
   maxNodes: number,
   maxDepth = DEFAULT_MAX_DEPTH,
-): number {
+) {
   let nodes = 0;
+  let depth = 0;
   const stack: Iterator<unknown>[] = [];
   function visit(item: unknown) {
     if (++nodes > maxNodes)
       throw new TraceRecordError(path, "Expanded trace exceeds the node limit");
     if (item === null || typeof item !== "object") return;
     if (stack.length >= maxDepth) throw new TraceRecordError("$", "Too many nested JSON levels");
+    depth = Math.max(depth, stack.length + 1);
     if (Array.isArray(item)) stack.push(item.values());
     else {
       const children = Object.values(item);
@@ -124,12 +130,29 @@ export function countTraceNodes(
     if (child.done) stack.pop();
     else visit(child.value);
   }
-  return nodes;
+  return { nodes, depth };
 }
 
-interface ExpansionBudget {
+export function measureRecord(value: unknown, json = JSON.stringify(value)) {
+  return {
+    bytes: Buffer.byteLength(json),
+    ...measureTraceStructure(value, "records", Infinity, Infinity),
+  };
+}
+
+export function measureTrace(value: unknown, maxBytes: number, fileBytes?: number): number {
+  const bytes = fileBytes ?? Buffer.byteLength(JSON.stringify(value) ?? "");
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxBytes) {
+    const path = isObject(value) && value.schema === TRACE_SCHEMA_COMPACT ? "records" : "$";
+    throw new TraceRecordError(path, "Expanded trace exceeds the byte limit");
+  }
+  return bytes;
+}
+
+export interface ExpansionBudget {
   bytes: number;
   nodes: number;
+  maxDepth: number;
 }
 
 /** Verify the original wire members before a caller uses or copies any record. */
@@ -139,31 +162,37 @@ export function verifyCompactRecords(trace: CompactTraceFile, budget: ExpansionB
     throw new TraceRecordError("records", "Expected an object");
   const table: Readonly<Record<string, unknown>> =
     Object.hasOwn(trace, "records") && records ? records : {};
-  const sizes = new Map<string, { bytes: number; nodes: number }>();
+  const sizes = new Map<string, ReturnType<typeof measureRecord>>();
   let { bytes, nodes } = budget;
   for (const [key, value] of Object.entries(table)) {
     const path = `records[${JSON.stringify(key)}]`;
     if (!recordKeyPattern.test(key)) throw new TraceRecordError(path, "Invalid record key");
-    let recordBytes: number;
     try {
       if (!isJsonData(value)) throw new TypeError("Expected JSON data");
-      recordBytes = encoder.encode(JSON.stringify(value)).length;
+      sizes.set(key, measureRecord(value));
     } catch (error) {
       throw new TraceRecordError(path, "Record is not canonicalisable JSON", { cause: error });
     }
-    sizes.set(key, { bytes: recordBytes, nodes: countTraceNodes(value, path, Infinity, Infinity) });
   }
 
   const used = new Set<string>();
   const documents = new Map<string, string>();
   const settlements = new Map<string, string>();
-  function verify(owner: object, inlineFields: string[], key: unknown, path: string): string {
+  function verify(
+    owner: object,
+    inlineFields: string[],
+    key: unknown,
+    path: string,
+    ref: keyof typeof recordParentDepth,
+  ): string {
     if (inlineFields.some((name) => Object.hasOwn(owner, name)))
       throw new TraceRecordError(path, "Conflicts with an inline value");
     if (typeof key !== "string" || !recordKeyPattern.test(key))
       throw new TraceRecordError(path, "Invalid record key");
     const size = sizes.get(key);
     if (!size) throw new TraceRecordError(path, "Missing record");
+    if (size.depth > 0 && recordParentDepth[ref] + size.depth > budget.maxDepth)
+      throw new TraceRecordError(path, "Too many nested JSON levels after expansion");
     used.add(key);
     bytes -= size.bytes;
     nodes -= size.nodes;
@@ -179,19 +208,25 @@ export function verifyCompactRecords(trace: CompactTraceFile, budget: ExpansionB
     const path = `events[${index}]`;
     if (Object.hasOwn(event, "settlementRef")) {
       const settlementPath = `${path}.settlementRef`;
-      const key = verify(event, ["settlement"], event.settlementRef, settlementPath);
+      const key = verify(
+        event,
+        ["settlement"],
+        event.settlementRef,
+        settlementPath,
+        "settlementRef",
+      );
       if (!settlements.has(key)) settlements.set(key, settlementPath);
     }
     const { packet } = event;
     if (!packet) continue;
     if (Object.hasOwn(packet, "documentRef")) {
       const documentPath = `${path}.packet.documentRef`;
-      const key = verify(packet, documentFields, packet.documentRef, documentPath);
+      const key = verify(packet, documentFields, packet.documentRef, documentPath, "documentRef");
       if (!documents.has(key)) documents.set(key, documentPath);
     }
     for (const [name, layer] of Object.entries(packet.layers)) {
       if (isObject(layer) && Object.hasOwn(layer, "rawRef"))
-        verify(layer, ["raw"], layer.rawRef, `${path}.packet.layers.${name}.rawRef`);
+        verify(layer, ["raw"], layer.rawRef, `${path}.packet.layers.${name}.rawRef`, "rawRef");
     }
   }
   for (const [key, value] of Object.entries(table)) {
