@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80e)
+// AUTHORED-BY Codex GPT-6 (review fixes, round 2)
 // Vitest reporter: one summary of what the environment did not allow and which tests it stopped.
 import type { Reporter, SerializedError, TestModule, Vitest } from "vitest/node";
 import {
@@ -6,6 +7,7 @@ import {
   type CapabilityProbe,
   describeMissing,
   environmentErrorIn,
+  isPermissionDenial,
   MISSING_MARKER,
   SANDBOX_ENV,
 } from "./capabilities.js";
@@ -40,7 +42,9 @@ export function summarise(
       t.errors.some((e) => environmentErrorIn(e) !== undefined),
   );
   const strayErrors = unhandled.filter((e) => environmentErrorIn(e) !== undefined);
-  const missing = probe ? CAPABILITIES.filter((c) => !probe[c].available) : [];
+  const missing = probe
+    ? CAPABILITIES.map((c) => probe[c]).filter((status) => !status.available)
+    : [];
   if (
     missing.length === 0 &&
     notRun.length + declared.length + undeclared.length + strayErrors.length === 0
@@ -52,6 +56,12 @@ export function summarise(
   else
     for (const c of CAPABILITIES)
       lines.push(`  ${c}: ${probe[c].available ? "available" : describeMissing(c, probe[c])}`);
+  const nonPermissionFailure = missing.some((status) => !isPermissionDenial(status));
+  if (nonPermissionFailure) lines.push("The capability probe failed for a non-permission reason.");
+  const sandboxHint =
+    !sandboxed && missing.length > 0 && !nonPermissionFailure
+      ? ` (set ${SANDBOX_ENV}=1 to record them as not run)`
+      : "";
   const list = (title: string, group: readonly TestOutcome[]) => {
     if (group.length === 0) return;
     lines.push(title);
@@ -59,8 +69,7 @@ export function summarise(
   };
   list(`${SANDBOX_ENV}=1: ${notRun.length} test(s) did NOT run:`, notRun);
   list(
-    `${declared.length} test(s) FAILED because a capability they need is missing` +
-      (sandboxed ? ":" : ` (set ${SANDBOX_ENV}=1 to record them as not run):`),
+    `${declared.length} test(s) FAILED because a capability they need is missing${sandboxHint}:`,
     declared,
   );
   list(

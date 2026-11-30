@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80e)
+// AUTHORED-BY Codex GPT-6 (review fixes, round 2)
 import { EventEmitter } from "node:events";
 import type { Server } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -294,7 +295,46 @@ describe("run summary", () => {
     expect(text).toContain("must run elsewhere");
   });
 
-  it("tells an unsandboxed run how to mark itself, and says when the probe did not run", () => {
+  it("suggests the sandbox marker when every probe failure was a permission denial", () => {
+    const probe: CapabilityProbe = {
+      listen: noListen.listen,
+      spawn: { available: false, code: "EACCES", detail: "spawnSync node EACCES" },
+    };
+    const text = summarise(
+      probe,
+      false,
+      [t({ name: "f > declared", state: "failed", errors: ["sandbox forbids listen: EPERM (x)"] })],
+      [],
+    ).join("\n");
+    expect(text).toContain("(set AWP_TEST_SANDBOXED=1 to record them as not run)");
+  });
+
+  it("reports a listen timeout without suggesting the sandbox marker, even beside a denial", () => {
+    const listen = {
+      available: false,
+      code: "ETIMEDOUT",
+      detail: "listen did not complete",
+    } as const;
+    const declared = t({
+      name: "f > needs listen",
+      state: "failed",
+      errors: [describeMissing("listen", listen)],
+    });
+    const deniedSpawn = {
+      available: false,
+      code: "EACCES",
+      detail: "spawnSync node EACCES",
+    } as const;
+    for (const spawn of [available.spawn, deniedSpawn]) {
+      const text = summarise({ listen, spawn }, false, [declared], []).join("\n");
+      expect(text).toContain("ETIMEDOUT");
+      expect(text).toContain("f > needs listen");
+      expect(text).not.toContain("AWP_TEST_SANDBOXED=1");
+      expect(text).toContain("The capability probe failed for a non-permission reason");
+    }
+  });
+
+  it("reports a missing probe without suggesting the sandbox marker", () => {
     const text = summarise(
       undefined,
       false,
@@ -302,6 +342,7 @@ describe("run summary", () => {
       [],
     ).join("\n");
     expect(text).toContain("not probed");
-    expect(text).toContain("(set AWP_TEST_SANDBOXED=1 to record them as not run)");
+    expect(text).toContain("f > declared");
+    expect(text).not.toContain("AWP_TEST_SANDBOXED=1");
   });
 });

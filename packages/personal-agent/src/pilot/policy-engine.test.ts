@@ -11,7 +11,6 @@
  *    `scripts/sparq-policy-cases.mjs` when a locally built binary exists.
  */
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Parser } from "n3";
 import { afterAll, describe, expect, it } from "vitest";
@@ -34,12 +33,14 @@ import { PURPOSE } from "./profile/vocabulary.js";
 import { BOB, fixedClock, personalPair, provisionPair } from "./scenarios/personal.js";
 
 const ODRL = "http://www.w3.org/ns/odrl/2/";
-const work = mkdtempSync(join(tmpdir(), "awp-engine-"));
+// Node puts the binary path before the error code, and the engine truncates that message.
+// Keep the path passed to spawnSync short even when the cwd or TMPDIR is long.
+const work = mkdtempSync(".awp-engine-");
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 /** A stand-in executable (NOT sparq-policy): records stdin, prints a canned response. */
 function standIn(name: string, body: string): string {
-  const path = join(work, name);
+  const path = join(work, `${name}.cjs`);
   writeFileSync(path, `#!${process.execPath}\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
@@ -227,7 +228,7 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
 
   it("an oversized reply is indeterminate once the output limit stops it", async (ctx) => {
     await needs("spawn")(ctx);
-    const flood = standIn("flood", `process.stdout.write("x".repeat(200000));`);
+    const flood = standIn("flood", `require("node:fs").writeSync(1, "x".repeat(200000));`);
     const v = sparqPolicyEngine({ binary: flood }).evaluate(m.autonomous, request);
     expect(v).toMatchObject({ effect: "indeterminate", reason: expect.stringMatching(/ENOBUFS/) });
   });

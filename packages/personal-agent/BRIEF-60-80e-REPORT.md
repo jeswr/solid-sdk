@@ -217,3 +217,27 @@ owned by the throwaway account. I removed the account and the copy afterwards.
 README and SKILL.md now state the EPERM/EACCES rule.
 
 Round 1 verification: package suite `pnpm -w exec vitest run --root packages/personal-agent --maxWorkers=2`, 626 passed in 60 files. Package `tsc -p tsconfig.json --noEmit` passed. Biome reported no errors on the changed files.
+
+## Review fixes (round 2)
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+- The SPARQ stand-ins now use short executable paths relative to the test runner's working
+  directory. Both limit tests failed with a `TMPDIR` longer than 200 characters before the
+  change and passed afterward. A direct `spawnSync` check confirmed that truncating the Node
+  error message to 200 characters cuts off `ETIMEDOUT` and `ENOBUFS` for the long paths.
+- The oversized-reply fixture writes synchronously to stdout with `fs.writeSync(1, ...)`.
+  The async fixture returned `EPERM` with zero bytes in this runner. The synchronous fixture
+  exceeded the output limit and returned `ENOBUFS`, satisfying the existing assertion.
+- The capability summary suggests `AWP_TEST_SANDBOXED=1` only when every failed capability
+  probe reports `EPERM` or `EACCES`. A listen timeout is identified as a non-permission
+  failure, including when the spawn probe reports `EACCES`. Without a probe result, the summary
+  omits the hint. The timeout and missing-probe regression cases failed on the old hint and
+  now pass. All 18 capability tests pass.
+
+The requested package Vitest run finished with 548 passed, 80 failed, and 0 skipped across
+60 files. Both SPARQ limit tests and all capability tests passed. The runner denied loopback
+listening with `EPERM` for 68 tests. The other 12 failures were in subprocess tests, including
+the canned SPARQ round trip that also failed before these changes, six SPARQ configuration
+tests, FIFO creation, and four credential helper tests. Package TypeScript checking and Biome
+checking on the changed paths both passed.
