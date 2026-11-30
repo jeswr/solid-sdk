@@ -35,19 +35,26 @@ import { BOB, fixedClock, personalPair, provisionPair } from "./scenarios/person
 const ODRL = "http://www.w3.org/ns/odrl/2/";
 // Node puts the binary path before the error code, and the engine truncates that message.
 // Keep the path passed to spawnSync short even when the cwd or TMPDIR is long.
-const work = mkdtempSync(".awp-engine-");
-afterAll(() => rmSync(work, { recursive: true, force: true }));
+// Created on first use, so the pure policy tests still collect in a read-only checkout.
+let workDir: string | undefined;
+const workPath = (): string => {
+  workDir ??= mkdtempSync(".awp-engine-");
+  return workDir;
+};
+afterAll(() => {
+  if (workDir) rmSync(workDir, { recursive: true, force: true });
+});
 
 /** A stand-in executable (NOT sparq-policy): records stdin, prints a canned response. */
 function standIn(name: string, body: string): string {
-  const path = join(work, `${name}.cjs`);
+  const path = join(workPath(), `${name}.cjs`);
   writeFileSync(path, `#!${process.execPath}\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
 }
 
 function canned(response: unknown, exit = 0): string {
-  const record = join(work, `stdin-${Math.random().toString(36).slice(2)}.json`);
+  const record = join(workPath(), `stdin-${Math.random().toString(36).slice(2)}.json`);
   return standIn(
     `canned-${Math.random().toString(36).slice(2)}`,
     `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{require("fs").writeFileSync(${JSON.stringify(record)},s);process.stdout.write(${JSON.stringify(JSON.stringify(response))});process.exit(${exit});});`,
@@ -207,8 +214,10 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
 
   it("a missing binary is indeterminate", () => {
     expect(
-      sparqPolicyEngine({ binary: join(work, "does-not-exist") }).evaluate(m.autonomous, request)
-        .effect,
+      sparqPolicyEngine({ binary: join(".awp-engine-missing", "does-not-exist") }).evaluate(
+        m.autonomous,
+        request,
+      ).effect,
     ).toBe("indeterminate");
   });
 
@@ -254,7 +263,7 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     };
     const base = { loaded: loaded.loaded, intent, decider: alice.identity.actor, at: request.at };
     expect(evaluateIntent(base).outcome).toBe("permit");
-    const engine = sparqPolicyEngine({ binary: join(work, "does-not-exist") });
+    const engine = sparqPolicyEngine({ binary: join(".awp-engine-missing", "does-not-exist") });
     const d = evaluateIntent({ ...base, engine });
     expect(d.outcome).toBe("indeterminate");
     expect(d.policy.evaluator).toBe(engine.id);
@@ -266,7 +275,7 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     const pair = await personalPair({ now: clock.now });
     const { startAgent, londonCalendar } = await import("./scenarios/personal.js");
     const { CONFIG_ED25519 } = await import("./profile/configurations.js");
-    const engine = sparqPolicyEngine({ binary: join(work, "does-not-exist") });
+    const engine = sparqPolicyEngine({ binary: join(".awp-engine-missing", "does-not-exist") });
     const alice = await startAgent(pair.alice.provisioned, londonCalendar(), {
       now: clock.now,
       accepted: [CONFIG_ED25519],
