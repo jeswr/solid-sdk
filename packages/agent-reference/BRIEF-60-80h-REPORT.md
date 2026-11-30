@@ -29,3 +29,47 @@ Legacy holds recorded with only a successor ID stay withheld because the state c
 - The daemon's `daemon.test.ts` and `memory.test.ts` passed all 116 tests. The gate adapter's `adapter.test.ts` and `setup.test.ts` passed all 8 tests.
 - `check-no-trace-change.mjs` passed and reported 295 runs, zero disagreements, and five blocked paths for both scenario runs. `generate-traces.mjs` rewrote five mortgage traces and the index. It stamped the current HEAD in `generated.commit`, omitted the checked-in `x-authored-by` field, and regenerated just its five index rows. All five rows and the trace events matched their committed content. I restored the six affected files with `git checkout --` using a temporary copy of the read-only worktree index. The trace directory and `scenario-runs.json` match the checkout.
 - The supplemental `state-file-format.test.ts` exhausted the required 3 GiB heap during its shared-chain test with 40 entries. The same failure reproduced in an isolated run against the original implementation. The storage round-trip and vocabulary suites cover the changed persisted field independently of that failure.
+
+## Review fixes (round 2)
+
+The three review cases failed on `0e3e01b9` using signed fictional deliveries,
+`FileStateStore`, and `FileLedger`. The same sequences passed with the three
+affected engine modules from `origin/main` (`d82bca7d`). The legacy tests reopen
+the ID-only snapshot layout emitted by that version by removing the round-one
+revision link from the hold and its context entry. [Regression tests](test/admitted-precedence.test.ts)
+
+| Sequence | Failure before the fix | Result after the fix |
+| --- | --- | --- |
+| Admit A, refuse stronger B, then admit an identical B in a fresh delivery | Recall returned A and B live and after reopen. | Recall returns B. With `includeSuperseded`, A carries the supersession marker. Repeated refusals and a confirmed retry for a different purpose leave A available. |
+| Admit A1, then receive A2 and stronger B in one receipt-free delivery for an operation without required claims | The active view returned B live and A1 plus B after reopen. | Both active views return B live and after reopen. This also works when A2 repeats a previously seen digest. A later winning revision of A becomes active and survives another reopen. |
+| Reopen an ID-only hold on A with one compatible, refused B | Receipt-filtered recall omitted A, and the daemon's supersession filter would withhold it. | Recall returns A without a supersession marker. A confirmed B preserves the hold, as does missing or ambiguous successor history. |
+
+Recall checks retained deliveries for the exact winning digest in the same task
+and purpose. Receipt-free decisions record the latest held revision's order so
+restoration can suppress older siblings. An additional test exposed a persistence
+error when a restored fact later lost precedence. Restoration now removes
+context-only fields before a fact can be written as a hold. The daemon supplies
+its committed-receipt predicate to this same runtime path, and the adapter also
+delegates its fact lookup to the runtime. [Gate memory](src/gates/common.ts), [runtime recall](src/runtime/agent.ts), [daemon gate](../../apps/agent-daemon/src/gate.ts), [adapter](../agent-gate-adapter/src/adapter.ts)
+
+Legacy recovery uses retained evidence and the host's boolean receipt predicate.
+An ID-only hold stays in force if the successor revision cannot be established.
+The historical order of a receipt-free revision that never received a context
+entry cannot be reconstructed from the old hold alone.
+
+### Round 2 verification
+
+- The focused recall and precedence batch passed 15 tests across two files. The
+  subsequent engine batch passed 76 tests across seven files, including
+  `engine.test.ts`, both oracle files, the conformance matrix, the conformance
+  claim suite, and the existing claim-failure and precedence suites.
+- The prescribed non-Turbo build, package TypeScript check, and Biome error-level
+  check passed. The round-two runs encountered neither loopback nor subprocess
+  restrictions.
+- `check-no-trace-change.mjs` passed with 295 runs, zero disagreements, and five
+  blocked paths in both scenario runs. `generate-traces.mjs` regenerated five
+  mortgage traces and their index rows. All events and rows matched the
+  committed versions. The trace files differed in commit and authorship
+  metadata, and the generator selected only those five rows for the index.
+  I restored the six files with `git checkout --` using a temporary copy of the
+  worktree index, then verified both `traces/` and `scenario-runs.json` against HEAD.

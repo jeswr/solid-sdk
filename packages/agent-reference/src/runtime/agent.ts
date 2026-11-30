@@ -4302,19 +4302,26 @@ export class AgentRuntime {
     const confirmed = (fact: AdmittedFact) =>
       fact.admittingDelivery !== undefined &&
       isAdmittedReceipt(fact.admittingDelivery.receipt) === true;
+    const isAdmission = (item: ContextItem) =>
+      (item.kind === "statement" || item.kind === "reading") &&
+      !!item.statement &&
+      (item.accepted === true ||
+        (item.kind === "statement" &&
+          item.admissionOrder !== undefined &&
+          (item.supersededBy || item.disputedWith?.length)));
+    const history = new Map<string, ContextItem[]>();
+    for (const item of context) {
+      // Keep erased revisions as evidence of ambiguity for legacy holds.
+      if (item.kind !== "statement" && item.kind !== "reading" && item.admissionOrder === undefined)
+        continue;
+      const revisions = history.get(item.id);
+      if (revisions) revisions.push(item);
+      else history.set(item.id, [item]);
+    }
     // Receipt verdicts select the history for recall. The gate's current facts can include a
     // newer unconfirmed revision or omit a revision provisionally held by precedence.
     const items = context
-      .filter(
-        (item) =>
-          (item.kind === "statement" || item.kind === "reading") &&
-          !!item.statement &&
-          (item.accepted === true ||
-            (item.kind === "statement" &&
-              item.admissionOrder !== undefined &&
-              (item.supersededBy || item.disputedWith?.length))) &&
-          confirmed(item),
-      )
+      .filter((item) => isAdmission(item) && confirmed(item))
       .sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
     const facts = new Map<string, AdmittedFact>();
     for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of items) {
@@ -4332,19 +4339,39 @@ export class AgentRuntime {
         facts.set(fact.id, fact);
     }
     const recalled: AdmittedFact[] = [];
-    for (const {
-      supersededBy,
-      supersedingRevision,
-      disputedWith: _dispute,
-      ...fact
-    } of facts.values()) {
-      // A legacy ID alone cannot establish which revision won. Keep its hold in that case.
-      if (
-        supersededBy &&
-        (supersedingRevision === undefined ||
-          (supersedingRevision.receipt !== undefined &&
-            isAdmittedReceipt(supersedingRevision.receipt) === true))
-      ) {
+    for (const held of facts.values()) {
+      const { supersededBy, supersedingRevision, disputedWith: _dispute, ...fact } = held;
+      let superseded = false;
+      if (supersededBy) {
+        const successors = history.get(supersededBy) ?? [];
+        const period = digestOf(fact.statement?.period ?? null);
+        const sameScope = (item: ContextItem) =>
+          isAdmission(item) &&
+          item.admittingDelivery?.task === fact.admittingDelivery?.task &&
+          item.admittedPurpose === fact.admittedPurpose &&
+          item.claimType === fact.claimType &&
+          item.subject === fact.subject &&
+          digestOf(item.statement?.period ?? null) === period;
+        if (supersedingRevision) {
+          const { digest, receipt } = supersedingRevision;
+          superseded =
+            (receipt !== undefined && isAdmittedReceipt(receipt) === true) ||
+            successors.some((item) => item.digest === digest && sameScope(item) && confirmed(item));
+        } else {
+          // Release a legacy hold only when the retained history identifies one compatible
+          // successor revision and every recorded delivery of that revision is unconfirmed.
+          superseded =
+            successors.length === 0 ||
+            !successors.every(
+              (item) =>
+                item.digest === successors[0]?.digest &&
+                sameScope(item) &&
+                item.admittingDelivery !== undefined &&
+                isAdmittedReceipt(item.admittingDelivery.receipt) === false,
+            );
+        }
+      }
+      if (superseded) {
         if (includeSuperseded) recalled.push(copyData({ ...fact, supersededBy }));
       } else {
         // A tie refuses the incoming delivery. An already confirmed fact remains recallable.

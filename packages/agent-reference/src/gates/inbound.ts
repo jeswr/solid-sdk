@@ -1194,7 +1194,10 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
-  resolvePrecedence(purpose: string | undefined): string | undefined {
+  resolvePrecedence(
+    purpose: string | undefined,
+    task = this.deps.gate.taskId ?? "*",
+  ): string | undefined {
     for (const rule of this.deps.gate.reliance?.rules ?? []) {
       if (!rule.precedence) continue;
       const facts = [...this.deps.memory.facts.values()].filter(
@@ -1257,7 +1260,7 @@ export class InboundGate {
         if (!winner) {
           const ids = group.map((f) => f.id);
           for (const fact of group) {
-            this.deps.memory.holdForPrecedence(fact, { disputedWith: ids });
+            this.deps.memory.holdForPrecedence(fact, { disputedWith: ids }, task);
             this.deps.memory.refusals[`statement:${fact.id}`] = "completeness-not-established";
           }
           const detail = `Conflicting statements require an order: ${group.map((f) => `${f.id} from ${f.source}`).join("; ")}.`;
@@ -1270,16 +1273,20 @@ export class InboundGate {
         }
         for (const fact of group) {
           if (fact.id === winner.id || digestOf(value(fact)) === digestOf(value(winner))) continue;
-          this.deps.memory.holdForPrecedence(fact, {
-            supersededBy: winner.id,
-            ...(fact.admittingDelivery &&
-              winner.digest && {
-                supersedingRevision: {
-                  digest: winner.digest,
-                  ...(winner.admittingDelivery && { receipt: winner.admittingDelivery.receipt }),
-                },
-              }),
-          });
+          this.deps.memory.holdForPrecedence(
+            fact,
+            {
+              supersededBy: winner.id,
+              ...(fact.admittingDelivery &&
+                winner.digest && {
+                  supersedingRevision: {
+                    digest: winner.digest,
+                    ...(winner.admittingDelivery && { receipt: winner.admittingDelivery.receipt }),
+                  },
+                }),
+            },
+            task,
+          );
           this.deps.memory.refusals[`statement:${fact.id}`] = "superseded-by-better-source";
           const record = {
             type: "statement-superseded",
@@ -2782,7 +2789,10 @@ export class InboundGate {
       }
       admitted++;
     }
-    const conflict = this.resolvePrecedence(opts.purpose);
+    const conflict = this.resolvePrecedence(
+      opts.purpose,
+      this.deps.gate.taskId ?? opts.taskId ?? "*",
+    );
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     return { admitted, refused };
   }
@@ -3478,7 +3488,7 @@ export class Admission {
         };
       }
     }
-    const conflict = this.gate.resolvePrecedence(need.purpose);
+    const conflict = this.gate.resolvePrecedence(need.purpose, task);
     if (conflict) {
       this.outcome = "ask-more";
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");

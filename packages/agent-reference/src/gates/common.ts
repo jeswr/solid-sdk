@@ -219,19 +219,23 @@ export class GateMemory {
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }
-    for (const { admissionOrder: _order, ...item } of revisions.values()) {
-      if (item.accepted !== false) this.facts.set(item.id, item);
+    for (const { admissionOrder: _order, kind: _kind, accepted, ...fact } of revisions.values()) {
+      if (accepted !== false) this.facts.set(fact.id, fact);
     }
   }
   holdForPrecedence(
     fact: AdmittedFact,
     decision: Pick<AdmittedFact, "supersededBy" | "supersedingRevision" | "disputedWith">,
+    task: string,
   ): void {
     const { id, digest, admittingDelivery, admittedPurpose } = fact;
     this.facts.delete(id);
     const held = { ...fact, ...decision };
     this.precedenceHolds[id] = held;
+    const holdTask = admittingDelivery?.task ?? task;
     let retained = false;
+    // A receipt-free delivery can repeat an old digest before it gets a new context entry.
+    const order = admittingDelivery ? undefined : ++this.admissionOrder;
     for (const [scope, items] of Object.entries(this.contexts)) {
       this.contexts[scope] = items.map((item) => {
         if (
@@ -242,18 +246,24 @@ export class GateMemory {
           item.admittedPurpose !== admittedPurpose
         )
           return item;
-        retained ||= scope === admittingDelivery?.task;
-        return { ...item, ...decision, accepted: false };
+        retained ||= admittingDelivery === undefined || scope === holdTask;
+        return {
+          ...item,
+          ...decision,
+          accepted: false,
+          ...(order !== undefined && { admissionOrder: order }),
+        };
       });
     }
     // A delivery can lose precedence before the core's ordinary context entry is made.
-    if (!retained && admittingDelivery && digest !== undefined) {
-      this.enter(admittingDelivery.task, {
+    if (!retained && digest !== undefined) {
+      this.contexts[holdTask] ??= [];
+      this.contexts[holdTask].push({
         ...held,
         digest,
         kind: "statement",
         accepted: false,
-        admissionOrder: ++this.admissionOrder,
+        admissionOrder: order ?? ++this.admissionOrder,
       });
     }
   }
