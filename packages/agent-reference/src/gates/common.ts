@@ -126,6 +126,8 @@ export interface AdmittedFact {
     readonly evidence: import("../core/types.js").EvidenceItem;
   };
   readonly supersededBy?: string;
+  /** Gate-local revision and delivery selected by the precedence check. */
+  readonly supersedingRevision?: { readonly digest: string; readonly receipt?: string };
   readonly disputedWith?: readonly string[];
   readonly id: string;
   readonly label: string;
@@ -206,11 +208,11 @@ export class GateMemory {
     for (const item of Object.values(this.contexts).flat()) {
       const { id, kind, accepted, admissionOrder } = item;
       this.admissionOrder = Math.max(this.admissionOrder, admissionOrder ?? 0);
-      if (
-        !(kind === "statement" && accepted !== false) &&
-        !(kind === "reading" && accepted === true)
-      )
-        continue;
+      const statement =
+        kind === "statement" &&
+        (accepted !== false ||
+          (admissionOrder !== undefined && (item.supersededBy || item.disputedWith?.length)));
+      if (!statement && !(kind === "reading" && accepted === true)) continue;
       const priorOrder = revisions.get(id)?.admissionOrder;
       if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
         continue;
@@ -218,7 +220,41 @@ export class GateMemory {
       revisions.set(id, item);
     }
     for (const { admissionOrder: _order, ...item } of revisions.values()) {
-      this.facts.set(item.id, item);
+      if (item.accepted !== false) this.facts.set(item.id, item);
+    }
+  }
+  holdForPrecedence(
+    fact: AdmittedFact,
+    decision: Pick<AdmittedFact, "supersededBy" | "supersedingRevision" | "disputedWith">,
+  ): void {
+    const { id, digest, admittingDelivery, admittedPurpose } = fact;
+    this.facts.delete(id);
+    const held = { ...fact, ...decision };
+    this.precedenceHolds[id] = held;
+    let retained = false;
+    for (const [scope, items] of Object.entries(this.contexts)) {
+      this.contexts[scope] = items.map((item) => {
+        if (
+          (item.kind !== "statement" && item.kind !== "reading") ||
+          item.id !== id ||
+          item.digest !== digest ||
+          item.admittingDelivery?.receipt !== admittingDelivery?.receipt ||
+          item.admittedPurpose !== admittedPurpose
+        )
+          return item;
+        retained ||= scope === admittingDelivery?.task;
+        return { ...item, ...decision, accepted: false };
+      });
+    }
+    // A delivery can lose precedence before the core's ordinary context entry is made.
+    if (!retained && admittingDelivery && digest !== undefined) {
+      this.enter(admittingDelivery.task, {
+        ...held,
+        digest,
+        kind: "statement",
+        accepted: false,
+        admissionOrder: ++this.admissionOrder,
+      });
     }
   }
   rememberIdentifiers(scope: string, value: unknown): void {

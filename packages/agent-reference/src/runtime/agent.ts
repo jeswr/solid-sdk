@@ -4267,24 +4267,21 @@ export class AgentRuntime {
     includeSuperseded?: boolean;
     isAdmittedReceipt?: (receipt: string) => boolean;
   } = {}): readonly AdmittedFact[] {
+    if (isAdmittedReceipt) return this.confirmedFacts(isAdmittedReceipt, includeSuperseded);
     const task = this.options.gates?.taskId ?? "*";
     const context = this.gateMemory.context(task);
     const facts = new Map<string, AdmittedFact>();
-    const confirmed = (fact: AdmittedFact) =>
-      fact.admittingDelivery !== undefined &&
-      isAdmittedReceipt?.(fact.admittingDelivery.receipt) === true;
-    const items = this.admittedStatementItems(isAdmittedReceipt ? confirmed : undefined);
-    const ordered = [...items].sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const ordered = [...this.admittedStatementItems()].sort(
+      (a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0),
+    );
     for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of ordered) {
       facts.set(fact.id, fact);
     }
-    if (includeSuperseded || isAdmittedReceipt) {
+    if (includeSuperseded) {
       for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
         if (
           fact.supersededBy &&
-          (isAdmittedReceipt
-            ? !facts.has(fact.id) && confirmed(fact)
-            : !this.gateMemory.facts.has(fact.id)) &&
+          !this.gateMemory.facts.has(fact.id) &&
           (fact.admittingDelivery?.task === task ||
             context.some(
               (item) => item.id === fact.id && item.digest === fact.digest && item.supersededBy,
@@ -4293,43 +4290,81 @@ export class AgentRuntime {
           facts.set(fact.id, fact);
       }
     }
+    return [...facts.values()].map(({ supersedingRevision: _revision, ...fact }) => copyData(fact));
+  }
+
+  private confirmedFacts(
+    isAdmittedReceipt: (receipt: string) => boolean,
+    includeSuperseded: boolean,
+  ): readonly AdmittedFact[] {
+    const task = this.options.gates?.taskId ?? "*";
+    const context = this.gateMemory.context(task);
+    const confirmed = (fact: AdmittedFact) =>
+      fact.admittingDelivery !== undefined &&
+      isAdmittedReceipt(fact.admittingDelivery.receipt) === true;
+    // Receipt verdicts select the history for recall. The gate's current facts can include a
+    // newer unconfirmed revision or omit a revision provisionally held by precedence.
+    const items = context
+      .filter(
+        (item) =>
+          (item.kind === "statement" || item.kind === "reading") &&
+          !!item.statement &&
+          (item.accepted === true ||
+            (item.kind === "statement" &&
+              item.admissionOrder !== undefined &&
+              (item.supersededBy || item.disputedWith?.length))) &&
+          confirmed(item),
+      )
+      .sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const facts = new Map<string, AdmittedFact>();
+    for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of items) {
+      facts.set(fact.id, fact);
+    }
+    // Older snapshots could store a same-delivery loser solely in the precedence holds.
+    for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
+      if (
+        fact.statement &&
+        fact.supersededBy &&
+        fact.admittingDelivery?.task === task &&
+        !facts.has(fact.id) &&
+        confirmed(fact)
+      )
+        facts.set(fact.id, fact);
+    }
     const recalled: AdmittedFact[] = [];
-    for (const fact of facts.values()) {
-      const { supersededBy, ...prior } = fact;
-      if (isAdmittedReceipt && supersededBy !== undefined) {
-        // Check the gate's successor revision. A different revision selected for recall
-        // under the same statement ID cannot confirm this precedence decision.
-        const successor =
-          this.gateMemory.facts.get(supersededBy) ?? this.gateMemory.precedenceHolds[supersededBy];
-        if (
-          !successor ||
-          !confirmed(successor) ||
-          successor.admittedPurpose !== fact.admittedPurpose ||
-          successor.claimType !== fact.claimType ||
-          successor.subject !== fact.subject ||
-          digestOf(successor.statement?.period ?? null) !== digestOf(fact.statement?.period ?? null)
-        ) {
-          recalled.push(copyData(prior));
-          continue;
-        }
-        if (!includeSuperseded) continue;
+    for (const {
+      supersededBy,
+      supersedingRevision,
+      disputedWith: _dispute,
+      ...fact
+    } of facts.values()) {
+      // A legacy ID alone cannot establish which revision won. Keep its hold in that case.
+      if (
+        supersededBy &&
+        (supersedingRevision === undefined ||
+          (supersedingRevision.receipt !== undefined &&
+            isAdmittedReceipt(supersedingRevision.receipt) === true))
+      ) {
+        if (includeSuperseded) recalled.push(copyData({ ...fact, supersededBy }));
+      } else {
+        // A tie refuses the incoming delivery. An already confirmed fact remains recallable.
+        recalled.push(copyData(fact));
       }
-      recalled.push(copyData(fact));
     }
     return recalled;
   }
 
-  private admittedStatementItems(
-    matchesRevision: (item: ContextItem, current: AdmittedFact) => boolean = (item, current) =>
-      current.digest === item.digest &&
-      current.admittingDelivery?.receipt === item.admittingDelivery?.receipt,
-  ): readonly (ContextItem & Required<Pick<ContextItem, "statement">>)[] {
+  private admittedStatementItems(): readonly (ContextItem &
+    Required<Pick<ContextItem, "statement">>)[] {
     return this.gateMemory
       .context(this.options.gates?.taskId ?? "*")
       .filter((item): item is ContextItem & Required<Pick<ContextItem, "statement">> => {
         const current = this.gateMemory.facts.get(item.id);
         return (
-          item.accepted === true && !!item.statement && !!current && matchesRevision(item, current)
+          item.accepted === true &&
+          !!item.statement &&
+          current?.digest === item.digest &&
+          current.admittingDelivery?.receipt === item.admittingDelivery?.receipt
         );
       });
   }

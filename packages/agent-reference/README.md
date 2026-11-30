@@ -398,6 +398,15 @@ records the ledger head in the state snapshot. Runtime creation refuses a restor
 ledger if that snapshot has a missing or different head. On the first run, create
 empty stores with `new MemoryStateStore()` and `new MemoryLedger()`.
 
+Hosts that track final delivery verdicts can pass a local `admissionReceipt` to
+`receive` and the corresponding `isAdmittedReceipt` predicate to `admittedFacts`.
+Recall selects the latest confirmed revision per statement ID in the configured
+task. Supersession uses the exact winning statement digest and delivery receipt
+recorded by the gate. A refused delivery or a refused tie preserves earlier
+confirmed facts for recall. With `includeSuperseded`, callers also get confirmed
+facts held by precedence, marked with `supersededBy`. Legacy holds recorded with
+only a successor ID stay withheld because the winning revision is ambiguous.
+
 After a step finishes, check that the head in `state.snapshot()` matches
 `ledger.head()` before writing the checkpoint. Save the snapshot, the new
 entries from `ledger.entriesSince(lastSavedHead)`, and the head together in

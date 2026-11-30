@@ -1257,13 +1257,8 @@ export class InboundGate {
         if (!winner) {
           const ids = group.map((f) => f.id);
           for (const fact of group) {
-            this.deps.memory.facts.delete(fact.id);
-            this.deps.memory.precedenceHolds[fact.id] = { ...fact, disputedWith: ids };
+            this.deps.memory.holdForPrecedence(fact, { disputedWith: ids });
             this.deps.memory.refusals[`statement:${fact.id}`] = "completeness-not-established";
-            for (const [scope, items] of Object.entries(this.deps.memory.contexts))
-              this.deps.memory.contexts[scope] = items.map((i) =>
-                i.id === fact.id ? { ...i, accepted: false, disputedWith: ids } : i,
-              );
           }
           const detail = `Conflicting statements require an order: ${group.map((f) => `${f.id} from ${f.source}`).join("; ")}.`;
           const record = { type: "precedence-unresolved", statements: ids, purpose };
@@ -1275,13 +1270,17 @@ export class InboundGate {
         }
         for (const fact of group) {
           if (fact.id === winner.id || digestOf(value(fact)) === digestOf(value(winner))) continue;
-          this.deps.memory.facts.delete(fact.id);
-          this.deps.memory.precedenceHolds[fact.id] = { ...fact, supersededBy: winner.id };
+          this.deps.memory.holdForPrecedence(fact, {
+            supersededBy: winner.id,
+            ...(fact.admittingDelivery &&
+              winner.digest && {
+                supersedingRevision: {
+                  digest: winner.digest,
+                  ...(winner.admittingDelivery && { receipt: winner.admittingDelivery.receipt }),
+                },
+              }),
+          });
           this.deps.memory.refusals[`statement:${fact.id}`] = "superseded-by-better-source";
-          for (const [scope, items] of Object.entries(this.deps.memory.contexts))
-            this.deps.memory.contexts[scope] = items.map((i) =>
-              i.id === fact.id ? { ...i, accepted: false, supersededBy: winner.id } : i,
-            );
           const record = {
             type: "statement-superseded",
             statement: fact.id,

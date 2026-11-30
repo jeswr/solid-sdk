@@ -46,6 +46,7 @@ const factFields = {
   identifiers: field("strings", "identifiers", true),
   admittedPurpose: field("iri", "admittedPurpose", true),
   supersededBy: field("iri", "supersededBy", true),
+  supersedingRevision: field("open", "supersedingRevision", true),
   disputedWith: field("strings", "disputedWith", true),
   admittingDelivery: field("open", "admittingDelivery", true),
   original: link("node", "original", "OriginalStatement", true),
