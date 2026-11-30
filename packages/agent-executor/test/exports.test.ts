@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 import * as entry0 from "@jeswr/agent-executor";
 import * as entry1 from "@jeswr/agent-executor/testing";
@@ -35,6 +37,8 @@ it.each(entries)("resolves the %s public API", (subpath, target) => {
           "GATE_DECISION_HEADING",
           "MAX_TRANSMISSION_ATTEMPTS",
           "ProposalRefusedError",
+          "approvalPreview",
+          "assertPreviewableText",
           "composeApprovalPreview",
           "createExecutor",
           "createFileTransmissionStore",

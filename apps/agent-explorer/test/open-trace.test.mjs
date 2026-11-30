@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -118,7 +119,9 @@ function openText(setup, input) {
 test("opens the committed engine trace locally with its own configuration and provenance", async () => {
   const setup = await browser();
   assert.match(setup.node("#view").innerHTML, /Open a trace file/);
-  await openText(setup, engine);
+  const { linkedTable, ...local } = JSON.parse(engine);
+  local.linked = JSON.parse(read(`../../../packages/agent-reference/traces/${linkedTable}`));
+  await openText(setup, JSON.stringify(local));
   const { AX, node, requests } = setup;
   const trace = AX.explore.state.trace;
   assert.equal(trace.scenario.id, "mortgage-core");
@@ -331,8 +334,7 @@ test("uses inline RDF and ignores the table URL in a local file", async () => {
   trace.linkedTable = "https://example.invalid/send-my-trace.json";
   trace.traceUrl = "https://example.invalid/another-trace.json";
   await openText(setup, JSON.stringify(trace));
-  assert.doesNotMatch(setup.node("#inspector").innerHTML, /linked RDF views could not be loaded/);
-  assert.equal(setup.node("#phone-host").innerHTML, "");
+  assert.match(setup.node("#trace-status").textContent, /invalid inline RDF table/);
   trace.linked = {
     [key]: {
       what: "policy",
@@ -346,6 +348,24 @@ test("uses inline RDF and ignores the table URL in a local file", async () => {
   assert.match(setup.node("#inspector").innerHTML, /&lt;script&gt;/);
   assert.match(setup.node("#inspector").innerHTML, /Fictional inline policy/);
   assert.deepEqual(setup.requests, []);
+});
+
+test("refuses missing linked views in local files and sessions without a linked table", async () => {
+  const trace = JSON.parse(errand);
+  delete trace.linked;
+  delete trace.linkedTable;
+  trace.events[0].linked = [`sha-256:${"a".repeat(64)}`];
+  for (const schema of ["agent-trace/0.1", "agent-trace/0.2"]) {
+    const stored = JSON.stringify({ ...trace, schema });
+    const file = await browser();
+    await openText(file, stored);
+    const session = await browser("#/explore?local=session", { stored });
+    for (const setup of [file, session]) {
+      assert.match(setup.node("#trace-status").textContent, /invalid inline RDF table/);
+      assert.equal(setup.AX.explore.state.trace, null);
+      assert.deepEqual(setup.requests, []);
+    }
+  }
 });
 
 test("consumes the session key once, opens the trace and converts the hash", async () => {

@@ -161,6 +161,26 @@ npm install            # ignore-scripts=true; @jeswr git deps ship committed dis
 npm run gate           # lint + typecheck + test + build + check:dist
 ```
 
+### Tests in a sandbox (listen and spawn)
+
+Some tests need a listening socket on 127.0.0.1 or a child process, which sandboxes often
+forbid (`EPERM`). The Vitest global setup (`src/test-support/capability-setup.ts`) probes both
+once per run. Each such test declares what it needs with `needs("listen")` or `needs("spawn")`
+from `src/test-support/requires.ts`. When the capability is missing, the test fails before it
+starts, with the probe's reason, for example
+`sandbox forbids listen: EPERM (listen EPERM: operation not permitted 127.0.0.1:0)`.
+The capability reporter then prints one summary of the probe result and every affected test.
+It also lists any other failure or unhandled error that hit a `listen`/`spawn` refusal during
+execution (an undeclared need, or a refusal the probe did not see).
+
+A missing capability fails the run. An operator who knowingly runs in a sandbox can set
+`AWP_TEST_SANDBOXED=1`. When the probe saw a permission denial (`EPERM` or `EACCES`), the
+affected tests are then recorded as skipped with the reason. Any other probe failure, such as
+a listener that never answers or a child that exits nonzero, still fails. The summary lists
+each skipped test as not run, so they must run elsewhere before the change is verified.
+Any value other than unset, empty or `1` is refused. A custom `--reporter` flag
+replaces the configured reporters and so drops the summary, but the per-test messages remain.
+
 GitHub-installable with no build step (committed `dist/`):
 
 ```sh
