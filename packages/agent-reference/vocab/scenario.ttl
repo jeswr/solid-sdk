@@ -1,4 +1,5 @@
 # AUTHORED-BY Codex GPT-6.2 Sol
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 @prefix awps: <https://w3id.org/jeswr/awp/scenario#>.
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
@@ -20,6 +21,21 @@ awps:acceptedJoint a rdf:Property;
     rdfs:comment "Records accepted joint in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdf:List.
+awps:acceptedJointItem a rdf:Property;
+    rdfs:label "accepted joint item";
+    rdfs:comment "The claim kind a holder accepts for joint computation.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:acceptedJointReceivers a rdf:Property;
+    rdfs:label "accepted joint receivers";
+    rdfs:comment "The parties permitted to receive this joint result.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
+awps:acceptedJointCompleteness a rdf:Property;
+    rdfs:label "accepted joint completeness";
+    rdfs:comment "The kind of completeness statement required by holder policy.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
 awps:acceptedLists a rdf:Property;
     rdfs:label "accepted lists";
     rdfs:comment "Records accepted lists in the authored fixture.";
@@ -1069,6 +1085,26 @@ awps:jointSession a rdf:Property;
     rdfs:comment "Records joint session in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
+awps:jointSubject a rdf:Property;
+    rdfs:label "joint subject";
+    rdfs:comment "The subject that each committed input describes.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+awps:jointItem a rdf:Property;
+    rdfs:label "joint item";
+    rdfs:comment "The kind of claim contributed by each holder.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:jointNotBefore a rdf:Property;
+    rdfs:label "joint earliest observation";
+    rdfs:comment "The earliest allowed observation time for inputs.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:dateTime.
+awps:jointCompleteness a rdf:Property;
+    rdfs:label "joint completeness";
+    rdfs:comment "The kind of completeness statement for the session.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
 awps:judgedAgent a rdf:Property;
     rdfs:label "judged agent";
     rdfs:comment "Records judged agent in the authored fixture.";

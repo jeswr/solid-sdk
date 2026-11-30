@@ -489,7 +489,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 950
+    "events": 986
   },
   {
     "file": "cohort-count--branch-1--baseline.json",
@@ -604,7 +604,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 943
+    "events": 965
   },
   {
     "file": "cohort-count--branch-2--baseline.json",
@@ -719,7 +719,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 796
+    "events": 809
   },
   {
     "file": "consent-for-a-child--baseline.json",
@@ -8056,7 +8056,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 695
+    "events": 726
   },
   {
     "file": "platform-income--branch-1--baseline.json",
@@ -8912,7 +8912,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 1243
+    "events": 1284
   },
   {
     "file": "salary-benchmark--branch-1--baseline.json",
@@ -9058,7 +9058,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 139
+    "events": 145
   },
   {
     "file": "sell-a-car--baseline.json",
@@ -9762,7 +9762,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 299
+    "events": 338
   },
   {
     "file": "mortgage-deposit-missing-attestation--baseline.json",
@@ -9792,7 +9792,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 176
+    "events": 196
   },
   {
     "file": "mortgage-income-answer--baseline.json",
@@ -9850,6 +9850,98 @@
     },
     "configuration": "mortgage-claim-local",
     "events": 104
+  },
+  {
+    "file": "mortgage-deposit--wrong-subject--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit--wrong-subject",
+      "title": "Two banks confirm Sam’s total deposit: The signed opening asks about a different applicant",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The party signs a committed input for the fixed session.",
+        "20": "The party sends its signed commitment and encrypted shares.",
+        "21": "The recipient checks the signed contribute message.",
+        "22": "The party sends its signed commitment and encrypted shares.",
+        "23": "The recipient checks the signed contribute message.",
+        "24": "The bank checks every attestation and prepares an encrypted partial.",
+        "25": "The bank sends its partial only to the lender’s computation desk.",
+        "26": "The recipient checks the signed partial message.",
+        "27": "The bank checks every attestation and prepares an encrypted partial.",
+        "28": "The bank sends its partial only to the lender’s computation desk.",
+        "29": "The recipient checks the signed partial message.",
+        "30": "The lender’s computation desk prepares its own partial.",
+        "31": "The lender’s computation desk verifies and signs the total.",
+        "32": "The computation desk releases only the total and its verification evidence to the lender.",
+        "33": "The recipient checks the signed outcome message.",
+        "34": "The lender retains the verified total.",
+        "35": "The admitted total equals the sum of the two balances."
+      }
+    },
+    "configuration": "baseline",
+    "events": 92
+  },
+  {
+    "file": "mortgage-deposit--missing-completeness--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit--missing-completeness",
+      "title": "Two banks confirm Sam’s total deposit: Lantern Bank has no accounts.complete statement",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The party signs a committed input for the fixed session.",
+        "20": "The party sends its signed commitment and encrypted shares.",
+        "21": "The recipient checks the signed contribute message.",
+        "22": "The party sends its signed commitment and encrypted shares.",
+        "23": "The recipient checks the signed contribute message.",
+        "24": "The bank checks every attestation and prepares an encrypted partial.",
+        "25": "The bank sends its partial only to the lender’s computation desk.",
+        "26": "The recipient checks the signed partial message.",
+        "27": "The bank checks every attestation and prepares an encrypted partial.",
+        "28": "The bank sends its partial only to the lender’s computation desk.",
+        "29": "The recipient checks the signed partial message.",
+        "30": "The lender’s computation desk prepares its own partial.",
+        "31": "The lender’s computation desk verifies and signs the total.",
+        "32": "The computation desk releases only the total and its verification evidence to the lender.",
+        "33": "The recipient checks the signed outcome message.",
+        "34": "The lender retains the verified total.",
+        "35": "The admitted total equals the sum of the two balances."
+      }
+    },
+    "configuration": "baseline",
+    "events": 318
   },
   {
     "file": "mortgage-envelope-refusals--baseline.json",
