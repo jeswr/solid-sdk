@@ -1,0 +1,49 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
+import type { EngineHost } from "../host/host.js";
+import type { AuthorizationResult, Authorize, EngineOpenOptions } from "../host/persist.js";
+import type { HostCommands, readHostView } from "./serve.js";
+
+export type Catalogue = Readonly<Record<string, ReturnType<EngineHost["describeProduct"]>>>;
+export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode">;
+export type HostView = ReturnType<typeof readHostView>;
+export type Command = keyof HostCommands;
+export type CommandArgs<K extends Command> = Parameters<HostCommands[K]>;
+export type CommandResult<K extends Command> = Awaited<ReturnType<HostCommands[K]>>;
+
+type Call = {
+  [K in Command]: {
+    type: "call";
+    id: number;
+    command: K;
+    args: CommandArgs<K>;
+    verify: boolean;
+  };
+}[Command];
+
+export type ToHost =
+  | { type: "open"; id: number; options: OpenOptions }
+  | Call
+  | { type: "verification"; id: number; result: AuthorizationResult };
+
+export interface Failure {
+  readonly name: string;
+  readonly message: string;
+}
+
+export type FromHost =
+  | { type: "state"; view: HostView }
+  | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> }
+  | { type: "result"; id: number; value: unknown }
+  | { type: "error"; id: number; error: Failure };
+
+export interface Endpoint<Incoming, Outgoing> {
+  postMessage(message: Outgoing): void;
+  addEventListener(type: "message", listener: (event: MessageEvent<Incoming>) => void): void;
+}
+
+export type HostEndpoint = Endpoint<ToHost, FromHost>;
+export interface ClientEndpoint extends Endpoint<FromHost, ToHost> {
+  addEventListener(type: "message", listener: (event: MessageEvent<FromHost>) => void): void;
+  addEventListener(type: "error" | "messageerror", listener: () => void): void;
+  terminate(): void;
+}

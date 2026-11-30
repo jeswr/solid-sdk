@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
@@ -11,10 +12,12 @@ import { expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
 import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
+import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { STORE_KEY, verifySigningChallenge } from "../src/ui/passkey.js";
 import { TraceControls, traceTransfer } from "../src/ui/screens.js";
 import { validateTrace } from "./helpers/host.js";
 import { assertion, b64url, env, memoryStorage, registration } from "./helpers/passkey.js";
+import { channelWorker } from "./helpers/worker.js";
 
 const typed = "Find me running sneakers under $25 for Project Juniper";
 const budget = 4_000_000;
@@ -63,7 +66,7 @@ it("exports a no-reload session's text instruction without changing the archived
   });
   try {
     await app.engine.ready;
-    await app.engine.setup(app.engine.draftSetup(), simulated);
+    await app.engine.setup(await app.engine.draftSetup(), simulated);
     await app.send("hello");
     const archived = await host?.trace();
     const exported = await app.engine.sessionTrace();
@@ -105,15 +108,19 @@ it("exports all five flows within budget and displays the engine's payment gate 
   const app = new Session({
     demoMode: true,
     commit: "trace-test",
-    openHost: async (options) => {
-      host = await EngineHost.open(options);
-      return host;
-    },
+    openHost: (options) =>
+      WorkerHost.open(
+        channelWorker(async (workerOptions) => {
+          host = await EngineHost.open(workerOptions);
+          return host;
+        }),
+        options,
+      ),
   });
   const { engine } = app;
   try {
     await engine.ready;
-    await engine.setup(engine.draftSetup(), verified);
+    await engine.setup(await engine.draftSetup(), verified);
     const ask = () => {
       const request = engine.getState().pending?.request;
       if (!request) throw new Error("Expected an approval request");
@@ -391,7 +398,7 @@ it("links the blocked card to its own stop when a purchase records two stops wit
   });
   try {
     await engine.ready;
-    await engine.setup(engine.draftSetup(), simulated);
+    await engine.setup(await engine.draftSetup(), simulated);
     await app.choose("p:roadrunner", "size 8, grey", "Roadrunner Lite");
     const trace = await engine.sessionTrace();
     const stops = trace?.events.filter(
@@ -505,7 +512,7 @@ it("uses the admitted payment facts when the receipt's store-written ref points 
   const { engine } = app;
   try {
     await engine.ready;
-    await engine.setup(engine.draftSetup(), simulated);
+    await engine.setup(await engine.draftSetup(), simulated);
     await app.choose("p:roadrunner", "size 8, grey", "Roadrunner Lite");
     const pending = engine.getState().pending?.request;
     if (!pending) throw new Error("Expected a payment approval");

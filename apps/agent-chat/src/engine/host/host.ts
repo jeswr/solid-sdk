@@ -60,6 +60,8 @@ import {
   TRACE_LIMIT,
   type TraceCheckpoint,
 } from "./persist.js";
+import { selectVariant } from "./product-view.js";
+import { ruleViews } from "./rule-views.js";
 import type {
   DisclosureField,
   GateStop,
@@ -364,23 +366,11 @@ export class EngineHost {
 
   mandateRules() {
     if (!this.#installedMandate) return [];
-    return this.#ruleViews(this.#mandate);
-  }
-
-  #ruleViews({ autonomous, withApproval }: OwnerMandate) {
-    return [autonomous, withApproval].flatMap((policy, index) =>
-      (policy?.permissions ?? []).map(({ id, action, target, constraints }) => ({
-        id,
-        action,
-        target,
-        constraints,
-        asks: index === 1,
-      })),
-    );
+    return ruleViews(this.#mandate);
   }
 
   draftRules(draft: MandateDrafts) {
-    return this.#ruleViews(draft.mandate);
+    return ruleViews(draft.mandate);
   }
 
   async exportRecords() {
@@ -1771,10 +1761,7 @@ export class EngineHost {
   }
 
   chooseVariant(id: string, variant?: string): string {
-    const product = productById(id);
-    const selected = variant ?? product.variants[0];
-    if (!selected || !product.variants.includes(selected)) throw new Error("invalid variant");
-    return selected;
+    return selectVariant(productById(id).variants, variant);
   }
 
   describeProduct(id: string) {

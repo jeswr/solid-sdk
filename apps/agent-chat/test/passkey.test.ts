@@ -686,7 +686,7 @@ async function askForSocks(now = () => NOW) {
   const session = new Session({ now });
   const { engine } = session;
   await engine.ready;
-  await engine.setup(engine.draftSetup(), verified);
+  await engine.setup(await engine.draftSetup(), verified);
   await session.send("Buy socks");
   const request = engine.getState().pending?.request;
   if (!request) throw new Error("No question to answer");

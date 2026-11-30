@@ -1,10 +1,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { build, type Plugin } from "vite";
 import { expect, it, vi } from "vitest";
+import { WorkerHost } from "../src/engine/worker/proxy.js";
+import { bundledWorker } from "./helpers/worker.js";
+import { timeDemoFlows } from "./helpers/worker-timing.js";
 
 const hostMarker = "The shopping session is open in another tab.";
 const forbidden = /browser-external|async_hooks|agent-reference test key|test-double/;
@@ -81,15 +85,25 @@ it("keeps the pages engine out of startup and packages the artifact as a single 
         { key: "Content-Security-Policy", value: `${policy}; frame-ancestors 'none'` },
       ]),
     });
-    expect(readFileSync(join(pages, entry), "utf8")).not.toContain(hostMarker);
+    const entrySource = readFileSync(join(pages, entry), "utf8");
+    expect(entrySource).not.toContain(hostMarker);
     const hosts = chunks.filter((chunk) =>
       readFileSync(join(assetDir, chunk), "utf8").includes(hostMarker),
     );
-    expect(hosts).toHaveLength(1);
-    const [host] = hosts;
-    if (!host) throw new Error("Expected a separate host chunk");
-    const hostBytes = statSync(join(assetDir, host)).size;
+    expect(hosts).toHaveLength(2);
+    const workerName = entrySource.match(
+      /new Worker\(new URL\("\/solid-sdk\/agent-chat\/assets\/([^"]+\.js)"/,
+    )?.[1];
+    if (!workerName) throw new Error("Expected a base-aware module worker URL");
+    expect(entrySource).toMatch(/new Worker\(new URL\([^)]*\),\{type:"module"\}\)/);
+    expect(hosts).toContain(workerName);
+    const workerPath = join(assetDir, workerName);
+    const workerBytes = statSync(workerPath).size;
+    const fallback = hosts.find((name) => name !== workerName);
+    if (!fallback) throw new Error("Expected a separate fallback host chunk");
+    const hostBytes = statSync(join(assetDir, fallback)).size;
     expect(hostBytes).toBeLessThanOrEqual(hostBudget);
+    expect(workerBytes).toBeLessThanOrEqual(hostBudget);
     for (const file of readdirSync(assetDir))
       expect(readFileSync(join(assetDir, file), "utf8"), file).not.toMatch(forbidden);
 
@@ -121,9 +135,16 @@ it("keeps the pages engine out of startup and packages the artifact as a single 
     expect(artifactPolicy).toBe(
       policy
         ?.replace("script-src 'self'", `script-src 'self' ${inlineSource("script")}`)
-        .replace("style-src 'self'", `style-src 'self' ${inlineSource("style")}`),
+        .replace("style-src 'self'", `style-src 'self' ${inlineSource("style")}`)
+        .replace("worker-src 'self'", "worker-src 'self' blob:"),
     );
     expect(html).toContain(hostMarker);
+    const artifactScript = html.match(
+      /<script type="module" data-errand-artifact>([\s\S]+?)<\/script>/,
+    )?.[1];
+    if (!artifactScript) throw new Error("Expected the script used as the blob worker source");
+    expect(artifactScript).toContain("createObjectURL(new Blob");
+    expect(artifactScript).toMatch(/new Worker\([^,]+,\{type:"module"\}\)/);
     const inlinerProbe = html.match(/errandInlinerTest\s*=\s*["'][^"']+["']/)?.[0];
     expect(inlinerProbe).toContain("<\\x21--<script><\\/script>");
     expect(inlinerProbe).not.toContain("<!--<script>");
@@ -135,9 +156,37 @@ it("keeps the pages engine out of startup and packages the artifact as a single 
     expect(artifactBytes).toBeLessThanOrEqual(artifactBudget);
     console.table({
       entry: statSync(join(pages, entry)).size,
-      host: hostBytes,
+      fallback: hostBytes,
+      worker: workerBytes,
       artifact: artifactBytes,
     });
+
+    const artifactModule = join(out, "artifact-worker.mjs");
+    writeFileSync(artifactModule, artifactScript);
+    const artifactHost = await WorkerHost.open(bundledWorker(pathToFileURL(artifactModule).href), {
+      commit: "bundle-test-commit",
+      demoMode: true,
+    });
+    try {
+      await artifactHost.setMandate(await artifactHost.mandateDraft());
+      expect(artifactHost.hasMandate).toBe(true);
+      expect(await artifactHost.tools.explainRules()).toEqual([]);
+    } finally {
+      await artifactHost.close();
+    }
+
+    const before = await timeDemoFlows();
+    const after = await timeDemoFlows((options) =>
+      WorkerHost.open(bundledWorker(pathToFileURL(workerPath).href), options),
+    );
+    console.table(
+      Object.fromEntries(
+        Object.entries(before).map(([flow, ms]) => [
+          flow,
+          { "Main-thread host gap (ms)": ms, "Worker host gap (ms)": after[flow] },
+        ]),
+      ),
+    );
   } finally {
     vi.unstubAllEnvs();
     rmSync(out, { recursive: true, force: true });

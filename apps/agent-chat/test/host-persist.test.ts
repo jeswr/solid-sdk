@@ -41,9 +41,11 @@ import {
 } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { indexedDbEngineStorage, type PeerEvent, type SavedChat } from "../src/engine/storage.js";
+import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
 import { Activity } from "../src/ui/screens.js";
 import { approval, faceCheck } from "./helpers/host.js";
+import { channelWorker } from "./helpers/worker.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
 type MutableCheckpoint = {
@@ -492,7 +494,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const first = open();
     await first.engine.ready;
     const authorize = f.options.authorize;
-    const draft = first.engine.draftSetup();
+    const draft = await first.engine.draftSetup();
     expect(first.engine.setupRules(draft)).not.toHaveLength(0);
     await first.engine.setup(draft, authorize);
     const oldChat = first.engine.getState().activeChat;
@@ -539,7 +541,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const open = () => new Session({ ...f.options, peers: f.peers(), demoMode: true });
     const writer = open();
     await writer.engine.ready;
-    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.engine.setup(await writer.engine.draftSetup(), f.options.authorize);
     await writer.send("Hello Errand");
     const follower = open();
     await follower.engine.ready;
@@ -562,6 +564,61 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     await follower.engine.close();
   });
 
+  it("restores a worker session and accepts Stop from the read-only tab before handover", async () => {
+    const f = fixture(new Date().toISOString());
+    const create = () =>
+      new Session({
+        ...f.options,
+        demoMode: true,
+        openHost: (options) =>
+          WorkerHost.open(
+            channelWorker((workerOptions) =>
+              EngineHost.open({
+                ...workerOptions,
+                storage: f.options.storage,
+                peers: f.peers(),
+                now: f.options.now,
+              }),
+            ),
+            options,
+          ),
+      });
+    const first = create();
+    await first.engine.ready;
+    await first.engine.setup(await first.engine.draftSetup(), f.options.authorize);
+    await first.send("Hello Errand");
+    const deviceKid = first.engine.getState().deviceKid;
+    await first.engine.close();
+
+    const writer = create();
+    await writer.engine.ready;
+    const reader = create();
+    try {
+      await reader.engine.ready;
+      expect(writer.engine.getState()).toMatchObject({ readOnly: false, deviceKid });
+      expect(reader.engine.getState()).toMatchObject({ readOnly: true, deviceKid });
+      expect(await reader.engine.sessionTrace()).toBeUndefined();
+      await reader.engine.stop();
+      await vi.waitFor(() => expect(writer.engine.getState().stopped).toBe(true), {
+        timeout: 30_000,
+      });
+      await writer.engine.close();
+      await vi.waitFor(() => expect(reader.engine.getState().readOnly).toBe(false), {
+        timeout: 30_000,
+      });
+      expect(reader.engine.getState().stopped).toBe(true);
+      expect(reader.engine.getState().chats[0]?.messages).toContainEqual(
+        expect.objectContaining({ text: "Hello Errand" }),
+      );
+      expect((await reader.engine.sessionTrace())?.events).toContainEqual(
+        expect.objectContaining({ chat: { who: "principal", text: "Hello Errand" } }),
+      );
+    } finally {
+      await writer.engine.close();
+      await reader.engine.close();
+    }
+  });
+
   it.each([
     false,
     true,
@@ -582,7 +639,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const app = open();
     try {
       await app.engine.ready;
-      await app.engine.setup(app.engine.draftSetup(), f.options.authorize);
+      await app.engine.setup(await app.engine.draftSetup(), f.options.authorize);
       await app.send("Hello Errand");
       expect(await app.engine.sessionTrace()).toBeDefined();
       const sample = vi.fn<SampleFn>(async (_input, { tools }) => {
@@ -636,7 +693,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     let follower: Session | undefined;
     try {
       await writer.engine.ready;
-      await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+      await writer.engine.setup(await writer.engine.draftSetup(), f.options.authorize);
       await writer.send("Hello Errand");
       follower = new Session({
         ...f.options,
@@ -678,7 +735,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     let follower: Session | undefined;
     try {
       await writer.engine.ready;
-      await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+      await writer.engine.setup(await writer.engine.draftSetup(), f.options.authorize);
       await writer.send("Hello Errand");
       expect((await writer.engine.sessionTrace())?.events.length).toBeGreaterThan(0);
       follower = open();
@@ -734,7 +791,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     });
     const { engine } = writer;
     await engine.ready;
-    await engine.setup(engine.draftSetup(), f.options.authorize);
+    await engine.setup(await engine.draftSetup(), f.options.authorize);
     const sawReply = deferred();
     const published: SavedChat[] = [];
     const unsubscribe = engine.subscribe(() => {
@@ -801,7 +858,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     });
     const { engine } = app;
     await engine.ready;
-    await engine.setup(engine.draftSetup(), f.options.authorize);
+    await engine.setup(await engine.draftSetup(), f.options.authorize);
     const published: ReturnType<typeof engine.getState>[] = [];
     const unsubscribe = engine.subscribe(() => published.push(engine.getState()));
     const sending = app.send("Buy socks");
@@ -852,7 +909,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       peers: f.peers(),
     });
     await engine.ready;
-    await engine.setup(engine.draftSetup(), f.options.authorize);
+    await engine.setup(await engine.draftSetup(), f.options.authorize);
     const chatId = engine.getState().activeChat;
     saveChat.mockRejectedValueOnce(new Error("Disk write failed"));
     try {
@@ -886,7 +943,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       new Session({ ...f.options, storage, peers: f.peers(), demoMode: true });
     const writer = open();
     await writer.engine.ready;
-    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.engine.setup(await writer.engine.draftSetup(), f.options.authorize);
     await writer.send("Old fictional chat");
     const handoverRead = deferred();
     let pauseLoad = false;
@@ -923,7 +980,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       stopped: false,
     });
     writer.engine.newChat();
-    await writer.engine.setup(writer.engine.draftSetup(), f.options.authorize);
+    await writer.engine.setup(await writer.engine.draftSetup(), f.options.authorize);
     await writer.send("help before closing");
     loadChat.mockClear();
     pauseLoad = true;
@@ -1911,7 +1968,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
   it("keeps model-supplied JavaScript and HTML inert as text", async () => {
     const session = new Session({ demoMode: true });
     await session.engine.ready;
-    await session.engine.setup(session.engine.draftSetup(), async (_b, _k, challenge) => ({
+    await session.engine.setup(await session.engine.draftSetup(), async (_b, _k, challenge) => ({
       status: "verified",
       challenge,
     }));
@@ -2029,7 +2086,7 @@ describe("Errand cutover regressions", () => {
     });
     await engine.ready;
     engine.setLiveAvailable(true);
-    await engine.setup(engine.draftSetup(), f.options.authorize);
+    await engine.setup(await engine.draftSetup(), f.options.authorize);
     engine.push(engine.getState().activeChat, { type: "text", role: "user", text: "Before reset" });
     await engine.flushPersistence();
     const old = f.savedRow()[1].snapshot.principal.kid;
@@ -2143,7 +2200,7 @@ describe("Errand cutover regressions", () => {
     const f = fixture();
     const { engine } = new Session({ ...f.options, peers: f.peers() });
     await engine.ready;
-    await engine.setup(engine.draftSetup(), f.options.authorize);
+    await engine.setup(await engine.draftSetup(), f.options.authorize);
     const tools = engine.tools(engine.getState().activeChat, engine.signal);
     expect(await tools.applyForDecision("org:north")).toBe("face-check");
     const face = required(engine.getState().pending);

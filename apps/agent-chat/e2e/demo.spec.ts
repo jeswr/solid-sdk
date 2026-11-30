@@ -354,7 +354,7 @@ test("paints before loading the host, retries, and hands over the downloaded tra
     allowHost = resolve;
   });
   let rejected = false;
-  await page.route("**/src/engine/host/host.ts*", async (route) => {
+  await page.context().route("**/src/engine/worker/entry.ts*", async (route) => {
     if (rejected) {
       await route.continue();
     } else {

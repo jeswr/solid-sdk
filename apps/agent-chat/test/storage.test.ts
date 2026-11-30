@@ -10,7 +10,7 @@ it("works in memory if IndexedDB throws on open", async () => {
   const { engine } = new Session({ storage: indexedDbEngineStorage(false, { open }) });
   await engine.ready;
   expect(engine.getState().storageNotice).toBe("This session will not be kept.");
-  await engine.setup(engine.draftSetup(), async (_bytes, _kind, challenge) => ({
+  await engine.setup(await engine.draftSetup(), async (_bytes, _kind, challenge) => ({
     status: "verified",
     challenge,
   }));
