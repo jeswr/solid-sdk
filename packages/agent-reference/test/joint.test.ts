@@ -257,6 +257,20 @@ it("resumes durable holder state with signed attestations after restart", async 
       session: f.made.session,
       ruleDigest: f.made.ruleDigest,
     };
+    // A signed question is required, and an altered or malformed one is refused (60-25, 60-28).
+    expect(await holder.receive(ctx, "urn:op:joint:open", open)).toEqual({
+      ok: false,
+      reason: "rule-not-accepted",
+    });
+    for (const altered of [
+      { ...fixed.question, rule: "urn:wrong-rule" },
+      { ...fixed.question, receiver: "urn:wrong-receiver" },
+      "malformed question",
+      [fixed.question],
+    ])
+      expect(
+        await holder.receive(ctx, "urn:op:joint:open", { ...open, question: altered }),
+      ).toEqual({ ok: false, reason: "rule-not-accepted" });
     expect(
       await holder.receive(ctx, "urn:op:joint:open", { ...open, question: fixed.question }),
     ).toEqual({ ok: true });

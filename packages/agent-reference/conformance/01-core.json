@@ -222,6 +222,15 @@
       "bead": "sst-ans.119"
     },
     {
+      "id": "CORE-M-12",
+      "status": "partly",
+      "code": ["src/core/conversation.ts", "src/runtime/agent.ts"],
+      "tests": ["test/inbound-closing.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The conversation core rejects a refuse, unsupported or indeterminate notice whose ref does not name a message the recipient sent in that conversation, and leaves the conversation unchanged; no committed trace shows the rejection yet."
+    },
+    {
       "id": "CORE-C-1",
       "status": "met",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
