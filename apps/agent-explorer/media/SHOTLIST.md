@@ -41,7 +41,7 @@ Open `#/explore?scenario=mortgage-main&config=baseline&step=10&seq=195&level=che
 
 ## Payment as a contract
 
-Open `#/explore?scenario=mortgage-main&config=baseline&step=30&seq=476&level=checks&present=1`. Show the amount check and click **Next** for the payee check. Keep the **Payment, settled by** row in frame.
+Open `#/explore?scenario=mortgage-main&config=baseline&step=30&seq=481&level=checks&present=1`. Show the amount check and click **Next** for the payee check. Keep the **Payment, settled by** row in frame.
 
 “Sam has agreed to pay for a valuation. Before sending the order, the gate checks the amount and payee against that agreement.”
 
