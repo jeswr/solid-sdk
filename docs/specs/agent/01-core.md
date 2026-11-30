@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
 # Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
@@ -181,6 +182,9 @@ treats them.
   request MUST belong to the same conversation as the delivery. An answered request can receive
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
   challenge. Binding structured deliveries is tracked in sst-ans.119.
+- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
+  the recipient sent in the same conversation. If the reference fails this check, the recipient
+  MUST reject the notice as `protocol-violation` and leave the conversation unchanged.
 
 ## 5. The checks
 

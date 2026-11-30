@@ -202,7 +202,7 @@ export const CORE_CONTENT_VOCABULARY: ContentVocabulary = {
   outcome: { type: "code", values: ["completed", "not-executed", "uncertain"] },
 };
 
-/** A peer can advertise configurations from a newer registry in a closing notice. */
+/** Filter an admitted peer list to local configuration IDs, preserving its order. */
 export function peerConfigurationNotice(
   message: AnyMessage,
 ): Extract<AnyMessage, { kind: "refuse" | "unsupported" | "indeterminate" }> | undefined {
