@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -4266,6 +4267,13 @@ async function runPath(
         break;
       }
       case "message":
+        if (step.kind === "refuse") {
+          if (Object.keys(step.body).length || step.intent || step.evidence.length)
+            throw new Error(`${step.id}: a scripted withdrawal takes no body, intent or evidence`);
+          result = await runtime.withdrawOffer(template<Iri>(step.conversation));
+          enqueue(step.agent, result as StepResult);
+          break;
+        }
         try {
           result = await runtime.sendMessage(template<Iri>(step.conversation), {
             kind: step.kind,

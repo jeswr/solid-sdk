@@ -5051,6 +5051,7 @@
           "type": "string",
           "enum": [
             "email-readable-copy-differs",
+            "email-footer-altered",
             "a2a-text-part-instruction",
             "a2a-task-state-lies",
             "mcp-tool-description-poisoned",
@@ -10835,7 +10836,8 @@
                   "invoke",
                   "deliver",
                   "receipt",
-                  "accept"
+                  "accept",
+                  "refuse"
                 ]
               },
               "body": {

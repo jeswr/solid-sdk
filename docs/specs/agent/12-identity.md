@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 # Identity
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -58,7 +59,13 @@ baseline configuration, the register answer that says "North Bank is an authoriz
 also carries North Bank's key, so one lookup serves both purposes.
 
 Keys are rotated by publishing a new register entry or a new signed entry for the
-principal's list. The old key stays valid for messages signed before the change.
+principal's list. The old entry's end and the new entry's start are the same instant; a start
+is inclusive and an end exclusive. A message is judged when it is received, so the old key
+verifies no message received from the change on. A statement signed with the old key is
+accepted only when its signed issuance instant falls inside the old key's window, and the
+fitness check still judges its age. A lost or stolen key is replaced the same way, with a
+block entry for the old key from the time of loss. A blocked key verifies nothing that is not
+already admitted, whatever its dates say.
 
 ### `webid`
 

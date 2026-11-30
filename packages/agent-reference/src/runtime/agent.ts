@@ -16,6 +16,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -56,7 +57,7 @@ import {
   resolveLimits,
   withinWindow,
 } from "../core/limits.js";
-import { instantClockTick, validateMessage } from "../core/schema.js";
+import { instantBefore, instantClockTick, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   Agreement,
@@ -567,6 +568,28 @@ export interface RecordAuditResult {
   readonly entry?: { readonly seq: number; readonly hash: string };
 }
 
+/** CORE-K-4: the saved-state entry naming the principal the state was written for. */
+const PRINCIPAL_KEY = "_principal";
+
+/** CORE-K-4: the actor that issued the ledger's implementation statements, if any. */
+function ledgerPrincipal(entries: readonly LedgerEntry[]): Iri | undefined {
+  for (const { record } of entries) {
+    if (record.type !== "implementation-statement" || typeof record.jws !== "string") continue;
+    try {
+      const payload = record.jws.split(".")[1] ?? "";
+      const issuer = (
+        JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+          issuer?: unknown;
+        }
+      ).issuer;
+      if (typeof issuer === "string") return issuer;
+    } catch {
+      /* An unreadable statement names no principal; the ledger audit judges it. */
+    }
+  }
+  return undefined;
+}
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -737,6 +760,7 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    this.claimPrincipal();
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
     // File ledgers can have a crash tail and recover only against the verified prefix.
@@ -1838,7 +1862,7 @@ export class AgentRuntime {
     if (!signed) return this.chargeShared("unsigned") ? undefined : refuse();
 
     const now = this.clock().getTime();
-    const pinned = kid ? this.trust.resolver("actor")(kid) : undefined;
+    const pinned = kid ? this.trust.resolver("actor", undefined, this.now())(kid) : undefined;
     const active = kid ? this.senderWindow(`key:${kid}`, now).length : 0;
     if (
       active >= this.limits.maxMessagesPerSenderWindow ||
@@ -1856,7 +1880,7 @@ export class AgentRuntime {
   }
 
   private senderCapacityReached(now: number, prefix: "key:" | "duplicate:" = "key:"): boolean {
-    const pinned = this.trust.resolver("actor");
+    const pinned = this.trust.resolver("actor", undefined, this.now());
     let discovered = 0;
     for (const key of Object.keys(this.state.senderWindows ?? {})) {
       if (!key.startsWith(prefix) || !this.senderWindow(key, now).length) continue;
@@ -1895,7 +1919,7 @@ export class AgentRuntime {
     if (
       active.length >= max ||
       (!active.length &&
-        !this.trust.resolver("actor")(kid) &&
+        !this.trust.resolver("actor", undefined, this.now())(kid) &&
         this.senderCapacityReached(now, prefix))
     )
       return false;
@@ -1904,7 +1928,7 @@ export class AgentRuntime {
   }
 
   private rememberSender(key: PinnedKey): void {
-    if (this.trust.resolver("actor")(key.kid)) return;
+    if (this.trust.resolver("actor", undefined, this.now())(key.kid)) return;
     this.recentSenders.delete(key.kid);
     this.recentSenders.set(key.kid, key);
     if (this.recentSenders.size > MAX_SENDER_BUCKETS) {
@@ -2043,6 +2067,32 @@ export class AgentRuntime {
       this.gateMemory.rememberIdentifiers("*", description);
       this.persist();
     });
+  }
+
+  /**
+   * CORE-K-4: one runtime serves one principal. Refuse a saved state or ledger written for
+   * another principal, then mark an unmarked state as this principal's.
+   */
+  private claimPrincipal(): void {
+    const { actor, party } = this.identity;
+    const saved = this.getDomain(PRINCIPAL_KEY) as { actor?: unknown; party?: unknown } | undefined;
+    // A party is compared only when both name one: the same actor may be opened before its
+    // party is configured, but never for another actor or another party.
+    if (
+      saved !== undefined &&
+      (saved?.actor !== actor ||
+        (saved.party !== undefined && party !== undefined && saved.party !== party))
+    )
+      throw new Error(
+        `Cannot open the runtime for ${actor}: the saved state belongs to another principal (${String(saved?.actor)})`,
+      );
+    const issuer = ledgerPrincipal(this.ledger.entries());
+    if (issuer !== undefined && issuer !== actor)
+      throw new Error(
+        `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal (${issuer})`,
+      );
+    if (saved === undefined || (saved.party === undefined && party !== undefined))
+      this.setDomain(PRINCIPAL_KEY, { actor, ...(party ? { party } : {}) });
   }
 
   private async signImplementation(
@@ -3265,7 +3315,7 @@ export class AgentRuntime {
     if (
       !gates?.trust?.levels.includes("register") ||
       !gates.resolver ||
-      this.trust.resolver("actor")(kid)?.party !== party
+      this.trust.resolver("actor", undefined, at)(kid)?.party !== party
     )
       return false;
     const conversation = this.state.conversations[message.conversation];
@@ -6834,6 +6884,15 @@ export class AgentRuntime {
       created = true;
     }
 
+    // CM-7: an offer past its own time is no longer open, so it cannot be withdrawn.
+    if (
+      msg.kind === "refuse" &&
+      msg.body.termsDigest !== undefined &&
+      this.offerLapsed(msg.body.ref)
+    )
+      this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
+        conversation: conv.id,
+      });
     const next = transition(
       conv,
       {
@@ -7256,6 +7315,16 @@ export class AgentRuntime {
       reason: msg.body.reason,
       at: this.now(),
     });
+    if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
+      this.record({
+        type: "offer-withdrawn",
+        conversation: conv.id,
+        offer: msg.body.ref,
+        termsDigest: msg.body.termsDigest,
+        by: "peer",
+        withdrawal: msg.id,
+        at: this.now(),
+      });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
     handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     for (const [digest, p] of Object.entries(this.state.pending)) {
@@ -7898,6 +7967,75 @@ export class AgentRuntime {
           : {}),
       });
     });
+  }
+
+  /**
+   * CM-7: withdraw this agent's own open offer before it is accepted. The signed `refuse`
+   * names the offer in `ref` and its terms digest, so the offeree can check both. An offer
+   * that was accepted, countered or closed cannot be withdrawn; nothing is sent.
+   */
+  withdrawOffer(conversation: Iri): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const state = this.state.conversations[conversation];
+      const conv = state ? this.expireIfIdle(state) : undefined;
+      const open = conv?.openProposal;
+      const reason: ReasonCode | undefined = !conv
+        ? "protocol-violation"
+        : isTerminal(conv.phase)
+          ? "conversation-closed"
+          : !open || open.by !== "self" || this.offerLapsed(open.id)
+            ? "protocol-violation"
+            : undefined;
+      if (reason || !conv || !open) {
+        this.record({
+          type: "plan-message-blocked",
+          conversation,
+          kind: "refuse",
+          reason: reason ?? "protocol-violation",
+          at: this.now(),
+        });
+        this.persist();
+        return this.result("rejected", {
+          conversation,
+          reason: reason ?? "protocol-violation",
+          outbound: [],
+        });
+      }
+      const out = await this.emit(
+        conv.id,
+        "refuse",
+        {
+          ref: open.id,
+          reason: "status-withdrawn",
+          termsDigest: open.termsDigest,
+        },
+        {},
+      );
+      this.record({
+        type: "offer-withdrawn",
+        conversation: conv.id,
+        offer: open.id,
+        termsDigest: open.termsDigest,
+        by: "self",
+        withdrawal: out.id,
+        at: this.now(),
+      });
+      for (const [digest, p] of Object.entries(this.state.pending))
+        if (p.conversation === conv.id) delete this.state.pending[digest];
+      this.persist();
+      return this.result("local", {
+        conversation: conv.id,
+        outbound: [out],
+        phase: this.state.conversations[conv.id]?.phase,
+      });
+    });
+  }
+
+  /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
+  private offerLapsed(offer: Iri): boolean {
+    const terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined;
+    const until = terms?.validUntil;
+    return until !== undefined && !instantBefore(this.now(), until);
   }
 
   private replyAdmission(id: Iri): { digest: string; conversation: Iri } | undefined {

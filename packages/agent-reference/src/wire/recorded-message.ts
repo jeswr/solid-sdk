@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /** Original full-document proofs carried inside payment contracts and record disclosures. */
 
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -30,7 +31,11 @@ export async function verifyRecordedMessage(
   trust: TrustStore,
   ownKey?: (kid: string) => PinnedKey | undefined,
 ) {
-  const resolveActor = (kid: string) => trust.resolver("actor")(kid) ?? ownKey?.(kid);
+  // ID-5: a recorded message is judged at the instant it says it was created, checked below.
+  const resolveActor = (kid: string) => trust.resolverAnyTime("actor")(kid) ?? ownKey?.(kid);
+  const inWindow = (kid: string, createdAt: unknown) =>
+    !trust.resolverAnyTime("actor")(kid) ||
+    (typeof createdAt === "string" && trust.keyValidAt(kid, createdAt));
   if (proof.startsWith(PREFIX)) {
     try {
       if (proof.length > CAP) return undefined;
@@ -49,9 +54,9 @@ export async function verifyRecordedMessage(
       const resolve = (id: string) => resolveActor(id.replace(/^urn:awp:key:/, ""));
       const checked = await verifyMessagePacket(packet, { suite, resolve });
       const pinned = checked.ok && checked.kid ? resolve(checked.kid) : undefined;
-      return checked.ok && pinned
-        ? { message: new MessageNode(checked.root, checked.dataset).live, pinned }
-        : undefined;
+      if (!checked.ok || !pinned) return undefined;
+      const message = new MessageNode(checked.root, checked.dataset).live;
+      return inWindow(pinned.kid, message.createdAt) ? { message, pinned } : undefined;
     } catch {
       return undefined;
     }
@@ -64,7 +69,7 @@ export async function verifyRecordedMessage(
   });
   if (checked.outcome !== "valid") return undefined;
   const parsed = validateMessage(checked.payload);
-  return parsed.ok
+  return parsed.ok && inWindow(checked.pinned.kid, parsed.message.createdAt)
     ? { message: MessageNode.toNode(parsed.message).live, pinned: checked.pinned }
     : undefined;
 }

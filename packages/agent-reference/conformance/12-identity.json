@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38)",
   "schema": "agent-conformance/0.1",
   "document": "12-identity.md",
   "requirements": [
@@ -33,20 +33,39 @@
     {
       "id": "ID-4",
       "status": "partly",
-      "code": ["src/mechanisms/trust.ts", "src/standins/webid.ts", "src/standins/did.ts"],
-      "tests": ["test/capabilities.test.ts", "test/webid.test.ts", "test/did.test.ts"],
+      "code": [
+        "src/mechanisms/trust.ts",
+        "src/gates/inbound.ts",
+        "src/standins/webid.ts",
+        "src/standins/did.ts"
+      ],
+      "tests": [
+        "test/key-rotation.test.ts",
+        "test/capabilities.test.ts",
+        "test/webid.test.ts",
+        "test/did.test.ts"
+      ],
       "traces": ["mortgage-main--identity-webid.json", "mortgage-main--identity-did.json"],
-      "reasons": [],
-      "note": "Pinned keys can carry validity windows, but no published trace demonstrates key rotation or replacement after loss."
+      "reasons": ["unknown-key"],
+      "note": "Pinned keys now carry start-inclusive, end-exclusive windows and block entries, and tests show rotation at the exact change instant and replacement after loss, but no published trace shows a rotation (the scenario schema cannot express one) and enforcing a stated lifetime on entries without validUntil is a profile choice not yet made."
     },
     {
       "id": "ID-5",
       "status": "partly",
-      "code": ["src/mechanisms/trust.ts", "src/gates/common.ts"],
-      "tests": ["test/capabilities.test.ts", "test/authenticity-origin-proofs.test.ts"],
+      "code": [
+        "src/mechanisms/trust.ts",
+        "src/mechanisms/statements.ts",
+        "src/wire/recorded-message.ts",
+        "src/gates/common.ts"
+      ],
+      "tests": [
+        "test/key-rotation.test.ts",
+        "test/capabilities.test.ts",
+        "test/authenticity-origin-proofs.test.ts"
+      ],
       "traces": [],
-      "reasons": [],
-      "note": "Validity windows support time-scoped pins, but evidence does not show historical verification with the retired key."
+      "reasons": ["unknown-key"],
+      "note": "Statements and recorded messages are verified with the key valid at their signed issuance or creation instant, as the tests show, but no published trace shows a retired key verifying a past statement."
     },
     {
       "id": "ID-6",

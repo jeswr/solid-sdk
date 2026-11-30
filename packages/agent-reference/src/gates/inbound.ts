@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 
 import {
@@ -525,8 +526,11 @@ export class InboundGate {
       const fetched = webId?.ok ? webId.key : undefined;
       const resolve = (id: string) => {
         const kid = id.replace(/^urn:awp:key:/, "");
-        if (fetched) return kid === fetched.kid ? fetched : undefined;
-        return this.deps.trust.resolver("actor")(kid);
+        // CORE-K-3: a blocked key beats a resolved identity document. ID-4: a pinned key is
+        // judged at receipt, so a retired key verifies no message received after the change.
+        if (fetched)
+          return kid === fetched.kid && !this.deps.trust.keyBlocked(kid) ? fetched : undefined;
+        return this.deps.trust.resolver("actor", undefined, at)(kid);
       };
       const checked = await verifyMessagePacket(wire, {
         suite,
@@ -609,8 +613,9 @@ export class InboundGate {
       const webIdKey = webId?.ok ? webId.key : undefined;
       const v = await verifyCompact(w.jws, {
         resolve: webIdKey
-          ? (kid) => (kid === webIdKey.kid ? webIdKey : undefined)
-          : this.deps.trust.resolver("actor"),
+          ? (kid) =>
+              kid === webIdKey.kid && !this.deps.trust.keyBlocked(kid) ? webIdKey : undefined
+          : this.deps.trust.resolver("actor", undefined, at),
         typ: TYP.message,
         allowedAlgs: ["EdDSA", "ES256"],
         limits,

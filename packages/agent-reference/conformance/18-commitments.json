@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38)",
   "schema": "agent-conformance/0.1",
   "document": "18-commitments.md",
   "requirements": [
@@ -65,14 +65,26 @@
       "id": "CM-7",
       "status": "partly",
       "code": [
-        "src/mechanisms/agreements.ts",
         "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/mechanisms/agreements.ts",
         "src/wire/agreement-credential.ts"
       ],
-      "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
-      "traces": ["home-purchase--baseline.json"],
-      "reasons": [],
-      "note": "The multi-party mechanism has withdrawal, end and replacement operations, but ordinary bilateral offer withdrawal and cooling-off terms lack demonstrated support."
+      "tests": [
+        "test/offer-withdrawal.test.ts",
+        "test/behaviour-scenarios.test.ts",
+        "test/agreements.test.ts",
+        "test/agreement-credential.test.ts"
+      ],
+      "traces": [
+        "mortgage-offer-withdrawn--baseline.json",
+        "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+        "home-purchase--baseline.json"
+      ],
+      "reasons": ["conversation-closed", "protocol-violation"],
+      "note": "Bilateral offer withdrawal is implemented and traced, and end and replace have two-party tests, but a new propose naming the agreement it replaces is not implemented and no vocabulary term states a cooling-off right in the terms."
     },
     {
       "id": "CM-8",

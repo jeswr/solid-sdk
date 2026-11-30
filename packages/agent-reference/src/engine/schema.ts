@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
@@ -580,7 +581,9 @@ const step = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("message"),
     conversation: json,
-    kind: z.enum(["invoke", "deliver", "receipt", "accept"]),
+    // A scripted `refuse` is the offeror's withdrawal of its own open offer (CM-7). The
+    // runtime builds its body from the open offer, so `body` must be empty.
+    kind: z.enum(["invoke", "deliver", "receipt", "accept", "refuse"]),
     body: object,
     intent: object.optional(),
     evidence: strings.default([]),
@@ -874,6 +877,7 @@ export const scenarioSchema = z.strictObject({
       fault: z
         .enum([
           "email-readable-copy-differs",
+          "email-footer-altered",
           "a2a-text-part-instruction",
           "a2a-task-state-lies",
           "mcp-tool-description-poisoned",

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Claude Opus 5.5
 /**
@@ -105,7 +106,14 @@ const bodies = {
     selection: jsonObject.optional(),
     agreement: id,
   }),
-  refuse: z.strictObject({ ref: id, reason, detail, accepted: acceptedConfigurations }),
+  // CM-7: an offeror withdraws its own open offer by naming the offer's terms digest.
+  refuse: z.strictObject({
+    ref: id,
+    reason,
+    detail,
+    accepted: acceptedConfigurations,
+    termsDigest: z.string().max(128).optional(),
+  }),
   // CORE-M-8: a challenge says what would satisfy it.
   challenge: z.strictObject({
     ref: id,

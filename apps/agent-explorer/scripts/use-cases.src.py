@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Claude Opus 5.5 (mortgage list for brief 60-38)
 # Source of data/use-cases.json. Run: python3 scripts/use-cases.src.py
 # Each use case is written once here, checked against data/model.json, and emitted as JSON.
 # Fields: id, title, sector, setting, parties, story, hard, stress (checks most exercised),
@@ -768,6 +769,8 @@ MORTGAGE = [
     'mortgage-withdrawn-mandate',
     'mortgage-replay',
     'mortgage-stopped',
+    'mortgage-offer-withdrawn',
+    'mortgage-selection-refusals',
 ]
 NAMED = {'tenth-request': 0, 'round-limit': 1}
 PATH_LABELS = {'hidden-validity-proof': 'Showing the permit is still valid without showing its date'}
@@ -780,6 +783,8 @@ MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The 
                    'mortgage-withdrawn-mandate': 'Sam withdraws the mandate in transit',
                    'mortgage-replay': 'North Bank gets a duplicate, then a conflict',
                    'mortgage-stopped': 'Sam stops the agent after the offer arrives',
+                   'mortgage-offer-withdrawn': 'The lender withdraws its offer before Sam accepts',
+                   'mortgage-selection-refusals': 'A blocked lender and an altered email footer',
                    }
 RUNS_FILE = os.path.join(HERE, '..', 'data', 'scenario-runs.json')
 if os.path.exists(RUNS_FILE):

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -358,7 +359,27 @@ export function transition(
       if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
         return fail("protocol-violation", `nothing to refuse in ${phase}`);
       }
-      // CORE-M-12 binds a received closing notice to an outbound message in this conversation.
+      if (message.kind === "refuse" && message.body.termsDigest !== undefined) {
+        // CM-7: an offeror withdraws its own offer while it is open, naming its terms digest.
+        // An accepted, countered or closed offer cannot be withdrawn, and nor can another's.
+        const open = state.openProposal;
+        if (
+          (phase !== "negotiating" && phase !== "awaiting-approval") ||
+          !open ||
+          open.id !== message.body.ref ||
+          open.by !== by ||
+          open.termsDigest !== message.body.termsDigest
+        )
+          return fail(
+            "protocol-violation",
+            "a withdrawal must name the sender's own open offer and its terms digest",
+          );
+        const { openProposal: _withdrawn, ...rest } = base;
+        next = { ...rest, phase: "refused", closedReason: message.body.reason };
+        break;
+      }
+      // CORE-M-12 binds a received closing notice to an outbound message in this conversation;
+      // a withdrawal (above) may instead name the sender's own open offer.
       if (
         direction === "in" &&
         !state.history.some(({ id, direction }) => id === message.body.ref && direction === "out")

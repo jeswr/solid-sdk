@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * Protected statements other than interaction messages: owner mandates, representation
  * statements, owner approvals, and domain statements (evidence credentials, grants,
@@ -129,7 +130,8 @@ export async function verifyStatement<T>(
   },
 ): Promise<StatementCheck<T>> {
   const result = await verifyCompact(jws, {
-    resolve: options.trust.resolver(options.role),
+    // ID-5: a key is judged at the statement's signed issuance instant, checked below.
+    resolve: options.trust.resolverAnyTime(options.role),
     typ: options.typ,
     allowedAlgs: options.algs ?? ["EdDSA", "ES256"],
     limits: options.limits,
@@ -153,6 +155,24 @@ export async function verifyStatement<T>(
       error: result.reason,
     };
   }
+  // ID-4/ID-5: a key with a stated window verifies a statement only when the statement's signed
+  // issuance instant (or, if it states none, the verification time) falls inside that window.
+  const issuedAt = (result.payload as { issuedAt?: unknown })?.issuedAt;
+  if (
+    !options.trust.keyValidAt(
+      result.kid,
+      typeof issuedAt === "string" && isIsoInstant(issuedAt) ? issuedAt : options.at,
+    )
+  )
+    return {
+      verification: {
+        ...base,
+        verificationMaterial: result.kid,
+        outcome: "unknown-key",
+        limitations: ["the key was not valid when the statement says it was issued"],
+      },
+      error: "unknown-key",
+    };
   const claimType = (result.payload as { claimType?: unknown })?.claimType;
   if (
     !options.trust.recordKeyAllowed(

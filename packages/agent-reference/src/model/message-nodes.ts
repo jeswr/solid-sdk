@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import "./evidence-item.js";
 /** Complete core object facades over live RDF datasets. Full admission diagnostics are generated. */
@@ -576,6 +577,11 @@ export const refuseBodySpec: ModelSpec = {
     },
     detail: {
       term: "https://w3id.org/jeswr/awp#detail",
+      kind: "text",
+      optional: true,
+    },
+    termsDigest: {
+      term: "https://w3id.org/jeswr/awp#termsDigest",
       kind: "text",
       optional: true,
     },
@@ -1432,6 +1438,12 @@ export class RefuseBodyNode extends CoreNode<RefuseBody> {
   }
   set detail(value: RefuseBody["detail"]) {
     this.setField("detail", value);
+  }
+  get termsDigest(): RefuseBody["termsDigest"] {
+    return this.getField("termsDigest") as RefuseBody["termsDigest"];
+  }
+  set termsDigest(value: RefuseBody["termsDigest"]) {
+    this.setField("termsDigest", value);
   }
   static toNode(object: RefuseBody, id?: string, dataset?: Store): RefuseBodyNode {
     const node = makeNode("RefuseBody", object, id, dataset) as RefuseBodyNode;
