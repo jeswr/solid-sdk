@@ -1178,7 +1178,12 @@ export const scenarioSchema = z.strictObject({
       what: z.string(),
       onlyUnder: slug.optional(),
       judgedAgent: slug.optional(),
-      change: object,
+      change: object
+        .refine((change) => !Object.hasOwn(change, "profileChange"), {
+          error: "Set profileChange on the branch, outside change",
+          path: ["profileChange"],
+        })
+        .meta({ not: { required: ["profileChange"] } }),
       profileChange: object.optional(),
       expect: expectation,
       catalogueExpected: catalogueExpectation.optional(),

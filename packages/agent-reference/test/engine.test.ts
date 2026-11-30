@@ -2,10 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readdirSync, readFileSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 // @ts-expect-error Standalone artifact writer is deliberately JavaScript.
 import { recordedJoint } from "../scripts/recorded-joint.mjs";
@@ -15,7 +17,7 @@ import { CORE_REASON_CODES } from "../src/core/types.js";
 import { availableAdapters } from "../src/derive/adapters/index.js";
 import { SPARQ_AGGREGATE } from "../src/derive/adapters/sparq-aggregate.js";
 import { SPARQ_ZK_RESULT } from "../src/derive/adapters/sparq-zk-result.js";
-import { loadCase, validateReferences } from "../src/engine/load.js";
+import { loadCase, loadScenario, validateReferences } from "../src/engine/load.js";
 import { patch, resolveTemplate, runScenario } from "../src/engine/run.js";
 import { domainProfileSchema, scenarioSchema } from "../src/engine/schema.js";
 import { outlineOf } from "../src/trace/types.js";
@@ -186,6 +188,24 @@ it("is independent of domain identifiers and fixture names", async () => {
 });
 
 describe("data contracts", () => {
+  it("rejects profileChange inside a branch change when loading the scenario", () => {
+    const { scenario } = loaded();
+    const branch = required(scenario.branches[0]);
+    const profileChange = { claims: [] };
+    const directory = mkdtempSync(join(tmpdir(), "agent-scenario-"));
+    const path = join(directory, "scenario.json");
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    writeFileSync(path, JSON.stringify({ ...scenario, branches: [{ ...branch, profileChange }] }));
+    expect(loadScenario(path).branches[0]?.profileChange).toEqual(profileChange);
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...scenario,
+        branches: [{ ...branch, change: { ...branch.change, profileChange } }],
+      }),
+    );
+    expect(() => loadScenario(path)).toThrow("Set profileChange on the branch, outside change");
+  });
   it("rejects malformed inputs, duplicate references and undeclared keys", () => {
     const { profile, scenario } = loaded();
     expect(() => scenarioSchema.parse({ ...scenario, schema: "anything-else" })).toThrow();

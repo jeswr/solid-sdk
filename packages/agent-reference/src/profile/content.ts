@@ -5,7 +5,7 @@ import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selectiv
 
 import type { z } from "zod";
 import { isIri } from "../core/canonical.js";
-import { REASON_CODES } from "../core/types.js";
+import { type AnyMessage, REASON_CODES } from "../core/types.js";
 import { CONFIGURATION_PREFERENCE } from "./configurations.js";
 
 export interface ContentType {
@@ -202,6 +202,23 @@ export const CORE_CONTENT_VOCABULARY: ContentVocabulary = {
   outcome: { type: "code", values: ["completed", "not-executed", "uncertain"] },
 };
 
+/** A peer can advertise configurations from a newer registry in a closing notice. */
+export function peerConfigurationNotice(
+  message: AnyMessage,
+): Extract<AnyMessage, { kind: "refuse" | "unsupported" | "indeterminate" }> | undefined {
+  if (
+    (message.kind === "refuse" ||
+      message.kind === "unsupported" ||
+      message.kind === "indeterminate") &&
+    Array.isArray(message.body?.accepted)
+  ) {
+    const accepted = message.body.accepted.filter((id) => CONFIGURATION_PREFERENCE.includes(id));
+    if (accepted.length === message.body.accepted.length) return message;
+    return { ...message, body: { ...message.body, accepted } };
+  }
+  return undefined;
+}
+
 /** Classify the data-bearing portion of a message from declared vocabulary, not core flags. */
 export function dataClaims(
   value: unknown,
@@ -231,7 +248,7 @@ export function dataClaims(
 
 /** Model-authored readings remain free text even when transported inside a signed credential. */
 export function freeMessageStrings(
-  message: import("../core/types.js").AnyMessage,
+  message: AnyMessage,
   vocabulary: ContentVocabulary = {},
   known?: KnownContent,
 ): { path: string; text: string }[] {

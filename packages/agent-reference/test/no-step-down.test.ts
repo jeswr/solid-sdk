@@ -13,7 +13,7 @@ import type { Message } from "../src/core/types.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { requireMessageNode } from "../src/model/message-nodes.js";
+import { MessageNode, requireMessageNode } from "../src/model/message-nodes.js";
 import {
   alternativeWireId,
   CONFIG_ED25519,
@@ -28,7 +28,11 @@ import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js"
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
-import { isMessagePacket, verifyMessagePacket } from "../src/wire/message-packet.js";
+import {
+  isMessagePacket,
+  verifyMessagePacket,
+  writeMessagePacket,
+} from "../src/wire/message-packet.js";
 import {
   controlsFixture,
   operation,
@@ -325,7 +329,7 @@ it("R2-H keeps the remembered floor past the replay window and a 30-day restart"
   expect(f.ledger.entries().filter(({ record }) => record.type === evictionType)).toEqual([]);
 });
 
-it("evicts and records only the least recently seen party when full of old entries", async () => {
+it("holds a quiet party's weaker offer after a trusted-party flood and restart", async () => {
   const f = await fixture();
   const addParty = async (name: string) => {
     const party = await f.cast.add(
@@ -399,9 +403,147 @@ it("evicts and records only the least recently seen party when full of old entri
   expect(await describe(8, third, entry)).toMatchObject({ disposition: "pending-approval" });
   runtime.close();
   store = new FileStateStore(path);
-  runtime = await f.make(undefined, store, { limits: { maxSeenMessages: 4 } });
-  expect(await describe(9, f.peer, entry)).toMatchObject({ admitted: true });
+  runtime = await f.make(undefined, store, { limits });
+  const held = await describe(9, f.peer, entry);
+  expect(held.disposition).toBe("pending-approval");
+  expect(held.outbound).toHaveLength(0);
+  const request = required(held.pendingApproval);
+  expect(request.intent.parameters).toMatchObject({
+    party: sender.party,
+    stronger: CONFIG_ED25519,
+    offered: entry,
+  });
+  expect(request.intent.parameters).not.toHaveProperty("previous");
+  expect(store.load().seen[f.invoke(9).id]).toBeUndefined();
+  expect(store.load().configurationEvictions).toEqual([{ party: sender.party, lastSeenAt, at }]);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "configuration-approval-requested",
+      party: sender.party,
+      evicted: true,
+    }),
+  );
+  expect(
+    await runtime.submitApproval(
+      await f.cast.approval(principal.name, request.actionDigest, f.invoke(9).conversation),
+    ),
+  ).toMatchObject({ admitted: true });
   expect(store.load().strongestConfigurations?.[sender.party]?.configuration).toBe(entry);
+  expect(store.load().configurationEvictions?.map(({ party }) => party)).toEqual([
+    f.attacker.identity.party,
+  ]);
+});
+
+it("keeps only the newest floor evictions across startup and a further eviction", async () => {
+  const f = await fixture();
+  const state = f.store.load();
+  const at = f.now().toISOString();
+  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
+  const oldestParty = f.attacker.identity.party;
+  state.strongestConfigurations = {
+    [oldestParty]: { configuration: CONFIG_ED25519, lastSeenAt },
+    [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
+  };
+  const entries = ["oldest", "middle", "newest"].map((name) => ({
+    party: `urn:party:${name}`,
+    lastSeenAt,
+    at,
+  }));
+  f.store.save({ ...state, configurationEvictions: entries });
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  expect(f.store.load().configurationEvictions).toEqual(entries.slice(1));
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
+  expect(f.store.load().configurationEvictions).toEqual([
+    entries[2],
+    { party: oldestParty, lastSeenAt, at },
+  ]);
+  f.advance(replayWindow + 1);
+  const returning: Message<"describe"> = {
+    ...f.invoke(2, entry),
+    kind: "describe",
+    from: { actor: f.attacker.identity.actor, onBehalfOf: oldestParty },
+    body: {},
+    evidence: [],
+  };
+  expect(await runtime.receive(await craftSigned(f.attacker, returning))).toMatchObject({
+    disposition: "pending-approval",
+  });
+});
+
+it("restores the newest distinct evictions from a legacy ledger and holds a returning party", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
+  const state = f.store.load();
+  state.strongestConfigurations = {
+    [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
+  };
+  const older = "urn:party:older";
+  const newer = "urn:party:newer";
+  for (const party of [older, sender.party, newer, sender.party, principal.party]) {
+    f.ledger.append({ type: evictionType, party, lastSeenAt, at }, at);
+  }
+  f.store.save({ ...state, ledgerAuditHead: f.ledger.head() });
+  f.ledger.append({ type: evictionType, party: "urn:party:uncommitted", lastSeenAt, at }, at);
+
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  expect(f.store.load().configurationEvictions).toEqual([
+    { party: newer, lastSeenAt, at },
+    { party: sender.party, lastSeenAt, at },
+  ]);
+  const weak = f.invoke(1, entry);
+  expect(await f.send(runtime, weak)).toMatchObject({ disposition: "pending-approval" });
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "configuration-approval-requested",
+      party: sender.party,
+      evicted: true,
+    }),
+  );
+});
+
+it("does not refill an initialized empty eviction list from the ledger on restart", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
+  f.store.save({ ...f.store.load(), configurationEvictions: [] });
+
+  const runtime = await f.make();
+  expect(f.store.load().configurationEvictions).toEqual([]);
+  expect(await f.send(runtime, f.invoke(1, entry))).toMatchObject({ admitted: true });
+});
+
+it("refuses an evicted party at capacity without asking or consuming an approval", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  const state = f.store.load();
+  state.strongestConfigurations = {
+    [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
+    [f.attacker.identity.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
+  };
+  state.configurationEvictions = [
+    {
+      party: sender.party,
+      lastSeenAt: new Date(f.now().getTime() - replayWindow - 1_000).toISOString(),
+      at,
+    },
+  ];
+  f.store.save(state);
+  const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 2 } });
+  const weak = f.invoke(1, entry);
+  expect(await f.send(runtime, weak)).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+    outbound: [],
+  });
+  expect(runtime.pendingApprovals()).toHaveLength(0);
+  expect(f.trace.events()).not.toContainEqual(expect.objectContaining({ kind: "ask-principal" }));
+  expect(f.store.load().usedApprovals).toEqual(state.usedApprovals);
+  expect(f.store.load().seen[weak.id]).toBeUndefined();
+  expect(f.ledger.entries().map(({ record }) => record.type)).not.toContain(
+    "configuration-approval-requested",
+  );
+  expect(f.onInvoke).not.toHaveBeenCalled();
 });
 
 it.each(
@@ -590,7 +732,7 @@ it.each([
     expect(reply.message.body).toEqual({
       ref: weak.id,
       reason: "unsupported-configuration",
-      accepted: [CONFIG_TRANSPORT_EMAIL, CONFIG_ED25519],
+      accepted: [CONFIG_ED25519],
     });
     if (!isMessagePacket(reply.wire)) throw new Error("Expected a signed native refusal");
     const verified = await verifyMessagePacket(reply.wire, {
@@ -600,7 +742,7 @@ it.each([
     expect(verified.ok).toBe(true);
     if (!verified.ok) throw new Error("Could not verify the refusal");
     expect(requireMessageNode(verified.root, verified.dataset).live.body).toMatchObject({
-      accepted: [CONFIG_TRANSPORT_EMAIL, CONFIG_ED25519],
+      accepted: [CONFIG_ED25519],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
     expect(await f.send(runtime, weak)).not.toMatchObject({ disposition: "pending-approval" });
@@ -617,7 +759,7 @@ it("refuses a downgrade when the mandate does not permit a principal decision", 
   expect(result.outbound[0]?.message.body).toEqual({
     ref: weak.id,
     reason: "unsupported-configuration",
-    accepted: [CONFIG_TRANSPORT_EMAIL, CONFIG_ED25519],
+    accepted: [CONFIG_ED25519],
   });
   expect(runtime.pendingApprovals()).toHaveLength(0);
   expect(f.onInvoke).toHaveBeenCalledTimes(1);
@@ -720,6 +862,159 @@ it("lists accepted configurations when signed discovery has no configuration in 
     reason: "unsupported-configuration",
     accepted: [CONFIG_ED25519],
   });
+});
+
+it.each([
+  { known: true, disposition: "accepted" },
+  { known: false, disposition: "rejected" },
+] as const)("handles a signed acceptance list with unknown IDs and known=$known", async ({
+  known,
+  disposition,
+}) => {
+  const f = await controlsFixture();
+  const onClosed = vi.fn();
+  const runtime = await f.make({ handlers: [{ ...f.handler, onClosed }] });
+  const request = required((await f.start(runtime)).outbound[0]);
+  const unknown = "urn:configuration:peer-only";
+  const accepted = known ? [unknown, CONFIG_ED25519] : [unknown];
+  const notice: Message<"unsupported"> = {
+    ...f.message(1),
+    kind: "unsupported",
+    conversation: request.conversation,
+    inReplyTo: request.id,
+    body: { ref: request.id, reason: "unsupported-configuration", accepted },
+  };
+  const wire = await writeMessagePacket(MessageNode.toNode(notice), {
+    suite: "jws",
+    key: f.peer.actorKey,
+    verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+    created: notice.createdAt,
+  });
+  expect(await runtime.receive(wire)).toMatchObject(
+    known ? { disposition, admitted: true } : { disposition, reason: "unsupported-configuration" },
+  );
+  const arrival = required(
+    f.trace
+      .events()
+      .find(({ kind, messageId }) => kind === "message-in" && messageId === notice.id),
+  );
+  expect(arrival.packet?.layers.content.raw).toMatchObject({
+    accepted: expect.arrayContaining(accepted),
+  });
+  expect(f.store.load().knownIdentifiers[notice.conversation]).not.toContain(unknown);
+  if (known) {
+    expect(arrival.packet?.layers.content.untrusted).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ text: unknown })]),
+    );
+    expect(onClosed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({
+          body: expect.objectContaining({ accepted: [CONFIG_ED25519] }),
+        }),
+      }),
+      "unsupported",
+      "unsupported-configuration",
+    );
+  } else {
+    expect(onClosed).not.toHaveBeenCalled();
+  }
+});
+
+it("closes the initiating conversation on a signed refusal with no floor-compatible alternatives", async () => {
+  const f = await fixture();
+  const state = f.store.load();
+  state.strongestConfigurations = {
+    [sender.party]: { configuration: CONFIG_TRANSPORT_EMAIL, lastSeenAt: f.now().toISOString() },
+  };
+  f.store.save(state);
+  const responder = await f.make([entry, CONFIG_ED25519]);
+  f.cast.pin(sender.name, principal.name);
+  const onClosed = vi.fn();
+  const { runtime: initiator } = await f.cast.runtime(sender.name, [{ ...f.handler, onClosed }]);
+  const opening = required(
+    (
+      await initiator.startInvocation({
+        peer: principal,
+        operation,
+        input: {},
+        basis: { kind: "represented" },
+        models: [],
+        configuration: CONFIG_ED25519,
+        discover: false,
+      })
+    ).outbound[0],
+  );
+  const held = await responder.receive(opening.wire);
+  expect(held.disposition).toBe("pending-approval");
+  const refusal = required(
+    (
+      await responder.submitApproval(
+        await f.cast.approval(
+          principal.name,
+          required(held.pendingApproval).actionDigest,
+          opening.conversation,
+          "deny",
+        ),
+      )
+    ).outbound[0],
+  );
+  expect(refusal.message.body).toEqual({
+    ref: opening.id,
+    reason: "unsupported-configuration",
+    accepted: [],
+  });
+  expect(await initiator.receive(refusal.wire)).toMatchObject({
+    disposition: "accepted",
+    admitted: true,
+  });
+  expect(initiator.conversation(opening.conversation)?.phase).toBe("unsupported");
+  expect(onClosed).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      message: expect.objectContaining({ body: expect.objectContaining(refusal.message.body) }),
+    }),
+    "unsupported",
+    "unsupported-configuration",
+  );
+});
+
+it.each([
+  { kind: "refuse", accepted: [], reason: "unsupported-configuration", phase: "refused" },
+  { kind: "unsupported", accepted: [], reason: "unsupported-configuration", phase: "unsupported" },
+  {
+    kind: "indeterminate",
+    accepted: ["urn:configuration:peer-only"],
+    reason: "execution-failed",
+    phase: "indeterminate",
+  },
+] as const)("closes on a signed $kind with no recognized alternatives", async (test) => {
+  const f = await controlsFixture();
+  const onClosed = vi.fn();
+  const runtime = await f.make({ handlers: [{ ...f.handler, onClosed }] });
+  const request = required((await f.start(runtime)).outbound[0]);
+  const notice = {
+    ...f.message(1),
+    kind: test.kind,
+    conversation: request.conversation,
+    inReplyTo: request.id,
+    body: { ref: request.id, reason: test.reason, accepted: [...test.accepted] },
+  } satisfies Message<"refuse" | "unsupported" | "indeterminate">;
+  const wire = await writeMessagePacket(MessageNode.toNode(notice), {
+    suite: "jws",
+    key: f.peer.actorKey,
+    verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+    created: notice.createdAt,
+  });
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "accepted", admitted: true });
+  expect(runtime.conversation(request.conversation)?.phase).toBe(test.phase);
+  expect(onClosed).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      message: expect.objectContaining({
+        body: expect.objectContaining({ ...notice.body, accepted: [] }),
+      }),
+    }),
+    test.kind,
+    test.reason,
+  );
 });
 
 it("runs the mortgage step-down branch in memory and retains none of the refused message", async () => {

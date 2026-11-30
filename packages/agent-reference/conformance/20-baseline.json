@@ -111,21 +111,40 @@
     {
       "id": "BL-8",
       "status": "partly",
-      "code": ["src/profile/description.ts", "src/runtime/agent.ts", "src/core/conversation.ts"],
-      "tests": ["test/configuration-matrix.test.ts", "test/transport-bindings.test.ts"],
+      "code": [
+        "src/profile/description.ts",
+        "src/profile/content.ts",
+        "src/runtime/agent.ts",
+        "src/core/conversation.ts"
+      ],
+      "tests": [
+        "test/configuration-matrix.test.ts",
+        "test/no-step-down.test.ts",
+        "test/transport-bindings.test.ts"
+      ],
       "traces": ["mortgage-main--meaning-plain-language-upgrade.json"],
       "reasons": ["unsupported-configuration"],
-      "note": "Signed discovery and ranking are implemented, but the committed corpus lacks a discovery refusal that demonstrates selection of a different configuration."
+      "note": "Tests cover signed discovery, local ranking and closing notices with unfamiliar configuration IDs. The committed corpus lacks a discovery refusal that demonstrates selection of a different configuration."
     },
     {
       "id": "BL-9",
       "status": "partly",
-      "code": ["src/core/conversation.ts", "src/profile/configurations.ts", "src/runtime/agent.ts"],
-      "tests": ["test/configuration-matrix.test.ts"],
-      "traces": ["mortgage-main--step-back-down--meaning-plain-language-upgrade.json"],
-      "reasons": [],
-      "note": "The runtime refuses a signed same-conversation mismatch, but it lacks prior-conversation downgrade detection and principal review.",
-      "bead": "sst-ans.18"
+      "code": [
+        "src/core/conversation.ts",
+        "src/gates/inbound.ts",
+        "src/model/store/state.ts",
+        "src/profile/configurations.ts",
+        "src/runtime/agent.ts",
+        "src/store/state.ts"
+      ],
+      "tests": [
+        "test/configuration-matrix.test.ts",
+        "test/no-step-down.test.ts",
+        "test/state-rdf.test.ts"
+      ],
+      "traces": ["mortgage-main--step-down-refused--transport-email.json"],
+      "reasons": ["configuration-mismatch", "approval-required", "unsupported-configuration"],
+      "note": "The published branch shows a same-conversation refusal. Tests exercise principal review in new conversations, durable floors, eviction recovery from a legacy ledger, the unbound-key rule, closing on a floor-filtered refusal with no alternatives, and capacity refusal before principal review. The committed corpus lacks an eviction or new-conversation approval trace."
     },
     {
       "id": "BL-10",
