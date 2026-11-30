@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-outline/0.1",
   "entries": [
     {
@@ -59,31 +59,9 @@
     {
       "agent": "paywell",
       "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "paywell",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted"
-    },
-    {
-      "agent": "paywell",
-      "part": "inbound-gate",
-      "kind": "check",
+      "kind": "decision",
       "check": "authority",
       "verdict": "fail",
-      "reason": "rule-not-accepted"
-    },
-    {
-      "agent": "paywell",
-      "part": "inbound-gate",
-      "kind": "decision",
       "reason": "rule-not-accepted"
     }
   ]

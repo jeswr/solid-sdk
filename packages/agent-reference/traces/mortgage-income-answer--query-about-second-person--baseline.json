@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "mortgage",
   "path": {
@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "7d9de9dc4149d553d149e630adb6bb7c25a523a5",
+    "commit": "fb235d5dbec2b6154239a695194f424b1dc1a13a",
     "core": "scripted",
-    "statement": "sha-256:288f574aa0f9ff87918f92b24dfb8ed6abfc2cc0b0372e1b6bf3dbf36c8449df"
+    "statement": "sha-256:3bda7307681277510ee07438dba5050fad9512c6956723ddef708749264b2999"
   },
   "standIns": [
     {
@@ -91,7 +91,7 @@
       "seq": 2,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -125,7 +125,7 @@
       "seq": 3,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -173,7 +173,7 @@
       "seq": 4,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -202,7 +202,7 @@
       "seq": 5,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -231,7 +231,7 @@
       "seq": 6,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -260,7 +260,7 @@
       "seq": 7,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -287,7 +287,7 @@
         }
       ],
       "rule": {
-        "id": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+        "id": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
         "text": "Write-ahead: the intended activity is recorded first."
       },
       "reason": "evidence-complete",
@@ -298,7 +298,7 @@
       "seq": 8,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7c921435307d7c3132057305b4e44b11e52bc41315424941d0cf4f12fc8e8099",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -316,7 +316,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:42ffcdfef265c08adf462108e467a476aabadd0de9e4e73249f68ab485b405fc"
+        "sha-256:bf22d7786a687e8ec019e23cbedc2ba0f67b3f68d50f9a4e3a37b83d239fcb5b"
       ]
     },
     {
@@ -324,41 +324,9 @@
       "step": 1,
       "agent": "paywell",
       "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact",
-      "caption": "The service checks integrity."
-    },
-    {
-      "seq": 10,
-      "step": 1,
-      "agent": "paywell",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted",
-      "caption": "The service checks source."
-    },
-    {
-      "seq": 11,
-      "step": 1,
-      "agent": "paywell",
-      "part": "inbound-gate",
-      "kind": "check",
+      "kind": "decision",
       "check": "authority",
       "verdict": "fail",
-      "reason": "rule-not-accepted",
-      "caption": "The holder refuses the query.",
-      "gateRun": 1
-    },
-    {
-      "seq": 12,
-      "step": 1,
-      "agent": "paywell",
-      "part": "inbound-gate",
-      "kind": "decision",
       "outcome": "refuse",
       "reason": "rule-not-accepted",
       "caption": "The holder refuses the query.",

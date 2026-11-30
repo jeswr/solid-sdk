@@ -9832,7 +9832,7 @@
       }
     },
     "configuration": "mortgage-income-answer-local",
-    "events": 12
+    "events": 9
   },
   {
     "file": "mortgage-claim--baseline.json",

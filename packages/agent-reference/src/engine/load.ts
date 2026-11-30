@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
@@ -297,8 +298,8 @@ export function validateReferences(
     "subject consent",
   );
   unique(
-    scenario.datasets.map((dataset) => dataset.holder),
-    "dataset holder",
+    scenario.datasets.map((dataset) => JSON.stringify([dataset.holder, dataset.id])),
+    "holder dataset",
   );
   unique(
     scenario.queryGrants.map((grant) => grant.id),
@@ -312,6 +313,8 @@ export function validateReferences(
   for (const grant of scenario.queryGrants) {
     requireParty(grant.holder);
     requireParty(grant.value.reader);
+    if (!scenario.datasets.some((d) => d.holder === grant.holder && d.id === grant.value.dataset))
+      throw new Error(`unknown dataset ${grant.value.dataset} for holder ${grant.holder}`);
     if ("consent" in grant.value) {
       const consent = grant.value.consent;
       if (!subjectConsents.some((entry) => entry.id === consent))

@@ -175,3 +175,152 @@ Previous CORE-L-5 note
 Revised CORE-L-5 note
 
 > The named mortgage query, aggregate and regulator claim paths run. The two named zk-query-proof deposit scenarios still await sparq.
+
+## Review fix (60-29b)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b) -->
+
+### Findings and verification
+
+| Review findings | Change and test |
+|---|---|
+| GPT 1 | The population gate shares the evaluator's input expiry and period rules and checks the input kind and source. The expiry test uses two usable people, one already disclosed to the reader, and one expired third record. The control receives the count of two. Removing expiry from the population count makes the protected query pass. |
+| GPT 2 and Fable 1 | The holder saves subject releases and population contributor sets per reader. Test 10 now requires refusal after withdrawal, expiry, and reopening holder state after pruning. The reverse-order test permits a subject release from a population of three at minimum two, then refuses a second release. Removing either the population exclusion filter or the reverse-order check fails its corresponding test. |
+| GPT 3 and Fable 3 | Withdrawal writes the compact consent digest to the holder registry. The file-store test closes and reopens the store after withdrawing a two-answer consent with one answer still unused. The existing signed answer retains its original terms. |
+| GPT 4 and Fable 8 | All services take an explicit `DatasetHolderState` owned by the holder's party. The runner shares one instance across its dataset services and routes each request to the named holder's dataset. The two-dataset test checks a shared one-answer cap and population exclusion across services. |
+| GPT 5 and Fable 4 | The runtime saves the presented grant at dispatch from its own signed request. The inbound gate compares the signed answer's issuer, subject, grant digest, and consent digest against that state and still checks the source rules. The tests forward literal compact JWS values covering a different subject, grant, consent, and an otherwise valid answer with no presentation. Removing the reader binding check fails these tests. |
+| GPT 6 and Fable 5 | Subject selection uses a person index. The holder buffers the shared events and emits one generic refusal decision on every refused subject query. The test compares the entire shared output for subject mismatch, missing rows, and withdrawal, then verifies the distinct private ledger reasons. Emitting the buffered checks on refusal fails the test. This is event masking and indexed selection. Signature and other checks can still take different amounts of time. |
+| GPT 7 and Fable 2 and 6 | The barrier table below records the isolated mutations. The consent-pin test first registers a valid grant and removes the subject's pin before querying. The foreign-row test substitutes a selection result containing a foreign row with an unrelated input kind, so the row check must catch it independently of the minimum check. |
+| Fable 7 | The holder reserves both subject counters synchronously, saves them only on release, and returns the reservation on refusal. Test 8 checks that the empty dataset leaves the cap unused and a subsequent answer can use it. The concurrency test starts the second request during the first signature and verifies that only one enters row selection. Population caps continue to count attempts. |
+| Fable 9 | The strict signed consent and its authoring context drop `approvalLevel`. The holder prunes expired grants independently of permanent release history. Population queries no longer re-verify every subject consent or append consent checks to the ledger. DA-14 remains partly met for direct signatures under J2. Consent rules still match the entire protocol by digest, and each rule must support `by-source`. The population request-admission wire code is now explicit in the spec. |
+
+### Barrier mutations
+
+Each row changes one condition, runs the complete dataset-query test file, and restores the source before the next change.
+
+| Mutated condition | Test that failed |
+|---|---|
+| Use the decoded consent when query-time signature verification fails | Reverifies consent with the current pin even for a registered grant |
+| Remove subject request binding | Binds the subject grant to the reader actor, reader party and dataset |
+| Remove the grant actor comparison | Binds the subject grant to the reader actor, reader party and dataset |
+| Remove the reader party comparison | Binds the subject grant to the reader actor, reader party and dataset |
+| Remove the dataset comparison | Binds the subject grant to the reader actor, reader party and dataset |
+| Remove the consent's `acceptsProtocol` check | Checks that subject grants authorize only holder inputs and by-source rules |
+| Remove the post-selection foreign row check | Rejects a foreign row even when subject selection returns it |
+| Ignore withdrawal after subject answer signing | Rechecks subject withdrawal after signing |
+| Ignore expiry after subject answer signing | Rechecks subject expiry after signing |
+| Skip the population path's registry recheck after signing | Rechecks the subject release registry after signing a population answer |
+| Skip the subject path's population history recheck after signing | Rechecks prior population releases after signing a subject answer |
+| Count previously disclosed subjects in the population minimum | Permanently excludes released subjects after withdrawal, expiry and a holder restart |
+| Remove the reverse-order population protection | Refuses a subject release that would let the reader isolate a tight population |
+| Count expired inputs before evaluating the population answer | Counts only usable records toward the population minimum, including expiry |
+| Ignore the protected JWS `typ` | Checks the protected typ with an otherwise valid population grant payload |
+| Publish buffered check events on subject refusal | Emits one generic sink event for subject refusals while keeping private checks |
+| Skip the reader's presented-grant comparison | Refuses a forwarded compact answer with a mismatched subject, grant, consent, or no presented grant |
+| Omit the synchronous reservation | Releases just one answer for simultaneous queries using the same consent |
+
+### Specification changes
+
+The DA-16 revision narrows J5 and is for Jesse's decision.
+
+**Previous DA-16**
+
+> - **DA-16. Mixing the two.** When a holder answers a population query, people about whom
+>   the same reader holds a live subject-scoped grant from that holder do not count toward
+>   the minimum. The holder MUST record each subject-scoped grant before issuing it and
+>   accept queries only under grants it has recorded.
+
+**Revised DA-16**
+
+> - **DA-16. Mixing the two.** A holder MUST durably record, for each reader, every
+>   person it releases a subject-scoped answer about and the contributors and minimum of
+>   every population answer it releases. A person the holder has released a subject-scoped
+>   answer about to that reader never counts toward the reader's population minimum,
+>   even after withdrawal, expiry or exhaustion of the grant. The holder MUST refuse a
+>   subject-scoped answer with `rule-not-accepted` if its release would leave an earlier
+>   population answer to that reader with fewer countable contributors than its minimum.
+>   This includes a first release about a contributor to an earlier population answer
+>   with fewer than the minimum plus one contributors. The holder MUST keep one registry
+>   for all its datasets, including issued subject grants, caps, withdrawals and release
+>   records. It MUST record each subject-scoped grant before issuing it and accept
+>   queries only under grants it has recorded. It may prune expired grants when no release
+>   record depends on them.
+
+**Revised grant introduction**
+
+> A holder answers a query only under a grant it has signed. There are two kinds, and a
+> grant is one or the other. The holder MUST use `rule-not-accepted` on the wire for
+> request-admission failures for either kind.
+
+**Revised DA-11**
+
+> - **DA-11. Population grant.** A population grant names the dataset, the reader, the
+>   purpose, the rules, a way of selecting rows, a minimum number of people of at least
+>   two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+>   covers fewer distinct people than the minimum. The holder MUST count only people
+>   whose records contribute to the calculation after applying the rule's input-kind,
+>   period and validity checks. A population grant MUST NOT name a subject, and its
+>   minimum MUST NOT be set below two by any party.
+
+**Revised DA-13**
+
+> - **DA-13. One subject, fixed by the holder and the subject.** Under a subject-scoped
+>   grant: the request MUST name the subject and the holder MUST refuse when it differs
+>   from the grant's; the request MUST NOT carry a selector, and the holder MUST refuse a
+>   request or a grant with any field it does not know; the holder selects the rows that
+>   its own records tie to the subject's identity, and no others; before release it MUST
+>   check that every row read is about that subject; and the answer is a statement about
+>   that subject which names the grant and the consent by digest. The reader's inbound
+>   gate MUST compare the signed answer's subject, grant digest and consent digest with
+>   a grant recorded in the reader's own state when it presented the grant to that holder,
+>   and MUST refuse if there is no match. A holder with no rows for the subject refuses;
+>   it never answers from other rows. On the wire, the holder MUST use `rule-not-accepted`
+>   for every subject-scoped query refusal. If it shares refusal events, it MUST use the
+>   same part, check and reason for every subject-scoped refusal, without exposing the
+>   preceding checks. It records the specific reason in its own ledger.
+
+**Revised DA-14**
+
+> - **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
+>   the subject's agent under a mandate that allows it, with a key the holder already
+>   holds for that subject. It names the subject, the holder, the reader, the purpose, the
+>   rules by digest, the terms the answer must carry, the most answers allowed and an
+>   expiry. The holder MUST verify it when it signs the grant and again at each query, and
+>   MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
+>   the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
+>   outlast the consent or allow more answers than it. Answers are counted against the
+>   consent, so two grants under one consent share one cap. The holder MUST save
+>   withdrawals by consent digest and restore them before accepting queries. Only a
+>   released subject-scoped answer spends the consent and grant caps.
+
+### Recordings and compatibility
+
+The lead reverted this lane's change to `scripts/check-no-trace-change.mjs`: the guard is
+shared and out of scope here, and the guard as it is on main passes on this branch (manifest
+298 runs, zero disagreements, five blocked). The published invoice, mortgage core and
+research recordings kept their bytes.
+
+Re-recording changed the three mortgage income-answer paths and their shared linked
+table. The second-person branch has one Paywell refusal decision carrying the generic
+check. The scenario comparison recognizes that combined decision as its witness. The
+manifest remains at 298 runs, zero disagreements and five existing blocked paths. Only
+the mortgage income-answer recordings were copied back from the isolated explorer import.
+
+The public JWS consent schema, scenario context and mortgage fixture drop the approval
+field. The fixture digest check still verifies all 154 fixtures, with one updated digest
+for the mortgage income-answer scenario. Existing ledger records can still be read.
+Holder snapshots created before this change contain counters and issued grants but lack
+the contributor history needed to reconstruct prior releases. The new registry records
+that history at release. Mandate-based agent signing stays deferred under J2.
+
+### Final checks
+
+| Check | Result |
+|---|---|
+| Reference compile with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, schema export check and package typecheck | Passed |
+| Dataset query, mortgage, conformance, labels, fixture JSON-LD, derivation and branch comparison tests | 241 passed across seven files |
+| Engine tests selected by `-t "data contracts"` | Seven passed |
+| Barrier mutations | All 18 caught and reverted. The reverse-order test uses distinct consent identifiers so the cap cannot mask that barrier. |
+| Linked trace guard and explorer import | Passed. Three mortgage paths re-recorded with the manifest at 298 runs, zero disagreements and five existing blocked paths. |
+| Agent Explorer Node tests | 87 passed. Ignored explorer data cleaned. |
+| Changed-file Biome check at error level, RDF pipeline and `git diff --check` | Passed |

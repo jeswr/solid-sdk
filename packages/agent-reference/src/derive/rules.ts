@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 /** A closed, deterministic template set. These rules contain data, never executable text. */
 import { z } from "zod";
@@ -179,6 +180,51 @@ function monthIndex(value: string): number {
   return Number(value.slice(0, 4)) * 12 + Number(value.slice(5)) - 1;
 }
 
+const timeOf = (row: unknown) =>
+  row && typeof row === "object" && !Array.isArray(row)
+    ? String(
+        (row as JsonObject).month ?? (row as JsonObject).date ?? (row as JsonObject).asOf ?? "",
+      )
+    : "";
+const periodTime = (value: string, end = false) =>
+  month.safeParse(value).success
+    ? Date.UTC(
+        Number(value.slice(0, 4)),
+        Number(value.slice(5)) - (end ? 0 : 1),
+        end ? 0 : 1,
+        end ? 23 : 0,
+        end ? 59 : 0,
+        end ? 59 : 0,
+        end ? 999 : 0,
+      )
+    : Date.parse(value) + (end && /^\d{4}-\d{2}-\d{2}$/.test(value) ? 86_399_999 : 0);
+
+function inRulePeriod(row: unknown, period: { start: string; end: string }): boolean {
+  const when = periodTime(timeOf(row));
+  return when >= periodTime(period.start) && when <= periodTime(period.end, true);
+}
+
+function inputRows(statement: Readonly<Record<string, unknown>>): unknown[] {
+  return Array.isArray(statement.monthly) ? statement.monthly : [statement];
+}
+
+export function currentRuleInput(
+  statement: Readonly<Record<string, unknown>>,
+  at: string,
+): boolean {
+  return !statement.validUntil || Date.parse(String(statement.validUntil)) > Date.parse(at);
+}
+
+/** Whether a dated input supplies any rows to this rule's calculation. */
+export function contributesRuleInput(
+  statement: Readonly<Record<string, unknown>>,
+  rule: DerivationRule,
+): boolean {
+  const p = rule.params;
+  if (!("field" in p)) return true;
+  return inputRows(statement).some((row) => "months" in p || inRulePeriod(row, p.period));
+}
+
 /** Called only with the runtime's memory. Unadmitted or foreign-task items are never inputs. */
 export function evaluateRule(options: {
   rules: readonly DerivationRule[];
@@ -225,7 +271,7 @@ export function evaluateRule(options: {
             options.reliance,
             at,
           ).verdict === "pass") &&
-        (!i.statement.validUntil || Date.parse(String(i.statement.validUntil)) > Date.parse(at)),
+        currentRuleInput(i.statement, at),
     );
     const get = (kind: string): JsonObject[] | undefined => {
       const dependency = rules.find((rule) => rule.output === kind || rule.id === kind);
@@ -305,41 +351,18 @@ export function evaluateRule(options: {
         value = { lt: a < b, lte: a <= b, eq: a === b, gte: a >= b, gt: a > b }[p.operator];
     } else {
       const statements = get(p.input);
-      const allRows = statements?.flatMap((s) => (Array.isArray(s.monthly) ? s.monthly : [s]));
-      const timeOf = (row: unknown) =>
-        row && typeof row === "object" && !Array.isArray(row)
-          ? String(
-              (row as JsonObject).month ??
-                (row as JsonObject).date ??
-                (row as JsonObject).asOf ??
-                "",
-            )
-          : "";
-      const periodTime = (value: string, end = false) =>
-        month.safeParse(value).success
-          ? Date.UTC(
-              Number(value.slice(0, 4)),
-              Number(value.slice(5)) - (end ? 0 : 1),
-              end ? 0 : 1,
-              end ? 23 : 0,
-              end ? 59 : 0,
-              end ? 59 : 0,
-              end ? 999 : 0,
-            )
-          : Date.parse(value) + (end && /^\d{4}-\d{2}-\d{2}$/.test(value) ? 86_399_999 : 0);
-      const rows =
-        "months" in p || !p.period
-          ? allRows
-          : allRows?.filter((row) => {
-              const when = periodTime(timeOf(row));
-              return when >= periodTime(p.period.start) && when <= periodTime(p.period.end, true);
-            });
+      const allRows = statements?.flatMap(inputRows);
+      const rows = "months" in p ? allRows : allRows?.filter((row) => inRulePeriod(row, p.period));
       const numeric = rows?.map((row) =>
-        row && typeof row === "object" && !Array.isArray(row) ? row[p.field] : undefined,
+        row && typeof row === "object" && !Array.isArray(row)
+          ? (row as Record<string, unknown>)[p.field]
+          : undefined,
       );
       const currency = new Set(statements?.map((s) => s.currency).filter((c) => c !== undefined));
       const dates = rows?.map((row) =>
-        row && typeof row === "object" && !Array.isArray(row) ? String(row.month) : "",
+        row && typeof row === "object" && !Array.isArray(row)
+          ? String((row as Record<string, unknown>).month)
+          : "",
       );
       const ordered = dates?.map(monthIndex).sort((a, b) => a - b);
       const consecutive = ordered?.every(

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)",
   "schema": "agent-conformance/0.1",
   "document": "11-data-access.md",
   "requirements": [
@@ -145,7 +145,8 @@
       "id": "DA-11",
       "status": "met",
       "code": [
-        "src/mechanisms/dataset-query.ts"
+        "src/mechanisms/dataset-query.ts",
+        "src/derive/rules.ts"
       ],
       "tests": [
         "test/dataset-query.test.ts"
@@ -154,7 +155,7 @@
         "research-data-access--baseline.json"
       ],
       "reasons": [],
-      "note": "The population grant requires a minimum of at least two distinct people and rejects a subject."
+      "note": "The holder counts distinct people whose inputs match kind, period and validity. Request-admission failures use rule-not-accepted."
     },
     {
       "id": "DA-12",
@@ -179,7 +180,8 @@
       "code": [
         "src/mechanisms/dataset-query.ts",
         "src/gates/inbound.ts",
-        "src/engine/run.ts"
+        "src/engine/run.ts",
+        "src/runtime/agent.ts"
       ],
       "tests": [
         "test/dataset-query.test.ts",
@@ -194,7 +196,7 @@
         "rule-not-accepted",
         "deriver-not-accepted"
       ],
-      "note": "The holder selects rows by their recorded person key and signs the result and both digests. The reader checks the requested subject and source."
+      "note": "The holder selects rows by their recorded person key and uses a single shared refusal event. The reader checks the subject and both digests against a grant saved at dispatch."
     },
     {
       "id": "DA-14",
@@ -211,7 +213,7 @@
         "mortgage-income-answer--query-about-second-person--baseline.json"
       ],
       "reasons": [],
-      "note": "The holder verifies the subject’s own pinned key at issuance and query time. Expiry, withdrawal and the shared consent cap apply. Agent signing under a mandate is a follow-up."
+      "note": "The holder verifies the subject’s own pinned key at issuance and at each query. Withdrawal survives restart and only released answers spend the shared cap. Agent signing under a mandate is a follow-up."
     },
     {
       "id": "DA-15",
@@ -233,7 +235,8 @@
       "id": "DA-16",
       "status": "met",
       "code": [
-        "src/mechanisms/dataset-query.ts"
+        "src/mechanisms/dataset-query.ts",
+        "src/engine/run.ts"
       ],
       "tests": [
         "test/dataset-query.test.ts"
@@ -242,7 +245,7 @@
         "research-data-access--baseline.json"
       ],
       "reasons": [],
-      "note": "The holder records issued subject grants before handing them out. People covered by a live grant to the same reader party do not contribute to a population minimum."
+      "note": "One holder registry spans datasets. Released subject answers permanently exclude their subjects from that reader’s minimum. Prior population releases can bar a later subject answer in the opposite order."
     }
   ]
 }

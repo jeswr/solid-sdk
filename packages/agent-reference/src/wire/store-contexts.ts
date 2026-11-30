@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 import type { DocumentLoader } from "@jeswr/fetch-rdf";
@@ -15,7 +16,7 @@ export const STORE_CONTEXT_SHA256 =
   "3765c7117bc234e2d391ea900e85403f350488a13a11f5d5482e8b31b2a2705e";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
-  "1899708931eadceb3ed4e98cf7238bd333128d4ab1b0d76f3bc22e4266bb9141";
+  "14094ae5f3c4b15d7962df3a4b523cd505715eac20d6fe3e75440fff6c0c43e7";
 
 let storeContext: Record<string, unknown> | undefined;
 let scenario: Record<string, unknown> | undefined;

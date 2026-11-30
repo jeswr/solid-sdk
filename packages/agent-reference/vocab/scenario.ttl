@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 @prefix awps: <https://w3id.org/jeswr/awp/scenario#>.
@@ -2542,9 +2543,3 @@ awps:maxAnswers a rdf:Property;
     rdfs:comment "Caps releases across every grant that embeds the same subject consent.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.
-
-awps:consentApprovalLevel a rdf:Property;
-    rdfs:label "consent approval level";
-    rdfs:comment "Records the approval level stated in the signed consent.";
-    rdfs:domain rdfs:Resource;
-    rdfs:range xsd:string.

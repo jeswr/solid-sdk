@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
@@ -43,7 +44,7 @@ import {
 } from "../mechanisms/agreements.js";
 import { FictionalAuthorizationServer } from "../mechanisms/authorization-server.js";
 import { issueMappingAttestation } from "../mechanisms/code-mapping.js";
-import { LocalDatasetHolder } from "../mechanisms/dataset-query.js";
+import { DatasetHolderState, LocalDatasetHolder } from "../mechanisms/dataset-query.js";
 import {
   LocalForum,
   RECORD_LIMITS,
@@ -1805,17 +1806,22 @@ async function runPath(
   );
   const emailChallenges = new Map<string, string>();
   let fixtureEmailNonce: string | undefined;
-  const datasets = new Map<string, LocalDatasetHolder>();
-  const querySubjects = new Map<string, string>();
+  const datasets = new Map<string, Map<string, LocalDatasetHolder>>();
+  const holderStates = new Map<string, DatasetHolderState>();
   for (const d of scenario.datasets) {
     const identity = required(parties.get(d.holder)).identity;
-    datasets.set(
-      d.holder,
+    const holderState =
+      holderStates.get(identity) ?? new DatasetHolderState(identity, new MemoryStateStore());
+    holderStates.set(identity, holderState);
+    const services = datasets.get(d.holder) ?? new Map<string, LocalDatasetHolder>();
+    datasets.set(d.holder, services);
+    services.set(
+      d.id,
       new LocalDatasetHolder({
         identity,
         key: required(sourceKeys.get(d.holder)),
         trust: await capabilityTrust(identity, d.subjectPins),
-        store: new MemoryStateStore(),
+        holderState,
         ledger: new MemoryLedger(),
         dataset: d.id,
         rows: d.rows,
@@ -1836,6 +1842,7 @@ async function runPath(
     );
   }
   const queryGrants: Record<string, string> = {};
+  const queryDatasets = new Map<string, string>();
   for (const grant of scenario.queryGrants) {
     const value = grant.value;
     const reader = cast.get(value.reader);
@@ -1845,7 +1852,7 @@ async function runPath(
     };
     queryGrants[grant.id] =
       "consent" in value
-        ? await required(datasets.get(grant.holder)).issueSubjectGrant({
+        ? await required(datasets.get(grant.holder)?.get(value.dataset)).issueSubjectGrant({
             ...value,
             ...common,
             type: "SubjectQueryGrant",
@@ -1856,7 +1863,14 @@ async function runPath(
             type: "QueryGrant",
             ...common,
           });
+    queryDatasets.set(required(queryGrants[grant.id]), value.dataset);
   }
+  const datasetFor = (holder: string, grant?: string) => {
+    const services = required(datasets.get(holder));
+    const id = grant === undefined ? undefined : queryDatasets.get(grant);
+    // Deliver a mismatched grant to the named holder, whose gate must refuse it.
+    return required((id && services.get(id)) || services.values().next().value);
+  };
   const singleUseRegisters: Record<string, LocalSingleUseRegister> = {};
   const escrowAcceptances: string[] = [];
   for (const declaration of scenario.singleUseRegisters) {
@@ -3048,9 +3062,14 @@ async function runPath(
           id: "urn:scenario:dataset",
           bindsParameters: true,
           execute: async (_key: string, params: JsonObject) => {
-            const answer = await required(datasets.get(String(params.holder))).query(
-              String(params.request),
-            );
+            const request = String(params.request);
+            let grant: string | undefined;
+            try {
+              grant = String(decodeCompactPayload(request).grant);
+            } catch {
+              // The selected holder handles malformed requests through its request gate.
+            }
+            const answer = await datasetFor(String(params.holder), grant).query(request);
             capabilityAnswers[String(params.request)] = answer;
             return {
               conclusion: "completed" as const,
@@ -3549,7 +3568,8 @@ async function runPath(
         break;
       case "dataset-query": {
         const actor = cast.get(step.agent),
-          holder = required(datasets.get(step.holder));
+          grant = required(queryGrants[step.grant]),
+          holder = datasetFor(step.holder, grant);
         const request = await signStatement(actor.actorKey, "awp-dataset-query+jws", {
           type: "DatasetQuery",
           id: `urn:query:${scenario.id}:${step.id}`,
@@ -3557,7 +3577,7 @@ async function runPath(
           party: actor.identity.party,
           representation: actor.representationJws,
           at: now().toISOString(),
-          grant: required(queryGrants[step.grant]),
+          grant,
           purpose: step.purpose,
           protocol: step.protocol,
           ...(step.subject === undefined ? {} : { subject: step.subject }),
@@ -3590,7 +3610,6 @@ async function runPath(
           | Awaited<ReturnType<LocalDatasetHolder["query"]>>
           | undefined;
         if (answer?.ok && step.subject !== undefined) {
-          querySubjects.set(step.id, step.subject);
           result = { ...answer, statement: decodeCompactPayload(answer.jws) };
         } else result = answer ?? null;
         break;
@@ -3737,17 +3756,12 @@ async function runPath(
       }
       case "admit-derived": {
         const jws = template<string>(step.jws);
-        const ref =
-          step.jws && typeof step.jws === "object" && !Array.isArray(step.jws)
-            ? step.jws.$ref
-            : undefined;
-        const query = typeof ref === "string" ? /^steps\.([^.]+)\.jws$/.exec(ref)?.[1] : undefined;
         result = await runtime.admitStatements([{ jws }], {
           task,
           taskId: task,
           purpose: step.purpose,
           operation: step.operation,
-          expectedSubject: (query ? querySubjects.get(query) : undefined) ?? step.subject,
+          expectedSubject: step.subject,
         });
         break;
       }

@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-income-answer",
   "useCase": "mortgage",
@@ -651,31 +651,9 @@
         {
           "agent": "paywell",
           "part": "inbound-gate",
-          "kind": "check",
-          "check": "integrity",
-          "verdict": "pass",
-          "reason": "intact"
-        },
-        {
-          "agent": "paywell",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "pass",
-          "reason": "source-accepted"
-        },
-        {
-          "agent": "paywell",
-          "part": "inbound-gate",
-          "kind": "check",
+          "kind": "decision",
           "check": "authority",
           "verdict": "fail",
-          "reason": "rule-not-accepted"
-        },
-        {
-          "agent": "paywell",
-          "part": "inbound-gate",
-          "kind": "decision",
           "reason": "rule-not-accepted"
         }
       ]
@@ -1019,7 +997,6 @@
           }
         },
         "maxAnswers": 1,
-        "approvalLevel": "user-verified",
         "validUntil": "2026-12-01T00:00:00Z"
       }
     }

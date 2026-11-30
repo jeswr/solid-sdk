@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -172,6 +173,9 @@ export interface InboundDeps {
     receipt: PaymentFacts,
   ) => { order: PaymentFacts; provider: string } | undefined;
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
+  readonly presentedSubjectGrant?: (
+    digest: string,
+  ) => { issuer: string; subject: string; consent: string } | undefined;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
@@ -1395,6 +1399,31 @@ export class InboundGate {
   }
 
   /** Source: who stands behind one relayed claim, and is that source accepted for it? */
+  private queryBindingFailure(claim: Claim) {
+    const derivation = claim.derivation as JsonObject | undefined;
+    const presented =
+      typeof derivation?.queryGrant === "string"
+        ? this.deps.presentedSubjectGrant?.(derivation.queryGrant)
+        : undefined;
+    if (derivation?.subjectConsent === undefined && !presented) return;
+    if (
+      presented &&
+      presented.issuer === claim.issuer &&
+      presented.subject === claim.subject &&
+      presented.consent === derivation?.subjectConsent
+    )
+      return;
+    return {
+      verdict: "fail" as const,
+      reason: "source-not-authoritative",
+      claim,
+      rule: {
+        id: "DA-13",
+        text: "A subject query answer must match the grant the reader presented.",
+      },
+    };
+  }
+
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
@@ -1422,6 +1451,8 @@ export class InboundGate {
         issuer = node.string("issuer")!,
         kind = node.string("claimType")!,
         about = node.string("subject") ?? subject;
+      const bindingFailure = this.queryBindingFailure(claim);
+      if (bindingFailure) return bindingFailure;
       const input = {
         evaluator: this.deps.identity.actor,
         source: issuer,
@@ -1508,6 +1539,8 @@ export class InboundGate {
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
     if (check.signer?.subject !== issuer)
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
+    const bindingFailure = this.queryBindingFailure(s);
+    if (bindingFailure) return bindingFailure;
     this.observeVerified(s, item);
     if (this.deps.gate.organizations && check.signer) {
       const current = await this.organizations()?.key(
@@ -2202,7 +2235,7 @@ export class InboundGate {
         "source",
         r.verdict,
         r.rule?.id === "DA-13" && r.verdict === "fail"
-          ? "The signed query answer is about a different subject from the request."
+          ? "The signed query answer does not match the reader’s presented grant."
           : r.reason === "evidence-invalid"
             ? `${label} does not verify against its issuer's pinned key.`
             : r.verdict === "pass"
@@ -2927,7 +2960,12 @@ export class InboundGate {
         undefined,
         this.admissionObservation([claim]),
       );
-      this.storeEvent(claim, undefined, opts.expectedSubject !== undefined);
+      this.storeEvent(
+        claim,
+        undefined,
+        opts.expectedSubject !== undefined ||
+          typeof (claim.derivation as JsonObject | undefined)?.subjectConsent === "string",
+      );
       const fact = this.deps.memory.facts.get(claim.id ?? digestOf(claim));
       if (fact && !opts.policyMetadata) {
         const granted = reference ? { ...fact, dataUseGrant: reference.pointer.terms.grant } : fact;

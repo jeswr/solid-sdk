@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
@@ -102,6 +103,12 @@ import { OutboundGate, type ProposalOrigin } from "../gates/outbound.js";
 import { paymentDigest, periodKey, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
+import {
+  DATASET_QUERY_OPERATION,
+  DATASET_QUERY_TYP,
+  datasetRequestSchema,
+  presentedSubjectGrant,
+} from "../mechanisms/dataset-query.js";
 import {
   anchorReceiptSchema,
   forumAnswerSchema,
@@ -945,6 +952,10 @@ export class AgentRuntime {
       configurationFloor: (msg) => this.configurationFloor(msg),
       rememberConfiguration: (party, configuration) =>
         this.rememberConfiguration(party, configuration),
+      presentedSubjectGrant: (digest) =>
+        this.getDomain(`_presentedSubjectGrant:${digest}`) as
+          | { issuer: string; subject: string; consent: string }
+          | undefined,
       requestPurpose: (ref) => {
         const sent = peekWire(this.state.outbox[ref]?.wire);
         const purpose = (sent?.body as { purpose?: unknown } | undefined)?.purpose;
@@ -9348,11 +9359,35 @@ export class AgentRuntime {
       attempts: planned.attempts + 1,
       startedAt: at,
     };
+    if (plan.intent.operation === DATASET_QUERY_OPERATION)
+      await this.rememberDatasetQuery(plan.intent.recipient, plan.params.request);
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
     const result = await this.callAdapter(() => adapter.execute(plan.key, plan.params), "adapter");
     return this.conclude(attempting, result, "direct-response");
+  }
+
+  private async rememberDatasetQuery(recipient: string | undefined, requestJws: unknown) {
+    if (typeof requestJws !== "string") return;
+    const verified = await verifyCompact(requestJws, {
+      typ: DATASET_QUERY_TYP,
+      limits: this.limits,
+      allowedAlgs: ["EdDSA", "ES256"],
+      resolve: (kid) => [...this.keysByAlg.values()].find((key) => key.kid === kid),
+    });
+    if (verified.outcome !== "valid") return;
+    const parsed = datasetRequestSchema.safeParse(verified.payload);
+    if (!parsed.success) return;
+    const request = parsed.data;
+    if (request.actor !== this.identity.actor || request.party !== this.identity.party) return;
+    const grant = presentedSubjectGrant(request);
+    if (!grant || grant.issuer !== recipient) return;
+    this.setDomain(`_presentedSubjectGrant:${grant.grant}`, {
+      issuer: grant.issuer,
+      subject: grant.subject,
+      consent: grant.consent,
+    });
   }
 
   /**
@@ -9528,7 +9563,9 @@ export class AgentRuntime {
           }
         }
       }
-      if (decision?.outcome === "permit") {
+      if (decision?.outcome === "permit" && plan) {
+        if (plan.intent.operation === DATASET_QUERY_OPERATION)
+          await this.rememberDatasetQuery(plan.intent.recipient, plan.params.request);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;

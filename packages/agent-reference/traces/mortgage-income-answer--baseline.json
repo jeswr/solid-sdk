@@ -65,9 +65,9 @@
     }
   ],
   "generated": {
-    "commit": "7d9de9dc4149d553d149e630adb6bb7c25a523a5",
+    "commit": "fb235d5dbec2b6154239a695194f424b1dc1a13a",
     "core": "scripted",
-    "statement": "sha-256:0ae937b808c1a7186ff14c4c2d0ef8baadddb68e2d434d10215fb0f5a6faff57"
+    "statement": "sha-256:147deb696d3bf258e6b5ff91c73ad7c28a49ab10593c8e257a1169595b9835af"
   },
   "standIns": [
     {
@@ -88,7 +88,7 @@
       "seq": 2,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -122,7 +122,7 @@
       "seq": 3,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -170,7 +170,7 @@
       "seq": 4,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -199,7 +199,7 @@
       "seq": 5,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -228,7 +228,7 @@
       "seq": 6,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -257,7 +257,7 @@
       "seq": 7,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -284,7 +284,7 @@
         }
       ],
       "rule": {
-        "id": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+        "id": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
         "text": "Write-ahead: the intended activity is recorded first."
       },
       "reason": "evidence-complete",
@@ -295,7 +295,7 @@
       "seq": 8,
       "step": 1,
       "agent": "north-agent",
-      "actionDigest": "sha-256:7820e38b7007ca0e3d25fa671ba6ecdf0c155f65cb2013d5a280ffb0da9c3dff",
+      "actionDigest": "sha-256:d4e164d63ae0b56c3582d8fed3854c9539346244b23a547cdaad1df5b5375e6d",
       "actionScope": {
         "action": "use",
         "target": "urn:op:dataset-query",
@@ -313,7 +313,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fb7b6221d41fabd02d0c3c6eed10253fd1d3157ad015e6aab7155cde5aaa3dc6"
+        "sha-256:1873f47572c598c9b1e4f82be6b330e91863482a5fbc0967e28b04adb0a2b5b7"
       ]
     },
     {
@@ -639,7 +639,7 @@
       "caption": "The fictional payroll provider's income gross annual statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4a72ec13f2c8ede149e737b63308a4ebd4c116592cfab586e1d23a4f72936694"
+        "sha-256:23b58ab11748fe9e9190fd12c3a98aabbf20eaa4c7939b5c95cc9e2ebc4f279f"
       ]
     },
     {
@@ -649,7 +649,7 @@
       "part": "memory",
       "kind": "store",
       "fact": {
-        "id": "urn:query-answer:d5e34a6e828df5f9f2393c744984fe15455ecca492cc1860369c18753a2fc8d1",
+        "id": "urn:query-answer:73b51548db0dead3cc2f40226fc67bdbbad92237fac433515e0df369d9c2a858",
         "label": "The fictional payroll provider's income gross annual statement",
         "claimType": "income.gross.annual",
         "subject": "https://sam.example/#me",
@@ -665,7 +665,7 @@
       },
       "caption": "The fictional payroll provider's income gross annual statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:0fad3cbfc104ccb4826e3529d03b3b1156e0bedaa9390ca824046f6fa8a4e055"
+        "sha-256:8dbb310c2a683e351b4b850a9744f3c2a674089522af2176fc326fa454472d00"
       ]
     }
   ],
