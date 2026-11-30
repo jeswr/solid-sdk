@@ -72,7 +72,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect } from "vitest";
-import { Adapter, approvalPrompts } from "../src/adapter.js";
+import { Adapter, approvalPrompts, trackCheckpoint } from "../src/adapter.js";
 import { approvalRequest } from "../src/approvals.js";
 import { answerRequest } from "../src/approve.js";
 import { DIRECT_BINDING, directCarriage, peerCarriage } from "../src/carriage.js";
@@ -162,6 +162,7 @@ export async function mortgageFixture({
   const purposeStore = new PurposeBoundStore(NORTH.party, lenderInternalRoles(), now);
   const auth = approvalPrompts(recorder.sink("sams-agent"));
   const ledger = new MemoryLedger();
+  const tracked = trackCheckpoint(new MemoryStateStore());
   let payments = 0;
   const common = (agent: typeof applicant) => ({
     identity: agent.identity,
@@ -177,6 +178,7 @@ export async function mortgageFixture({
   const applicantTrust = await trustWith(applicant, lender, true);
   const runtime = await AgentRuntime.create({
     ...common(applicant),
+    store: tracked.store,
     ledger,
     trust: applicantTrust,
     handlers: [handler],
@@ -259,6 +261,7 @@ export async function mortgageFixture({
   });
   let proposalSequence = 0;
   let approvalSequence = 50;
+  let issuanceSequence = 0;
   const issuer = "https://channel.example";
   const server = new FictionalAuthorizationServer(issuer, endpoint, lenderActor);
   const authorization = server.authorize({ resource: endpoint });
@@ -315,8 +318,11 @@ export async function mortgageFixture({
     carry,
     requestKey: applicantActor,
     ledger,
+    checkpoint: tracked.checkpoint,
     receipts: handler.receipts,
     newProposalId: () => uuid(++proposalSequence),
+    newIssuance: () => uuid(1000 + ++issuanceSequence),
+    now,
   });
 
   const forgerKey = await testKey("adapter forger");
@@ -432,10 +438,18 @@ export async function mortgageFixture({
     decision: "approve" | "deny" = "approve",
   ) {
     const pending = await approvalRequest(approvals, id, applicantActor);
-    expect(pending?.text).toMatch(/May I share them\?/);
+    expect(pending?.request.text).toMatch(/May I share them\?/);
     if (!pending) throw new Error("No approval request");
     recorder.step(3);
-    await answerRequest(approvals, pending, key, decision, now(), uuid(++approvalSequence));
+    const nonce = uuid(++approvalSequence).slice("urn:uuid:".length);
+    await answerRequest(
+      approvals,
+      pending,
+      key,
+      decision,
+      now(),
+      `urn:awp:gate-answer:${pending.requestHash}:${nonce}`,
+    );
   }
 
   async function trace(): Promise<TraceFile & { "x-authored-by": string }> {

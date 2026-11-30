@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
-import { CORE_REASON_CODES, type JsonObject } from "@jeswr/agent-reference";
+import { CORE_REASON_CODES, digestOf, type JsonObject } from "@jeswr/agent-reference";
 import type { AdmittedFact } from "@jeswr/agent-reference/gates/common";
 import { type SigningKey, signCompact } from "@jeswr/agent-reference/mechanisms/jws";
 import type {
@@ -10,25 +10,39 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
-import type { LedgerEntry } from "@jeswr/agent-reference/store/ledger";
+import {
+  type LedgerEntry,
+  type LedgerHead,
+  verifyLedgerAtHead,
+  verifyLedgerRange,
+} from "@jeswr/agent-reference/store/ledger";
+import type { StateStore } from "@jeswr/agent-reference/store/state";
 import type { TraceSink } from "@jeswr/agent-reference/trace/recorder";
 import { createHash, randomUUID } from "crypto";
 import { mkdirSync, readdirSync } from "fs";
 import { join } from "path";
 import {
   type ApprovalRequest,
+  answerBinding,
   answerDigest,
+  answeredDigests,
+  answerPath,
+  type ClaimedAnswer,
+  canonicalCompact,
   checkRequest,
   claimAnswer,
+  claims,
   compactPayload,
   REQUEST_TYP,
+  readClaim,
   readRequest,
   removeEntry,
+  requestHash,
   requestIdPattern,
   requestPath,
   writeRequest,
 } from "./approvals.js";
-import { readOptional, removeOptional, writeLocal } from "./files.js";
+import { object, readOptional, removeOptional, writeLocal } from "./files.js";
 
 export interface Delivery {
   readonly input: unknown;
@@ -54,22 +68,74 @@ type Outcome = { id: string } & (
 );
 /**
  * A saved proposal status. `link` is the approval request this proposal's own step held, kept
- * while it waits on it. `heldBefore` is saved before the operation runs, so a restart can
- * attribute the actions that operation held (pending now minus pending before).
+ * while it waits on it, and `from` is the record position of that hold (its
+ * `approval-requested` row), so evidence is read only for that one hold of the action and
+ * never for an earlier or later hold of the same digest. `heldBefore` is saved before the
+ * operation runs, so a restart can attribute the actions that operation held (pending now
+ * minus pending before).
  */
-type Status = { conversation: string; result: Outcome; link?: string; heldBefore?: string[] };
-/** What the committed record says about an approval request after it left the engine. */
+type Status = {
+  conversation: string;
+  result: Outcome;
+  link?: string;
+  from?: number;
+  heldBefore?: string[];
+};
+type Link = { digest: string; from?: number };
+/**
+ * What the committed record says about one hold of an approval request after `from`.
+ * `unsettled` means the committed record could not be established, or rows past the saved
+ * checkpoint exist that the engine may still roll back.
+ */
 type Evidence =
+  | { kind: "unsettled" }
   | { kind: "no-approval" }
   | { kind: "declined" }
-  | { kind: "released" }
+  | { kind: "released"; messages: string[] }
+  | { kind: "held-again"; from: number }
   | { kind: "refused"; reason: string }
-  | { kind: "undecided" };
+  | { kind: "unreleased" };
+type Committed = { rows: readonly LedgerEntry[]; settled: boolean };
+type Marker = "in-flight" | "submitted";
 const proposalId = /^urn:uuid:[0-9a-f-]{36}$/;
 const reasons = new Set<string>(CORE_REASON_CODES);
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const promptFile = (directory: string, digest: string) => join(directory, "gate-prompts", digest);
+const isHold = (row: LedgerEntry["record"], digest: string) =>
+  (row.type === "approval-requested" || row.type === "configuration-approval-requested") &&
+  row.actionDigest === digest;
+
+/**
+ * Wrap the runtime's state store so the adapter knows the ledger checkpoint that was actually
+ * persisted: the head loaded at start, then the head of each save that succeeded. Rows past it
+ * are an uncommitted tail the engine drops on restart, so they are never evidence.
+ */
+export function trackCheckpoint(store: StateStore): {
+  store: StateStore;
+  checkpoint: () => LedgerHead | undefined;
+} {
+  let saved: LedgerHead | undefined;
+  const copy = (head: LedgerHead | undefined) =>
+    head ? { seq: head.seq, hash: head.hash } : undefined;
+  return {
+    store: {
+      load() {
+        const state = store.load();
+        saved = copy(state.ledgerAuditHead);
+        return state;
+      },
+      save(state) {
+        store.save(state);
+        saved = copy(state.ledgerAuditHead);
+      },
+      close() {
+        store.close();
+      },
+    },
+    checkpoint: () => saved,
+  };
+}
 
 /**
  * Collect the gate's principal prompts. Each prompt is bound to the action digest the gate put
@@ -141,10 +207,18 @@ export class Adapter {
   private readonly admissions: string;
   /** Gate-signed requests the adapter presented, kept outside the shared folder. */
   private readonly presentedDir: string;
-  /** Digests of every answer the adapter submitted, so none is ever submitted twice. */
+  /**
+   * One marker per answer the adapter took, named by the hash of its canonical form:
+   * `in-flight` before it goes to the engine and `submitted` once the engine returned, so no
+   * answer is submitted twice and an answer the engine never saw is not lost by a stop.
+   */
   private readonly answersDir: string;
-  /** Proposal id to the approval request its own step held, while it waits on it. */
-  private readonly awaiting = new Map<string, string>();
+  /** Proposal id to the hold its own step made, while it waits on it. */
+  private readonly awaiting = new Map<string, Link>();
+  /** The last committed-record computation, keyed by checkpoint and ledger shape. */
+  private cached?: { key: string; value?: Committed };
+  /** The last prefix that verified: its head, first row hash and physical end index. */
+  private verifiedPrefix?: { head: LedgerHead; first: string; end: number };
 
   constructor(
     private readonly options: {
@@ -158,8 +232,13 @@ export class Adapter {
       requestKey: SigningKey;
       /** The runtime's evidence ledger, read to reconcile approvals by digest. */
       ledger: { entries(): readonly LedgerEntry[] };
+      /** The ledger checkpoint the runtime last persisted (see `trackCheckpoint`). */
+      checkpoint: () => LedgerHead | undefined;
       receipts?: Map<string, InboxReceipt>;
       newProposalId?: () => string;
+      /** A fresh `urn:uuid:` issuance id for each request signed. */
+      newIssuance?: () => string;
+      now?: () => Date;
     },
   ) {
     this.statuses = join(options.stateDir, "proposals");
@@ -180,10 +259,22 @@ export class Adapter {
           this.saveStatus(
             status.conversation,
             { id, outcome: "ask-principal", requestId: held },
-            held,
+            this.linkTo(held),
           );
         else this.saveStatus(status.conversation, status.result);
-      } else if (status.link) this.awaiting.set(id, status.link);
+        continue;
+      }
+      // Statuses saved before links existed name the request only in `result.requestId`.
+      const legacy =
+        status.result.outcome === "ask-principal" && requestIdPattern.test(status.result.requestId)
+          ? status.result.requestId
+          : undefined;
+      const digest = status.link ?? legacy;
+      if (!digest) continue;
+      if (status.link !== undefined && status.from !== undefined)
+        this.awaiting.set(id, { digest, from: status.from });
+      // Saved without a hold position: scope it to the latest hold of that digest on record.
+      else this.saveStatus(status.conversation, status.result, this.linkTo(digest));
     }
   }
 
@@ -202,13 +293,14 @@ export class Adapter {
   private saveStatus(
     conversation: string,
     result: Outcome,
-    link?: string,
+    link?: Link,
     heldBefore?: string[],
   ): Outcome {
     const status: Status = {
       conversation,
       result,
-      ...(link ? { link } : {}),
+      ...(link ? { link: link.digest } : {}),
+      ...(link?.from !== undefined ? { from: link.from } : {}),
       ...(heldBefore ? { heldBefore } : {}),
     };
     writeLocal(join(this.statuses, result.id), JSON.stringify(status));
@@ -232,6 +324,133 @@ export class Adapter {
     return [...new Set([...(reported && this.isPending(reported) ? [reported] : []), ...fresh])];
   }
 
+  /**
+   * The committed record: the physical prefix of the ledger through the checkpoint the runtime
+   * persisted, verified to end at that checkpoint. `settled` is false when rows past it exist.
+   * Undefined when no checkpoint is known or the prefix does not verify; never the live tail.
+   */
+  private committed(): Committed | undefined {
+    let head: LedgerHead | undefined;
+    try {
+      head = this.options.checkpoint();
+    } catch {
+      return undefined;
+    }
+    if (!head) return undefined;
+    const rows = this.options.ledger.entries();
+    const first = rows[0]?.hash ?? "";
+    const key = `${head.seq}:${head.hash}:${rows.length}:${first}`;
+    if (this.cached?.key === key) return this.cached.value;
+    let value: Committed | undefined;
+    if (head.seq === 0) value = { rows: [], settled: rows.length === 0 };
+    else {
+      const end = rows.findIndex(({ seq, hash }) => seq === head.seq && hash === head.hash);
+      if (end >= 0) {
+        const prefix = rows.slice(0, end + 1);
+        // Extend the last verified prefix when it is still physically in place; else verify all.
+        const good = this.verifiedPrefix;
+        const anchor = good && good.first === first ? rows[good.end] : undefined;
+        const inPlace =
+          good !== undefined &&
+          anchor !== undefined &&
+          anchor.seq === good.head.seq &&
+          anchor.hash === good.head.hash &&
+          end >= good.end;
+        const ok = inPlace
+          ? end === good.end ||
+            verifyLedgerRange(
+              rows.slice(good.end + 1, end + 1),
+              good.head,
+              head,
+              undefined,
+              anchor.statement,
+            ).ok
+          : verifyLedgerAtHead(prefix, head).ok;
+        if (ok) {
+          value = { rows: prefix, settled: end === rows.length - 1 };
+          this.verifiedPrefix = { head: { seq: head.seq, hash: head.hash }, first, end };
+        }
+      }
+    }
+    this.cached = { key, ...(value ? { value } : {}) };
+    return value;
+  }
+
+  /** The record position of the latest committed hold of this digest. */
+  private occurrence(digest: string): number | undefined {
+    const rows = this.committed()?.rows ?? [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const entry = rows[i];
+      if (entry && isHold(entry.record, digest)) return entry.seq;
+    }
+    return undefined;
+  }
+
+  private linkTo(digest: string): Link {
+    const from = this.occurrence(digest);
+    return from === undefined ? { digest } : { digest, from };
+  }
+
+  /**
+   * Read the committed record for one hold of an approval request: rows after its
+   * `approval-requested` row (`from`), up to the next hold of the same digest. The held action
+   * counts as released only when a `message-out` row carries the approval binding for that
+   * digest and that approval; a `permit` decision alone is never a release.
+   */
+  private evidence(digest: string, from: number): Evidence {
+    const record = this.committed();
+    if (!record?.settled) return { kind: "unsettled" };
+    let approval: { id: unknown; decision: unknown } | undefined;
+    let refusal: string | undefined;
+    let next: number | undefined;
+    const messages: string[] = [];
+    for (const { seq, record: row } of record.rows) {
+      if (seq <= from) continue;
+      if (isHold(row, digest)) {
+        next = seq;
+        break;
+      }
+      if (row.type === "approval" && row.actionDigest === digest) {
+        approval = { id: row.id, decision: row.decision };
+        refusal = undefined;
+        messages.length = 0;
+      } else if (!approval) continue;
+      else if (row.type === "authorisation-decision" && row.actionDigest === digest)
+        refusal =
+          row.outcome === "permit"
+            ? undefined
+            : typeof row.reason === "string" && reasons.has(row.reason)
+              ? row.reason
+              : "not-authorised";
+      else if (row.type === "message-out" && typeof row.id === "string") {
+        const binding = row.approvalBinding;
+        if (
+          object(binding) &&
+          binding.intentDigest === digest &&
+          (binding.approval === approval.id ||
+            (Array.isArray(binding.approvals) && binding.approvals.includes(approval.id)))
+        )
+          messages.push(row.id);
+      }
+    }
+    if (!approval) return { kind: "no-approval" };
+    if (approval.decision !== "approve") return { kind: "declined" };
+    if (messages.length > 0) return { kind: "released", messages };
+    if (next !== undefined) return { kind: "held-again", from: next };
+    if (refusal) return { kind: "refused", reason: refusal };
+    return { kind: "unreleased" };
+  }
+
+  /** True when the committed record holds the engine's approval row for these exact bytes. */
+  private recorded(jws: string) {
+    const proof = digestOf(jws);
+    return (
+      this.committed()?.rows.some(
+        ({ record }) => record.type === "approval" && record.proofDigest === proof,
+      ) ?? false
+    );
+  }
+
   private privateFile(directory: string, digest: string): string | undefined {
     if (!requestIdPattern.test(digest)) return undefined;
     try {
@@ -241,12 +460,19 @@ export class Adapter {
     }
   }
 
-  /** The gate-signed request the adapter presented for this digest, if any. */
-  private presented(digest: string): { jws: string; request: ApprovalRequest } | undefined {
+  /**
+   * The gate-signed request the adapter presents for the current hold of this digest, if any.
+   * A copy signed for an earlier hold of the same digest is not the active request.
+   */
+  private presented(
+    digest: string,
+  ): { jws: string; hash: string; request: ApprovalRequest } | undefined {
     const jws = this.privateFile(this.presentedDir, digest);
     if (jws === undefined) return undefined;
     try {
-      return { jws, request: checkRequest(compactPayload(jws), digest) };
+      const request = checkRequest(compactPayload(jws), digest);
+      if (request.occurrence !== this.occurrence(digest)) return undefined;
+      return { jws, hash: requestHash(jws), request };
     } catch {
       return undefined;
     }
@@ -263,8 +489,10 @@ export class Adapter {
   /**
    * Publish one gate-signed request per pending approval that has a gate prompt bound to its
    * digest. A pending approval without such a prompt is never published and so never answered:
-   * it fails closed on its own (`approval-prompt-missing`) and the others proceed. A request
-   * entry that differs from the signed request is replaced, never followed or trusted.
+   * it fails closed on its own (`approval-prompt-missing`) and the others proceed. Each request
+   * names the hold it presents and a fresh issuance, and is signed again for a new hold, a new
+   * prompt or a new payment binding. A request entry that differs from the signed request is
+   * replaced, never followed or trusted.
    */
   private async publishApprovals(notices: string[] = []) {
     const { runtime, approvals, prompts, requestKey } = this.options;
@@ -273,10 +501,12 @@ export class Adapter {
         if (!requestIdPattern.test(digest)) continue;
         const name = `${digest}.request.json`;
         try {
+          // A hold that is not yet on the committed record is not presented.
+          const occurrence = this.occurrence(digest);
+          if (occurrence === undefined) continue;
           const payment = runtime.paymentApprovalBinding(digest);
           const fresh = prompts.get(digest);
           let presented = this.presented(digest);
-          // A re-held action with a new prompt or payment binding gets a new request.
           if (
             presented &&
             ((fresh !== undefined && fresh !== presented.request.text) ||
@@ -295,6 +525,9 @@ export class Adapter {
               issuer,
               conversation,
               text,
+              issuance: this.options.newIssuance?.() ?? `urn:uuid:${randomUUID()}`,
+              issuedAt: (this.options.now?.() ?? new Date()).toISOString(),
+              occurrence,
               ...(payment ? { payment } : {}),
             };
             jws = await signCompact(requestKey, REQUEST_TYP, request);
@@ -304,7 +537,12 @@ export class Adapter {
           if (existing.state === "present" && existing.raw === jws) continue;
           if (existing.state !== "absent") {
             removeEntry(requestPath(approvals, digest));
-            notices.push(`${name}: replaced an entry that did not match the gate's signed request`);
+            if (!presented && existing.state === "present" && this.issuedHere(existing.raw, digest))
+              notices.push(`${name}: replaced the request with one for the action's current hold`);
+            else
+              notices.push(
+                `${name}: replaced an entry that did not match the gate's signed request`,
+              );
           }
           writeRequest(approvals, digest, jws);
         } catch {
@@ -313,6 +551,17 @@ export class Adapter {
       }
     } finally {
       prompts.clear();
+    }
+  }
+
+  /** Whether a folder entry is a request this gate signed for this digest (any hold). */
+  private issuedHere(raw: string, digest: string) {
+    try {
+      return (
+        checkRequest(compactPayload(raw), digest).actor === this.options.runtime.identity.actor
+      );
+    } catch {
+      return false;
     }
   }
 
@@ -348,51 +597,17 @@ export class Adapter {
     return { messages, delivery: "completed" };
   }
 
-  private headSeq(): number {
-    try {
-      return this.options.runtime.recordHead().seq;
-    } catch {
-      return Number.POSITIVE_INFINITY;
-    }
-  }
-
+  /** A receipt names the committed record head; without one the delivery is unresolved. */
   private receipt(conversation: string, handoff: Handoff): Receipt {
+    let head: LedgerHead | undefined;
     try {
-      return { conversation, ...handoff, head: this.options.runtime.recordHead() };
+      head = this.options.checkpoint();
     } catch {
-      return { conversation, messages: handoff.messages, delivery: "unresolved" };
+      head = undefined;
     }
-  }
-
-  /**
-   * Read the committed record for an approval request after `since`: the last owner approval
-   * recorded for the digest, then the last authorisation decision for that exact digest after
-   * it. Only a `permit` decision is evidence that the held action itself was released.
-   */
-  private evidence(digest: string, since = 0): Evidence {
-    const through = this.headSeq();
-    let approval: unknown;
-    let decision: { outcome: unknown; reason: unknown } | undefined;
-    for (const { seq, record } of this.options.ledger.entries()) {
-      if (seq <= since || seq > through || record.actionDigest !== digest) continue;
-      if (record.type === "approval") {
-        approval = record.decision;
-        decision = undefined;
-      } else if (record.type === "authorisation-decision" && approval !== undefined)
-        decision = { outcome: record.outcome, reason: record.reason };
-    }
-    if (approval === undefined) return { kind: "no-approval" };
-    if (approval === "deny") return { kind: "declined" };
-    if (decision?.outcome === "permit") return { kind: "released" };
-    if (decision)
-      return {
-        kind: "refused",
-        reason:
-          typeof decision.reason === "string" && reasons.has(decision.reason)
-            ? decision.reason
-            : "not-authorised",
-      };
-    return { kind: "undecided" };
+    return head && head.seq > 0
+      ? { conversation, ...handoff, head: { seq: head.seq, hash: head.hash } }
+      : { conversation, messages: handoff.messages, delivery: "unresolved" };
   }
 
   /** A held proposal: asked when its own request is presented, else failed closed. */
@@ -408,14 +623,42 @@ export class Adapter {
     return step?.reason && reasons.has(step.reason) ? step.reason : "not-authorised";
   }
 
+  /** Save an outcome, linked to the current hold when it waits on one. */
   private save(conversation: string, result: Outcome, held: readonly string[]) {
-    const link =
+    const digest =
       result.outcome === "ask-principal"
         ? result.requestId
         : result.outcome === "stop" && result.reason === "approval-prompt-missing"
           ? held.find((digest) => this.isPending(digest))
           : undefined;
-    return this.saveStatus(conversation, result, link);
+    return this.saveStatus(conversation, result, digest ? this.linkTo(digest) : undefined);
+  }
+
+  /** The outcome the committed record gives a proposal whose hold left the engine. */
+  private recordOutcome(
+    id: string,
+    conversation: string,
+    evidence: Exclude<Evidence, { kind: "held-again" | "unsettled" }>,
+    fallback: Outcome,
+    handoff: Handoff = { messages: [], delivery: "unresolved" },
+  ): Outcome {
+    switch (evidence.kind) {
+      case "released":
+        return {
+          id,
+          outcome: "go",
+          receipt: this.receipt(conversation, {
+            messages: handoff.messages.length > 0 ? handoff.messages : evidence.messages,
+            delivery: handoff.delivery,
+          }),
+        };
+      case "declined":
+        return { id, outcome: "stop", reason: "approval-denied" };
+      case "refused":
+        return { id, outcome: "stop", reason: evidence.reason };
+      default:
+        return fallback;
+    }
   }
 
   propose(operation: string, input: Record<string, unknown>): Promise<Outcome> {
@@ -441,7 +684,11 @@ export class Adapter {
       // Persist the proposal-to-action association before any request is published.
       const first = this.held(before, step)[0];
       if (first)
-        this.saveStatus(conversation, { id, outcome: "ask-principal", requestId: first }, first);
+        this.saveStatus(
+          conversation,
+          { id, outcome: "ask-principal", requestId: first },
+          this.linkTo(first),
+        );
       const messages: string[] = [];
       try {
         await this.publishApprovals();
@@ -516,55 +763,128 @@ export class Adapter {
   }
 
   /**
-   * Bring waiting statuses in line with the engine. A status whose request is still pending is
-   * asked when presented and `approval-prompt-missing` otherwise. A status whose request left
-   * the engine is settled from the committed record for that digest: released (`go`), declined
-   * or refused (`stop`), never approved (`approval-not-pending`), or `unknown` when the record
-   * cannot decide. Requests, presented copies and prompts of settled digests are then retired.
+   * Bring waiting statuses in line with the engine. A status whose hold is still pending is
+   * asked when presented and `approval-prompt-missing` otherwise. A status whose hold left the
+   * engine is settled from the committed record for that one hold: released (`go`), declined or
+   * refused (`stop`), never approved (`approval-not-pending`), or followed to the next hold when
+   * the approved action was held again. While the committed record cannot be established the
+   * status is `unknown` and stays linked, so a later poll settles it. Requests, presented copies,
+   * prompts, claims, answers and answer markers of digests that are neither pending nor awaited
+   * are then retired.
    */
   private reconcile(notices: string[]) {
     const pending = new Set(this.pendingDigests());
     for (const [id, link] of [...this.awaiting]) {
       const status = this.readStatus(id);
-      if (!status || status.link !== link) {
+      if (!status || status.link !== link.digest || status.from !== link.from) {
         this.awaiting.delete(id);
         continue;
       }
-      if (pending.has(link)) {
-        const held = this.heldOutcome(id, [link]);
-        if (held && JSON.stringify(held) !== JSON.stringify(status.result))
-          this.save(status.conversation, held, [link]);
-        continue;
+      let from = link.from;
+      for (;;) {
+        if (pending.has(link.digest)) {
+          const current = this.occurrence(link.digest);
+          // Holds cannot be told apart without the committed record: leave the status as saved.
+          if (current === undefined) break;
+          if (from === undefined || current === from) {
+            // Still this hold: it waits on the principal.
+            const held = this.heldOutcome(id, [link.digest]);
+            if (
+              held &&
+              (JSON.stringify(held) !== JSON.stringify(status.result) || current !== status.from)
+            )
+              this.save(status.conversation, held, [link.digest]);
+            break;
+          }
+        }
+        if (from === undefined) {
+          this.saveStatus(status.conversation, {
+            id,
+            outcome: "unknown",
+            reason: "approval-outcome-unknown",
+          });
+          break;
+        }
+        const evidence = this.evidence(link.digest, from);
+        if (evidence.kind === "held-again") {
+          from = evidence.from;
+          continue;
+        }
+        if (evidence.kind === "unsettled") {
+          const unknown: Outcome = { id, outcome: "unknown", reason: "approval-outcome-unknown" };
+          if (JSON.stringify(unknown) !== JSON.stringify(status.result) || from !== status.from)
+            this.saveStatus(status.conversation, unknown, { digest: link.digest, from });
+          break;
+        }
+        this.saveStatus(
+          status.conversation,
+          this.recordOutcome(
+            id,
+            status.conversation,
+            evidence,
+            evidence.kind === "unreleased"
+              ? { id, outcome: "stop", reason: "not-authorised" }
+              : { id, outcome: "stop", reason: "approval-not-pending" },
+          ),
+        );
+        break;
       }
-      const evidence = this.evidence(link);
-      this.saveStatus(
-        status.conversation,
-        evidence.kind === "released"
-          ? {
-              id,
-              outcome: "go",
-              receipt: this.receipt(status.conversation, { messages: [], delivery: "unresolved" }),
-            }
-          : evidence.kind === "declined"
-            ? { id, outcome: "stop", reason: "approval-denied" }
-            : evidence.kind === "refused"
-              ? { id, outcome: "stop", reason: evidence.reason }
-              : evidence.kind === "no-approval"
-                ? { id, outcome: "stop", reason: "approval-not-pending" }
-                : { id, outcome: "unknown", reason: "approval-outcome-unknown" },
-      );
     }
-    const awaited = new Set(this.awaiting.values());
+    this.sweep(pending, notices);
+  }
+
+  /** Retire everything kept for digests that are neither pending nor awaited. */
+  private sweep(pending: ReadonlySet<string>, notices: string[]) {
+    const { approvals, stateDir } = this.options;
+    const awaited = new Set([...this.awaiting.values()].map((link) => link.digest));
+    const live = (digest: string) => pending.has(digest) || awaited.has(digest);
     for (const digest of readdirSync(this.presentedDir)) {
-      if (!requestIdPattern.test(digest) || pending.has(digest) || awaited.has(digest)) continue;
-      this.removeShared(
-        requestPath(this.options.approvals, digest),
-        `${digest}.request.json`,
-        notices,
-      );
+      if (!requestIdPattern.test(digest) || live(digest)) continue;
+      this.removeShared(requestPath(approvals, digest), `${digest}.request.json`, notices);
       removeOptional(join(this.presentedDir, digest));
-      removeOptional(join(this.options.stateDir, "gate-prompts", digest));
+      removeOptional(join(stateDir, "gate-prompts", digest));
     }
+    for (const { digest, claim } of claims(approvals))
+      if (!pending.has(digest)) this.removeShared(claim, `${digest}.answer.jws`, notices);
+    for (const digest of answeredDigests(approvals)) {
+      if (live(digest)) continue;
+      notices.push(`${digest}.answer.jws: removed an answer for an action that is not waiting`);
+      this.removeShared(answerPath(approvals, digest), `${digest}.answer.jws`, notices);
+    }
+    for (const name of readdirSync(this.answersDir)) {
+      const marker = this.marker(name);
+      if (!marker || !live(marker.digest)) removeOptional(join(this.answersDir, name));
+    }
+  }
+
+  /** Read an answer marker. A marker from before states existed holds only the digest. */
+  private marker(name: string): { digest: string; state: Marker } | undefined {
+    if (!/^[0-9a-f]{64}$/.test(name)) return undefined;
+    let raw: string | undefined;
+    try {
+      raw = readOptional(join(this.answersDir, name), 1024);
+    } catch {
+      return undefined;
+    }
+    if (raw === undefined) return undefined;
+    if (requestIdPattern.test(raw)) return { digest: raw, state: "in-flight" };
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (
+        object(value) &&
+        typeof value.digest === "string" &&
+        requestIdPattern.test(value.digest) &&
+        (value.state === "in-flight" || value.state === "submitted")
+      )
+        return { digest: value.digest, state: value.state };
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  private mark(name: string, digest: string, state: Marker) {
+    writeLocal(join(this.answersDir, name), JSON.stringify({ digest, state }));
   }
 
   private async consumeAnswers(): Promise<string[]> {
@@ -573,85 +893,131 @@ export class Adapter {
     await this.publishApprovals(notices);
     this.reconcile(notices);
     for (const { actionDigest: digest, conversation } of runtime.pendingApprovals()) {
-      // Only an answer to a request this adapter presented is ever submitted.
+      // Only an answer to a request this adapter presents for the current hold is submitted.
+      // Claims a stopped process left behind are taken first, then the public answer.
+      for (const { claim } of claims(approvals).filter((entry) => entry.digest === digest)) {
+        if (!this.isPending(digest) || !this.presented(digest)) break;
+        await this.consume(digest, conversation, readClaim(claim), notices);
+      }
       if (!this.isPending(digest) || !this.presented(digest)) continue;
-      const name = `${digest}.answer.jws`;
-      const claimed = claimAnswer(approvals, digest);
-      if (claimed.state === "none") continue;
-      if (claimed.state === "unreadable") {
-        notices.push(`${name}: removed an unreadable answer entry`);
-        this.removeShared(claimed.claim ?? join(approvals, name), name, notices);
-        continue;
-      }
-      const { jws, claim } = claimed;
-      if (answerDigest(jws) !== digest) {
-        notices.push(`${name}: removed an answer that names another action`);
-        this.removeShared(claim, name, notices);
-        continue;
-      }
-      const used = join(this.answersDir, sha256(jws));
-      if (readOptional(used) !== undefined) {
-        notices.push(`${name}: removed an answer that was already submitted`);
-        this.removeShared(claim, name, notices);
-        continue;
-      }
-      // Recorded before submission, so this answer is never submitted twice.
-      writeLocal(used, digest);
-      const ids = [...this.awaiting]
-        .filter(([, link]) => link === digest)
-        .map(([proposal]) => proposal);
-      const before = new Set(this.pendingDigests());
-      const since = this.headSeq() === Number.POSITIVE_INFINITY ? 0 : this.headSeq();
-      let step: StepResult | undefined;
-      try {
-        step = await runtime.submitApproval(jws);
-      } catch {
-        step = undefined;
-      }
-      if (this.isPending(digest)) {
-        notices.push(
-          `${name}: the engine did not accept the answer (${step ? this.stopReason(step) : "error"}); answer again`,
-        );
-        this.removeShared(claim, name, notices);
-        continue;
-      }
-      // The engine consumed the answer. Its committed record decides the outcome.
-      const evidence = this.evidence(digest, since);
-      const settle = (handoff: Handoff) => {
-        const held = this.held(before, step);
-        for (const id of ids)
-          this.save(
-            conversation,
-            evidence.kind === "released"
-              ? (this.heldOutcome(id, held) ?? {
-                  id,
-                  outcome: "go",
-                  receipt: this.receipt(conversation, handoff),
-                })
-              : evidence.kind === "declined"
-                ? { id, outcome: "stop", reason: "approval-denied" }
-                : evidence.kind === "refused"
-                  ? { id, outcome: "stop", reason: evidence.reason }
-                  : step
-                    ? { id, outcome: "stop", reason: this.stopReason(step) }
-                    : { id, outcome: "unknown", reason: "approval-outcome-unknown" },
-            held,
-          );
-      };
-      // Save the outcome before any shared-folder cleanup or hand-off, so neither can lose it.
-      settle({
-        messages: step?.outbound.map((message) => message.id) ?? [],
-        delivery: "unresolved",
-      });
-      this.removeShared(claim, name, notices);
-      this.removeShared(requestPath(approvals, digest), `${digest}.request.json`, notices);
-      if (!step) continue;
-      // Refusal notices and released messages are both handed on; the status is from evidence.
-      await this.publishApprovals(notices);
-      const handoff = await this.dispatch(step.outbound);
-      await this.publishApprovals(notices);
-      settle(handoff);
+      await this.consume(digest, conversation, claimAnswer(approvals, digest), notices);
     }
     return notices;
+  }
+
+  private async consume(
+    digest: string,
+    conversation: string,
+    claimed: ClaimedAnswer,
+    notices: string[],
+  ) {
+    const { runtime, approvals } = this.options;
+    const name = `${digest}.answer.jws`;
+    if (claimed.state === "none") return;
+    if (claimed.state === "unreadable") {
+      notices.push(`${name}: removed an unreadable answer entry`);
+      this.removeShared(claimed.claim ?? answerPath(approvals, digest), name, notices);
+      return;
+    }
+    const { claim } = claimed;
+    const refuse = (why: string) => {
+      notices.push(`${name}: ${why}`);
+      this.removeShared(claim, name, notices);
+    };
+    const active = this.presented(digest);
+    const from = this.occurrence(digest);
+    const jws = canonicalCompact(claimed.jws);
+    if (!active || from === undefined)
+      return refuse("removed an answer to a request not presented");
+    if (!jws) return refuse("removed an answer that is not a compact JWS");
+    if (answerDigest(jws) !== digest) return refuse("removed an answer that names another action");
+    // The principal's signature covers the hash of the exact request it answers.
+    if (answerBinding(jws) !== active.hash)
+      return refuse("removed an answer to another issuance of the request");
+    const markerName = sha256(jws);
+    const marker = this.marker(markerName);
+    if (marker?.state === "submitted")
+      return refuse("removed an answer that was already submitted");
+    if (marker?.state === "in-flight" && this.recorded(jws)) {
+      // The engine recorded this answer before the process stopped; the record settles it.
+      this.mark(markerName, digest, "submitted");
+      this.removeShared(claim, name, notices);
+      return;
+    }
+    const ids = [...this.awaiting]
+      .filter(([, link]) => link.digest === digest && (link.from ?? from) === from)
+      .map(([proposal]) => proposal);
+    const before = new Set(this.pendingDigests());
+    // Marked before submission and again after, so a stop between the two is recoverable.
+    this.mark(markerName, digest, "in-flight");
+    let step: StepResult | undefined;
+    try {
+      step = await runtime.submitApproval(jws);
+    } catch {
+      step = undefined;
+    }
+    this.mark(markerName, digest, "submitted");
+    if (this.isPending(digest) && this.occurrence(digest) === from) {
+      notices.push(
+        `${name}: the engine did not accept the answer (${step ? this.stopReason(step) : "error"}); answer again`,
+      );
+      this.removeShared(claim, name, notices);
+      return;
+    }
+    // The engine took the answer. The committed record for this hold decides the outcome.
+    const evidence = this.evidence(digest, from);
+    if (evidence.kind === "held-again")
+      notices.push(`${name}: the action was approved and held again; answer the new request`);
+    const settle = (handoff: Handoff) => {
+      const held = this.held(before, step);
+      for (const id of ids) {
+        if (evidence.kind === "unsettled") {
+          this.saveStatus(
+            conversation,
+            { id, outcome: "unknown", reason: "approval-outcome-unknown" },
+            { digest, from },
+          );
+          continue;
+        }
+        if (evidence.kind === "held-again") {
+          const again = this.heldOutcome(id, [digest, ...held]);
+          if (again) this.save(conversation, again, [digest, ...held]);
+          else
+            this.saveStatus(
+              conversation,
+              { id, outcome: "unknown", reason: "approval-outcome-unknown" },
+              { digest, from: evidence.from },
+            );
+          continue;
+        }
+        this.save(
+          conversation,
+          (evidence.kind === "released" ? this.heldOutcome(id, held) : undefined) ??
+            this.recordOutcome(
+              id,
+              conversation,
+              evidence,
+              evidence.kind === "unreleased" || step
+                ? { id, outcome: "stop", reason: this.stopReason(step) }
+                : { id, outcome: "unknown", reason: "approval-outcome-unknown" },
+              handoff,
+            ),
+          held,
+        );
+      }
+    };
+    // Save the outcome before any shared-folder cleanup or hand-off, so neither can lose it.
+    settle({
+      messages: step?.outbound.map((message) => message.id) ?? [],
+      delivery: "unresolved",
+    });
+    this.removeShared(claim, name, notices);
+    this.removeShared(requestPath(approvals, digest), `${digest}.request.json`, notices);
+    if (!step) return;
+    // Refusal notices and released messages are both handed on; the status is from evidence.
+    await this.publishApprovals(notices);
+    const handoff = await this.dispatch(step.outbound);
+    await this.publishApprovals(notices);
+    settle(handoff);
   }
 }

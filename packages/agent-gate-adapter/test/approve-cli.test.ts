@@ -10,6 +10,7 @@ import {
 import { spawnSync } from "child_process";
 import {
   chmodSync,
+  chownSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -27,11 +28,14 @@ import { fileURLToPath } from "url";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
   type ApprovalRequest,
+  answerBinding,
   answerDigest,
   approvalsDirectory,
   listRequests,
   loadGateKey,
   REQUEST_TYP,
+  requestHash,
+  verifyRequest,
   writeRequest,
 } from "../src/approvals.js";
 import { approvalCli } from "../src/approve.js";
@@ -67,7 +71,22 @@ const request = (n: number, text = "May I send it?"): ApprovalRequest => ({
   issuer: "https://gate.example/#principal",
   conversation: `urn:uuid:00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
   text,
+  issuance: `urn:uuid:00000000-0000-4000-9000-${String(n).padStart(12, "0")}`,
+  issuedAt: "2026-01-01T00:00:00.000Z",
+  occurrence: n,
 });
+
+/** Whether this platform gives the approvals folder an open-handle path. */
+const handleIo = (() => {
+  const root = mkdtempSync(join(tmpdir(), "gate-adapter-probe-"));
+  try {
+    const probe = approvalsDirectory(root);
+    probe.close();
+    return probe.pinned;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})();
 
 const signed = (value: unknown, key = gate) => signCompact(key, REQUEST_TYP, value);
 async function publish(directory: string, value: ApprovalRequest, key = gate) {
@@ -89,9 +108,17 @@ test("the approvals folder must be a real directory closed to other users", () =
   const { root, approvals } = folder();
   expect(() => approvalsDirectory(undefined)).toThrow(/Missing --approvals/);
   const same = (path: string) => statSync(path).ino === statSync(approvals).ino;
-  expect(same(approvalsDirectory(approvals))).toBe(true);
+  const opened = (value: string) => {
+    const handle = approvalsDirectory(value);
+    try {
+      return same(handle.path);
+    } finally {
+      handle.close();
+    }
+  };
+  expect(opened(approvals)).toBe(true);
   chmodSync(approvals, 0o2770);
-  expect(same(approvalsDirectory(approvals))).toBe(true);
+  expect(opened(approvals)).toBe(true);
   for (const mode of [0o755, 0o701, 0o772, 0o704]) {
     chmodSync(approvals, mode);
     expect(() => approvalsDirectory(approvals)).toThrow(/private or group-only/);
@@ -107,20 +134,52 @@ test("the approvals folder must be a real directory closed to other users", () =
   expect(() => approvalsDirectory(join(root, "absent"))).toThrow(/ENOENT/);
 });
 
-test("a validated folder keeps naming the same directory when it or a parent is swapped", async () => {
-  const { root } = folder();
-  const parent = join(root, "parent");
-  mkdirSync(join(parent, "approvals"), { recursive: true, mode: 0o700 });
-  const handle = approvalsDirectory(join(parent, "approvals"));
-  // Another account swaps the parent for a symlink to a directory it controls.
-  renameSync(parent, join(root, "moved"));
-  mkdirSync(join(root, "elsewhere", "approvals"), { recursive: true, mode: 0o700 });
-  symlinkSync(join(root, "elsewhere"), parent);
-  await publish(handle, request(1));
-  expect(readdirSync(join(root, "moved", "approvals"))).toEqual([`${digest(1)}.request.json`]);
-  expect(readdirSync(join(root, "elsewhere", "approvals"))).toEqual([]);
-  expect((await listRequests(handle, gate)).requests.map(({ id }) => id)).toEqual([digest(1)]);
+test("the folder handle lives until it is closed", () => {
+  const { approvals } = folder();
+  const handle = approvalsDirectory(approvals);
+  expect(existsSync(handle.path)).toBe(true);
+  handle.close();
+  handle.close();
+  // A pinned path is the open handle itself, so closing it ends the path too.
+  expect(existsSync(handle.path)).toBe(!handle.pinned);
 });
+
+test("without an open-handle path the canonical path must name the folder that was checked", () => {
+  const { root, approvals } = folder();
+  const fallback = approvalsDirectory(approvals, { platform: "darwin" });
+  expect(fallback).toMatchObject({ pinned: false });
+  expect(statSync(fallback.path).ino).toBe(statSync(approvals).ino);
+  fallback.close();
+  // The folder is swapped between the check and resolving its canonical path.
+  const elsewhere = join(root, "elsewhere");
+  mkdirSync(elsewhere, { mode: 0o700 });
+  expect(() =>
+    approvalsDirectory(approvals, { platform: "darwin", realpath: () => elsewhere }),
+  ).toThrow(/private or group-only/);
+});
+
+test.runIf(handleIo)(
+  "a validated folder keeps naming the same directory when it or a parent is swapped",
+  async () => {
+    const { root } = folder();
+    const parent = join(root, "parent");
+    mkdirSync(join(parent, "approvals"), { recursive: true, mode: 0o700 });
+    const handle = approvalsDirectory(join(parent, "approvals"));
+    try {
+      // Another account swaps the parent for a symlink to a directory it controls.
+      renameSync(parent, join(root, "moved"));
+      mkdirSync(join(root, "elsewhere", "approvals"), { recursive: true, mode: 0o700 });
+      symlinkSync(join(root, "elsewhere"), parent);
+      await publish(handle.path, request(1));
+      expect(readdirSync(join(root, "moved", "approvals"))).toEqual([`${digest(1)}.request.json`]);
+      expect(readdirSync(join(root, "elsewhere", "approvals"))).toEqual([]);
+      const listed = await listRequests(handle.path, gate);
+      expect(listed.requests.map(({ request }) => request.id)).toEqual([digest(1)]);
+    } finally {
+      handle.close();
+    }
+  },
+);
 
 test("listing shows only gate-signed requests and reports every other entry", async () => {
   const { root, approvals } = folder();
@@ -146,7 +205,7 @@ test("listing shows only gate-signed requests and reports every other entry", as
   writeFileSync(join(approvals, "stray\u001b[2J.request.json"), "{}");
   writeFileSync(join(approvals, `${digest(1)}.answer.jws`), "unrelated");
   const listed = await listRequests(approvals, gate);
-  expect(listed.requests.map(({ id }) => id)).toEqual([digest(1), digest(2)]);
+  expect(listed.requests.map(({ request }) => request.id)).toEqual([digest(1), digest(2)]);
   expect(listed.skipped).toEqual([
     ...[5, 6, 7, 9, 10, 11, 12, 13].map((n) => ({
       entry: `${digest(n)}.request.json`,
@@ -163,8 +222,14 @@ test("the approve command lists escaped requests and reports skipped entries", a
   const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
   const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
   await approvalCli(["--approvals", approvals, "--gate-key", gateKey, "list"]);
+  const hash = requestHash(readFileSync(join(approvals, `${digest(1)}.request.json`), "utf8"));
   expect(out.mock.calls).toEqual([
-    [JSON.stringify(request(1, "Line\\u001b[2J\\u202ehidden")).replaceAll("\\\\u", "\\u")],
+    [
+      JSON.stringify({
+        ...request(1, "Line\\u001b[2J\\u202ehidden"),
+        requestHash: hash,
+      }).replaceAll("\\\\u", "\\u"),
+    ],
   ]);
   const printed = String(out.mock.calls[0]?.[0]);
   expect(printed.includes(String.fromCharCode(0x1b))).toBe(false);
@@ -199,6 +264,10 @@ test("approve and deny sign an answer bound to the exact verified request, once"
     decision: "approve",
   });
   expect(answer.payment).toBeUndefined();
+  // The answer's id names the hash of the exact signed request it answers.
+  expect(answerBinding(approved)).toBe(
+    requestHash(readFileSync(join(approvals, `${digest(1)}.request.json`), "utf8")),
+  );
   expect(Date.parse(answer.validUntil) - Date.parse(answer.issuedAt)).toBe(5 * 60_000);
   await run("deny", digest(2));
   const denied = payload(readFileSync(join(approvals, `${digest(2)}.answer.jws`), "utf8"));
@@ -210,6 +279,40 @@ test("approve and deny sign an answer bound to the exact verified request, once"
   // An answered request cannot be answered again or overwritten.
   await expect(run("deny", digest(1))).rejects.toThrow(/EEXIST/);
   expect(readFileSync(join(approvals, `${digest(1)}.answer.jws`), "utf8")).toBe(approved);
+});
+
+test("approve with --request-hash signs only the request that was listed", async () => {
+  const { root, approvals, gateKey } = folder();
+  const { path } = await principalKey(root);
+  await publish(approvals, request(1, "Send the old terms?"));
+  const listed = requestHash(readFileSync(join(approvals, `${digest(1)}.request.json`), "utf8"));
+  // The gate re-signs the request for a new hold before the principal approves.
+  writeFileSync(
+    join(approvals, `${digest(1)}.request.json`),
+    await signed({ ...request(1, "Send the revised terms?"), occurrence: 9 }),
+  );
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const run = (...args: string[]) =>
+    approvalCli(["--approvals", approvals, "--gate-key", gateKey, "--key", path, ...args]);
+  await expect(run("--request-hash", listed, "approve", digest(1))).rejects.toThrow(
+    /changed since it was listed/,
+  );
+  expect(existsSync(join(approvals, `${digest(1)}.answer.jws`))).toBe(false);
+  const current = requestHash(readFileSync(join(approvals, `${digest(1)}.request.json`), "utf8"));
+  await run("--request-hash", current, "approve", digest(1));
+  const answer = readFileSync(join(approvals, `${digest(1)}.answer.jws`), "utf8");
+  expect(answerBinding(answer)).toBe(current);
+});
+
+test("a gate-key JWS of another type is never a request", async () => {
+  const { approvals } = folder();
+  const jws = await signCompact(gate, "awp-owner-approval+jws", request(1));
+  await expect(verifyRequest(jws, digest(1), gate)).rejects.toThrow(/not signed by the gate/);
+  writeFileSync(join(approvals, `${digest(1)}.request.json`), jws);
+  expect((await listRequests(approvals, gate)).requests).toEqual([]);
+  await expect(verifyRequest(await signed(request(1)), digest(1), gate)).resolves.toMatchObject({
+    id: digest(1),
+  });
 });
 
 test("a replaced or unsigned request is never displayed or answered", async () => {
@@ -260,6 +363,14 @@ test("the pinned gate key must be a valid public key record", async () => {
   symlinkSync(gateKey, join(root, "linked.json"));
   await expect(run(join(root, "linked.json"))).rejects.toThrow(/Unreadable gate key/);
   expect((await loadGateKey(gateKey)).kid).toBe(gate.kid);
+  // Anyone who could replace the pinned key could sign requests that verify.
+  for (const mode of [0o664, 0o646]) {
+    chmodSync(gateKey, mode);
+    await expect(loadGateKey(gateKey)).rejects.toThrow(/owned by this account/);
+  }
+  chmodSync(gateKey, 0o644);
+  chownSync(gateKey, 4242, 4242);
+  await expect(loadGateKey(gateKey)).rejects.toThrow(/owned by this account/);
 });
 
 test("the approve command refuses bad input before signing", async () => {

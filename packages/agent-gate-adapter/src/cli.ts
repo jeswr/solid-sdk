@@ -14,7 +14,7 @@ import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
 import { resolve } from "path";
 import { parseArgs } from "util";
-import { Adapter, approvalPrompts } from "./adapter.js";
+import { Adapter, approvalPrompts, trackCheckpoint } from "./adapter.js";
 import { approvalsDirectory } from "./approvals.js";
 import { peerCarriage } from "./carriage.js";
 import { readLocal } from "./files.js";
@@ -117,10 +117,23 @@ export async function adapterCli(args: string[]) {
 
   async function serve() {
     process.umask(0o027);
-    const approvals = approvalsDirectory(values.approvals);
+    const folder = approvalsDirectory(values.approvals);
+    try {
+      if (!folder.pinned)
+        process.stderr.write(
+          "Approvals folder: no open-handle path is available here, so its canonical path is re-resolved on each use\n",
+        );
+      await serveWith(folder.path);
+    } finally {
+      folder.close();
+    }
+  }
+
+  async function serveWith(approvals: string) {
     gateDirectory(dir);
     requireSeparatePrincipal(dir);
     const store = new FileStateStore(stateFile(dir));
+    const tracked = trackCheckpoint(store);
     let runtime: AgentRuntime | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     let polling: Promise<void> | undefined;
@@ -164,7 +177,7 @@ export async function adapterCli(args: string[]) {
         representationJws: stored.representationJws,
         handlers: [handler],
         trust,
-        store,
+        store: tracked.store,
         ledger,
         gates: { sink, taskId: "urn:gate-adapter:mortgage-preview" },
       });
@@ -184,6 +197,7 @@ export async function adapterCli(args: string[]) {
         operations: mortgageOperations(runtime, { actor, party: peer.party }, configuration),
         requestKey: stored.actorKey,
         ledger,
+        checkpoint: tracked.checkpoint,
         receipts: handler.receipts,
       });
       process.once("SIGINT", stop);

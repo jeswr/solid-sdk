@@ -1,20 +1,23 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
+import { digestOf } from "@jeswr/agent-reference";
 import { testKey } from "@jeswr/agent-reference/reference/keys";
 import type {
   AgentRuntime,
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
-import type { LedgerEntry } from "@jeswr/agent-reference/store/ledger";
+import { type LedgerHead, MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import type { TraceSink } from "@jeswr/agent-reference/trace/recorder";
+import { randomUUID } from "crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -24,7 +27,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, expect, test } from "vitest";
 import { Adapter, approvalPrompts } from "../src/adapter.js";
-import { answerDigest, verifyRequest } from "../src/approvals.js";
+import { answerBinding, answerDigest, requestHash, verifyRequest } from "../src/approvals.js";
 
 // Synthetic, fictional identities and digests only.
 const digest = (n: number) => `sha-256:${n.toString(16).padStart(64, "0")}`;
@@ -36,10 +39,27 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-type Decision = "approve" | "deny" | "forged" | "refused-after" | "undecided";
-/** A compact JWS-shaped answer. The fake runtime decides; the adapter only reads the digest. */
-const answer = (actionDigest: string, decision: Decision = "approve", nonce = 0) =>
-  `eyJhbGciOiJFZERTQSJ9.${Buffer.from(JSON.stringify({ actionDigest, decision, nonce })).toString("base64url")}.c2ln`;
+type Decision =
+  | "approve"
+  | "deny"
+  | "forged"
+  | "refused-after"
+  | "permit-unreleased"
+  | "unsaved"
+  | "reheld"
+  | "undecided";
+/**
+ * A compact JWS-shaped answer. The fake runtime decides; the adapter reads the digest and the
+ * request hash its id is bound to. `bound` is that request hash (or a whole id).
+ */
+const answer = (actionDigest: string, decision: Decision = "approve", bound = "0".repeat(64)) =>
+  `eyJhbGciOiJFZERTQSJ9.${Buffer.from(
+    JSON.stringify({
+      id: bound.startsWith("urn:") ? bound : `urn:awp:gate-answer:${bound}:${randomUUID()}`,
+      actionDigest,
+      decision,
+    }),
+  ).toString("base64url")}.c2ln`;
 
 const message = (id: string, conversation: string) =>
   ({
@@ -56,7 +76,10 @@ const gateKey = testKey("flow gate request key");
 interface Engine {
   /** Pending approvals in the fake engine: digest to conversation. */
   pending: Map<string, string>;
-  ledger: LedgerEntry[];
+  /** The engine's sealed evidence ledger. */
+  ledger: MemoryLedger;
+  /** The ledger checkpoint the fake engine last saved with its state. */
+  saved: { head?: LedgerHead };
 }
 
 async function harness(existing?: { root: string; engine: Engine }) {
@@ -67,19 +90,32 @@ async function harness(existing?: { root: string; engine: Engine }) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   mkdirSync(approvals, { recursive: true, mode: 0o700 });
   gateKeySync = await gateKey;
-  const engine: Engine = existing?.engine ?? { pending: new Map(), ledger: [] };
+  const engine: Engine = existing?.engine ?? {
+    pending: new Map(),
+    ledger: new MemoryLedger(),
+    saved: {},
+  };
   const { pending, ledger } = engine;
-  const record = (fields: Record<string, unknown>) =>
-    ledger.push({
-      seq: ledger.length + 1,
-      at: "2026-01-01T00:00:00Z",
-      prev: "",
-      hash: digest(1000 + ledger.length),
-      record: { type: "unknown", ...fields },
-    });
+  const record = (fields: { type: string; [key: string]: unknown }) =>
+    ledger.append(fields, "2026-01-01T00:00:00Z");
+  /** Save the engine state, which commits every ledger row so far. */
+  const commit = () => {
+    engine.saved.head = ledger.head();
+  };
+  /** Park an action, as the engine does: a pending entry and an `approval-requested` row. */
+  const park = (held: string, conversation: string) => {
+    pending.set(held, conversation);
+    record({ type: "approval-requested", actionDigest: held, conversation });
+  };
   const submitted: string[] = [];
   const sent: string[] = [];
-  const hooks: { submit?: (digest: string) => void } = {};
+  const hooks: {
+    submit?: (digest: string) => void;
+    /** Stop the process before the engine sees the answer. */
+    hangBefore?: boolean;
+    /** Stop the process after the engine recorded and saved the answer. */
+    hangAfter?: boolean;
+  } = {};
   const { prompts, sink } = approvalPrompts(undefined, stateDir);
   const runtime = {
     identity: { actor: "https://gate.example/#actor", party: "https://gate.example/#principal" },
@@ -90,12 +126,13 @@ async function harness(existing?: { root: string; engine: Engine }) {
         intent: {},
       })),
     paymentApprovalBinding: () => undefined,
-    recordHead: () => ({ seq: ledger.length, hash: digest(999 + ledger.length) }),
+    recordHead: () => ledger.head(),
     admittedFacts: () => [],
     async receive() {
       return { disposition: "accepted", decisions: [], outbound: [] } satisfies StepResult;
     },
     async submitApproval(jws: string): Promise<StepResult> {
+      if (hooks.hangBefore) return new Promise(() => undefined);
       const payload = JSON.parse(Buffer.from(jws.split(".")[1] ?? "", "base64url").toString());
       const held: string = payload.actionDigest;
       const decision: Decision = payload.decision;
@@ -107,12 +144,28 @@ async function harness(existing?: { root: string; engine: Engine }) {
       pending.delete(held);
       record({
         type: "approval",
+        id: payload.id,
         actionDigest: held,
         decision: decision === "deny" ? "deny" : "approve",
+        proofDigest: digestOf(jws),
       });
+      const released = `urn:fixture:released:${held.slice(-4)}`;
       if (decision === "undecided") throw new Error("simulated failure after consumption");
-      if (decision === "approve")
+      if (decision !== "deny" && decision !== "refused-after")
         record({ type: "authorisation-decision", actionDigest: held, outcome: "permit" });
+      if (decision === "approve" || decision === "unsaved")
+        record({
+          type: "message-out",
+          id: released,
+          approvalBinding: {
+            type: "approval-message-binding",
+            approval: payload.id,
+            approvals: [payload.id],
+            intentDigest: held,
+          },
+        });
+      // The rows are appended but the state save fails: nothing past the checkpoint is saved.
+      if (decision === "unsaved") throw new Error("cannot save state snapshot");
       if (decision === "refused-after")
         record({
           type: "authorisation-decision",
@@ -120,6 +173,24 @@ async function harness(existing?: { root: string; engine: Engine }) {
           outcome: "deny",
           reason: "approval-mismatch",
         });
+      if (decision === "reheld") park(held, conversation);
+      commit();
+      if (hooks.hangAfter) return new Promise(() => undefined);
+      if (decision === "permit-unreleased")
+        // A final release check refused the exact message after the permit was recorded.
+        return {
+          disposition: "rejected",
+          reason: "approval-mismatch",
+          decisions: [],
+          outbound: [],
+        };
+      if (decision === "reheld")
+        return {
+          disposition: "accepted",
+          decisions: [],
+          outbound: [],
+          pendingApproval: { actionDigest: held, intent: {} as never },
+        };
       // A deny or a refusal still lets the engine send the peer a refusal notice.
       const kind = decision === "approve" ? "released" : "refused";
       return {
@@ -153,7 +224,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
           chat: { who: "agent", text: input.prompt },
           caption: "prompt",
         });
-      pending.set(held, conversation);
+      park(held, conversation);
+      commit();
     }
     const send = Array.isArray(input.send) ? input.send.map(String) : [];
     return {
@@ -184,12 +256,16 @@ async function harness(existing?: { root: string; engine: Engine }) {
       return [];
     },
     requestKey: await gateKey,
-    ledger: { entries: () => ledger },
+    ledger,
+    checkpoint: () => engine.saved.head,
     newProposalId: () =>
       `urn:uuid:00000000-0000-4000-8000-${String(++n + (existing ? 100 : 0)).padStart(12, "0")}`,
   });
   const requestFile = (id: string) => join(approvals, `${id}.request.json`);
   const answerFile = (id: string) => join(approvals, `${id}.answer.jws`);
+  /** An answer bound to the request currently in the folder for that digest. */
+  const answerNow = (id: string, decision: Decision = "approve") =>
+    answer(id, decision, requestHash(readFileSync(requestFile(id), "utf8")));
   return {
     root,
     adapter,
@@ -197,6 +273,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
     pending,
     ledger,
     record,
+    commit,
+    park,
     runtime,
     prompts,
     sink,
@@ -207,8 +285,12 @@ async function harness(existing?: { root: string; engine: Engine }) {
     stateDir,
     requestFile,
     answerFile,
+    answer: answerNow,
     request: (id: string) => verifyRequest(readFileSync(requestFile(id), "utf8"), id, gateKeySync),
     writeAnswer: (id: string, jws: string) => writeFileSync(answerFile(id), jws),
+    /** File an answer bound to the request currently presented for that digest. */
+    approve: (id: string, decision: Decision = "approve") =>
+      writeFileSync(answerFile(id), answerNow(id, decision)),
     claimed: () => readdirSync(approvals).filter((entry) => entry.endsWith(".claimed")),
   };
 }
@@ -285,6 +367,10 @@ test("requests are signed by the gate over every field the principal reads", asy
     issuer: "https://gate.example/#principal",
     conversation: asked.id,
     text: "May I send it?",
+    issuance: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/),
+    issuedAt: expect.any(String),
+    // The record position of the hold this request presents.
+    occurrence: 1,
   });
   const other = await testKey("flow someone else");
   await expect(verifyRequest(readFileSync(h.requestFile(D1), "utf8"), D1, other)).rejects.toThrow(
@@ -301,32 +387,57 @@ test("one prompt-less pending approval fails closed alone and later approvals pr
   expect(missing).toMatchObject({ outcome: "stop", reason: "approval-prompt-missing" });
   const asked = await h.adapter.propose("hold", { digest: D2, prompt: "May I send it?" });
   expect(asked).toEqual({ id: asked.id, outcome: "ask-principal", requestId: D2 });
-  h.writeAnswer(D2, answer(D2));
+  h.approve(D2);
   expect(await h.adapter.status(asked.id)).toMatchObject({
     outcome: "go",
-    receipt: { conversation: asked.id, delivery: "completed", head: { seq: 2 } },
+    receipt: {
+      conversation: asked.id,
+      delivery: "completed",
+      head: { seq: 5, hash: h.engine.saved.head?.hash },
+    },
   });
   expect(h.submitted).toEqual([D2]);
   expect(h.sent).toEqual([`urn:fixture:released:${D2.slice(-4)}`]);
   expect(await h.adapter.status(missing.id)).toMatchObject({ reason: "approval-prompt-missing" });
 });
 
-test("a prompt-less hold is presented later when the gate prompts for the same action", async () => {
+test("a prompt-less hold is presented later when the gate prompts for the same hold", async () => {
   const h = await harness();
-  const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000cc";
-  const missing = await h.adapter.propose("hold", { conversation, digest: D1 });
+  const missing = await h.adapter.propose("hold", { digest: D1 });
   expect(missing).toMatchObject({ outcome: "stop", reason: "approval-prompt-missing" });
-  const prompted = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Now?" });
-  expect(prompted).toMatchObject({ outcome: "ask-principal", requestId: D1 });
-  // The engine still held the first proposal's action, so its status follows the request.
+  // The gate prompts for the very hold that is still pending.
+  h.sink.emit({
+    part: "principal",
+    kind: "ask-principal",
+    actionDigest: D1,
+    chat: { who: "agent", text: "Now?" },
+    caption: "prompt",
+  });
   expect(await h.adapter.status(missing.id)).toEqual({
     id: missing.id,
     outcome: "ask-principal",
     requestId: D1,
   });
-  h.writeAnswer(D1, answer(D1));
+  h.approve(D1);
   expect(await h.adapter.status(missing.id)).toMatchObject({ outcome: "go" });
-  expect(await h.adapter.status(prompted.id)).toMatchObject({ outcome: "go" });
+});
+
+test("a later hold of the same action supersedes an earlier unanswered one", async () => {
+  const h = await harness();
+  const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000cc";
+  const first = await h.adapter.propose("hold", { conversation, digest: D1 });
+  expect(first).toMatchObject({ outcome: "stop", reason: "approval-prompt-missing" });
+  const second = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Now?" });
+  expect(second).toMatchObject({ outcome: "ask-principal", requestId: D1 });
+  // The engine parked the action again, so the first hold ended without an answer.
+  expect(await h.adapter.status(first.id)).toEqual({
+    id: first.id,
+    outcome: "stop",
+    reason: "approval-not-pending",
+  });
+  h.approve(D1);
+  expect(await h.adapter.status(second.id)).toMatchObject({ outcome: "go" });
+  expect(await h.adapter.status(first.id)).toMatchObject({ reason: "approval-not-pending" });
 });
 
 test("each proposal is bound to the action its own step held, even in one conversation", async () => {
@@ -340,11 +451,11 @@ test("each proposal is bound to the action its own step held, even in one conver
   // A later proposal in the same conversation that holds its own action.
   const second = await h.adapter.propose("hold", { conversation, digest: D2, prompt: "Second?" });
   expect(second).toMatchObject({ outcome: "ask-principal", requestId: D2 });
-  h.writeAnswer(D2, answer(D2, "deny"));
+  h.approve(D2, "deny");
   expect(await h.adapter.status(second.id)).toMatchObject({ reason: "approval-denied" });
   expect(await h.adapter.status(first.id)).toEqual(first);
   expect(await h.adapter.status(sending.id)).toEqual(sending);
-  h.writeAnswer(D1, answer(D1));
+  h.approve(D1);
   expect(await h.adapter.status(first.id)).toMatchObject({ outcome: "go" });
   expect(await h.adapter.status(sending.id)).toEqual(sending);
   expect(await h.adapter.status(second.id)).toMatchObject({ reason: "approval-denied" });
@@ -353,7 +464,7 @@ test("each proposal is bound to the action its own step held, even in one conver
 test("a release is dispatched and recorded even if the request file is removed meanwhile", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
-  h.writeAnswer(D1, answer(D1));
+  h.approve(D1);
   h.hooks.submit = () => unlinkSync(h.requestFile(D1));
   expect(await h.adapter.status(asked.id)).toMatchObject({
     outcome: "go",
@@ -367,8 +478,8 @@ test("cleanup failures are reported per entry and never lose a release", async (
   const h = await harness();
   const first = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
   const second = await h.adapter.propose("hold", { digest: D2, prompt: "May I send that?" });
-  h.writeAnswer(D1, answer(D1));
-  h.writeAnswer(D2, answer(D2));
+  h.approve(D1);
+  h.approve(D2);
   h.hooks.submit = (held) => {
     if (held !== D1) return;
     // Both entries become non-removable while the engine consumes the answer.
@@ -394,11 +505,11 @@ test("cleanup failures are reported per entry and never lose a release", async (
 test("an answer is claimed before reading, so a newer answer is never deleted", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
-  h.writeAnswer(D1, answer(D1, "forged"));
+  h.approve(D1, "forged");
   h.hooks.submit = () => {
     h.hooks.submit = undefined;
     // The principal answers again while the first answer is with the engine.
-    h.writeAnswer(D1, answer(D1));
+    h.approve(D1);
   };
   expect(await h.adapter.pollApprovals()).toEqual([
     `${D1}.answer.jws: the engine did not accept the answer (approval-denied); answer again`,
@@ -411,7 +522,7 @@ test("an answer is claimed before reading, so a newer answer is never deleted", 
 test("an answer is never submitted twice, even when it is filed again", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
-  const forged = answer(D1, "forged");
+  const forged = h.answer(D1, "forged");
   h.writeAnswer(D1, forged);
   await h.adapter.pollApprovals();
   h.writeAnswer(D1, forged);
@@ -426,7 +537,7 @@ test("an answer is never submitted twice, even when it is filed again", async ()
 test("an approve answer that the engine then refuses never reports go", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
-  h.writeAnswer(D1, answer(D1, "refused-after"));
+  h.approve(D1, "refused-after");
   expect(await h.adapter.status(asked.id)).toEqual({
     id: asked.id,
     outcome: "stop",
@@ -439,7 +550,7 @@ test("an approve answer that the engine then refuses never reports go", async ()
 test("a deny answer stops the proposal even though the engine sends the peer a refusal", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
-  h.writeAnswer(D1, answer(D1, "deny"));
+  h.approve(D1, "deny");
   expect(await h.adapter.status(asked.id)).toEqual({
     id: asked.id,
     outcome: "stop",
@@ -452,7 +563,7 @@ test("a deny answer stops the proposal even though the engine sends the peer a r
 test("a submission that fails after the engine consumed it ends as unknown", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
-  h.writeAnswer(D1, answer(D1, "undecided"));
+  h.approve(D1, "undecided");
   expect(await h.adapter.status(asked.id)).toEqual({
     id: asked.id,
     outcome: "unknown",
@@ -496,7 +607,7 @@ test("a restart after the engine held an action but before the status was saved"
     outcome: "ask-principal",
     requestId: D1,
   });
-  restarted.writeAnswer(D1, answer(D1));
+  restarted.approve(D1);
   expect(await restarted.adapter.status(id)).toMatchObject({ outcome: "go" });
 });
 
@@ -505,7 +616,7 @@ test("statuses stay correct across a restart, before and after the release", asy
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
   const restarted = await harness({ root: h.root, engine: h.engine });
   expect(await restarted.adapter.status(asked.id)).toEqual(asked);
-  restarted.writeAnswer(D1, answer(D1));
+  restarted.approve(D1);
   const released = await restarted.adapter.status(asked.id);
   expect(released).toMatchObject({ outcome: "go", receipt: { delivery: "completed" } });
   const again = await harness({ root: h.root, engine: h.engine });
@@ -518,17 +629,17 @@ test("after a restart, waiting statuses are settled from the committed record by
   const released = await h.adapter.propose("hold", { digest: D1, prompt: "Release?" });
   const vanished = await h.adapter.propose("hold", { digest: D2, prompt: "Vanish?" });
   const refused = await h.adapter.propose("hold", { digest: digest(4), prompt: "Refuse?" });
-  const undecided = await h.adapter.propose("hold", { digest: digest(5), prompt: "Unknown?" });
+  const unreleased = await h.adapter.propose("hold", { digest: digest(5), prompt: "Unsent?" });
   // The process stopped after the engine consumed these answers, before outcomes were saved.
-  await h.runtime.submitApproval(answer(D1));
-  await h.runtime.submitApproval(answer(digest(4), "refused-after"));
-  await h.runtime.submitApproval(answer(digest(5), "undecided")).catch(() => undefined);
+  await h.runtime.submitApproval(h.answer(D1));
+  await h.runtime.submitApproval(h.answer(digest(4), "refused-after"));
+  await h.runtime.submitApproval(h.answer(digest(5), "permit-unreleased"));
   // D2 left the engine without any approval (expired, closed or stopped).
   h.pending.delete(D2);
   const restarted = await harness({ root: h.root, engine: h.engine });
   expect(await restarted.adapter.status(released.id)).toMatchObject({
     outcome: "go",
-    receipt: { messages: [], delivery: "unresolved" },
+    receipt: { messages: [`urn:fixture:released:${D1.slice(-4)}`], delivery: "unresolved" },
   });
   expect(await restarted.adapter.status(vanished.id)).toMatchObject({
     outcome: "stop",
@@ -538,11 +649,12 @@ test("after a restart, waiting statuses are settled from the committed record by
     outcome: "stop",
     reason: "approval-mismatch",
   });
-  expect(await restarted.adapter.status(undecided.id)).toMatchObject({
-    outcome: "unknown",
-    reason: "approval-outcome-unknown",
+  // A permit without a release record is never a release.
+  expect(await restarted.adapter.status(unreleased.id)).toMatchObject({
+    outcome: "stop",
+    reason: "not-authorised",
   });
-  // Settled requests and private copies are retired.
+  // Settled requests, private copies and answer markers are retired.
   expect(readdirSync(h.approvals)).toEqual([]);
   expect(readdirSync(join(h.stateDir, "presented"))).toEqual([]);
 });
@@ -551,7 +663,7 @@ test("a re-held action gets a fresh request, never a stale copy", async () => {
   const h = await harness();
   const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000bb";
   const first = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Old?" });
-  h.writeAnswer(D1, answer(D1, "deny"));
+  h.approve(D1, "deny");
   expect(await h.adapter.status(first.id)).toMatchObject({ reason: "approval-denied" });
   const again = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "New?" });
   expect(again).toMatchObject({ outcome: "ask-principal", requestId: D1 });
@@ -574,6 +686,7 @@ test("malformed and symlinked approvals entries are handled and valid approvals 
   const notices = await h.adapter.pollApprovals();
   expect(notices).toEqual([
     `${D2}.request.json: replaced an entry that did not match the gate's signed request`,
+    `${digest(10)}.answer.jws: removed an answer for an action that is not waiting`,
     `${D1}.answer.jws: removed an unreadable answer entry`,
   ]);
   expect(readFileSync(outside, "utf8")).toBe("outside the approvals folder");
@@ -581,9 +694,255 @@ test("malformed and symlinked approvals entries are handled and valid approvals 
   expect(existsSync(h.answerFile(D1))).toBe(false);
   expect(h.claimed()).toEqual([]);
   expect(await h.adapter.status(first.id)).toEqual(first);
-  h.writeAnswer(D2, answer(D2));
+  h.approve(D2);
   expect(await h.adapter.status(second.id)).toMatchObject({ outcome: "go" });
   expect(h.submitted).toEqual([D2]);
+});
+
+// Review round 2.
+
+test("an identical action held again and then dropped unanswered never reports go", async () => {
+  const h = await harness();
+  const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000dd";
+  const first = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Send?" });
+  h.approve(D1);
+  expect(await h.adapter.status(first.id)).toMatchObject({ outcome: "go" });
+  // The same action is proposed again: the engine parks it under the same digest.
+  const second = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Send?" });
+  expect(second).toMatchObject({ outcome: "ask-principal", requestId: D1 });
+  // It leaves the engine unanswered (a principal stop, a closed conversation or an expiry).
+  h.pending.delete(D1);
+  expect(await h.adapter.status(second.id)).toEqual({
+    id: second.id,
+    outcome: "stop",
+    reason: "approval-not-pending",
+  });
+  expect(await h.adapter.status(first.id)).toMatchObject({ outcome: "go" });
+  expect(h.sent).toEqual([`urn:fixture:released:${D1.slice(-4)}`]);
+});
+
+test("after a restart, an earlier approval of the same digest never settles a later hold", async () => {
+  const h = await harness();
+  const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000de";
+  const first = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Send?" });
+  h.approve(D1);
+  expect(await h.adapter.status(first.id)).toMatchObject({ outcome: "go" });
+  const second = await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Again?" });
+  h.pending.delete(D1);
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(second.id)).toEqual({
+    id: second.id,
+    outcome: "stop",
+    reason: "approval-not-pending",
+  });
+});
+
+test("a permit followed by a final release check refusal never reports go", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1, "permit-unreleased");
+  expect(await h.adapter.status(asked.id)).toEqual({
+    id: asked.id,
+    outcome: "stop",
+    reason: "approval-mismatch",
+  });
+  expect(h.sent).toEqual([]);
+});
+
+test("rows appended before a failed state save are never evidence", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1, "unsaved");
+  expect(await h.adapter.status(asked.id)).toEqual({
+    id: asked.id,
+    outcome: "unknown",
+    reason: "approval-outcome-unknown",
+  });
+  // The approval, the permit and the release row exist, but past the saved checkpoint.
+  expect(h.ledger.entries().map(({ record }) => record.type)).toEqual([
+    "approval-requested",
+    "approval",
+    "authorisation-decision",
+    "message-out",
+  ]);
+  expect(h.engine.saved.head?.seq).toBe(1);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "unknown" });
+  expect(h.sent).toEqual([]);
+  // Once the engine saves a checkpoint that covers those rows, the record settles the status.
+  h.commit();
+  expect(await h.adapter.status(asked.id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [`urn:fixture:released:${D1.slice(-4)}`], delivery: "unresolved" },
+  });
+});
+
+test("a record that does not verify against the saved checkpoint is never read", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  // The process stopped after the engine consumed the answer, before the outcome was saved.
+  await h.runtime.submitApproval(h.answer(D1));
+  const head = h.engine.saved.head;
+  if (!head) throw new Error("no checkpoint");
+  // The saved checkpoint names a head that the record does not reach.
+  h.engine.saved.head = { seq: head.seq, hash: digest(77) };
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(asked.id)).toEqual({
+    id: asked.id,
+    outcome: "unknown",
+    reason: "approval-outcome-unknown",
+  });
+  h.engine.saved.head = { seq: head.seq + 1, hash: head.hash };
+  expect(await restarted.adapter.status(asked.id)).toMatchObject({ outcome: "unknown" });
+  // With the checkpoint the engine really saved, the record settles the status.
+  h.engine.saved.head = head;
+  expect(await restarted.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+});
+
+test("a restart right after an answer was claimed submits it", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1);
+  // The process stopped right after moving the answer out of its public name.
+  renameSync(h.answerFile(D1), join(h.approvals, `.${D1}.${randomUUID()}.claimed`));
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+  expect(restarted.submitted).toEqual([D1]);
+  expect(restarted.claimed()).toEqual([]);
+});
+
+test("a restart right after the submission marker submits an answer the engine never saw", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1);
+  h.hooks.hangBefore = true;
+  void h.adapter.pollApprovals();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(readdirSync(join(h.stateDir, "answers"))).toHaveLength(1);
+  expect(h.claimed()).toHaveLength(1);
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+  expect(restarted.submitted).toEqual([D1]);
+  expect(restarted.claimed()).toEqual([]);
+});
+
+test("a restart after the engine recorded a claimed answer settles it without resubmitting", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1);
+  h.hooks.hangAfter = true;
+  void h.adapter.pollApprovals();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(asked.id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [`urn:fixture:released:${D1.slice(-4)}`] },
+  });
+  expect(restarted.submitted).toEqual([]);
+  expect(restarted.claimed()).toEqual([]);
+  expect(readdirSync(join(h.stateDir, "answers"))).toEqual([]);
+});
+
+test("an answer to an older signed request is refused after a re-hold with revised text", async () => {
+  const h = await harness();
+  const conversation = "urn:uuid:00000000-0000-4000-8000-0000000000ee";
+  await h.adapter.propose("hold", { conversation, digest: D1, prompt: "Send the old terms?" });
+  const old = readFileSync(h.requestFile(D1), "utf8");
+  const revised = await h.adapter.propose("hold", {
+    conversation,
+    digest: D1,
+    prompt: "Send the revised terms?",
+  });
+  expect((await h.request(D1)).text).toBe("Send the revised terms?");
+  // The principal answers the earlier signed request, put back in the folder by a group writer.
+  h.writeAnswer(D1, answer(D1, "approve", requestHash(old)));
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D1}.answer.jws: removed an answer to another issuance of the request`,
+  ]);
+  expect(h.submitted).toEqual([]);
+  expect(await h.adapter.status(revised.id)).toEqual(revised);
+  const current = requestHash(readFileSync(h.requestFile(D1), "utf8"));
+  expect(current).not.toBe(requestHash(old));
+  expect(answerBinding(h.answer(D1))).toBe(current);
+  h.approve(D1);
+  expect(await h.adapter.status(revised.id)).toMatchObject({ outcome: "go" });
+});
+
+test("statuses saved by earlier versions keep following their request after a restart", async () => {
+  const h = await harness();
+  const unlinked = await h.adapter.propose("hold", { digest: D1, prompt: "First?" });
+  const unscoped = await h.adapter.propose("hold", { digest: D2, prompt: "Second?" });
+  const file = (id: string) => join(h.stateDir, "proposals", id);
+  // Before links: the digest only in `result.requestId`. Round one: a link with no position.
+  writeFileSync(file(unlinked.id), JSON.stringify({ conversation: unlinked.id, result: unlinked }));
+  writeFileSync(
+    file(unscoped.id),
+    JSON.stringify({ conversation: unscoped.id, result: unscoped, link: D2 }),
+  );
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  restarted.approve(D1);
+  restarted.approve(D2, "deny");
+  expect(await restarted.adapter.status(unlinked.id)).toMatchObject({ outcome: "go" });
+  expect(await restarted.adapter.status(unscoped.id)).toMatchObject({
+    outcome: "stop",
+    reason: "approval-denied",
+  });
+});
+
+test("an answer filed again in another encoding is still a duplicate", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  const forged = h.answer(D1, "forged");
+  h.writeAnswer(D1, forged);
+  await h.adapter.pollApprovals();
+  h.writeAnswer(D1, `${forged}\n`);
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D1}.answer.jws: removed an answer that was already submitted`,
+  ]);
+  // A segment that is not the canonical encoding of its bytes is not a compact JWS.
+  const [header, payload] = forged.split(".");
+  h.writeAnswer(D1, `${header}.${payload}.c2l`);
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D1}.answer.jws: removed an answer that is not a compact JWS`,
+  ]);
+  expect(h.submitted).toEqual([D1]);
+  expect(await h.adapter.status(asked.id)).toEqual(asked);
+});
+
+test("an approved action that the engine holds again gets a new request and the right notice", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  const before = await h.request(D1);
+  h.approve(D1, "reheld");
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D1}.answer.jws: the action was approved and held again; answer the new request`,
+  ]);
+  expect(await h.adapter.status(asked.id)).toEqual({
+    id: asked.id,
+    outcome: "ask-principal",
+    requestId: D1,
+  });
+  const after = await h.request(D1);
+  expect(after.occurrence).toBeGreaterThan(before.occurrence);
+  expect(after.issuance).not.toBe(before.issuance);
+  h.approve(D1);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+});
+
+test("leftover claims, stale answers and answer markers are retired", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  const answered = h.answer(D1);
+  h.writeAnswer(D1, answered);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+  // A claim and an answer left for an action that is no longer waiting.
+  writeFileSync(join(h.approvals, `.${D1}.${randomUUID()}.claimed`), answered);
+  h.writeAnswer(D1, answered);
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D1}.answer.jws: removed an answer for an action that is not waiting`,
+  ]);
+  expect(readdirSync(h.approvals)).toEqual([]);
+  expect(readdirSync(join(h.stateDir, "answers"))).toEqual([]);
+  expect(h.submitted).toEqual([D1]);
 });
 
 test("answerDigest reads only a well-formed compact payload", () => {

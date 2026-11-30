@@ -34,7 +34,8 @@ them directly from the checkout, or put them on the appropriate account's comman
    key, an owner-signed representation for the installed mortgage operation, and a deny-all
    mandate. The principal key is created under `$OWNER/<gate-directory-name>/owner.private.jwk.json`,
    next to `gate.public.json`: the principal's pinned copy of the gate's public key, which
-   verifies every approval request the gate presents.
+   verifies every approval request the gate presents. The approve command accepts that
+   file only when the principal's account owns it and no other account can write it.
 2. Keep the owner directory readable only by the principal's OS account, or keep the key
    on the principal's device. Give the gate account ownership of `$GATE` with mode `0700`
    and exclusive access to its private contents. Separate directories under one account
@@ -89,22 +90,31 @@ The assistant sees four tools.
   as data.
 - `propose` takes an operation and input object. It returns a proposal id plus
   `go` with a ledger receipt, `ask-principal` with a request id, `stop` with a
-  reason code, or `unknown` with a reason when the outcome cannot be established. A receipt records the gate release. `delivery: unresolved` means the
-  adapter could not confirm the full exchange. A receipt without `head` means the
-  record head could not be read after the release; check it with `status` below.
+  reason code, or `unknown` with a reason when the outcome cannot be established. A
+  receipt records the gate release and the committed record head. `delivery: unresolved`
+  means the adapter could not confirm the full exchange. A receipt without `head` means
+  no saved record head was available after the release; check it with `status` below.
 - `status` takes the proposal id and returns its current outcome. A proposal waits only
-  on the request its own step held, never on another request in the same conversation.
-  Besides the engine's reason codes, `stop` can carry these adapter reasons.
+  on the hold its own step made, never on another request in the same conversation and
+  never on an earlier or later hold of the same action. Besides the engine's reason
+  codes, `stop` can carry these adapter reasons.
   `approval-prompt-missing`: the gate held the action without a prompt bound to its
   digest, so it is not presented or answered (the status follows if the gate later
-  prompts for the same action). `approval-not-pending`: the request left the engine and
-  the record shows no answer for it (expired, closed or stopped). After an answer, the
-  outcome comes from the committed record for that exact digest: `go` only when the gate
-  recorded a permit for the held action, `approval-denied` for a deny, the gate's reason
-  when it refused the action on re-evaluation. Refusal messages the engine sends are still
-  handed on. `unknown` carries `interrupted` (the adapter stopped while running the
-  proposal and nothing it held could be attributed) or `approval-outcome-unknown` (an
-  answer was consumed but the record does not decide the outcome); inspect the record.
+  prompts for the same hold). `approval-not-pending`: the hold left the engine and the
+  record shows no answer for it (expired, closed, stopped, or superseded by a new hold of
+  the same action). After an answer, the outcome comes from the committed record for that
+  one hold: `go` only when a `message-out` row carries the approval binding for that
+  action and that answer, `approval-denied` for a deny, the gate's reason when it refused
+  the action on re-evaluation, and `not-authorised` or the engine's reason when an
+  approved action was not released (for example a final release check refused the
+  message). An approved action that the gate holds again follows the new request.
+  Refusal messages the engine sends are still handed on. `unknown` carries `interrupted`
+  (the adapter stopped while running the proposal and nothing it held could be
+  attributed) or `approval-outcome-unknown`: the committed record cannot decide yet,
+  because no saved checkpoint verifies or rows past it exist. Such a status stays linked
+  and is settled once the record is saved.
+  The committed record is the ledger's physical prefix through the checkpoint the runtime
+  last saved with its state, verified to end there. Rows past it are never evidence.
 - `recall` returns labelled facts held in gate memory.
 
 ## Review approvals and inspect the record
@@ -114,29 +124,50 @@ Under the principal account, run
 to read the gate's requests. Then run the same command with
 `--key "$PRINCIPAL_KEY" approve "$REQUEST_ID"`, or substitute `deny`. Both commands
 verify the gate's signature over every request field (prompt text, digest, actor,
-issuer, conversation and payment binding) against the pinned gate key before showing or
-answering it; a replaced, unsigned or differently signed request is skipped or refused. The command signs a short-lived answer bound to the exact action.
+issuer, conversation, payment binding, issuance, issue time and the record position of
+the hold) against the pinned gate key before showing or answering it; a replaced,
+unsigned or differently signed request is skipped or refused. `list` prints each
+request's `requestHash`. Pass it to `approve` or `deny` as `--request-hash HASH` to sign
+only that exact request; if the gate re-signed the request in the meantime the command
+refuses. The command signs a short-lived answer bound to the exact action, and its id
+(`urn:awp:gate-answer:<requestHash>:<uuid>`) names the exact request it answers.
 The adapter checks the answers in the background. The assistant can observe the outcome
 with `status`. The assistant's MCP connection has no approval method.
 
 Each request carries the prompt the gate bound to that action's digest, never text from
-another event. The adapter keeps its own signed copy of every request it presented,
-restores a removed request while the action is pending, replaces an entry that differs,
-and retires requests once their action leaves the engine. A re-held action gets a newly
-signed request. The adapter submits an answer only for a request it presented and only
-when the answer names that request's digest. It first claims the answer by renaming it,
-so a newer answer is never deleted, and records the answer's digest so the same answer is
-never submitted twice. It saves the outcome before removing any folder entry; a removal
-that fails is reported and does not stop other approvals. Answers that name another
-request, unreadable answer entries, already-submitted answers and answers the engine
-does not accept are removed with a notice; the request keeps waiting for a new answer.
+another event, and names the hold it presents. The adapter keeps its own signed copy of
+every request it presented, restores a removed request while the hold is pending,
+replaces an entry that differs, and retires requests once their action leaves the engine.
+A new hold of the action, a new prompt or a new payment binding gets a newly signed
+request, and a hold that is not yet on the committed record is not presented. The adapter
+submits an answer only while its request is presented, and only when the answer is a
+canonical compact JWS that names that request's digest and the hash of that exact
+signed request; an answer to an earlier issuance (for example an older request a group
+writer put back) is refused. It first claims the answer by renaming it, so a newer answer
+is never deleted. It marks the answer `in-flight` before submission and `submitted`
+after, under the hash of its canonical form, so the same answer is never submitted twice
+and a stop cannot lose one: claims a stopped process left behind are taken up again at
+the next poll, and an `in-flight` answer is submitted again unless the committed record
+already holds the engine's approval row for its exact bytes. It saves the outcome before
+removing any folder entry; a removal that fails is reported and does not stop other
+approvals. Answers that name another request or issuance, unreadable or non-canonical
+answer entries, already-submitted answers and answers the engine does not accept are
+removed with a notice; the request keeps waiting for a new answer. Claims, answers and
+answer markers for actions that are neither pending nor awaited are removed.
 Notices go to the gate's standard error when they first appear and again whenever they
 recur. `list` skips unreadable, symlinked, unsigned, malformed or misnamed entries and
 reports them on standard error. File names come only from checked digests and final
 components are never followed as symlinks. On Linux both commands open the folder once
 and work through that open handle, so a later swap of the folder or a parent for a
-symlink cannot redirect them. On other systems the folder's canonical path is resolved
-once at startup and reused, which does not protect against such a swap.
+symlink cannot redirect them; the handle is closed when the command ends. Where no
+open-handle path exists (other systems, or Linux without `/proc`), the folder's canonical
+path is used only if it names the very directory that was opened and checked (same
+device and inode). It is then re-resolved on each use, which does not protect against a
+later swap, and `serve` says so on standard error at startup.
+
+Answers queued before an upgrade to this version carry no request hash and are refused
+with a notice; sign them again. Saved proposal statuses from earlier versions are
+migrated when the adapter starts.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the record the way the engine
 trusts it: only rows up to the head saved with the runtime state count as recorded. The
@@ -145,6 +176,10 @@ recorded rows. Rows past the saved head (a crash between a ledger append and the
 save, or a write in progress) appear under `uncommitted` and make `ok` false with exit
 code 1. They are not recorded: the engine drops them when it next writes, which it can do
 only when `recoverable` is true. Run the check while the server is stopped for a settled
-answer.
+answer. For a ledger in the legacy JSONL format the check is stricter than the
+engine's recovery: the engine can drop an interleaved row from the last retained JSONL
+segment and resume, while this check reports any row out of physical order before the
+checkpoint as `ok: false` and `recoverable: false`. A legacy ledger in that state may
+still start.
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

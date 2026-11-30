@@ -7,7 +7,7 @@ import {
   type PublicKeyRecord,
   verifyCompact,
 } from "@jeswr/agent-reference/mechanisms/jws";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import {
   closeSync,
   constants,
@@ -31,13 +31,27 @@ const requestSuffix = ".request.json";
 const answerSuffix = ".answer.jws";
 const unsafeFolder = "Use a private or group-only approvals directory";
 
+/** The validated approvals folder. `close` releases its handle; call it once I/O is done. */
+export interface ApprovalsFolder {
+  /** The path every later operation uses. */
+  readonly path: string;
+  /** True when `path` is the open handle itself, so no rename or symlink can redirect it. */
+  readonly pinned: boolean;
+  close(): void;
+}
+
 /**
  * Validate the approvals folder once and return a path that keeps naming that same folder.
  * On Linux the folder is opened (never through a symlink) and later I/O goes through the open
  * handle (`/proc/self/fd/N`), so replacing the folder or any parent with a symlink cannot
- * redirect it. Elsewhere the canonical path is returned and re-resolved on each operation.
+ * redirect it. Elsewhere, or when `/proc` is unavailable, the canonical path is returned only
+ * when it names the very folder that was opened and checked (same device and inode); it is
+ * re-resolved on each later operation (`pinned` is false). `io` exists for tests.
  */
-export function approvalsDirectory(value: string | undefined) {
+export function approvalsDirectory(
+  value: string | undefined,
+  io: { platform?: string; realpath?: (path: string) => string } = {},
+): ApprovalsFolder {
   if (!value) throw new Error("Missing --approvals");
   const directory = resolve(value);
   let fd: number;
@@ -47,31 +61,47 @@ export function approvalsDirectory(value: string | undefined) {
     if (missing(error)) throw error;
     throw new Error(unsafeFolder);
   }
-  let keep = false;
+  let open = true;
+  const close = () => {
+    if (open) closeSync(fd);
+    open = false;
+  };
   try {
     const stat = fstatSync(fd);
     if (!stat.isDirectory() || (stat.mode & 0o007) !== 0) throw new Error(unsafeFolder);
     const handle = `/proc/self/fd/${fd}`;
-    if (process.platform === "linux" && existsSync(handle)) {
+    if ((io.platform ?? process.platform) === "linux" && existsSync(handle)) {
       const pinned = statSync(handle);
-      if (pinned.ino === stat.ino && pinned.dev === stat.dev) {
-        keep = true;
-        return handle;
-      }
+      if (pinned.ino === stat.ino && pinned.dev === stat.dev)
+        return { path: handle, pinned: true, close };
     }
     if (!lstatSync(directory).isDirectory()) throw new Error(unsafeFolder);
-    return realpathSync(directory);
-  } finally {
-    if (!keep) closeSync(fd);
+    const canonical = (io.realpath ?? realpathSync)(directory);
+    const named = statSync(canonical);
+    if (!named.isDirectory() || named.ino !== stat.ino || named.dev !== stat.dev)
+      throw new Error(unsafeFolder);
+    close();
+    return { path: canonical, pinned: false, close };
+  } catch (error) {
+    close();
+    throw error;
   }
 }
 
+/**
+ * A gate-signed approval request. `issuance` and `issuedAt` are new for every signing, and
+ * `occurrence` is the record position of the hold it presents, so a request signed for one
+ * hold can never stand for another hold of the same action.
+ */
 export interface ApprovalRequest {
   readonly id: string;
   readonly actor: string;
   readonly issuer: string;
   readonly conversation: string;
   readonly text: string;
+  readonly issuance: string;
+  readonly issuedAt: string;
+  readonly occurrence: number;
   readonly payment?: {
     readonly termsDigest: string;
     readonly orderDigest: string;
@@ -119,6 +149,12 @@ export function checkRequest(request: unknown, id: string): ApprovalRequest {
     typeof request.issuer !== "string" ||
     typeof request.conversation !== "string" ||
     typeof request.text !== "string" ||
+    typeof request.issuance !== "string" ||
+    !issuancePattern.test(request.issuance) ||
+    typeof request.issuedAt !== "string" ||
+    !Number.isFinite(Date.parse(request.issuedAt)) ||
+    !Number.isSafeInteger(request.occurrence) ||
+    (request.occurrence as number) < 1 ||
     (payment !== undefined &&
       (!object(payment) ||
         typeof payment.termsDigest !== "string" ||
@@ -127,6 +163,45 @@ export function checkRequest(request: unknown, id: string): ApprovalRequest {
   )
     throw new Error("Malformed approval request");
   return request as unknown as ApprovalRequest;
+}
+
+const issuancePattern = /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const segment = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * The one canonical spelling of a compact JWS: surrounding whitespace removed, three
+ * non-empty base64url segments, each the canonical encoding of its bytes. Anything else is
+ * undefined, so equivalent encodings of one signed answer can never be counted as two.
+ */
+export function canonicalCompact(raw: string): string | undefined {
+  const jws = raw.trim();
+  const parts = jws.split(".");
+  if (
+    parts.length !== 3 ||
+    !parts.every(
+      (part) => segment.test(part) && Buffer.from(part, "base64url").toString("base64url") === part,
+    )
+  )
+    return undefined;
+  return jws;
+}
+
+/** The hash that names one exact signed request (its canonical compact form). */
+export const requestHash = (jws: string) =>
+  createHash("sha256")
+    .update(canonicalCompact(jws) ?? jws)
+    .digest("hex");
+
+const answerIdPattern =
+  /^urn:awp:gate-answer:([0-9a-f]{64}):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A fresh answer id that binds the principal's signature to one exact signed request. */
+export const answerId = (hash: string) => `urn:awp:gate-answer:${hash}:${randomUUID()}`;
+
+/** The request hash an answer is bound to, read from its unverified payload. */
+export function answerBinding(jws: string): string | undefined {
+  const id = compactPayload(jws)?.id;
+  return typeof id === "string" ? answerIdPattern.exec(id)?.[1] : undefined;
 }
 
 /** The unverified payload of a compact JWS, or undefined. */
@@ -141,11 +216,25 @@ export function compactPayload(jws: string): Record<string, unknown> | undefined
   }
 }
 
-/** Load the gate's public key record that the principal pinned at provisioning. */
+/**
+ * Load the gate's public key record that the principal pinned at provisioning. The file must
+ * be owned by this account and writable by no one else, or anyone who could replace it could
+ * also sign requests that verify.
+ */
 export async function loadGateKey(file: string): Promise<PublicKeyRecord> {
+  let text: string;
+  try {
+    text = readLocal(file, 16 * 1024, "owned");
+  } catch (error) {
+    if ((error as Error)?.message === "Unsafe local file")
+      throw new Error(
+        "The gate key must be a file owned by this account and writable by no one else",
+      );
+    throw new Error("Unreadable gate key");
+  }
   let record: unknown;
   try {
-    record = JSON.parse(readLocal(file, 16 * 1024));
+    record = JSON.parse(text);
   } catch {
     throw new Error("Unreadable gate key");
   }
@@ -166,7 +255,9 @@ export async function verifyRequest(
   id: string,
   gateKey: PublicKeyRecord,
 ): Promise<ApprovalRequest> {
-  const verified = await verifyCompact(jws.trim(), {
+  const compact = canonicalCompact(jws);
+  if (!compact) throw new Error("Approval request is not signed by the gate");
+  const verified = await verifyCompact(compact, {
     resolve: (kid) => (kid === gateKey.kid ? gateKey : undefined),
     typ: REQUEST_TYP,
     allowedAlgs: [gateKey.alg],
@@ -189,22 +280,29 @@ export function readRequest(
   }
 }
 
+/** A verified request and the hash that names its exact signed bytes. */
+export interface VerifiedRequest {
+  readonly request: ApprovalRequest;
+  readonly requestHash: string;
+}
+
 /** Read and verify one request. Throws when the entry is unsafe, unsigned or malformed. */
 export async function approvalRequest(
   directory: string,
   id: string,
   gateKey: PublicKeyRecord,
-): Promise<ApprovalRequest | undefined> {
+): Promise<VerifiedRequest | undefined> {
   const raw = readOptional(path(directory, id, requestSuffix));
-  return raw === undefined ? undefined : verifyRequest(raw, id, gateKey);
+  if (raw === undefined) return undefined;
+  return { request: await verifyRequest(raw, id, gateKey), requestHash: requestHash(raw) };
 }
 
 /** List verified requests. Unsafe, unsigned, malformed or misnamed entries are reported. */
 export async function listRequests(
   directory: string,
   gateKey: PublicKeyRecord,
-): Promise<{ requests: ApprovalRequest[]; skipped: SkippedEntry[] }> {
-  const requests: ApprovalRequest[] = [];
+): Promise<{ requests: VerifiedRequest[]; skipped: SkippedEntry[] }> {
+  const requests: VerifiedRequest[] = [];
   const skipped: SkippedEntry[] = [];
   for (const entry of readdirSync(directory).sort()) {
     if (!entry.endsWith(requestSuffix)) continue;
@@ -245,10 +343,23 @@ export type ClaimedAnswer =
   | { state: "claimed"; claim: string; jws: string }
   | { state: "unreadable"; claim?: string };
 
+const claimPattern =
+  /^\.(sha-256:[0-9a-f]{64})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.claimed$/;
+
+/** Read a claimed answer without following a symlink. */
+export function readClaim(claim: string): ClaimedAnswer {
+  try {
+    return { state: "claimed", claim, jws: readLocal(claim, 16 * 1024) };
+  } catch (error) {
+    return missing(error) ? { state: "none" } : { state: "unreadable", claim };
+  }
+}
+
 /**
  * Atomically move an answer entry out of its public name before reading it, so the answer that
  * is submitted is exactly the one that is later removed, and a principal's newer answer is
- * never deleted by mistake. The claimed entry is read without following a symlink.
+ * never deleted by mistake. The claimed entry is read without following a symlink. A claim
+ * left behind by a stopped process is found again by `claims`.
  */
 export function claimAnswer(directory: string, id: string): ClaimedAnswer {
   const claim = join(directory, `.${id}.${randomUUID()}.claimed`);
@@ -257,11 +368,31 @@ export function claimAnswer(directory: string, id: string): ClaimedAnswer {
   } catch (error) {
     return missing(error) ? { state: "none" } : { state: "unreadable" };
   }
-  try {
-    return { state: "claimed", claim, jws: readLocal(claim, 16 * 1024) };
-  } catch {
-    return { state: "unreadable", claim };
-  }
+  const read = readClaim(claim);
+  return read.state === "none" ? { state: "unreadable", claim } : read;
+}
+
+/** Claimed answers in the folder, oldest name order, with the digest each is filed under. */
+export function claims(directory: string): { digest: string; claim: string }[] {
+  return readdirSync(directory)
+    .sort()
+    .flatMap((entry) => {
+      const digest = claimPattern.exec(entry)?.[1];
+      return digest ? [{ digest, claim: join(directory, entry) }] : [];
+    });
+}
+
+/** Digests with an answer entry filed under their public answer name. */
+export function answeredDigests(directory: string): string[] {
+  return readdirSync(directory).flatMap((entry) => {
+    if (!entry.endsWith(answerSuffix)) return [];
+    const digest = entry.slice(0, -answerSuffix.length);
+    return requestIdPattern.test(digest) ? [digest] : [];
+  });
+}
+
+export function answerPath(directory: string, id: string) {
+  return path(directory, id, answerSuffix);
 }
 
 /** The action digest an answer names, read from its unverified payload. The engine verifies it. */
