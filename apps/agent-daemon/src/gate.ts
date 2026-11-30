@@ -51,6 +51,9 @@ import { z } from "zod";
 import { readPrivate, syncDirectory, writePrivate } from "./local.js";
 import { createOutboundGate, type OutboundMapping } from "./outbound.js";
 import {
+  admissionBases,
+  admissionKey,
+  type LookupLimits,
   type RegisterFetch,
   RegisterLookups,
   readTrustRegisters,
@@ -127,6 +130,8 @@ type GateOptions = {
    */
   registerFetch?: RegisterFetch;
   registerTimeoutMs?: number;
+  /** Register lookup budget per window, for all parties and for one declared party. */
+  registerLimits?: Partial<LookupLimits>;
 };
 const filePattern = /^verdict-([a-f0-9]{64}(?:-[a-f0-9]{64})?)\.json$/;
 const reasonCode = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -905,7 +910,10 @@ async function gateStatus(
 const lookupRecord = z.object({
   type: z.literal(TRUST_LOOKUP_EVENT),
   binding: z.string(),
-  party: z.string(),
+  partyDigest: decisionDigest,
+  party: z.string().optional(),
+  block: z.string().optional(),
+  register: z.string().optional(),
   kid: z.string(),
   outcome: z.string(),
   reason: z.string().optional(),
@@ -984,7 +992,7 @@ async function openStoredGate(
   try {
     await recoverLegacyDecision(runtime, ledger, stored.dir);
     await recoverGateDecision(runtime, ledger.entries(), stored.dir);
-    const verdicts = fileVerdicts(stored.dir);
+    const verdicts = trustedVerdicts(fileVerdicts(stored.dir), ledger, lookups);
     const admittedReceipts = new Set<string>();
     if (admission) {
       for (const hex of await verdicts.digests()) {
@@ -1013,8 +1021,9 @@ async function openStoredGate(
 }
 
 /**
- * Run the register lookup before the reference runtime receives a message, record its path in
- * the gate ledger ahead of the decision it supports (TF-6), and refuse when it does not accept.
+ * Run each receive in its own trust scope. The runtime's key seam checks blocks, pins and
+ * registers there, after carriage decoding; the wrapper then records each lookup path in the
+ * gate ledger ahead of the gate decision it supports (TF-6).
  */
 function registerRuntime(runtime: AgentRuntime, lookups: RegisterLookups): GateRuntime {
   return {
@@ -1022,26 +1031,23 @@ function registerRuntime(runtime: AgentRuntime, lookups: RegisterLookups): GateR
       return runtime.identity;
     },
     async receive(wire, meta) {
-      try {
-        const lookup = await lookups.prepare(wire);
-        if (lookup) {
-          await runtime.commitBindingEvent({
-            type: TRUST_LOOKUP_EVENT,
-            binding: meta?.binding ?? "unknown",
-            ...lookup,
-          });
-          if (lookup.outcome !== "accepted")
-            return {
-              disposition: "rejected",
-              reason: lookup.reason ?? "lookup-failed",
-              outbound: [],
-              decisions: [],
-            } satisfies StepResult;
-        }
-        return await runtime.receive(wire, meta);
-      } finally {
-        lookups.finish();
-      }
+      const received = await lookups.receive(() => runtime.receive(wire, meta));
+      const { scope } = received;
+      // The key seam can only say the key is unknown or the lookup failed; when the runtime
+      // refused for exactly that, the gate decides with the lookup's own reason.
+      const result =
+        scope.refusal &&
+        received.result.disposition === "rejected" &&
+        received.result.reason === scope.refusal.seam
+          ? { ...received.result, reason: scope.refusal.decision }
+          : received.result;
+      for (const lookup of scope.records)
+        await runtime.commitBindingEvent({
+          type: TRUST_LOOKUP_EVENT,
+          binding: meta?.binding ?? "unknown",
+          ...lookup,
+        });
+      return result;
     },
     commitBindingEvent: (record) => runtime.commitBindingEvent(record),
     admittedFacts: (options) => runtime.admittedFacts(options),
@@ -1049,6 +1055,30 @@ function registerRuntime(runtime: AgentRuntime, lookups: RegisterLookups): GateR
     recordHead: () => runtime.recordHead(),
     witnessRecordHead: (...args) => runtime.witnessRecordHead(...args),
     close: () => runtime.close(),
+  };
+}
+
+/**
+ * A saved admission is reused only while the identities behind it are still accepted: a block,
+ * a removed pin or a removed register added since turns it into a refusal. The identities come
+ * from the gate ledger; an admission whose records are gone holds only while nothing is blocked.
+ */
+function trustedVerdicts(
+  verdicts: VerdictStore,
+  ledger: { entries(): ReferenceEntries },
+  lookups: RegisterLookups,
+): VerdictStore {
+  let bases: ReturnType<typeof admissionBases> | undefined;
+  return {
+    ...verdicts,
+    async get(hex) {
+      const verdict = await verdicts.get(hex);
+      if (verdict?.outcome !== "admitted") return verdict;
+      const key = admissionKey(verdict.messageId, verdict.conversation);
+      if (!bases?.has(key)) bases = admissionBases(ledger.entries(), lookups.trust);
+      if (lookups.stillAdmits(bases.get(key))) return verdict;
+      return { outcome: "refused", reason: "unknown-key", time: verdict.time };
+    },
   };
 }
 
@@ -1061,6 +1091,7 @@ async function openRuntime(
     core,
     registerFetch,
     registerTimeoutMs,
+    registerLimits,
   }: GateOptions,
 ) {
   const trust = await TrustStore.load(stored.trust);
@@ -1071,6 +1102,7 @@ async function openRuntime(
     identity: stored.identity,
     ...(registerFetch && { fetch: registerFetch }),
     ...(registerTimeoutMs !== undefined && { timeoutMs: registerTimeoutMs }),
+    ...(registerLimits && { limits: registerLimits }),
     now,
   });
   const store = new FileStateStore(join(stored.dir, "state.json"));
@@ -1090,7 +1122,11 @@ async function openRuntime(
       handlers: [...new Set([...(admission?.handlers ?? []), ...(outbound?.handlers ?? [])])],
       gates: {
         ...(admission && { taskId: admission.taskId, reliance: admission.reliance }),
-        resolver: lookups.resolver,
+        // The resolver answers source and recipient questions only when the operator has
+        // configured registers or blocks; without them the pinned trust store decides as before.
+        ...((lookups.config.registers.length > 0 || lookups.config.blocked.length > 0) && {
+          resolver: lookups.resolver,
+        }),
         webId: lookups.keySeam,
       },
       store,
