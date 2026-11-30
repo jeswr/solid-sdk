@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import {
   aggregateTaskStats,
   type EvidenceLedger,
@@ -23,6 +24,7 @@ import {
   readGate,
   readGateStatus,
   readSavedGateEvidence,
+  resolveGateDecisionMismatch,
   validAnchorSignature,
 } from "./gate.js";
 import { initGate, pinPeer } from "./gate-setup.js";
@@ -125,7 +127,7 @@ const usage =
   "Usage: awp run | once | halt | resume | status | accounts | login <profile> | stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv] | audit <artifact> [--at <instant>] | audit --ledger <events.jsonl> | install-launchd | gate";
 const statsUsage = "Usage: awp stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv]";
 const gateUsage =
-  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | mandate <mandate.jws> | status";
+  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | mandate <mandate.jws> | status | resolve-mismatch";
 const compositionRequired = "awp requires a trusted composition module (Node --import)";
 
 async function readCard(path: string): Promise<IntroductionCard> {
@@ -178,6 +180,17 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
           identity: { actor: options.agentWebId, party: options.ownerWebId },
         });
         io.print("Gate mandate installed");
+        return 0;
+      }
+      if (operation === "resolve-mismatch" && args.length === 1) {
+        const prompt =
+          "Record the interrupted gate operation as refused or stopped? Its unmatched result will never confirm.";
+        if (!(await confirm(prompt))) {
+          io.print("cancelled");
+          return 0;
+        }
+        const { transaction } = await resolveGateDecisionMismatch({ directory });
+        io.print(`Gate decision resolved as refused: ${transaction}`);
         return 0;
       }
       io.print(gateUsage);

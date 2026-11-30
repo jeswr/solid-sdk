@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import {
   type AuditRecord,
   GATE_DECISION_REASONS,
@@ -139,25 +140,26 @@ const pendingDecisionName = "pending.json";
 const decisionAttemptType = "suite-gate-attempt";
 const decisionResultType = "suite-gate-result";
 const decisionType = "suite-gate-decision";
+const completionSchema = z
+  .discriminatedUnion("type", [
+    z.strictObject({
+      type: z.literal("verdict"),
+      hex: z.string().regex(/^[a-f0-9]{64}(?:-[a-f0-9]{64})?$/),
+      digest: decisionDigest,
+    }),
+    z.strictObject({
+      type: z.literal("release"),
+      name: z.string().regex(/^release-[a-f0-9]{64}\.json$/),
+      digest: decisionDigest,
+    }),
+  ])
+  .optional();
 const pendingDecisionSchema = z.strictObject({
   binding: z.string(),
   fields: decisionFields.strict(),
   replayKey: decisionDigest.optional(),
   transaction: z.uuid(),
-  completion: z
-    .discriminatedUnion("type", [
-      z.strictObject({
-        type: z.literal("verdict"),
-        hex: z.string().regex(/^[a-f0-9]{64}(?:-[a-f0-9]{64})?$/),
-        digest: decisionDigest,
-      }),
-      z.strictObject({
-        type: z.literal("release"),
-        name: z.string().regex(/^release-[a-f0-9]{64}\.json$/),
-        digest: decisionDigest,
-      }),
-    ])
-    .optional(),
+  completion: completionSchema,
 });
 type PendingDecision = z.infer<typeof pendingDecisionSchema>;
 type DecisionCompletion = PendingDecision["completion"];
@@ -232,7 +234,34 @@ async function verdictConfirmed(base: string, digest: string) {
   );
 }
 
-function fileVerdicts(directory: string): VerdictStore {
+/**
+ * Completion proofs that the gate ledger durably overrode: a result named the proof, and the
+ * decision that closed its operation recorded a different outcome or transaction.
+ */
+function voidedCompletions(entries: ReferenceEntries): Set<string> {
+  const voided = new Set<string>();
+  let open: { transaction: unknown; fingerprint: string; digest: string }[] = [];
+  for (const { record } of entries) {
+    if (record.type === decisionResultType) {
+      const completion = completionSchema.parse(record.completion);
+      if (completion)
+        open.push({
+          transaction: record.transaction,
+          fingerprint: digestOf(decisionFields.parse(record)),
+          digest: completion.digest,
+        });
+    } else if (record.type === decisionType) {
+      const fingerprint = digestOf(decisionFields.parse(record));
+      for (const staged of open)
+        if (staged.transaction !== record.transaction || staged.fingerprint !== fingerprint)
+          voided.add(staged.digest);
+      open = [];
+    }
+  }
+  return voided;
+}
+
+function fileVerdicts(directory: string, voided: ReadonlySet<string>): VerdictStore {
   return {
     async get(hex) {
       const base = join(directory, `verdict-${hex}`);
@@ -241,7 +270,10 @@ function fileVerdicts(directory: string): VerdictStore {
       const verdict = storedVerdict.parse(JSON.parse(text));
       if (verdict.outcome === "checking") return verdict;
       const { transaction, ...decision } = verdict;
-      if (transaction && (await verdictConfirmed(base, digestBytes(text)))) return decision;
+      const digest = digestBytes(text);
+      // A ledger decision that overrode this proof wins over any surviving proof files.
+      if (transaction && !voided.has(digest) && (await verdictConfirmed(base, digest)))
+        return decision;
       return { outcome: "checking", time: verdict.time };
     },
     async put(hex, verdict, prepare) {
@@ -270,8 +302,16 @@ function fileVerdicts(directory: string): VerdictStore {
         await syncDirectory(directory).catch(() => {});
         throw error;
       }
-      // All positive evidence is durable. If a crash restores the fence, it only holds the retry.
-      await syncDirectory(directory).catch(() => {});
+      try {
+        // The fence removal must be durable before the verdict is reported.
+        await syncDirectory(directory);
+      } catch (error) {
+        // The caller records an indeterminate decision, which voids this proof in the ledger.
+        // Withdraw the proof files as well, so this process holds the retry at once.
+        await unlink(join(directory, confirmed)).catch(() => {});
+        await unlink(join(directory, commit)).catch(() => {});
+        throw error;
+      }
     },
     async digests() {
       return (await readdir(directory)).flatMap((name) => filePattern.exec(name)?.[1] ?? []).sort();
@@ -422,35 +462,41 @@ async function recoverLegacyDecision(rt: GateRuntime, ledger: FileLedger, direct
 
 type ReferenceEntries = Parameters<typeof verifyLedger>[0];
 
-async function recoverGateDecision(rt: GateRuntime, entries: ReferenceEntries, directory: string) {
+function unfinishedDecision(entries: ReferenceEntries) {
   const records = entries.map(({ record }) => record);
   // The gate serializes checks and releases and fences new work after a decision write fails.
   const lastDecision = records.findLastIndex(({ type }) => type === decisionType);
   const unfinished = records.slice(lastDecision + 1);
-  const result = unfinished.findLast(({ type }) => type === decisionResultType);
-  const attempt = unfinished.findLast(({ type }) => type === decisionAttemptType);
-
-  function read(record: NonNullable<typeof result>): PendingDecision {
-    return pendingDecisionSchema.parse({
+  const read = (record: (typeof records)[number] | undefined): PendingDecision | undefined =>
+    record &&
+    pendingDecisionSchema.parse({
       binding: record.binding,
       fields: decisionFields.parse(record),
       replayKey: record.replayKey,
       transaction: record.transaction,
       completion: record.completion,
     });
-  }
+  return {
+    result: read(unfinished.findLast(({ type }) => type === decisionResultType)),
+    attempt: read(unfinished.findLast(({ type }) => type === decisionAttemptType)),
+  };
+}
 
+const decisionMismatch =
+  "Gate decision does not match its attempt; stop the daemon and run awp gate resolve-mismatch";
+
+async function recoverGateDecision(rt: GateRuntime, entries: ReferenceEntries, directory: string) {
+  const { result, attempt } = unfinishedDecision(entries);
   if (result) {
-    const decision = read(result);
-    if (attempt && decision.transaction !== attempt.transaction)
-      throw new Error("Gate decision does not match its attempt");
-    if (await decisionCompleted(directory, decision.completion)) {
-      await persistDecision(rt, decision);
+    // The serialized gate never writes this. Stop for the operator rather than guess.
+    if (attempt && result.transaction !== attempt.transaction) throw new Error(decisionMismatch);
+    if (await decisionCompleted(directory, result.completion)) {
+      await persistDecision(rt, result);
       return;
     }
   }
   // An interrupted operation with no completed receipt remains a refusal or stop.
-  if (attempt) await persistDecision(rt, read(attempt));
+  if (attempt) await persistDecision(rt, attempt);
 }
 
 const witnessSeq = z.number().int().positive();
@@ -494,6 +540,7 @@ export function createGate(
   admittedReceipts = new Set<string>(),
   outbound?: Awaited<ReturnType<typeof createOutboundGate>>,
   durable = false,
+  voided = new Set<string>(),
 ) {
   let pending: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -510,6 +557,7 @@ export function createGate(
     const transaction = randomUUID();
     let started = false;
     let stagedFingerprint: string | undefined;
+    const staged: { digest: string; fingerprint: string }[] = [];
     async function write(fields: DecisionFields, type: string, completion?: DecisionCompletion) {
       try {
         await persistDecision(
@@ -518,7 +566,7 @@ export function createGate(
           type,
         );
       } catch (error) {
-        decisionFault = { error };
+        decisionFault ??= { error };
         throw error;
       }
     }
@@ -536,6 +584,7 @@ export function createGate(
       )
         return;
       await write(fields, decisionResultType, completion);
+      if (completion) staged.push({ digest: completion.digest, fingerprint });
       stagedFingerprint = fingerprint;
     }
     async function commit(fields: DecisionFields) {
@@ -544,6 +593,8 @@ export function createGate(
       if (!started && !stagedFingerprint && key && recorded.get(key) === fingerprint) return;
       await prepare(fields);
       await write(fields, decisionType);
+      // Mirror voidedCompletions: a proof the final decision overrode never confirms a verdict.
+      for (const proof of staged) if (proof.fingerprint !== fingerprint) voided.add(proof.digest);
       if (key) recorded.set(key, fingerprint);
     }
     return { begin, prepare, commit };
@@ -559,8 +610,9 @@ export function createGate(
       (verdict, completion) => writer.prepare(inboundAuditDecision(verdict), completion),
       (digest) => writer.begin(inboundAuditDecision({ ...refused("indeterminate"), digest })),
     ).catch((error) => {
-      decisionFault = { error };
-      throw error;
+      // Keep the first fault: a later failure to record the check must not mask it.
+      decisionFault ??= { error };
+      throw decisionFault.error;
     });
     await writer.commit(inboundAuditDecision(verdict));
     if (admissionReceipt) admittedReceipts.add(admissionReceipt);
@@ -627,6 +679,8 @@ export function createGate(
           ? accountKey
           : hex;
       await verdicts.put(key, { outcome: "checking", time: now().toISOString() });
+      // Every path below can publish a verdict proof, so recovery needs the attempt first.
+      await begin(digest);
       const admissionReceipt = randomUUID();
       let decision: Decision;
       if (failure) {
@@ -639,7 +693,6 @@ export function createGate(
         await event("binding-rejection", "human-parity-mismatch");
         decision = refused("human-parity-mismatch");
       } else {
-        await begin(digest);
         decision = inboundDecision(
           await rt.receive(delivery ?? { format: "awp-jws-compact/0.1", jws }, {
             binding,
@@ -657,7 +710,6 @@ export function createGate(
       );
       return { ...decision, ...receipt, digest };
     } catch {
-      if (decisionFault) throw decisionFault.error;
       try {
         await event("binding-rejection", "indeterminate");
       } catch {
@@ -714,8 +766,8 @@ export function createGate(
             () => writer.begin(fields({ ok: false, reason: "indeterminate" })),
           )
           .catch((error) => {
-            decisionFault = { error };
-            throw error;
+            decisionFault ??= { error };
+            throw decisionFault.error;
           })) ?? {
           ok: false,
           reason: "unsupported-operation",
@@ -887,9 +939,10 @@ async function gateStatus(
 export async function readGateStatus(directory: string) {
   const stored = await readGate(directory);
   await TrustStore.load(stored.trust);
+  const ledger = new FileLedger(join(stored.dir, "ledger.jsonl"));
   return gateStatus(
-    fileVerdicts(stored.dir),
-    new FileLedger(join(stored.dir, "ledger.jsonl")),
+    fileVerdicts(stored.dir, voidedCompletions(ledger.entries())),
+    ledger,
     pinnedPeers(stored.trust),
   );
 }
@@ -922,7 +975,8 @@ async function openStoredGate(
   try {
     await recoverLegacyDecision(runtime, ledger, stored.dir);
     await recoverGateDecision(runtime, ledger.entries(), stored.dir);
-    const verdicts = fileVerdicts(stored.dir);
+    const voided = voidedCompletions(ledger.entries());
+    const verdicts = fileVerdicts(stored.dir, voided);
     const admittedReceipts = new Set<string>();
     if (admission) {
       for (const hex of await verdicts.digests()) {
@@ -931,7 +985,8 @@ async function openStoredGate(
           admittedReceipts.add(verdict.admissionReceipt);
       }
     }
-    const outboundGate = outbound && (await createOutboundGate(runtime, stored.dir, outbound));
+    const outboundGate =
+      outbound && (await createOutboundGate(runtime, stored.dir, outbound, voided));
     return createGate(
       runtime,
       verdicts,
@@ -941,6 +996,7 @@ async function openStoredGate(
       admittedReceipts,
       outboundGate,
       true,
+      voided,
     );
   } catch (error) {
     runtime.close();
@@ -1010,11 +1066,36 @@ export async function installGateMandate(options: {
       stored.identity.party !== options.identity.party)
   )
     throw new Error("Gate identity does not match daemon configuration");
+  // Reinstalling the active mandate changes nothing. Do not open the runtime, which would
+  // record a fresh implementation activation.
+  if (jws === stored.mandateJws) return;
   const { runtime } = await openRuntime(stored, options);
   try {
     const result = await runtime.reloadMandate(jws);
     if (!result.ok) throw new Error(`Gate mandate was refused: ${result.reason}`);
     await writePrivate(stored.dir, "mandate.jws", jws);
+  } finally {
+    runtime.close();
+  }
+}
+
+/**
+ * Operator recovery when startup stops on a result and an attempt from different transactions.
+ * Hold the daemon process lease. This records the attempt's own refusal or stop as the final
+ * decision, so the unmatched result's verdict or release receipt can never confirm again.
+ */
+export async function resolveGateDecisionMismatch(options: {
+  directory: string;
+  now?: () => Date;
+}): Promise<{ transaction: string }> {
+  const stored = await readGate(options.directory);
+  const { runtime, ledger } = await openRuntime(stored, options);
+  try {
+    const { result, attempt } = unfinishedDecision(ledger.entries());
+    if (!result || !attempt || result.transaction === attempt.transaction)
+      throw new Error("No mismatched gate decision to resolve");
+    await persistDecision(runtime, attempt);
+    return { transaction: attempt.transaction };
   } finally {
     runtime.close();
   }

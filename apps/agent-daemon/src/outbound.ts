@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import type { ProposalContext } from "@jeswr/agent-channels";
 import {
   createOutboxProjector,
@@ -70,14 +71,25 @@ function receiptName(proposalId: string): string {
   return `release-${digestOf(proposalId).slice(8)}.json`;
 }
 
-export async function createOutboundGate(rt: Runtime, directory: string, mapping: OutboundMapping) {
+/**
+ * `voided` holds receipt digests whose release the gate ledger closed with a different decision.
+ * Such a receipt never authorizes a replay or a send.
+ */
+export async function createOutboundGate(
+  rt: Runtime,
+  directory: string,
+  mapping: OutboundMapping,
+  voided: ReadonlySet<string> = new Set(),
+) {
   const receipts = new Map<string, Receipt>();
+  const overridden = new Set<string>();
   for (const name of await readdir(directory)) {
     if (!/^release-[a-f0-9]{64}\.json$/.test(name)) continue;
     const text = await readPrivate(join(directory, name));
     if (text === undefined) throw new Error("Missing gate release receipt");
     const receipt = receiptSchema.parse(JSON.parse(text));
     receipts.set(name, receipt);
+    if (voided.has(digestBytes(text))) overridden.add(name);
   }
 
   function findMessage(receipt: Released): OutboundMessage {
@@ -96,7 +108,8 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
   ): Promise<AnyMessage> {
     const signed = await rt.outboundVerifier().verifyOwnEnvelope(compactJws);
     if (!signed.ok) throw new Error("Invalid gate envelope signature");
-    const receipt = expected && receipts.get(receiptName(expected.proposalId));
+    const name = expected && receiptName(expected.proposalId);
+    const receipt = name && !overridden.has(name) ? receipts.get(name) : undefined;
     if (
       receipt?.state !== "released" ||
       receipt.conversation !== expected?.conversation ||
@@ -126,6 +139,7 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
     await prepare?.(digestBytes(text));
     await writePrivate(directory, name, text);
     receipts.set(name, receipt);
+    overridden.delete(name);
   }
 
   return {
@@ -166,7 +180,8 @@ export async function createOutboundGate(rt: Runtime, directory: string, mapping
       const previous = receipts.get(name);
       if (previous) {
         if (previous.proposal !== proposalDigest) return refused("proposal-conflict");
-        if (previous.state === "checking") return refused("result-uncertain");
+        if (previous.state === "checking" || overridden.has(name))
+          return refused("result-uncertain");
         if (previous.state === "refused") return refused(previous.reason);
         if (previous.mandate !== undefined && previous.mandate === rt.activeMandateDigest())
           return render(findMessage(previous), previous.approvalRule);
@@ -225,7 +240,14 @@ function render(out: OutboundMessage, approvalRule: string | undefined): Proposa
     compactJws: out.wire.jws,
     ...(approvalRule === undefined ? {} : { approvalRule }),
   };
-  return { ok: true, renderable, preview: summarizeGateDecision(renderable) };
+  let preview: string;
+  try {
+    preview = summarizeGateDecision(renderable);
+  } catch {
+    // The owner can only approve a summary of the signed bytes; without one, nothing is released.
+    return refused("malformed");
+  }
+  return { ok: true, renderable, preview };
 }
 
 const signedContent = z.object({
@@ -235,17 +257,21 @@ const signedContent = z.object({
     .optional(),
 });
 
-/** Summarize the signed release and the gate's approval rule for the owner. */
-export function summarizeGateDecision({
-  message,
-  compactJws,
-  approvalRule,
-}: RenderableProposal): string {
+/**
+ * Summarize the signed release and the gate's approval rule for the owner.
+ * Every message field comes from the compact JWS payload, never from the unsigned copy.
+ * Throws when the payload is not a suite message.
+ */
+export function summarizeGateDecision({ compactJws, approvalRule }: RenderableProposal): string {
+  const payload = decodeJws(compactJws).payload;
   // The reference payload can contain content parts outside the suite message type.
-  const { content } = signedContent.parse(decodeJws(compactJws).payload);
-  const { body, to } = message;
+  const { content } = signedContent.parse(payload);
+  const { content: _content, ...fields } = payload ?? {};
+  const signed = validateMessage(fields);
+  if (!signed.ok) throw new Error("Signed release is not a suite message");
+  const { body, to } = signed.message;
   return canonicalJson({
-    kind: message.kind,
+    kind: signed.message.kind,
     ...("operation" in body && { operation: body.operation.id }),
     ...(to && { recipient: to.actor }),
     ...(to?.party !== undefined && to.party !== to.actor && { onBehalfOf: to.party }),

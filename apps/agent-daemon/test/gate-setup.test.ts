@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 
 import { FileLedger as AuditFileLedger, MemoryLedger } from "@jeswr/agent-audit";
 import { type LedgerEntry, seal } from "@jeswr/agent-audit/verify";
@@ -14,6 +15,7 @@ import { AgentRuntime, CONFIG_ED25519, PILOT_PROFILE, readAgent } from "@jeswr/a
 import { craftSigned } from "@jeswr/agent-reference/scenarios/common";
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
+import { randomUUID } from "crypto";
 import { mkdtemp, open, readdir, readFile, rm, stat, unlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -514,7 +516,10 @@ it.each([
   }
 });
 
-it.each([2, 3, 5])("refuses retries when verdict directory sync %i fails", async (failure) => {
+// Syncs: 1 checking, 2 fence, 3 verdict, 4 commit, 5 confirmation, 6 fence removal.
+it.each([
+  2, 3, 4, 5, 6,
+])("refuses retries when verdict directory sync %i fails", async (failure) => {
   const o = options();
   const { peer, gate: memory } = await createTestGate();
   await memory.close();
@@ -603,6 +608,211 @@ it.each([
   const reopened = await daemon.openGate(o);
   try {
     await expect(reopened.check(input)).resolves.toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it("holds an admission whose fence removal was not durable, even if every proof survives", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+  const name = `verdict-${input.message.rawSha256}`;
+  const base = join(o.directory, name);
+  let proof: string | undefined;
+  const failSync = vi.fn(async () => {
+    proof = await fs.readFile(`${base}.confirmed`, "utf8");
+    throw new Error("fence removal sync failed");
+  });
+  vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+    const handle = await fs.open(path, flags, mode);
+    if (path === o.directory && !failSync.mock.calls.length) {
+      const files = await fs.readdir(o.directory);
+      if (files.includes(`${name}.confirmed`) && !files.includes(`${name}.prepared`))
+        handle.sync = failSync;
+    }
+    return handle;
+  });
+  try {
+    expect(await gate.check(input)).toMatchObject({ outcome: "refused", reason: "indeterminate" });
+    expect(failSync).toHaveBeenCalledOnce();
+    expect(await gate.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await gate.close();
+    vi.mocked(open).mockReset();
+  }
+  if (!proof) throw new Error("Missing confirmation proof");
+  // A crash can persist the fence removal but not the proof withdrawals.
+  await rm(`${base}.prepared`, { force: true });
+  await writeFile(`${base}.commit`, proof, { mode: 0o600 });
+  await writeFile(`${base}.confirmed`, proof, { mode: 0o600 });
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+      { outcome: "refuse", reason: "result-uncertain", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+    expect(reopened.facts()).toEqual([]);
+  } finally {
+    await reopened.close();
+  }
+  expect((await readGateStatus(o.directory)).uncertainDigests).toContain(messageDigest);
+});
+
+it.each([
+  "unstructured",
+  "refused",
+])("records an attempt before publishing a %s verdict proof", async (outcome) => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  const { input } = await signedInput(o, peer);
+  input.message = {
+    ...input.message,
+    jsonLdBlocks: outcome === "refused" ? ['{"@type":"agent:SignedMessage"}'] : [],
+  };
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("interrupted after the result record");
+  const interrupt = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(async function (this: AgentRuntime, record) {
+      await commit.call(this, record);
+      if (record.type === "suite-gate-result" && record.completion) throw crash;
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(crash);
+  } finally {
+    interrupt.mockRestore();
+    await gate.close();
+  }
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
+      outcome: "refused",
+      reason: "result-uncertain",
+    });
+  } finally {
+    await reopened.close();
+  }
+});
+
+it("keeps the first decision fault when the check cannot record its refusal either", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const first = new Error("result record failed");
+  const interrupt = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(function (this: AgentRuntime, record) {
+      if (record.type === "suite-gate-result") return Promise.reject(first);
+      if (record.type === "binding-rejection")
+        return Promise.reject(new Error("refusal record failed"));
+      return commit.call(this, record);
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(first);
+    await expect(gate.check(input)).rejects.toThrow(first);
+  } finally {
+    interrupt.mockRestore();
+    await gate.close();
+  }
+});
+
+it("stops on a result from another transaction until the operator resolves it as refused", async () => {
+  const o = options();
+  const { peer, gate: memory } = await createTestGate();
+  await memory.close();
+  await daemon.initGate(o);
+  await daemon.pinPeer({ ...o, card: peer.card });
+  const { input } = await signedInput(o, peer);
+  const gate = await daemon.openGate(o);
+  const commit = AgentRuntime.prototype.commitBindingEvent;
+  const crash = new Error("interrupted before the decision record");
+  const interrupt = vi
+    .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+    .mockImplementation(function (this: AgentRuntime, record) {
+      if (record.type === "suite-gate-decision") return Promise.reject(crash);
+      if (record.type === "suite-gate-result")
+        return commit.call(this, { ...record, transaction: randomUUID() });
+      return commit.call(this, record);
+    });
+  try {
+    await expect(gate.check(input)).rejects.toThrow(crash);
+  } finally {
+    interrupt.mockRestore();
+    await gate.close();
+  }
+  const base = join(o.directory, `verdict-${input.message.rawSha256}`);
+  // The admission's own proof files are complete; only the ledger can override them.
+  await expect(stat(`${base}.prepared`)).rejects.toThrow();
+  expect((await stat(`${base}.confirmed`)).isFile()).toBe(true);
+  await expect(daemon.openGate(o)).rejects.toThrow(/does not match its attempt/);
+
+  const host = daemon.createCliHost({
+    gate: { stateDirectory: root, agentWebId, ownerWebId },
+    daemon: vi.fn(async () => {
+      throw new Error("CLI gate commands are local");
+    }),
+    local: daemon.createLocalState(root),
+    ledger: new MemoryLedger(),
+    launchCommand: ["/node", "run"],
+    accounts: async () => [],
+    openLoginUrl: vi.fn(),
+    credentials: { store: new CredentialStore({ dir: root }), transport: noTransport, now },
+  });
+  const print = vi.fn();
+  const io = { print, signal: new AbortController().signal, confirm: async () => false };
+  const ledgerPath = join(o.directory, "ledger.jsonl");
+  const before = await readFile(ledgerPath, "utf8");
+  expect(await daemon.runCli(["gate", "resolve-mismatch"], host, io)).toBe(0);
+  expect(print).toHaveBeenLastCalledWith("cancelled");
+  expect(await readFile(ledgerPath, "utf8")).toBe(before);
+  await expect(daemon.openGate(o)).rejects.toThrow(/does not match its attempt/);
+  expect(await daemon.runCli(["gate", "resolve-mismatch"], host, { ...io, confirm: approve })).toBe(
+    0,
+  );
+  expect(print).toHaveBeenLastCalledWith(
+    expect.stringMatching(/^Gate decision resolved as refused: [0-9a-f-]{36}$/),
+  );
+  // Nothing is left to resolve.
+  expect(await daemon.runCli(["gate", "resolve-mismatch"], host, { ...io, confirm: approve })).toBe(
+    1,
+  );
+
+  const messageDigest = `sha-256:${input.message.rawSha256}`;
+  const reopened = await daemon.openGate(o);
+  try {
+    expect(reopened.decisions(0)).toMatchObject([
+      { outcome: "refuse", reason: "indeterminate", messageDigest },
+    ]);
+    expect(await reopened.check(input)).toMatchObject({
       outcome: "refused",
       reason: "result-uncertain",
     });

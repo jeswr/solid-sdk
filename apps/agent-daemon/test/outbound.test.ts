@@ -3,6 +3,7 @@
 
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import { MemoryLedger } from "@jeswr/agent-audit";
 import { encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
@@ -523,6 +524,164 @@ it.each([
   } finally {
     await f.close();
   }
+});
+
+it("records the release attempt before signing, so a crash before the receipt leaves a stop", async () => {
+  const f = await fixture();
+  try {
+    const commit = AgentRuntime.prototype.commitBindingEvent;
+    const crash = new Error("crashed between signing and the release receipt");
+    const interrupt = vi
+      .spyOn(AgentRuntime.prototype, "commitBindingEvent")
+      .mockImplementation(function (this: AgentRuntime, record) {
+        if (record.type === "suite-gate-result" && record.direction === "out")
+          return Promise.reject(crash);
+        return commit.call(this, record);
+      });
+    try {
+      await expect(f.gate.release(f.proposal)).rejects.toThrow(crash);
+    } finally {
+      interrupt.mockRestore();
+    }
+    const reopened = await f.reopen();
+    const decisions = () => reopened.decisions(0).filter(({ direction }) => direction === "out");
+    expect(decisions()).toEqual([
+      expect.objectContaining({
+        outcome: "stop",
+        reason: "indeterminate",
+        messageDigest: digestOf(f.proposal),
+      }),
+    ]);
+    await expect(reopened.release(f.proposal)).resolves.toEqual({
+      ok: false,
+      reason: "result-uncertain",
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("records a typed refusal when the gate cannot summarize the signed release", async () => {
+  const f = await fixture();
+  try {
+    const send = AgentRuntime.prototype.sendMessage;
+    const tamper = vi
+      .spyOn(AgentRuntime.prototype, "sendMessage")
+      .mockImplementation(async function (
+        this: AgentRuntime,
+        ...args: Parameters<AgentRuntime["sendMessage"]>
+      ) {
+        const step = await send.apply(this, args);
+        const [out] = step.outbound;
+        if (out?.wire.format !== "awp-jws-compact/0.1") return step;
+        const [header, payload, signature] = out.wire.jws.split(".");
+        const decoded = JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8"));
+        // The summary reads the signed payload, which here carries unreadable content parts.
+        const changed = Buffer.from(JSON.stringify({ ...decoded, content: "unreadable" }));
+        const jws = `${header}.${changed.toString("base64url")}.${signature}`;
+        return { ...step, outbound: [{ ...out, wire: { ...out.wire, jws } }] };
+      });
+    try {
+      await expect(f.gate.release(f.proposal)).resolves.toEqual({
+        ok: false,
+        reason: "malformed",
+      });
+    } finally {
+      tamper.mockRestore();
+    }
+    const [receipt] = (await readdir(f.options.directory)).filter((name) =>
+      name.startsWith("release-"),
+    );
+    if (!receipt) throw new Error("Missing release receipt");
+    expect(JSON.parse(await readFile(join(f.options.directory, receipt), "utf8"))).toMatchObject({
+      state: "refused",
+      reason: "malformed",
+    });
+    // The gate stays open, and a retry repeats the recorded refusal without signing again.
+    const sent = vi.spyOn(AgentRuntime.prototype, "sendMessage");
+    try {
+      await expect(f.gate.release(f.proposal)).resolves.toEqual({
+        ok: false,
+        reason: "malformed",
+      });
+      expect(sent).not.toHaveBeenCalled();
+    } finally {
+      sent.mockRestore();
+    }
+    // The retry's identical decision is already recorded under the same replay key.
+    expect(f.gate.decisions(0).filter(({ direction }) => direction === "out")).toMatchObject([
+      { outcome: "stop", reason: "malformed", messageDigest: digestOf(f.proposal) },
+    ]);
+    await expect(f.project()).rejects.toMatchObject({ reason: "malformed" });
+    expect(f.stores.entries.size).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it("shows the gate's summary above a plain channel preview that carries no signed envelope", async () => {
+  const f = await fixture();
+  try {
+    // Like Mastodon or Discord: the owner sees only visible text, with no signed envelope.
+    const text = "Thirty minutes works for me.";
+    const plain: execution.SendBinding = {
+      ...f.binding,
+      carriage: { ...f.binding.carriage, structured: "footer-url-only" },
+      send: {
+        ...f.binding.send,
+        render: async () => ({ bytes: text, mediaType: "text/plain", digest: digestBytes(text) }),
+        preview: async (wire) => wire.bytes,
+        validate: async () => ({ ok: true }),
+      },
+    };
+    const entry = await daemon.createDaemonOutboxProjector({
+      bindings: { direct: plain },
+      accounts: { direct: account },
+      sign: (value) => f.gate.release(value),
+    })(f.proposal);
+    expect(entry.proposal.renderedPreview).toBe(
+      `What the gate decided:\n${daemon.summarizeGateDecision(entry.renderable)}\n\n${text}`,
+    );
+    expect(entry.proposal.renderedPreview).toContain(SCHEDULE_OP.id);
+    expect(entry.proposal.renderedPreview).toContain(peer.party);
+  } finally {
+    await f.close();
+  }
+});
+
+it("takes every summary field from the signed payload, not the unsigned message copy", async () => {
+  const f = await fixture();
+  try {
+    const released = await f.gate.release(f.proposal);
+    if (!released.ok) throw new Error(released.reason);
+    const { renderable } = released;
+    const altered = {
+      ...renderable,
+      message: {
+        ...renderable.message,
+        kind: "invoke",
+        to: { actor: "https://other.example/#agent" },
+      },
+    } as typeof renderable;
+    expect(daemon.summarizeGateDecision(altered)).toBe(released.preview);
+    expect(() =>
+      daemon.summarizeGateDecision({ ...renderable, compactJws: "not.a-jws.value" }),
+    ).toThrow();
+  } finally {
+    await f.close();
+  }
+});
+
+it("treats reinstalling the active gate mandate as a no-op that records nothing", async () => {
+  const f = await fixture();
+  await f.close();
+  const directory = f.options.directory;
+  const ledger = join(directory, "ledger.jsonl");
+  const source = join(root, "same.jws");
+  await writeFile(source, await readFile(join(directory, "mandate.jws"), "utf8"));
+  const before = await readFile(ledger, "utf8");
+  await expect(installGateMandate({ directory, path: source, now })).resolves.toBeUndefined();
+  expect(await readFile(ledger, "utf8")).toBe(before);
 });
 
 it("rejects a gate envelope used for a different proposal or conversation", async () => {
