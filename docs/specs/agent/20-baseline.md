@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
 # Baseline configuration
 
 Draft 0.5, 13 November 2026.
@@ -159,7 +160,8 @@ run the reference agent.
   configuration it remembers. An offer unordered with a remembered configuration also
   requires approval in a new conversation. An approval applies to the offered message
   and does not lower the party's remembered floor. The per-party memory survives restarts
-  and uses the configured replay-set capacity as its size limit. Time alone never expires
+  and uses the configured replay-set capacity as its size limit. The reference engine
+  requires this capacity to be a positive safe integer. Time alone never expires
   an entry. When the memory is full and a new verified
   party needs an entry, the agent evicts only the least recently seen entry older than the
   replay window (the maximum message lifetime plus two clock-skew allowances). If no entry
@@ -168,18 +170,32 @@ run the reference agent.
   time and the eviction time. It separately retains the most recent evicted parties and
   their floors across restarts, up to the replay-set capacity. A party with neither an active
   entry nor a retained eviction has no remembered floor. A retained eviction supplies the
-  same floor as an active entry. If a legacy eviction lacks the configuration, every offer
-  in a new conversation requires approval. When a party returns to the active memory, the
-  agent carries its floor forward and removes the eviction from the list. It records when an
-  eviction supplied the floor for an approval request. On upgrade, the reference engine
-  seeds a missing list from verified retained eviction records. If verification fails, it
-  issues a warning and saves an empty list.
+  same floor as an active entry. An eviction without a configuration supplies an unknown floor.
+  An offer from a key bound to that party requires approval in a new conversation while the floor
+  is unknown. The first approved offer eligible to update the memory establishes the party's floor.
+  When a party returns to the active memory, the agent carries its known floor forward and removes
+  the eviction from the list. The agent leaves the configuration field absent when recording an
+  eviction of an unknown floor.
+  It records when an eviction supplied the floor for an approval request. On upgrade, the reference
+  engine seeds a missing list from retained eviction records. If ledger verification fails, it
+  warns before saving the migration. A record with no trusted head of its own restores floors
+  and seeds any missing eviction budget from the self-consistent rows before the first failing
+  row. Under a trusted head no row counts as verified, because the head authenticates only the
+  whole chain. The remaining rows may supply unknown floors for identifiable parties only in
+  spare slots.
+  These floors leave active floors, verified evictions and the eviction budget intact. The
+  agent discards them first when later evictions need room.
 
   The agent caps evictions in a rolling replay window and records an alert when the
-  configured burst threshold is reached. When the cap prevents an eviction, the agent holds
-  a new party's offer for approval if the host accepts a configuration declared stronger
-  than the offer. An offer that still requires an eviction to proceed is refused with
-  `capacity` while the cap prevents it.
+  configured burst threshold is reached. The configured cap MUST be a positive integer below
+  the replay-set capacity. The reference engine defaults to one quarter of that capacity,
+  rounded down and bounded between 1 and 32, with evictions disabled when the capacity is at
+  most 1. If the cap prevents an eviction known to be required, the agent refuses with
+  `capacity` before requesting configuration approval. For an unbound signer whose
+  representation would update configuration memory, the agent checks the capacity that
+  would apply to the represented party before requesting approval. If a held offer hits
+  this capacity check on replay, the hold and unused approval remain available for retry
+  while valid.
 
   When a new conversation starts through a verified key without a party binding, the agent
   requires approval if the host accepts a configuration declared stronger than the offer.
