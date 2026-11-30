@@ -177,14 +177,49 @@ match the configured WebIDs when the daemon starts.
   validity and revocation. Stop the daemon first so the command can acquire its
   process lease. The owner signs the file independently with the separately held
   owner key. The command only verifies and installs that signed file.
+- `awp gate root <root.json>` accepts a trust root (`{ id, keys: [{ kid, alg:
+  "EdDSA", publicJwk }] }`) after showing its thumbprints for out-of-band comparison.
+  `awp gate register <register.json>` accepts a register under an accepted root
+  (`{ id, root, purpose, claimTypes, maxHops? }`, default three hops), consulted after
+  every earlier register. `awp gate block <party-iri>` adds an own-list block, which
+  beats a pin and every register entry. Each command confirms before taking the
+  process lease and writes the private `trust-registers.json` (mode 0600). Nothing a
+  peer or a model sends can add a root, a register or a block.
 - `awp gate status` displays pinned subjects and thumbprints, ledger integrity,
-  verdict counts and interrupted digests. Ask the sender for a new message
+  verdict counts and interrupted digests, the configured roots, registers and blocks,
+  and the last register lookups (`trustLookups`): party, key thumbprint, each source
+  asked and what it said, when it was checked and when it expires, and the decision
+  it supported. No message content, statements or key material appear. Ask the sender for a new message
   when a check for that digest was interrupted. Identical raw-byte retries
   reuse their finalized verdicts when the verdict, commit record and post-sync
   confirmation match and the preparation marker is gone. A confirmation sync
   failure retains the marker even if the proof files survive cleanup. These
   verdicts appear as interrupted digests. The reference runtime checks replays
   across carriers.
+
+### Trust registers
+
+The pinned trust store is the own list. When a compact-JWS message is signed by an
+unpinned key, the gate asks the configured registers in order through the trusted
+`registerFetch` seam of `createInboundGate`/`openGate`. The normal CLI installs no
+fetcher, so a configured register is unreachable. A register answers with a chain of
+OpenID Federation entity statements (root configuration, the root's delegation, any
+further delegation, the register's statement about the party, the party's own
+statement). The reference `verifyFederationChain` checks every signature against the
+operator's root key, expiry, hop order, the scoped delegation (`purpose` and
+`claimTypes`) and that the answer lists the sender's key. The first register that
+answers decides. No entry moves to the next register; an unreachable, timed-out or
+unverifiable answer refuses `lookup-failed` and stops the lookup; an answer outside
+the configured scope refuses `source-not-authoritative`; no register listing the party
+refuses `source-unknown`. A blocked sender is refused `source-not-authoritative`. An
+unpinned key never speaks for a pinned identity or for the gate. Each lookup is
+recorded in the gate ledger (`trust-lookup`) before the decision it supports. Accepted
+answers are kept until they expire; refusals for one minute.
+
+Only the inbound gate uses a register-supplied key. The reference runtime's reply
+release still requires a pinned recipient key, so a register-only sender whose message
+needs a protocol reply is refused `not-authorised` until the engine accepts register
+keys there.
 
 Refused content stays outside the inbox, models and suite audit. The reference
 ledger records the decision locally. Plain human mail and chat remain available

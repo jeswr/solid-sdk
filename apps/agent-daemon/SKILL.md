@@ -81,6 +81,19 @@ requires an out-of-band comparison through the operator. Only the operator
 can add peers. `awp gate status` displays pins, ledger integrity, counts and
 interrupted digests without message content or signing material.
 
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80c) -->
+Trust registers (`src/trust-registers.ts`): `awp gate root`, `register` and `block`
+write the private `trust-registers.json` only after out-of-band confirmation. Keep the
+pinned trust store as the own list: a block beats a pin and every register entry, a
+pinned key never triggers a lookup, and an unpinned key never speaks for a pinned
+identity or the gate. Verify register answers only with the reference
+`verifyFederationChain`; never re-implement it. Consult registers in configured order;
+unreachable or unverifiable gives `lookup-failed` and never falls through to a later
+register. The fetch is the host-injected `registerFetch`; the CLI installs none.
+Record each lookup (`trust-lookup`) before its decision and keep status content-free.
+All lookup state stays in ES private fields: the reference runtime walks the gate
+context for known identifiers.
+
 Maintain 30-second authority reconciliation independent of ingest and 60-second
 heartbeat writes. Every detected approval/control availability change must invoke
 the executor's invalidation hooks synchronously, including removals and resync.
