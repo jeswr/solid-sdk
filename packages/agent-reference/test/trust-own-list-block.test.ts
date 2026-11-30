@@ -1,0 +1,286 @@
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+/**
+ * CORE-K-3 / TF-2 / TF-7: a block in the principal's own list prevails over every other answer.
+ * The block is read before the trust store's source rules, the root, any register (local or
+ * admitted from signed answers), a retained registration and a presented federation chain, in
+ * own-list-only and register mode, for sources and for recipients. The recorded path holds only
+ * the own-list step, so no register is consulted for a blocked party.
+ */
+import { describe, expect, it } from "vitest";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { testKey } from "../src/reference/keys.js";
+import { presentFederation } from "../src/standins/federation.js";
+import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
+import { ReputationResolver } from "../src/suites/trust-reputation.js";
+import {
+  type OwnListEntry,
+  type RegisterEntry,
+  type Resolution,
+  TrustResolver,
+  type TrustResolverOptions,
+  type TrustRoot,
+} from "../src/trust/resolver.js";
+
+const at = "2026-11-13T09:00:00.000Z";
+const lender = "urn:fictional:lender";
+const op = "urn:fictional:op:mortgage";
+const claimType = "mortgage.product";
+
+const registerEntry: RegisterEntry = {
+  party: lender,
+  authorizedFor: [op],
+  claimTypes: [claimType],
+  status: "authorized",
+  id: "urn:fictional:register:entry",
+};
+
+const root: TrustRoot = {
+  id: "urn:fictional:root",
+  name: "Fictional root",
+  delegates: [
+    {
+      id: "urn:fictional:register",
+      name: "Fictional lender register",
+      answersFor: "lenders",
+      answerTtlMs: 60_000,
+      entries: [registerEntry],
+    },
+  ],
+};
+
+const block: OwnListEntry = { party: lender, tasks: [op], block: true, note: "Blocked by Sam." };
+
+/** A trust store whose own source rule accepts the lender for the claim type. */
+const accepting = () =>
+  TrustStore.load({
+    version: 1,
+    owner: "urn:fictional:sam",
+    keys: [],
+    sourceAuthority: [
+      {
+        id: "urn:fictional:rule:lender",
+        version: "1",
+        source: lender,
+        claimTypes: [claimType],
+        subjects: "any",
+      },
+    ],
+  });
+
+const sourceInput = { evaluator: "urn:fictional:sam-agent", source: lender, claimType, at };
+const recipientInput = { party: lender, task: op, taskLabel: "this mortgage", at };
+
+function options(over: Partial<TrustResolverOptions> = {}): TrustResolverOptions {
+  return {
+    principal: "Sam",
+    trust: TrustStore.empty("urn:fictional:sam"),
+    name: () => "A fictional lender",
+    root,
+    traceLinked: true,
+    ...over,
+  };
+}
+
+function expectBlocked(resolution: Resolution) {
+  expect(resolution.outcome).toBe("blocked");
+  expect(resolution.path).toEqual([
+    { at: "Sam's own list", kind: "own-list", says: "A fictional lender is blocked." },
+  ]);
+  expect(resolution.path.some((step) => step.kind !== "own-list")).toBe(false);
+  expect(resolution.rule).toBeUndefined();
+  expect(resolution.expires).toBeUndefined();
+  expect(resolution.checkedAt).toBe(at);
+}
+
+describe("an own-list block of a source", () => {
+  it("is accepted through the register without the block (control)", async () => {
+    const resolver = new TrustResolver(options({ ownList: [] }));
+    expect(resolver.resolveSource(sourceInput)).toMatchObject({
+      outcome: "accepted",
+      path: [{ kind: "own-list" }, { kind: "root" }, { kind: "register" }],
+    });
+    const own = new TrustResolver(options({ trust: await accepting(), ownList: [] }));
+    expect(own.resolveSource(sourceInput).outcome).toBe("accepted");
+  });
+
+  it("is refused in own-list-only mode", async () => {
+    for (const trust of [TrustStore.empty("urn:fictional:sam"), await accepting()]) {
+      const resolver = new TrustResolver(options({ trust, ownList: [block], ownListOnly: true }));
+      expectBlocked(resolver.resolveSource(sourceInput));
+    }
+  });
+
+  it("is refused in register mode when a register lists the source as authorized", () => {
+    const resolver = new TrustResolver(options({ ownList: [block] }));
+    const resolution = resolver.resolveSource(sourceInput);
+    expectBlocked(resolution);
+    expect(resolver.traceBasis(resolution)).toEqual({ entry: block, owner: "urn:fictional:sam" });
+  });
+
+  it("is refused in register mode when the trust store's own source rule accepts it", async () => {
+    const resolver = new TrustResolver(options({ trust: await accepting(), ownList: [block] }));
+    expectBlocked(resolver.resolveSource(sourceInput));
+  });
+
+  it("is refused without a root and with any claim type or subject", async () => {
+    const resolver = new TrustResolver(
+      options({ trust: await accepting(), ownList: [block], root: undefined }),
+    );
+    expectBlocked(resolver.resolveSource(sourceInput));
+    expectBlocked(
+      resolver.resolveSource({ ...sourceInput, claimType: "x.other", subject: "urn:fictional:s" }),
+    );
+  });
+
+  it("is refused even when the block is scoped to another task or listed after an acceptance", () => {
+    for (const ownList of [
+      [{ ...block, tasks: ["urn:fictional:op:other"] }],
+      [{ party: lender, tasks: [op] }, block],
+    ]) {
+      expectBlocked(new TrustResolver(options({ ownList })).resolveSource(sourceInput));
+    }
+  });
+
+  it("is refused when the register answer comes from an admitted signed answer", () => {
+    const resolver = new TrustResolver(
+      options({ ownList: [block], answeredRegisters: ["urn:fictional:register"] }),
+    );
+    resolver.bindAnswers(() => [
+      { register: "urn:fictional:register", entry: registerEntry, signedAt: at },
+    ]);
+    expectBlocked(resolver.resolveSource(sourceInput));
+    const control = new TrustResolver(
+      options({ ownList: [], answeredRegisters: ["urn:fictional:register"] }),
+    );
+    control.bindAnswers(() => [
+      { register: "urn:fictional:register", entry: registerEntry, signedAt: at },
+    ]);
+    expect(control.resolveSource(sourceInput).outcome).toBe("accepted");
+  });
+
+  it("does not block another party", () => {
+    const resolver = new TrustResolver(
+      options({ ownList: [{ ...block, party: "urn:fictional:other" }] }),
+    );
+    expect(resolver.resolveSource(sourceInput).outcome).toBe("accepted");
+  });
+});
+
+describe("an own-list block of a recipient", () => {
+  it("is refused in own-list-only and register mode, with a register that lists the party", () => {
+    for (const ownListOnly of [true, false]) {
+      const resolver = new TrustResolver(options({ ownList: [block], ownListOnly }));
+      expectBlocked(resolver.resolveRecipient(recipientInput));
+      expectBlocked(resolver.resolveRecipient({ ...recipientInput, incoming: true }));
+    }
+    expect(
+      new TrustResolver(options({ ownList: [] })).resolveRecipient(recipientInput).outcome,
+    ).toBe("accepted");
+  });
+
+  it("is refused for a registered role, also against a retained registration", () => {
+    const resolver = new TrustResolver(
+      options({
+        ownList: [block],
+        ownListOnly: true,
+        pinnedRegistrations: [
+          {
+            ...registerEntry,
+            expiresAt: "2026-11-14T09:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    expectBlocked(resolver.resolveRecipient({ ...recipientInput, registeredRole: true }));
+    expectBlocked(
+      new TrustResolver(options({ ownList: [block] })).resolveRecipient({
+        ...recipientInput,
+        registeredRole: true,
+      }),
+    );
+  });
+
+  it("is refused when the block is listed after an entry that accepts the party", () => {
+    for (const ownListOnly of [true, false]) {
+      const resolver = new TrustResolver(
+        options({ ownList: [{ party: lender, tasks: [op] }, block], ownListOnly }),
+      );
+      const resolution = resolver.resolveRecipient(recipientInput);
+      expectBlocked(resolution);
+      expect(resolver.traceBasis(resolution)?.entry).toBe(block);
+    }
+  });
+});
+
+describe("an own-list block against a presented federation chain", () => {
+  it("prevails over a verified chain for the source and the recipient", async () => {
+    const anchorKey = await testKey("federation/block/root");
+    const superiorKey = await testKey("federation/block/superior");
+    const lenderKey = await testKey("federation/block/lender");
+    const actorKey = await testKey("federation/block/actor");
+    const subject = "https://lender.example/";
+    const input = {
+      anchor: { id: "https://federation.example/authority", key: anchorKey },
+      superior: { id: "https://federation.example/superior", key: superiorKey },
+      subject: { id: subject, key: lenderKey, actorKey: actorKey },
+      purpose: "urn:purpose:residential",
+      claimTypes: [claimType],
+      at,
+    };
+    const policy = {
+      anchor: input.anchor.id,
+      keys: [anchorKey],
+      subject,
+      purpose: input.purpose,
+      claimTypes: input.claimTypes,
+      expectedSubjectKey: lenderKey.kid,
+    };
+    const evidence = await presentFederation(input);
+    const make = (ownList: readonly OwnListEntry[]) =>
+      new PresentedFederationResolver(options({ ownList, root: undefined }), policy);
+
+    const control = make([]);
+    expect((await control.present(evidence, at)).ok).toBe(true);
+    expect(control.resolveSource({ ...sourceInput, source: subject }).outcome).toBe("accepted");
+    expect(control.resolveRecipient({ ...recipientInput, party: subject }).outcome).toBe(
+      "accepted",
+    );
+
+    const blockedEntry = { ...block, party: subject };
+    const resolver = make([blockedEntry]);
+    expect((await resolver.present(evidence, at)).ok).toBe(true);
+    const source = resolver.resolveSource({ ...sourceInput, source: subject });
+    expectBlocked(source);
+    expect(source.path.some((step) => step.kind === "federation")).toBe(false);
+    expect(resolver.traceBasis(source)?.entry).toBe(blockedEntry);
+    expectBlocked(resolver.resolveRecipient({ ...recipientInput, party: subject }));
+    expectBlocked(resolver.resolveRecipient({ ...recipientInput, party: subject, incoming: true }));
+  });
+});
+
+describe("an own-list block with the reputation suite", () => {
+  it("stays blocked: a score cannot lift a block", () => {
+    const resolver = new ReputationResolver(
+      options({ ownList: [block] }),
+      {
+        service: "urn:fictional:rating",
+        minimum: 0.5,
+        targets: [{ party: lender, actor: "urn:fictional:lender-agent", kid: "kid" }],
+      },
+      TrustStore.empty("urn:fictional:sam"),
+      "urn:fictional:sam-agent",
+    );
+    for (const resolution of [
+      resolver.resolveSource(sourceInput),
+      resolver.resolveRecipient(recipientInput),
+    ]) {
+      expect(resolution.outcome).toBe("blocked");
+      expect(resolution.path[0]).toEqual({
+        at: "Sam's own list",
+        kind: "own-list",
+        says: "A fictional lender is blocked.",
+      });
+      expect(resolution.path.some((s) => s.kind === "register" || s.kind === "root")).toBe(false);
+    }
+  });
+});

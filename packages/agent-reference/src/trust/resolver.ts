@@ -1,12 +1,18 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 /**
  * Trust as a lookup, not one stored list (trust suite `register-chain`). A question goes
  * first to the principal's own list (scoped by task or claim type; it can also block), then
  * to a root the principal accepts, which delegates to the register that answers for that
  * kind of party. Every answer carries the path that produced it, when it was checked and
  * when it expires.
+ *
+ * CORE-K-3: a block in the own list prevails over everything else, in every mode and for
+ * sources as well as recipients. It is read before the trust store's source rules, a root, a
+ * register (local or from admitted signed answers), a retained registration or a presented
+ * federation chain, and the answer records only the own-list step.
  *
  * The own list for sources is the local trust store's source-authority rules, so the gate and
  * the pilot's domain handlers read the same rules. Roots and registers here are synthetic
@@ -184,6 +190,29 @@ export class TrustResolver {
   }
 
   /**
+   * CORE-K-3: the principal's block of `party`, if any entry of the own list blocks it. A
+   * block is not scoped by task or claim type, and one blocking entry prevails over any other
+   * entry for the same party. Subclasses that answer from elsewhere (a presented federation
+   * chain) call this before their own answer.
+   */
+  protected blockedBy(party: Iri, question: string, at: string): Resolution | undefined {
+    const entry = (this.opts.ownList ?? []).find((e) => e.party === party && e.block === true);
+    if (!entry) return undefined;
+    return this.traced(
+      {
+        question,
+        path: [
+          { at: this.ownListName, kind: "own-list", says: `${this.opts.name(party)} is blocked.` },
+        ],
+        answer: "Blocked.",
+        outcome: "blocked",
+        checkedAt: at,
+      },
+      entry,
+    );
+  }
+
+  /**
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
    */
@@ -198,22 +227,14 @@ export class TrustResolver {
     const question = `Is ${name(input.source)} an authority for ${input.claimType} claims${
       input.subject ? ` about ${name(input.subject)}` : ""
     }?`;
-    const blocked = this.pinnedOnly
-      ? (this.opts.ownList ?? []).find((e) => e.party === input.source && e.block)
-      : undefined;
-    const a = blocked
-      ? {
-          outcome: "not-accepted" as const,
-          reason: "The principal blocked this source.",
-          rule: undefined,
-        }
-      : this.opts.trust.assessSource(input);
+    const blocked = this.blockedBy(input.source, question, input.at);
+    if (blocked) return blocked;
+    const a = this.opts.trust.assessSource(input);
     if (
       a.outcome === "accepted" ||
       a.outcome === "unresolved" ||
       !this.opts.root ||
-      this.pinnedOnly ||
-      blocked
+      this.pinnedOnly
     ) {
       const resolution: Resolution = {
         question,
@@ -233,11 +254,10 @@ export class TrustResolver {
             : a.outcome === "unresolved"
               ? "Cannot tell."
               : `Not accepted for ${input.claimType}.`,
-        outcome: blocked
-          ? "blocked"
-          : this.pinnedOnly &&
-              a.outcome === "not-accepted" &&
-              !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
+        outcome:
+          this.pinnedOnly &&
+          a.outcome === "not-accepted" &&
+          !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
             ? "no-route"
             : a.outcome,
         checkedAt: input.at,
@@ -253,7 +273,7 @@ export class TrustResolver {
             candidate.version === rule.version &&
             candidate.source === input.source,
         );
-      return this.traced(resolution, blocked ?? entry);
+      return this.traced(resolution, entry);
     }
     const path: PathStep[] = [
       {
@@ -328,19 +348,10 @@ export class TrustResolver {
     const question = input.incoming
       ? `Is ${name(input.party)} allowed to send me a message for ${input.taskLabel}?`
       : `Is ${name(input.party)} a party I can send ${input.taskLabel} to?`;
+    const blocked = this.blockedBy(input.party, question, input.at);
+    if (blocked) return blocked;
     const path: PathStep[] = [];
     const own = (this.opts.ownList ?? []).find((e) => e.party === input.party);
-    if (own?.block) {
-      path.push({
-        at: this.ownListName,
-        kind: "own-list",
-        says: `${name(input.party)} is blocked.`,
-      });
-      return this.traced(
-        { question, path, answer: "Blocked.", outcome: "blocked", checkedAt: input.at },
-        own,
-      );
-    }
     if (
       !input.registeredRole &&
       own?.tasks.includes(input.task) &&

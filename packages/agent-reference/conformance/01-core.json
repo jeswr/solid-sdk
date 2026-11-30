@@ -960,11 +960,20 @@
     {
       "id": "CORE-K-3",
       "status": "partly",
-      "code": ["src/trust/resolver.ts", "src/gates/common.ts", "src/mechanisms/trust.ts"],
-      "tests": ["test/trust-pinned-mortgage.test.ts", "test/trust-index-proofs.test.ts"],
+      "code": [
+        "src/trust/resolver.ts",
+        "src/suites/trust-federation.ts",
+        "src/gates/common.ts",
+        "src/mechanisms/trust.ts"
+      ],
+      "tests": [
+        "test/trust-own-list-block.test.ts",
+        "test/trust-pinned-mortgage.test.ts",
+        "test/trust-index-proofs.test.ts"
+      ],
       "traces": [],
       "reasons": [],
-      "note": "The resolver honors a principal block before register lookup, but no committed trace demonstrates the precedence over an otherwise accepted register entry."
+      "note": "Unit tests show an own-list block prevailing over source rules, registers, signed register answers, retained registrations and a presented federation chain in every mode, but no committed trace demonstrates it."
     },
     {
       "id": "CORE-K-4",
