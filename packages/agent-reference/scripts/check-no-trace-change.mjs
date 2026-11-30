@@ -35,11 +35,11 @@ const indexFile = "traces/index.json";
 const regeneratedStatements = new Map([
   [
     "traces/pay-an-invoice--baseline.json",
-    "sha-256:acea6e7f0a7d12983417a4f5dd43a65b776ce548168ba258d7afccbd654c2dfc",
+    "sha-256:93bb80abb71524b96d10630acfa83300d07ebe34984da9d3efac77f2b2bb48b4",
   ],
   [
     "traces/pay-an-invoice--branch-1--baseline.json",
-    "sha-256:59baf72d66036fa1f5eabee927fe350b9dd164af3003791ed4427eb3b108bdd9",
+    "sha-256:56e6c002089d34089d2feb31e1c20fe178acb0b8c9700d35e0f0cbb31c1857bc",
   ],
 ]);
 const modules = join(root, "node_modules");

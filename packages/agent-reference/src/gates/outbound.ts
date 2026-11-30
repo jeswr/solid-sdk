@@ -25,7 +25,12 @@ import { StatementQualityNode } from "../model/quality.js";
 import { SettlementError } from "../settlement/adapter.js";
 import { carry } from "../settlement/carried.js";
 import { selectedSettlement } from "../settlement/configurations.js";
-import type { ProtocolObjects, SettlementSuite } from "../settlement/types.js";
+import type {
+  PaymentApprovalBinding,
+  PaymentTaskBudget,
+  ProtocolObjects,
+  SettlementSuite,
+} from "../settlement/types.js";
 import type { PodGrant } from "../standins/pod-access.js";
 import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
 import { termsLinks } from "../trace/linked.js";
@@ -193,7 +198,10 @@ export interface Release {
   readonly verdicts: readonly CheckVerdict[];
   /** The decision the runtime acts on (limits can turn an autonomous permit into an ask). */
   readonly decision: AuthorisationDecision;
+  readonly paymentBudget?: PaymentTaskBudget;
 }
+
+type ActionApproval = { id: Iri; decision: "approve" | "deny"; payment?: PaymentApprovalBinding };
 
 const OUTCOME_VERDICT: Record<OutboundOutcome, Verdict> = {
   "ask-more": "ask-more",
@@ -1144,8 +1152,8 @@ export class OutboundGate {
     intent: ActionIntent,
     decision: AuthorisationDecision,
     evidence: readonly EvidenceItem[] = [],
-    budgetExceeded = false,
-    approval?: { id: Iri; decision: "approve" | "deny" },
+    budgetExceeded: boolean | PaymentTaskBudget = false,
+    approval?: ActionApproval,
     mayAskBudget = true,
     actionApprovalUnavailable?: string,
   ): Release {
@@ -1223,8 +1231,8 @@ export class OutboundGate {
     intent: ActionIntent,
     decision: AuthorisationDecision,
     evidence: readonly EvidenceItem[],
-    budgetExceeded: boolean,
-    approval: { id: Iri; decision: "approve" | "deny" } | undefined,
+    budgetExceeded: boolean | PaymentTaskBudget,
+    approval: ActionApproval | undefined,
     mayAskBudget: boolean,
     actionApprovalUnavailable?: string,
   ): Release {
@@ -1266,8 +1274,9 @@ export class OutboundGate {
       : {};
 
     let verifiedPayee: Iri | undefined;
-    // The payment gate supplies the exact-order ask once the generic checks allow it.
-    let holdPayment: (() => Release) | undefined;
+    let askPayment: ((budget?: PaymentTaskBudget) => Release) | undefined;
+    let paymentApprovalReason: string | undefined;
+    let paymentApproved = false;
     if (scope.action === "pay") {
       const facts = PaymentFacts.fromIntent(
         intent,
@@ -1290,7 +1299,7 @@ export class OutboundGate {
       const payeeScoped = isPayeeScopedRule(matched?.rule);
       const canAsk = !matched?.withApproval && this.paymentApprovalAllowed(scope, verifiedPayee);
       const requiresLimitApproval = exceeded && canAsk && payeeScoped;
-      const approved =
+      paymentApproved =
         (this.deps.personApproved?.(intent) === true || decision.basis === "owner-approval") &&
         this.deps.paymentApprovalMatches?.(facts, intent) === true;
       const result = checkPayment(facts, {
@@ -1337,15 +1346,16 @@ export class OutboundGate {
             ? { reason: mandateReason(decision) }
             : requiresLimitApproval
               ? { requiresApproval: true }
-              : exceeded && !approved
+              : exceeded && !paymentApproved
                 ? { reason: "limit-exceeded", ask: canAsk }
                 : {},
         approval: () =>
           decision.reason === "approval-denied"
             ? "denied"
-            : approved
+            : paymentApproved
               ? "approved"
               : requiresLimitApproval ||
+                  decision.basis === "owner-approval" ||
                   decision.outcome === "approval-required" ||
                   ctx.personDecisions?.some((p) => p.action === "pay")
                 ? "required"
@@ -1365,33 +1375,7 @@ export class OutboundGate {
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
       } else if (result.ask) {
-        const heldDecision: AuthorisationDecision = {
-          ...decision,
-          outcome: "approval-required",
-          reason: result.reason ?? "protocol-violation",
-        };
-        holdPayment = () => {
-          this.decide(
-            "ask-principal",
-            result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
-            result.reason,
-          );
-          this.emit({
-            part: "principal",
-            kind: "ask-principal",
-            actionDigest: subject,
-            rule: ruleRef.rule ?? {
-              id: heldDecision.policy.id,
-              text: "The mandate requires approval for the agreement and this exact payment order.",
-            },
-            caption: "The gate asks for approval of the agreement and exact order.",
-            chat: {
-              who: "agent",
-              text: this.paymentApprovalRequest(facts, held?.agreement?.service, limit),
-            },
-          });
-          return { outcome: "ask-principal", verdicts, decision: heldDecision };
-        };
+        paymentApprovalReason = result.reason ?? "approval-required";
       } else {
         const missing = result.reason === "structured-form-required";
         const outcome = missing ? "ask-more" : "stop";
@@ -1420,6 +1404,44 @@ export class OutboundGate {
           },
         };
       }
+      // The payment gate supplies the exact-order ask once the generic checks allow it.
+      askPayment = (budget) => {
+        const reason = budget ? "budget-exceeded" : (paymentApprovalReason ?? "approval-required");
+        const detail = budget
+          ? this.budgetVerdict(subject, verdicts, true)
+          : (result.verdicts.at(-1)?.fact ?? "This payment requires approval.");
+        const heldDecision: AuthorisationDecision = {
+          ...decision,
+          outcome: "approval-required",
+          reason,
+        };
+        const text = this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
+        this.decide("ask-principal", detail, reason);
+        this.emit({
+          part: "principal",
+          kind: "ask-principal",
+          actionDigest: subject,
+          rule: ruleRef.rule ?? {
+            id: heldDecision.policy.id,
+            text: "The mandate requires approval for the agreement and this exact payment order.",
+          },
+          caption: budget
+            ? "The gate asks for approval of the agreement, exact order and task budget exception."
+            : "The gate asks for approval of the agreement and exact order.",
+          chat: {
+            who: "agent",
+            text: budget
+              ? `${text} This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. Do you also approve this exception?`
+              : text,
+          },
+        });
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: heldDecision,
+          ...(budget ? { paymentBudget: budget } : {}),
+        };
+      };
     }
 
     // 1. Mandate.
@@ -1920,6 +1942,26 @@ export class OutboundGate {
         decision: { ...decision, outcome: "deny", reason: "not-authorised" },
       };
     }
+    let paymentBudgetToAsk: PaymentTaskBudget | undefined;
+    if (askPayment && budgetExceeded) {
+      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
+      if (!mayAsk || typeof budgetExceeded !== "object") {
+        this.holdBudget(intent, subject, verdicts, false);
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "budget-exceeded" },
+        };
+      }
+      if (
+        !paymentApproved ||
+        approval?.decision !== "approve" ||
+        !approval.payment?.taskBudget ||
+        digestOf(approval.payment.taskBudget) !== digestOf(budgetExceeded)
+      )
+        paymentBudgetToAsk = budgetExceeded;
+    }
+    const holdPayment = paymentApprovalReason || paymentBudgetToAsk ? askPayment : undefined;
     if (
       approvalState === "missing" ||
       (person &&
@@ -1946,7 +1988,7 @@ export class OutboundGate {
           },
         },
       );
-      if (holdPayment) return holdPayment();
+      if (holdPayment) return holdPayment(paymentBudgetToAsk);
       this.decide(
         "ask-principal",
         "The action is held for the named decision makers.",
@@ -2062,7 +2104,7 @@ export class OutboundGate {
           },
         },
       );
-      if (holdPayment) return holdPayment();
+      if (holdPayment) return holdPayment(paymentBudgetToAsk);
       this.decide("ask-principal", `The gate holds the action and asks ${this.owner}.`, reason);
       this.emit({
         part: "principal",
@@ -2074,6 +2116,7 @@ export class OutboundGate {
       return { outcome: "ask-principal", verdicts, decision: effective };
     }
     if (budgetExceeded) {
+      if (askPayment && paymentBudgetToAsk) return askPayment(paymentBudgetToAsk);
       const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
       if (mayAsk && approval?.decision === "approve") {
         decision = {
@@ -2084,10 +2127,6 @@ export class OutboundGate {
         };
         effective = decision;
       } else {
-        if (holdPayment && mayAsk) {
-          this.budgetVerdict(subject, verdicts, true);
-          return holdPayment();
-        }
         const outcome = this.holdBudget(intent, subject, verdicts, mayAsk, evidence);
         return {
           outcome,
@@ -2099,6 +2138,17 @@ export class OutboundGate {
           },
         };
       }
+    }
+    if (holdPayment) {
+      this.verdict(
+        verdicts,
+        subject,
+        "limits-approval",
+        "ask-principal",
+        "The gate still needs approval of the agreed terms and exact payment order.",
+        { reason: paymentApprovalReason, ...ruleRef },
+      );
+      return holdPayment();
     }
     if (demanded?.approvedBy) {
       this.verdict(
@@ -2115,7 +2165,6 @@ export class OutboundGate {
           },
         },
       );
-      if (holdPayment) return holdPayment();
       this.pendingGo.add(subject);
       return { outcome: "go", verdicts, decision };
     }
@@ -2141,7 +2190,6 @@ export class OutboundGate {
             }
           : {},
     );
-    if (holdPayment) return holdPayment();
     this.pendingGo.add(subject);
     return { outcome: "go", verdicts, decision };
   }

@@ -4,6 +4,7 @@ import { digestOf } from "../core/canonical.js";
 import { actionDigest } from "../mechanisms/mandate.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import type { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
+import type { PaymentTaskBudget } from "../settlement/types.js";
 import type { TraceSink } from "../trace/recorder.js";
 import { intentEvidenceMatches } from "../wire/approval-release.js";
 
@@ -13,6 +14,7 @@ export interface ApprovalReleaseBinding {
   fields: Record<string, unknown>;
   termsDigest?: string;
   carriedIntent?: boolean;
+  paymentBudget?: PaymentTaskBudget;
 }
 export function checkApprovalRelease(input: {
   message: MessageNode;

@@ -77,7 +77,18 @@ export const approvalSchema = z
     actor: iri,
     actionDigest: z.string().max(128),
     payment: z
-      .strictObject({ termsDigest: z.string().max(128), orderDigest: z.string().max(128) })
+      .strictObject({
+        termsDigest: z.string().max(128),
+        orderDigest: z.string().max(128),
+        taskBudget: z
+          .strictObject({
+            task: iri,
+            maxSteps: z.number().positive(),
+            maxActions: z.number().positive(),
+            actionWindowMs: z.number().positive(),
+          })
+          .optional(),
+      })
       .optional(),
     conversation: iri,
     decision: z.enum(["approve", "deny"]),
