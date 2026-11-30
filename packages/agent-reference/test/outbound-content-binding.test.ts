@@ -881,8 +881,9 @@ it("refuses a plan message whose body and intent name different purposes at the 
   expect((await sent(purpose)).outbound).toHaveLength(1);
 });
 
-it("reads a proposal's declared purpose from its terms", () => {
-  expect(declaredPurpose({ terms: { purpose } })).toBe(purpose);
+it("reads the declared release purpose from the body, never from proposed terms", () => {
   expect(declaredPurpose({ purpose, terms: { purpose: otherPurpose } })).toBe(purpose);
-  expect(declaredPurpose({ terms: {} })).toBeUndefined();
+  // The terms name the agreement's purpose, which a counter-proposal may set apart from its
+  // own action's purpose (mortgage-over-ask, checked by test/traces.test.ts).
+  expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
 });

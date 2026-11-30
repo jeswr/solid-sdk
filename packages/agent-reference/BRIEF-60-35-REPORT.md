@@ -260,8 +260,9 @@ This section answers the GPT re-review (FAIL) and the Fable re-review (PASS with
    - Any matching scope may supply the source subject. If the first scope's subject fails the
      source rule, each other matching scope with a different subject is tried, and the first
      that passes is used for the source and derivation checks.
-   - A proposal's declared purpose is read from `body.terms.purpose` (`declaredPurpose()`), so
-     a proposal whose terms purpose differs from its intent's purpose is refused by the gate.
+   - A proposal's `body.terms.purpose` is **not** compared with the release purpose. The first
+     version of this commit did compare them, and it broke `mortgage-over-ask` (see "Build
+     fix" below). `declaredPurpose()` reads only the body's own `purpose`.
    - The pod reference grant comparison and the joint-outcome failure report now use the
      binding's `releasePurpose()` result instead of the old intent-then-conversation chain.
      Where the purposes conflict, the release is refused either way.
@@ -285,7 +286,7 @@ Each new barrier was mutated once; the named test was run with `--maxWorkers=1`.
 | C4 drop the terms refusal in the recheck | killed (terms lapse during recipient verification) |
 | C5 try only the first matching scope | killed (any-scope source authority) |
 | C6 drop the outbound gate's purpose refusal (A3) | killed (plan message purpose conflict) |
-| C7 ignore `body.terms.purpose` | killed (declared purpose unit test) |
+| C7 ignore `body.terms.purpose` | withdrawn with that change (see "Build fix") |
 | C8 drop the record audit's reset on `message-release-aborted` | killed (synthetic ledger in `test/record-audit.test.ts`) |
 
 ### Tests
@@ -296,7 +297,8 @@ packet, task budget unchanged, audit ok); terms that lapse while the recipient i
 a host admission restored from the single-scope shape, then re-admitted in another
 conversation; a saved `*` task; a delivered admission restored with its source subject; an
 authored reply copying a content part held without a statement; any-scope source authority;
-the gate's purpose refusal for a plan message; and `declaredPurpose()`. New case in
+the gate's purpose refusal for a plan message; and `declaredPurpose()` ignoring proposed
+terms. New case in
 `test/record-audit.test.ts`: an aborted release does not judge a later one.
 
 - `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`, `pnpm run -s typecheck`: pass.
@@ -316,4 +318,24 @@ the gate's purpose refusal for a plan message; and `declaredPurpose()`. New case
 - A late refusal does not restore the `_purpose` domain value for pointer releases or other
   state outside the staged release (for content releases no such value is set).
 - The scope list has no upper bound.
+
+### Build fix
+
+Commit `2655c0ca4` broke `node scripts/generate-traces.mjs` (part of `pnpm run build`):
+`mortgage-over-ask` stopped at `terms-arrive`. The cause was the proposal-terms purpose
+check, not the announce reorder. North Bank's counter-proposal is sent under its own
+`credit-assessment` purpose, and its signed terms name `mortgage-application`, the purpose of
+the agreement being negotiated. The gate refused that as a purpose conflict, so no proposal
+reached Sam's agent. A proposal's terms purpose is a negotiated term rather than the purpose
+of the proposer's own release, so equality cannot be required without changing that
+scenario. The check is withdrawn. Comparing the terms purpose with the agreed purpose is part
+of Fable finding 5's follow-up (whether a message under an agreement may declare a purpose
+other than the agreed one), which still needs a decision.
+
+`test/traces.test.ts` ("reference traces follow their committed outlines", which runs
+`mortgage-over-ask` through `runReference`) catches this path. It was not in the brief's test
+list and I did not run it, and `check-no-trace-change.mjs` replays only `mortgage-core` and
+`pay-an-invoice`. It now passes, as do `generate-traces.mjs` (its rewritten traces differed
+only in the commit, the authorship marker and the index, and were restored) and
+`run-scenarios.mjs --scenario=mortgage-main`.
 

@@ -232,14 +232,16 @@ export function releasePurpose(
   return purpose === undefined ? { ok: true } : { ok: true, purpose };
 }
 
-/** The purpose a message body declares: its own `purpose`, or a proposal's signed terms. */
+/**
+ * The purpose a message body declares for its own release: its `purpose` field. A proposal's
+ * `terms.purpose` is not read: it names the purpose of the agreement being negotiated, which
+ * may differ from the purpose of the proposer's own action (a lender's counter-proposal for a
+ * mortgage application is sent under its credit-assessment purpose).
+ */
 export function declaredPurpose(body: unknown): string | undefined {
   if (!body || typeof body !== "object") return undefined;
-  const { purpose, terms } = body as { purpose?: unknown; terms?: unknown };
-  if (typeof purpose === "string") return purpose;
-  const termsPurpose =
-    terms && typeof terms === "object" ? (terms as { purpose?: unknown }).purpose : undefined;
-  return typeof termsPurpose === "string" ? termsPurpose : undefined;
+  const { purpose } = body as { purpose?: unknown };
+  return typeof purpose === "string" ? purpose : undefined;
 }
 
 function article(word: string): string {
