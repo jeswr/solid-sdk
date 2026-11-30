@@ -70,6 +70,8 @@ export function createA2aSend(options: A2aSendOptions): NonNullable<ChannelBindi
         "A2A-Version": "1.0",
         "A2A-Extensions": A2A_EXTENSION,
       }),
+      // Any JSON-RPC result (a message or a task, in any state) means the peer took the message.
+      delivered: () => true,
     },
     options,
     options.peers,

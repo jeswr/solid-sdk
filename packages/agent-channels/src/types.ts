@@ -62,6 +62,12 @@ export interface ReadGrant {
 export interface SendGrant {
   readonly access: "send";
   readonly accessToken: string;
+  /**
+   * The protected resource the access token was issued for (RFC 8707). A binding whose
+   * credential is audience-bound (the MCP send half) refuses a grant without one, or with
+   * one that differs from its pinned endpoint, before any request (TR-7).
+   */
+  readonly resource?: string;
 }
 /** Read and send must resolve separate grants, even for the same account. */
 export interface TokenProvider {
@@ -89,6 +95,8 @@ export interface SentMessage {
   readonly conversation: string;
   readonly recipient: string;
   readonly endpoint: string;
+  /** The resource the channel credential was issued for, when the carriage uses one (MCP). */
+  readonly resource?: string;
 }
 /**
  * Trusted host hook that passes a peer's response to the host's inbound gate. It resolves

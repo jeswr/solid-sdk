@@ -42,7 +42,7 @@ Proposals queued before this format change fail the executor's preview check
 | Mastodon | Exact `request.status`; the request must be exactly a `direct` status (no spoiler, poll or media) |
 | Discord | Exact `content`, LF, then the embed `footer.text`; no components, polls or mention changes |
 | Direct | The signed message as canonical JSON, decoded from the JWS payload: native carriage has no human text, so the owner approves the message itself |
-| A2A, MCP | The signed message as canonical JSON, then `\n\nA2A endpoint pinned by the operator:\n<endpoint>` (or `MCP endpoint…`): the owner approves the message and where it goes |
+| A2A, MCP | The signed message, then the human-text heading and `Carried over A2A to the endpoint the operator pinned:\n<endpoint>` (or `MCP`): the executor's supported layout, so the owner approves the message and where it goes |
 
 All preview text refuses characters that render as nothing: controls, bidi and other
 format characters, default-ignorable code points (other variation selectors, Hangul
@@ -692,8 +692,12 @@ that carry a gate-released compact JWS, byte for byte, in the reference bindings
   output schemas equal the reference message schema. Its description is dropped
   unread. Any other answer refuses before the call. All three requests carry
   `Authorization: Bearer <TokenProvider.send access token>`. Each binding reaches one
-  tool server (`peer`), so the channel credential is used only with the server it was
-  issued for (TR-7).
+  tool server (`peer`), and the send grant must name that endpoint exactly as its
+  `resource` (RFC 8707): a grant for another resource, or without one, is refused before
+  any request, so the credential never reaches another server (TR-7). The executor's
+  authority fence (`io.assertAuthority()`, plus the signed message's freshness) runs
+  immediately before each of the three requests; only `tools/call` counts as dispatch,
+  so a refusal during discovery or listing leaves the send not-sent.
 
 The wire (`application/vnd.jeswr.a2a-request+json` or `…mcp-request+json`) is the
 canonical JSON of `{ endpoint, request }`. The peer is selected by the signed
@@ -705,16 +709,21 @@ wire, re-verifies the signature with the injected local `verify`, and requires
 the signed payload, the proposal and the request to agree before dispatch.
 
 Options: `{ account, verify, receiveReply, now?, maxResponseBytes?, transport? }`.
-Responses are read up to `maxResponseBytes` (default 64 KiB, at most 1 MiB). A
-larger declared or streamed body is cancelled, and the attempt stays uncertain.
+Responses are read up to `maxResponseBytes` (default 64 KiB, at most 1 MiB). The bound
+is applied by the origin-scoped transport while it reads the network body
+(`OriginFetchOptions.maxResponseBytes`), so a larger declared or streamed body is
+cancelled at once, and the attempt stays uncertain.
 The response is carriage only (TR-8): HTTP status, A2A task state and MCP
 `isError` carry no verdict. The send half hands the bounded
 `CarriageResponse { status, headers, body }` and the `SentMessage { id, conversation,
-recipient, endpoint }` to `receiveReply`, which must pass any signed copy to the host's
-inbound gate correlated with `id` (TR-4) and report `{ admitted }`. An admitted reply,
-or a 2xx status with no admitted reply, is `accepted` (delivered). Any other
-outcome, including a hook failure, is uncertain. Neither path asserts
-that the peer acted. The daemon's `createCarriageReplies(gate)` supplies both hooks.
+recipient, endpoint, resource? }` (`resource` is the MCP grant's) to `receiveReply`,
+which must pass any signed copy to the host's inbound gate correlated with `id` (TR-4)
+and report `{ admitted }`. The executor records the send as `accepted` (delivered) when
+the gate admitted a reply, or when a 2xx body is a JSON-RPC 2.0 `result` for the sent ID
+with no `error` (for MCP, also not `isError: true`). Anything else, including a JSON-RPC
+error, a body that is not JSON-RPC, another ID or a hook failure, is uncertain. Neither
+path asserts that the peer acted. The daemon's `createCarriageReplies(gate)` supplies
+both hooks.
 
 The reference bindings make no idempotency guarantee, so neither send half advertises
 `lookup`, `finalAbsence` or `idempotentResend`: an unresolved attempt stays uncertain for

@@ -34,8 +34,11 @@ must keep the reference `a2aRequest`/`mcpRequest` bodies and headers byte for by
 selected by the signed `to.actor`. Every response is read under a byte bound and
 handed to the injected `receiveReply` hook: status, task state and `isError` are
 never a verdict (TR-8), and only the host gate's admission of a signed reply
-correlated with the sent ID (TR-4) counts. MCP checks discovery and the tool
-list before the call, and uses one tool server per binding (TR-7). Keep
+correlated with the sent ID (TR-4), or a 2xx JSON-RPC result for the sent ID, records
+delivery. MCP checks discovery and the tool list before the call, requires the grant's
+`resource` to equal the pinned endpoint before any request (TR-7), and fences every
+request; only `tools/call` is dispatch. Previews use `withSignedMessage` (the executor's
+layout) with the endpoint as the human text. The response bound is the transport's. Keep
 `lookup`/`idempotentResend` absent unless the reference gains an idempotency
 guarantee.
 

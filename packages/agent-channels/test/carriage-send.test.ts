@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
 import { type AnyMessage, canonicalJson, digestBytes } from "@jeswr/agent-model";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
 import { createServer, type ServerResponse } from "http";
@@ -16,6 +17,7 @@ import {
   type Wire,
 } from "../src/index.js";
 import { createMcpSend, MCP_REVISION, MCP_TOOL, MCP_WIRE_MEDIA_TYPE } from "../src/mcp/send.js";
+import { HUMAN_TEXT_HEADING, SIGNED_MESSAGE_HEADING, signedPayloadJson } from "../src/preview.js";
 import { RecordingTokenProvider } from "../src/testing.js";
 import { account, at, message, signed, verifyMessage } from "./fixtures/signed.js";
 
@@ -83,6 +85,20 @@ const json = (status: number, value: unknown, headers: Record<string, string> = 
   }) satisfies Handler;
 
 const transport = { allowLoopback: true };
+const result = (value: unknown = {}, id: unknown = message.id) => ({
+  jsonrpc: "2.0",
+  id,
+  result: value,
+});
+/** The executor's preview rule (agent-executor approvalPreview): the signed message alone, or
+ * followed by the human-text section. Any other layout is preview-mismatch at projection. */
+function executorAccepts(preview: string, compactJws: string) {
+  const payload = signedPayloadJson(compactJws, A2A_DATA_PART.maxBytes);
+  return (
+    preview === payload ||
+    preview.startsWith(`${SIGNED_MESSAGE_HEADING}\n${payload}\n\n${HUMAN_TEXT_HEADING}\n`)
+  );
+}
 const recipient = "https://receiver.example/agent";
 const proposal = signed();
 const expected = { proposalId: "urn:example:proposal:1", conversation: message.conversation };
@@ -135,8 +151,10 @@ describe("A2A send carriage", () => {
     expect(await send.render(proposal, A2A_DATA_PART, expected)).toEqual(wire);
     expect(await send.validate(wire, proposal, expected)).toEqual({ ok: true });
     const preview = await send.preview(wire);
-    expect(preview).toContain(canonicalJson(message));
-    expect(preview.endsWith(`A2A endpoint pinned by the operator:\n${endpoint}`)).toBe(true);
+    expect(executorAccepts(preview, proposal.compactJws)).toBe(true);
+    expect(preview.endsWith(`over A2A to the endpoint the operator pinned:\n${endpoint}`)).toBe(
+      true,
+    );
     await expect(send.render(proposal, DIRECT, expected)).rejects.toThrow(ChannelParseError);
     await expect(
       send.render(
@@ -159,7 +177,7 @@ describe("A2A send carriage", () => {
   });
 
   it("sends the identical bytes on every attempt and hands every response to the gate hook", async () => {
-    const peer = await peerServer(json(200, { jsonrpc: "2.0", id: message.id, result: {} }));
+    const peer = await peerServer(json(200, result({}, message.id)));
     const receiveReply = vi.fn(async () => ({ admitted: false }));
     const send = a2a(`${peer.origin}/a2a`, receiveReply);
     const wire = await send.render(proposal, A2A_DATA_PART, expected);
@@ -169,9 +187,9 @@ describe("A2A send carriage", () => {
       detail: "dry-run",
     });
     expect(peer.requests).toHaveLength(0);
-    const result = await send.transmit(wire, options);
-    expect(result).toEqual({ outcome: "accepted", providerRef: `a2a:${wire.digest.slice(8)}` });
-    expect(await send.transmit(wire, options)).toEqual(result);
+    const accepted = await send.transmit(wire, options);
+    expect(accepted).toEqual({ outcome: "accepted", providerRef: `a2a:${wire.digest.slice(8)}` });
+    expect(await send.transmit(wire, options)).toEqual(accepted);
     expect(peer.requests).toHaveLength(2);
     const [first, second] = peer.requests as [Recorded, Recorded];
     expect(first.body).toBe(golden(GOLDEN_A2A, proposal.compactJws));
@@ -188,9 +206,7 @@ describe("A2A send carriage", () => {
     const [response, sent] = receiveReply.mock.calls[0] as unknown as [CarriageResponse, unknown];
     expect(response.status).toBe(200);
     expect(response.headers["content-type"]).toBe("application/json");
-    expect(Buffer.from(response.body).toString()).toBe(
-      JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }),
-    );
+    expect(Buffer.from(response.body).toString()).toBe(JSON.stringify(result({}, message.id)));
     expect(sent).toEqual({
       id: message.id,
       conversation: message.conversation,
@@ -199,20 +215,38 @@ describe("A2A send carriage", () => {
     });
   });
 
-  it("takes delivery from the gate's verdict, never from HTTP status alone (TR-8)", async () => {
-    for (const [status, reply, outcome] of [
-      [500, { admitted: true }, "accepted"],
-      [500, { admitted: false }, "uncertain"],
-      [500, { admitted: "yes" }, "uncertain"],
-      [500, undefined, "uncertain"],
-      [404, { admitted: false }, "uncertain"],
-      [200, { admitted: false }, "accepted"],
-      [204, { admitted: false }, "accepted"],
+  it("takes delivery from the gate's verdict or a JSON-RPC result, never from HTTP status (TR-8)", async () => {
+    const refusal = '{"reason":"not-authorised"}';
+    const ok = JSON.stringify(result({ task: { status: { state: "TASK_STATE_FAILED" } } }));
+    for (const [status, body, reply, outcome] of [
+      [500, refusal, { admitted: true }, "accepted"],
+      [200, refusal, { admitted: true }, "accepted"],
+      [200, ok, { admitted: false }, "accepted"],
+      [500, ok, { admitted: false }, "uncertain"],
+      [500, refusal, { admitted: "yes" }, "uncertain"],
+      [500, refusal, undefined, "uncertain"],
+      [404, refusal, { admitted: false }, "uncertain"],
+      [200, refusal, { admitted: false }, "uncertain"],
+      [
+        200,
+        JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32008 } }),
+        { admitted: false },
+        "uncertain",
+      ],
+      [
+        200,
+        JSON.stringify({ ...result(), error: { code: -32008 } }),
+        { admitted: false },
+        "uncertain",
+      ],
+      [200, JSON.stringify(result({}, "urn:example:other")), { admitted: false }, "uncertain"],
+      [200, JSON.stringify({ ...result(), jsonrpc: "1.0" }), { admitted: false }, "uncertain"],
+      [200, JSON.stringify(result(7)), { admitted: false }, "uncertain"],
+      [200, "not json", { admitted: false }, "uncertain"],
+      [204, "", { admitted: false }, "uncertain"],
     ] as const) {
       const peer = await peerServer(
-        status === 204
-          ? (_request, response) => response.writeHead(204).end()
-          : json(status, '{"reason":"not-authorised"}'),
+        status === 204 ? (_request, response) => response.writeHead(204).end() : json(status, body),
       );
       const receiveReply = vi.fn(async () => reply as never);
       const send = a2a(`${peer.origin}/a2a`, receiveReply);
@@ -221,7 +255,7 @@ describe("A2A send carriage", () => {
       if (outcome === "accepted") await expect(sent).resolves.toMatchObject({ outcome });
       else {
         const error = await sent.catch((caught: unknown) => caught);
-        expect(error).toBeInstanceOf(Error);
+        expect([status, body, error]).toEqual([status, body, expect.any(Error)]);
         expect(error).not.toBeInstanceOf(ProviderRejectedError);
         expect(error).not.toBeInstanceOf(SendNotDispatchedError);
       }
@@ -262,6 +296,27 @@ describe("A2A send carriage", () => {
     }
   });
 
+  it("cancels an oversized response stream in the transport before the peer finishes", async () => {
+    let closed!: () => void;
+    const cancelled = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    // The peer streams past the 64 KiB bound and never ends the response.
+    const peer = await peerServer((_request, response) => {
+      response.on("close", closed);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write("x".repeat(80 * 1024));
+    });
+    const receiveReply = vi.fn(async () => ({ admitted: true }));
+    const send = a2a(`${peer.origin}/a2a`, receiveReply);
+    const wire = await send.render(proposal, A2A_DATA_PART, expected);
+    const started = Date.now();
+    await expect(send.transmit(wire, io())).rejects.toThrow(/uncertain/);
+    await cancelled;
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(receiveReply).not.toHaveBeenCalled();
+  });
+
   it("never follows a redirect or takes an endpoint from content", async () => {
     const elsewhere = await peerServer(json(200, {}));
     const peer = await peerServer(
@@ -276,7 +331,7 @@ describe("A2A send carriage", () => {
 
     // A message carrying an endpoint in its body still goes only to the pinned endpoint.
     const content = signed({ ...message, configuration: `${elsewhere.origin}/a2a` });
-    const quiet = await peerServer(json(200, {}));
+    const quiet = await peerServer(json(200, result()));
     const pinned = a2a(`${quiet.origin}/a2a`);
     const carried = await pinned.render(content, A2A_DATA_PART, expected);
     expect(JSON.parse(carried.bytes).endpoint).toBe(`${quiet.origin}/a2a`);
@@ -502,7 +557,7 @@ describe("MCP send carriage", () => {
     const handlers: Record<string, Handler> = {
       "server/discover": json(200, discovery),
       "tools/list": json(200, list()),
-      "tools/call": json(200, { jsonrpc: "2.0", id: message.id, result: {} }),
+      "tools/call": json(200, result()),
       ...overrides,
     };
     return peerServer((request, response) => {
@@ -511,6 +566,21 @@ describe("MCP send carriage", () => {
       else response.writeHead(400).end();
     });
   }
+  /** A send grant issued for one tool server (RFC 8707 resource). */
+  class ResourceTokens {
+    readonly calls: string[] = [];
+    constructor(readonly resource?: string) {}
+    async send(account: { id: string }) {
+      this.calls.push(account.id);
+      return {
+        access: "send" as const,
+        accessToken: "test-send-token-0123456789",
+        ...(this.resource === undefined ? {} : { resource: this.resource }),
+      };
+    }
+  }
+  const mcpIo = (endpoint: string, overrides: Record<string, unknown> = {}) =>
+    io({ tokens: new ResourceTokens(endpoint), ...overrides });
   function mcp(endpoint: string, receiveReply: ReplyIntake = async () => ({ admitted: false })) {
     return createMcpSend({
       account,
@@ -534,8 +604,12 @@ describe("MCP send carriage", () => {
       request: golden(GOLDEN_MCP_CALL, proposal.compactJws),
     });
     expect(await send.validate(wire, proposal, expected)).toEqual({ ok: true });
-    expect(await send.preview(wire)).toContain("MCP endpoint pinned by the operator:");
-    const options = io();
+    const preview = await send.preview(wire);
+    expect(executorAccepts(preview, proposal.compactJws)).toBe(true);
+    expect(preview.endsWith(`over MCP to the endpoint the operator pinned:\n${endpoint}`)).toBe(
+      true,
+    );
+    const options = mcpIo(endpoint);
     expect(await send.transmit(wire, options)).toEqual({
       outcome: "accepted",
       providerRef: `mcp:${wire.digest.slice(8)}`,
@@ -545,8 +619,7 @@ describe("MCP send carriage", () => {
       GOLDEN_LIST,
       golden(GOLDEN_MCP_CALL, proposal.compactJws),
     ]);
-    const [token] = options.tokens.calls.map(({ access }) => access);
-    expect(token).toBe("send");
+    expect((options.tokens as unknown as ResourceTokens).calls).toEqual([account.id]);
     for (const request of peer.requests) {
       expect(request.url).toBe("/mcp");
       expect(request.headers).toMatchObject({
@@ -558,8 +631,91 @@ describe("MCP send carriage", () => {
     }
     expect(peer.requests[2]?.headers["mcp-name"]).toBe(MCP_TOOL);
     expect(peer.requests[0]?.headers["mcp-name"]).toBeUndefined();
-    expect(options.assertAuthority).toHaveBeenCalledOnce();
+    // Every request that presents the credential is fenced: discover, list and call.
+    expect(options.assertAuthority).toHaveBeenCalledTimes(3);
     expect(receiveReply).toHaveBeenCalledOnce();
+    expect((receiveReply.mock.calls[0] as unknown as [unknown, unknown])[1]).toEqual({
+      id: message.id,
+      conversation: message.conversation,
+      recipient,
+      endpoint,
+      resource: endpoint,
+    });
+  });
+
+  it("refuses a grant for another tool server, or none, before any request (TR-7)", async () => {
+    const first = await toolServer();
+    const second = await toolServer();
+    const endpoint = `${second.origin}/mcp`;
+    const send = mcp(endpoint);
+    const wire = await send.render(proposal, MCP_STRUCTURED, expected);
+    for (const resource of [`${first.origin}/mcp`, `${second.origin}/other`, undefined]) {
+      const options = io({ tokens: new ResourceTokens(resource) });
+      const error = await send.transmit(wire, options).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(SendNotDispatchedError);
+      expect((error as Error).cause).toBeInstanceOf(ChannelParseError);
+      expect(options.assertAuthority).not.toHaveBeenCalled();
+    }
+    expect(first.requests).toHaveLength(0);
+    expect(second.requests).toHaveLength(0);
+    await expect(send.transmit(wire, mcpIo(endpoint))).resolves.toMatchObject({
+      outcome: "accepted",
+    });
+    expect(second.requests).toHaveLength(3);
+    expect(first.requests).toHaveLength(0);
+  });
+
+  it("stops before the next preflight request when authority ends between requests", async () => {
+    const peer = await toolServer();
+    const send = mcp(`${peer.origin}/mcp`);
+    const wire = await send.render(proposal, MCP_STRUCTURED, expected);
+    const fence = new ProviderRejectedError("halted");
+    let calls = 0;
+    const options = mcpIo(`${peer.origin}/mcp`, {
+      assertAuthority: vi.fn(() => {
+        calls += 1;
+        if (calls > 1) throw fence;
+      }),
+    });
+    await expect(send.transmit(wire, options)).rejects.toBe(fence);
+    expect(peer.requests.map(({ headers }) => headers["mcp-method"])).toEqual(["server/discover"]);
+    // An expiry between preflight requests also stops the next request, unsent.
+    let clock = 0;
+    const expiring = createMcpSend({
+      account,
+      peer: { actor: recipient, endpoint: `${peer.origin}/mcp` },
+      verify: verifyMessage,
+      receiveReply: async () => ({ admitted: true }),
+      // Two checks before the grant is presented, then the discovery fence; the next expires.
+      now: () => (clock++ < 3 ? at : Date.parse(message.expiresAt)),
+      transport,
+    });
+    const error = await expiring
+      .transmit(wire, mcpIo(`${peer.origin}/mcp`))
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SendNotDispatchedError);
+    expect((error as Error).cause).toBeInstanceOf(ChannelParseError);
+    expect(peer.requests.map(({ headers }) => headers["mcp-method"])).toEqual([
+      "server/discover",
+      "server/discover",
+    ]);
+  });
+
+  it("records an error tool result or a JSON-RPC error as uncertain, not delivered", async () => {
+    for (const call of [
+      json(200, result({ isError: true })),
+      json(200, { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "invalid" } }),
+    ]) {
+      const peer = await toolServer({ "tools/call": call });
+      const send = mcp(`${peer.origin}/mcp`);
+      const wire = await send.render(proposal, MCP_STRUCTURED, expected);
+      const error = await send
+        .transmit(wire, mcpIo(`${peer.origin}/mcp`))
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(SendNotDispatchedError);
+      expect(error).not.toBeInstanceOf(ProviderRejectedError);
+    }
   });
 
   it("refuses incompatible discovery or tool metadata before the tool call", async () => {
@@ -590,19 +746,26 @@ describe("MCP send carriage", () => {
       { "tools/list": json(200, list([{ ...tool, inputSchema: { type: "object" } }])) },
       { "tools/list": json(200, list([{ ...tool, outputSchema: undefined }])) },
       { "tools/list": json(200, { result: { resultType: "complete" } }) },
+      // An array-like object is not the reference tool array.
+      {
+        "tools/list": json(200, {
+          result: { resultType: "complete", tools: { 0: tool, length: 1 } },
+        }),
+      },
     ];
     for (const overrides of cases) {
       const peer = await toolServer(overrides);
       const send = mcp(`${peer.origin}/mcp`);
       const wire = await send.render(proposal, MCP_STRUCTURED, expected);
-      const options = io();
+      const options = mcpIo(`${peer.origin}/mcp`);
       const error = await send.transmit(wire, options).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(SendNotDispatchedError);
       expect((error as Error).cause).toBeInstanceOf(ChannelParseError);
       expect(peer.requests.some(({ headers }) => headers["mcp-method"] === "tools/call")).toBe(
         false,
       );
-      expect(options.assertAuthority).not.toHaveBeenCalled();
+      // Each preflight request was fenced; the call never was.
+      expect(options.assertAuthority).toHaveBeenCalledTimes(peer.requests.length);
     }
   });
 
@@ -616,7 +779,9 @@ describe("MCP send carriage", () => {
     });
     const send = mcp(`${peer.origin}/mcp`, async () => ({ admitted: true }));
     const wire = await send.render(proposal, MCP_STRUCTURED, expected);
-    await expect(send.transmit(wire, io())).resolves.toMatchObject({ outcome: "accepted" });
+    await expect(send.transmit(wire, mcpIo(`${peer.origin}/mcp`))).resolves.toMatchObject({
+      outcome: "accepted",
+    });
   });
 
   it("refuses a request that is not the reference tool call", async () => {

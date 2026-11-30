@@ -38,8 +38,9 @@ const MESSAGE_SCHEMA = canonicalJson({
 
 export interface McpSendOptions extends CarriageSendOptions {
   /**
-   * The single tool server this binding reaches. The account's send grant is a channel
-   * credential issued for this endpoint only (TR-7); use one binding per tool server.
+   * The single tool server this binding reaches. The account's send grant must name this
+   * endpoint as its `resource`: a grant for any other resource, or for none, is refused
+   * before any request, so the channel credential never reaches another server (TR-7).
    */
   readonly peer: PinnedPeer;
 }
@@ -100,6 +101,7 @@ function checkPreflight(method: Method, response: CarriageResponse): void {
       // The description is dropped unread; only its type is checked.
       checks = [
         result.resultType === "complete",
+        Array.isArray(tools),
         tools.length === 1,
         tool.name === MCP_TOOL,
         ["undefined", "string"].includes(typeof tool.description),
@@ -132,6 +134,13 @@ export function createMcpSend(options: McpSendOptions): NonNullable<ChannelBindi
         return read;
       },
       headers: (grant) => headers("tools/call", grant),
+      authorize(grant, endpoint) {
+        if (grant.resource !== endpoint)
+          throw new ChannelParseError("MCP send grant was not issued for the pinned tool server");
+        return grant.resource;
+      },
+      // A tool result that reports an error is not a successful call, so delivery is uncertain.
+      delivered: (result) => result.isError !== true,
       async preflight(exchange, grant) {
         for (const method of ["server/discover", "tools/list"] as const)
           checkPreflight(method, await exchange(body(method, method), headers(method, grant)));

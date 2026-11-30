@@ -17,14 +17,7 @@ import type { CarriageProfile, ChannelBinding } from "./binding.js";
 import { accountId, assertGrant } from "./direct/shared.js";
 import { ChannelParseError, ProviderRejectedError } from "./errors.js";
 import { createOriginScopedFetch, type OriginFetchOptions } from "./origins.js";
-import {
-  bounded,
-  previewBytes,
-  previewText,
-  SIGNED_MESSAGE_HEADING,
-  signedMessage,
-  signedPayloadJson,
-} from "./preview.js";
+import { previewBytes, previewText, signedPayloadJson, withSignedMessage } from "./preview.js";
 import { sendAttempt } from "./provider/attempt.js";
 import type {
   AccountRef,
@@ -45,7 +38,7 @@ export const SIGNED_MEDIA_TYPE = "application/vnd.answerable.signed+json";
 export const MAX_COPY_BASE64 = DEFAULT_LIMITS.maxStringLength;
 /** The reference envelope bound, used as the default response bound. */
 export const DEFAULT_MAX_RESPONSE_BYTES = DEFAULT_LIMITS.maxEnvelopeBytes;
-// The origin-scoped transport refuses any larger response body.
+// The origin-scoped transport's own ceiling.
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const COMPACT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
@@ -61,11 +54,8 @@ export interface CarriageSendOptions {
   readonly maxResponseBytes?: number;
   readonly transport?: OriginFetchOptions;
 }
-export type Exchange = (
-  body: string,
-  headers: Record<string, string>,
-  beforeDispatch?: () => void,
-) => Promise<CarriageResponse>;
+/** One fenced request to the pinned endpoint (the fence runs immediately before dispatch). */
+export type Exchange = (body: string, headers: Record<string, string>) => Promise<CarriageResponse>;
 export interface CarriageSpec {
   readonly name: string;
   readonly profile: CarriageProfile;
@@ -78,8 +68,15 @@ export interface CarriageSpec {
   /** Recover the compact JWS and request ID; refuse anything `request` would not write. */
   compact(request: string): { compactJws: string; id: string };
   headers(grant: SendGrant): Record<string, string>;
+  /**
+   * Check the released grant against the pinned endpoint before any request, returning the
+   * resource an audience-bound credential was issued for. Throwing refuses the send unsent.
+   */
+  authorize?(grant: SendGrant, endpoint: string): string;
   /** Read-only checks before the effectful request; never the dispatch itself. */
   preflight?(exchange: Exchange, grant: SendGrant): Promise<void>;
+  /** Whether a JSON-RPC `result` for the sent ID shows the carrier took the message. */
+  delivered(result: Record<string, unknown>): boolean;
 }
 
 /** The reference copy `{ bytes, mediaType }` of the legacy carrier, byte for byte. */
@@ -144,31 +141,43 @@ function pin(peers: readonly PinnedPeer[], allowLoopback: boolean): Map<string, 
   return pinned;
 }
 
-/** Read the whole body within the bound, cancelling the stream on completion or failure. */
-async function readResponse(response: Response, maxBytes: number): Promise<CarriageResponse> {
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+/**
+ * Whether a 2xx response is the JSON-RPC result for the sent request ID. A JSON-RPC error,
+ * another ID or anything that is not JSON-RPC leaves delivery uncertain. This is a delivery
+ * record only, never a verdict on the peer's answer (TR-8).
+ */
+function answered(response: CarriageResponse, id: string, spec: CarriageSpec): boolean {
   try {
-    if (Number(response.headers.get("content-length")) > maxBytes) throw new Error();
-    for (;;) {
-      const next = await reader?.read();
-      if (!next || next.done) break;
-      size += next.value.byteLength;
-      if (size > maxBytes) throw new Error();
-      chunks.push(next.value);
-    }
+    if (response.status < 200 || response.status > 299) return false;
+    const size = response.body.byteLength;
+    const body = record(
+      parseBoundedJson(new TextDecoder("utf-8", { fatal: true }).decode(response.body), {
+        ...DEFAULT_LIMITS,
+        maxEnvelopeBytes: size,
+        maxStringLength: size,
+      }),
+    );
+    return (
+      body.jsonrpc === "2.0" &&
+      body.id === id &&
+      !("error" in body) &&
+      spec.delivered(record(body.result))
+    );
   } catch {
-    throw new Error(`response is unreadable or exceeds ${maxBytes} bytes`);
-  } finally {
-    // A stalled or failed cancellation must not hide the outcome.
-    void Promise.allSettled([reader?.cancel()]);
-    reader?.releaseLock();
+    return false;
   }
+}
+
+/**
+ * Snapshot a response. The origin-scoped guard has already read the network body under the
+ * configured bound, cancelling a larger stream, so this copy is bounded too.
+ */
+async function readResponse(response: Response): Promise<CarriageResponse> {
+  const body = new Uint8Array(await response.arrayBuffer());
   return Object.freeze({
     status: response.status,
     headers: Object.freeze(Object.fromEntries(response.headers)),
-    body: Buffer.concat(chunks, size),
+    body,
   });
 }
 
@@ -192,9 +201,10 @@ export function createCarriageSend(
     maxResponseBytes > MAX_RESPONSE_BYTES
   )
     throw new RangeError("invalid response bound");
+  // The transport applies the bound while it reads the network body, cancelling a larger one.
   const request = createOriginScopedFetch(
     new Set([...pinned.values()].map((endpoint) => new URL(endpoint).origin)),
-    options.transport,
+    { ...options.transport, maxResponseBytes },
   );
 
   function current(message: RenderableProposal["message"]) {
@@ -256,16 +266,17 @@ export function createCarriageSend(
     endpoint: string,
     body: string,
     headers: Record<string, string>,
-    beforeDispatch?: () => void,
+    // Every request presents or follows the grant, so every request is fenced.
+    beforeDispatch: () => void,
   ) {
     const response = await request(endpoint, {
       method: "POST",
       redirect: "manual",
       headers,
       body,
-      ...(beforeDispatch ? { beforeDispatch } : {}),
+      beforeDispatch,
     });
-    return readResponse(response, maxResponseBytes);
+    return readResponse(response);
   }
 
   return {
@@ -276,8 +287,12 @@ export function createCarriageSend(
         id?: unknown;
       };
       if (message.id !== id) throw new ChannelParseError(`${name} request ID differs`);
-      return bounded(
-        `${SIGNED_MESSAGE_HEADING}\n${signedMessage(compactJws, profile.maxBytes)}\n\n${name} endpoint pinned by the operator:\n${previewText(endpoint)}`,
+      // The executor's preview rule: the signed message, then the human-text section. The
+      // destination goes there, so the owner approves where the message is carried.
+      return withSignedMessage(
+        previewText(`Carried over ${name} to the endpoint the operator pinned:\n${endpoint}`),
+        compactJws,
+        profile.maxBytes,
       );
     },
     async render(proposal, carriage, expected) {
@@ -310,14 +325,19 @@ export function createCarriageSend(
         current(message);
         const grant = await io.tokens.send(account);
         assertGrant(grant, "send");
+        // An audience-bound credential is checked before it is presented anywhere (TR-7).
+        const resource = spec.authorize?.(grant, endpoint);
+        // Every request that presents the grant is fenced immediately before its dispatch.
+        const fence = () => {
+          current(message);
+          io.assertAuthority();
+        };
         current(message);
-        await spec.preflight?.((body, headers) => exchange(endpoint, body, headers), grant);
-        current(message);
+        await spec.preflight?.((body, headers) => exchange(endpoint, body, headers, fence), grant);
         let response: CarriageResponse;
         try {
           response = await exchange(endpoint, copy.body, spec.headers(grant), () => {
-            current(message);
-            io.assertAuthority();
+            fence();
             dispatched();
           });
         } catch (error) {
@@ -330,6 +350,7 @@ export function createCarriageSend(
           conversation: message.conversation,
           recipient: (message.to as { actor: string }).actor,
           endpoint,
+          ...(resource === undefined ? {} : { resource }),
         });
         let admitted: unknown;
         try {
@@ -337,10 +358,11 @@ export function createCarriageSend(
         } catch {
           throw new Error(`${name} reply could not be checked; delivery is uncertain`);
         }
-        // Only the gate's verdict on a signed, correlated reply proves receipt beyond HTTP.
-        if (admitted === true || (response.status >= 200 && response.status < 300))
+        // The gate's admission of a signed, correlated reply proves receipt whatever the status.
+        // Otherwise only the carrier's JSON-RPC result for this request records delivery.
+        if (admitted === true || answered(response, message.id, spec))
           return { outcome: "accepted", providerRef: `${spec.ref}:${copy.digest.slice(8)}` };
-        throw new Error(`${name} delivery is uncertain: HTTP ${response.status}`);
+        throw new Error(`${name} delivery is uncertain: no result for the sent request`);
       });
     },
     // No lookup, final absence or idempotent resend: the reference A2A and MCP bindings
