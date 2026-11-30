@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "17-usage-control.md",
   "requirements": [
@@ -68,12 +68,16 @@
     },
     {
       "id": "UC-8",
-      "status": "document-only",
-      "code": ["src/gates/quality.ts"],
-      "tests": ["test/terms-rulings.test.ts"],
+      "status": "partly",
+      "code": ["src/gates/quality.ts", "src/gates/outbound.ts"],
+      "tests": [
+        "test/terms-rulings.test.ts",
+        "test/content.test.ts",
+        "test/outside-effect-actions.test.ts"
+      ],
       "traces": ["no-training-terms--baseline.json"],
       "reasons": [],
-      "note": "The usage suite defines the restrictive default that applies when no terms are supplied."
+      "note": "With no terms the receiver allows use within the interaction and fails onward distribution in unit tests, but the published no-training-terms trace shows the outbound gate turning that default into an exact-text principal approval, and no trace shows the default refusing onward sharing."
     },
     {
       "id": "UC-9",

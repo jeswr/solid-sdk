@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "12-identity.md",
   "requirements": [
@@ -37,7 +37,7 @@
       "tests": ["test/capabilities.test.ts", "test/webid.test.ts", "test/did.test.ts"],
       "traces": ["mortgage-main--identity-webid.json", "mortgage-main--identity-did.json"],
       "reasons": [],
-      "note": "Pinned keys can carry validity windows, but no published trace demonstrates key rotation or replacement after loss."
+      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys, but pinned keys carry no stated lifetime and no test or trace shows rotation or replacement after loss."
     },
     {
       "id": "ID-5",
@@ -46,7 +46,7 @@
       "tests": ["test/capabilities.test.ts", "test/authenticity-origin-proofs.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Validity windows support time-scoped pins, but evidence does not show historical verification with the retired key."
+      "note": "Key validity is judged against the current clock only, so no code, test or trace verifies a past signature against the key that applied when it was signed."
     },
     {
       "id": "ID-6",

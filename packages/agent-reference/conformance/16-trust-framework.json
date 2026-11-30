@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "16-trust-framework.md",
   "requirements": [
@@ -28,7 +28,7 @@
       "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": ["mortgage-main--trust-federation.json"],
       "reasons": [],
-      "note": "The reference suite starts from configured roots, but the daemon uses a pinned list without trusted-root lookup.",
+      "note": "reference engine: met; daemon: it uses a pinned list and has no trusted-root lookup (sst-ans.29).",
       "bead": "sst-ans.29"
     },
     {
@@ -38,7 +38,7 @@
       "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
       "reasons": [],
-      "note": "The reference suite verifies scoped register delegation, but the daemon does not follow register delegations.",
+      "note": "reference engine: met; daemon: it does not follow register delegations (sst-ans.29).",
       "bead": "sst-ans.29"
     },
     {
@@ -46,9 +46,9 @@
       "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
       "tests": ["test/trust-federation-proofs.test.ts", "test/register-freshness.test.ts"],
-      "traces": ["mortgage-main--trust-federation.json"],
+      "traces": ["mortgage-main--trust-federation.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The reference suite verifies signed scoped and expiring answers, but the daemon does not read signed register answers.",
+      "note": "reference engine: met; daemon: it does not read signed register answers (sst-ans.29).",
       "bead": "sst-ans.29"
     },
     {
@@ -58,17 +58,21 @@
       "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": ["mortgage-main--trust-federation.json"],
       "reasons": [],
-      "note": "The reference engine retains lookup paths in decisions, but the daemon has no register lookup path to record.",
+      "note": "reference engine: met; daemon: it has no register lookup path to record (sst-ans.29).",
       "bead": "sst-ans.29"
     },
     {
       "id": "TF-7",
       "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
-      "tests": ["test/trust-federation-mortgage.test.ts", "test/trust-pinned-mortgage.test.ts"],
+      "tests": [
+        "test/trust-federation-mortgage.test.ts",
+        "test/trust-pinned-mortgage.test.ts",
+        "test/register-freshness.test.ts"
+      ],
       "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
       "reasons": ["lookup-failed"],
-      "note": "The reference engine reports unreachable registers as indeterminate, but the daemon only consults pins and has no register ordering or failure behavior.",
+      "note": "reference engine: met; daemon: it only consults pins and has no register ordering or failure behavior (sst-ans.29).",
       "bead": "sst-ans.29"
     },
     {
