@@ -4,6 +4,9 @@
 Scope: TF-3 to TF-7 and CORE-IN-4/6 for the daemon inbound gate. Package `apps/agent-daemon`
 (security-critical). No engine (`packages/agent-reference`) change was made.
 
+The sections up to "Follow-ups recommended" describe round 0. Review round 1 (at the end)
+changed the design: where they differ, the round 1 section is current.
+
 ## Gap as confirmed on this checkout
 
 `openRuntime` in `src/gate.ts` created `AgentRuntime` with the pinned `TrustStore` only and passed
@@ -42,7 +45,8 @@ New `src/trust-registers.ts`:
   `gates.resolver`: blocks first; source questions use the trust store's rules, then a current
   register lookup only for the claim kinds the operator accepted that register for (CORE-IN-5);
   recipient questions accept pinned parties and parties with a current register answer, never for
-  a registered role.
+  a registered role. (Round 1: a register answer now accepts a recipient only within its receive
+  and only for operations the operator lists.)
 - All lookup state is in ES private fields: the reference runtime walks the gate context
   (`knownIdentifiers`) and a cyclic or IRI-bearing enumerable field broke admission (found by test).
 
@@ -100,7 +104,7 @@ README and SKILL updated.
   context (for example a `webId.recipientKey(actor, party)` seam, or the verified sender key of the
   conversation being answered), then the daemon resolver's register acceptance completes the path.
 - Register lookups run only for `awp-jws-compact/0.1` wire units (polling carriers). Direct-HTTP
-  and A2A carriage deliveries keep pinned-only keys.
+  and A2A carriage deliveries keep pinned-only keys. (Superseded in round 1: checks run in the key seam on every carrier.)
 - A transient `lookup-failed` verdict is stored like any refusal for that raw digest; the sender
   must resend new bytes after the register recovers.
 - Register answers have no status field (OpenID Federation statements); withdrawal is the absence
@@ -112,10 +116,77 @@ README and SKILL updated.
   derivers or proof systems are configured in its gates), so no test applies.
 - Outbound register lookups (asking a register before sending to an unknown recipient) are not
   wired; the outbound path is lane 60-80b's.
+- Correction (round 1): installing the resolver does change one outbound result. An intent that
+  carries a task, is not a reply to the verified sender, and goes to a party that is neither pinned
+  nor accepted resolves `no-route`, which the reference outbound gate records as an
+  `indeterminate` verdict with reason `lookup-failed` (not `no-route` or `source-unknown`). A
+  blocked recipient fails `not-authorised`. Intents without a task and replies to the verified
+  sender pass as before. Round 1 installs the resolver only when registers or blocks are
+  configured, so a gate without them keeps its previous outbound behaviour.
 
 ## Follow-ups recommended
 
 1. Engine bead: `recipientBound` seam for register-verified recipient keys (above).
 2. Carriage deliveries: run the register lookup on the JWS extracted by the direct-HTTP and A2A
-   bindings.
+   bindings. (Done in round 1.)
 3. Retryable indeterminate verdicts for `lookup-failed` (distinct from final refusals).
+
+## Review round 1
+
+Reviews: `reviews/60-80c-gpt-review-1.md` (4 high, 5 medium) and
+`reviews/60-80c-claude-review-1.md` (2 high, 3 medium, 6 low). Both FAIL.
+
+### Design change
+
+Every trust check moved into the reference runtime's key seam (`gates.webId.resolve` for compact
+JWS, `resolveDeclared` for signed documents). The runtime calls it after decoding the carriage
+(polling, direct HTTP, A2A) and before signature verification, so blocks and lookups see the same
+JWS the runtime verifies on every binding; the daemon no longer pre-parses wire units. Each
+runtime receive runs in its own `AsyncLocalStorage` scope (`RegisterLookups.receive`); the seam
+writes the lookup and any acceptance there, the resolver reads only that scope, and the wrapper
+commits the scope's content-free records to the gate ledger after `receive`, before the gate's
+decision record. The statement cache holds signed register answers (per register, party and
+purpose), never decisions; every message verifies them again at the time the answer arrived. The
+seam can only return `unknown-key` or `lookup-failed`; when the runtime refused for exactly that,
+the gate decides with the lookup's own reason (`source-not-authoritative` for blocks and out of
+scope, `source-unknown` for no route).
+
+### Findings
+
+| Finding | Status | Change | Test (fails first on round 0) |
+| --- | --- | --- | --- |
+| GPT H1 / Claude M1: party answer authenticates an unrelated actor | Fixed | A register-listed party must sign as itself: `onBehalfOf` absent or equal to the actor; the key is served as `{ subject: actor, party: actor }` | "never lends a party's register key to a sender that names another actor / acts for another party" |
+| GPT H2 / Claude H1: party block misses a pinned actor | Fixed | `blockFor` covers the pinned key's subject and party plus the declared actor and party; also used by the resolver for sources and recipients | "refuses a pinned peer over polling once its party is blocked" |
+| GPT H2 / Claude H2: blocks skipped for direct HTTP and A2A | Fixed | Blocks run in the key seam after carriage decoding | "refuses a pinned peer over direct-http / a2a once its actor / party is blocked" (6 cases with polling) |
+| GPT H3: cached polling admission survives a new block after restart | Fixed | `trustedVerdicts` wraps the verdict store: a saved admission is reused only while its identities (rebuilt from the gate ledger's verification, `message-in` and accepted lookup records) are pinned or listed by a configured register and not blocked; otherwise the retry refuses `unknown-key` | "does not reuse an earlier admission after a new block, across a restart"; "does not reuse a register admission once its register is withdrawn or the party blocked" |
+| GPT H4: register scope ignores the message's purpose | Fixed | Only registers configured for the purpose the message declares (invocation `purpose`, proposed terms' `purpose`) are asked; that purpose goes into `verifyFederationChain`; a message without a declared purpose is never looked up; source acceptance requires the scope's purpose | "uses a register answer only for the purpose the operator accepted it for" |
+| GPT M1 / Claude L2: authority outlives its receive; single `#current` | Fixed | Per-receive scope; resolver answers only from it; no party-only cache | unit "keeps each receive's acceptance its own while another lookup is pending", "answers source questions only inside the receive"; gate "decides two queued checks each on its own lookup while the first fetch is pending" (passes on round 0 because the gate serializes; the unit tests fail first) |
+| GPT M2 / Claude L1: raw unauthenticated fields in status | Fixed | Records carry `partyDigest`; `party` only from a verified answer; `block` and `register` are configured IRIs | "never records raw unauthenticated sender fields" (sentinel in status, offline status and the whole ledger file) |
+| GPT M3a: verification time before the fetch | Fixed | Verified at the time the answer arrived | "verifies an answer at the time it arrived" |
+| GPT M3b / Claude L3: wrong-register route classified out of scope | Fixed | `path[1]` is checked whenever present, before the reason | it.each "refuses a verified route through an unconfigured register that is out of scope as lookup-failed" |
+| GPT M4: control characters, hop limit display | Fixed | `iri` rejects spaces, control, format and separator characters before parsing; `blockParty` validates before review; review shows hop limit, answer lifetime, recipient operations and position | "rejects control characters in identifiers before anything is shown"; "shows the effective limits ..." |
+| Claude L5: confirmed review can differ; no removal | Fixed | The change is re-applied under the lock and written only if its review equals the confirmed one (no lock held during the prompt, so a crashed prompt leaves no stale lock); `unroot` (refused while a register names the root), `unregister`, `unblock` commands and exports | "shows the effective limits and refuses a change the operator did not see"; "withdraws roots, registers and blocks with confirmation"; CLI round trip |
+| Claude M2: unauthenticated messages drive register traffic; long TTL | Fixed | Sliding-window budget before any fetch or record (default 60 per minute overall, 6 per declared party; `registerLimits`); over budget refuses `lookup-failed` with no fetch and no record; per-register `maxAnswerSeconds` (default 3600) caps reuse whatever the signed expiry; default timeout 5 s; cache 256 answers | "budgets lookups per window and per party before any fetch or record"; "reuses an answer no longer than the operator's maximum" |
+| Claude M3: recipient acceptance ignores purpose and task | Fixed | Register acceptance answers a recipient question only within its receive and only for the register's `operations` (none by default) | unit "accepts a register-listed recipient only for the operations the operator listed" |
+| GPT M5: register-only admission ends in a daemon refusal | Partly fixed | An invocation that needs no reply is now admitted end to end (daemon verdict `admitted`). A step whose reply needs the sender's key still stops at the engine's pinned-only `recipientBound` (sst-ans.290, engine change not made) | positive tests assert `admitted` with fresh evidence per delivery; "answers a register-only sender, then stops the reply at the engine's pinned-key binding" keeps the inbound admit plus stop, two deliveries, each checked on its own records |
+| Claude L6: vacuous assertion, helper reuses old evidence, gaps | Fixed | Impostor test asserts `unknown-key`; `expectAdmission` reads only the records its own check wrote and requires exactly one verification; added carriage, party block, foreign actor and budget tests. The old seam expiry branch no longer exists (lookup and key are one call) | as listed |
+| Claude L4: outbound claim | Corrected, no test | README and this report state the exact behaviour (above); the resolver is installed only when registers or blocks are configured. No outbound test was added: the outbound release path belongs to PR #740 and this lane does not edit it | none |
+
+### Remaining limits (round 1)
+
+- The document path (`resolveDeclared`) gives the seam only a declared kid: pins and blocks apply,
+  register lookups do not. The daemon accepts only `CONFIG_ED25519`.
+- A saved admission whose ledger records are no longer present (pruned) is reused only while no
+  block is configured.
+- Blocked-message records share the lookup budget, so a flood of blocked messages can use up the
+  window for register-only senders (pinned peers are unaffected).
+- Engine follow-up sst-ans.290 (reply binding to a register-verified sender) is unchanged.
+
+### Commands run
+
+- `pnpm -w exec tsc -p apps/agent-daemon/tsconfig.json` and `... tsconfig.test.json`: pass.
+- `pnpm -w exec biome check apps/agent-daemon`: 53 files, clean.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm -w exec vitest run --root apps/agent-daemon
+  --maxWorkers=2 test/trust-registers.test.ts`: 44 passed. With the round 0 sources swapped in:
+  28 failed, 16 passed.
+- Same, full daemon suite: 21 files, 399 tests passed.

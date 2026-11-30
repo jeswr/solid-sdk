@@ -82,17 +82,21 @@ can add peers. `awp gate status` displays pins, ledger integrity, counts and
 interrupted digests without message content or signing material.
 
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80c) -->
-Trust registers (`src/trust-registers.ts`): `awp gate root`, `register` and `block`
-write the private `trust-registers.json` only after out-of-band confirmation. Keep the
-pinned trust store as the own list: a block beats a pin and every register entry, a
-pinned key never triggers a lookup, and an unpinned key never speaks for a pinned
-identity or the gate. Verify register answers only with the reference
-`verifyFederationChain`; never re-implement it. Consult registers in configured order;
-unreachable or unverifiable gives `lookup-failed` and never falls through to a later
-register. The fetch is the host-injected `registerFetch`; the CLI installs none.
-Record each lookup (`trust-lookup`) before its decision and keep status content-free.
-All lookup state stays in ES private fields: the reference runtime walks the gate
-context for known identifiers.
+Trust registers (`src/trust-registers.ts`): `awp gate root`, `register`, `block` and their
+removals (`unroot`, `unregister`, `unblock`) write the private `trust-registers.json` only
+after out-of-band confirmation of a review that still matches under the lock. Keep every
+check in the runtime key seam (`gates.webId`), which runs after carriage decoding on every
+binding; never pre-parse wire units in the daemon. Blocks cover the identities bound to the
+signing key and the declared ones. A pinned key never triggers a lookup; an unpinned key never
+speaks for a pinned identity or the gate, and a register-listed party signs as itself. Ask
+only registers configured for the message's declared purpose; verify answers only with the
+reference `verifyFederationChain`, at response time, and fail a route through an unconfigured
+register before reading scope. Unreachable or unverifiable gives `lookup-failed` and never
+falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); cache signed
+statements, not decisions; budget lookups before any fetch. Record lookups content-free:
+digests for declared identities, configured block and register IRIs only. Re-check blocks,
+pins and registers before reusing a saved admission. All lookup state stays in ES private
+fields: the reference runtime walks the gate context for known identifiers.
 
 Maintain 30-second authority reconciliation independent of ingest and 60-second
 heartbeat writes. Every detected approval/control availability change must invoke

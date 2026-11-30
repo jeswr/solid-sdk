@@ -180,16 +180,24 @@ match the configured WebIDs when the daemon starts.
 - `awp gate root <root.json>` accepts a trust root (`{ id, keys: [{ kid, alg:
   "EdDSA", publicJwk }] }`) after showing its thumbprints for out-of-band comparison.
   `awp gate register <register.json>` accepts a register under an accepted root
-  (`{ id, root, purpose, claimTypes, maxHops? }`, default three hops), consulted after
-  every earlier register. `awp gate block <party-iri>` adds an own-list block, which
-  beats a pin and every register entry. Each command confirms before taking the
-  process lease and writes the private `trust-registers.json` (mode 0600). Nothing a
-  peer or a model sends can add a root, a register or a block.
+  (`{ id, root, purpose, claimTypes, operations?, maxHops?, maxAnswerSeconds? }`;
+  defaults: three hops, answers reused for at most 3600 seconds, no recipient operations),
+  consulted after every earlier register. `awp gate block <party-iri>` adds an own-list
+  block, which beats a pin and every register entry. `unroot <root-iri>`,
+  `unregister <register-iri>` and `unblock <party-iri>` withdraw them (a root only once no
+  register names it). Identifiers with spaces or control characters are rejected before
+  anything is shown. Each command shows the effective values (thumbprints, scope, hop
+  limit, answer lifetime, consultation position), confirms without holding a lock, then
+  takes the process lease and writes the private `trust-registers.json` (mode 0600) only
+  if the change still produces the review the operator confirmed. Nothing a peer or a
+  model sends can add a root, a register or a block.
 - `awp gate status` displays pinned subjects and thumbprints, ledger integrity,
   verdict counts and interrupted digests, the configured roots, registers and blocks,
-  and the last register lookups (`trustLookups`): party, key thumbprint, each source
-  asked and what it said, when it was checked and when it expires, and the decision
-  it supported. No message content, statements or key material appear. Ask the sender for a new message
+  and the last register lookups (`trustLookups`): a digest of the declared party (the
+  party itself only when a verified answer named it), the matching configured block or
+  accepted register, key thumbprint, each source asked and what it said, when it was
+  checked and when it expires, and the decision it supported. No message content,
+  unverified sender text, statements or key material appear. Ask the sender for a new message
   when a check for that digest was interrupted. Identical raw-byte retries
   reuse their finalized verdicts when the verdict, commit record and post-sync
   confirmation match and the preparation marker is gone. A confirmation sync
@@ -199,27 +207,55 @@ match the configured WebIDs when the daemon starts.
 
 ### Trust registers
 
-The pinned trust store is the own list. When a compact-JWS message is signed by an
-unpinned key, the gate asks the configured registers in order through the trusted
-`registerFetch` seam of `createInboundGate`/`openGate`. The normal CLI installs no
-fetcher, so a configured register is unreachable. A register answers with a chain of
-OpenID Federation entity statements (root configuration, the root's delegation, any
-further delegation, the register's statement about the party, the party's own
-statement). The reference `verifyFederationChain` checks every signature against the
-operator's root key, expiry, hop order, the scoped delegation (`purpose` and
-`claimTypes`) and that the answer lists the sender's key. The first register that
-answers decides. No entry moves to the next register; an unreachable, timed-out or
-unverifiable answer refuses `lookup-failed` and stops the lookup; an answer outside
-the configured scope refuses `source-not-authoritative`; no register listing the party
-refuses `source-unknown`. A blocked sender is refused `source-not-authoritative`. An
-unpinned key never speaks for a pinned identity or for the gate. Each lookup is
-recorded in the gate ledger (`trust-lookup`) before the decision it supports. Accepted
-answers are kept until they expire; refusals for one minute.
+The pinned trust store is the own list. Every check runs in the reference runtime's key
+seam (`gates.webId`), which the runtime calls after decoding the carriage (polling, direct
+HTTP and A2A alike) and before it verifies the signature. Each runtime receive has its own
+scope; no acceptance outlives it.
 
-Only the inbound gate uses a register-supplied key. The reference runtime's reply
-release still requires a pinned recipient key, so a register-only sender whose message
-needs a protocol reply is refused `not-authorised` until the engine accepts register
-keys there.
+- **Blocks** apply to the identities bound to the signing key (a pinned key's subject and
+  the party it represents) and to the declared actor and party. A block refuses
+  `source-not-authoritative` before any lookup. A saved admission is reused for a retried
+  delivery only while the identities behind it (rebuilt from the gate ledger) are still
+  pinned or listed by a configured register and not blocked; otherwise the retry refuses
+  `unknown-key`.
+- **Register lookups** run only for a compact-JWS message signed by an unpinned key whose
+  declared actor is not pinned, not the gate and acts for itself (`onBehalfOf` absent or
+  equal to the actor): a register vouches for one party, so the party must sign as itself.
+  Only registers configured for the purpose the message declares (an invocation's
+  `purpose`, or proposed terms' `purpose`) are asked; a message with no declared purpose
+  is never looked up. The trusted `registerFetch` seam of `createInboundGate`/`openGate`
+  does the fetch; the normal CLI installs none, so a configured register is unreachable.
+- **Verification** uses the reference `verifyFederationChain` at the time the answer
+  arrived: every signature from the operator's root key down, expiry, hop order, the
+  scoped delegation (the message's purpose and the register's `claimTypes`) and that the
+  answer lists the sender's key. A route through a register other than the configured one
+  refuses `lookup-failed` before scope is interpreted.
+- **Order and outcomes (TF-7):** no entry moves to the next register; an unreachable,
+  timed-out (5 s) or unverifiable answer refuses `lookup-failed` and stops; an answer
+  outside the scope refuses `source-not-authoritative`; no register listing the party
+  refuses `source-unknown`.
+- **Caching and budget:** fetched statements are kept per register, party and purpose and
+  verified again for every message, for at most the register's `maxAnswerSeconds`
+  (whatever expiry the register signed); "no entry" and unreachable answers for one
+  minute. Lookups are budgeted per window (default 60 a minute, `registerLimits`) and per
+  declared party (default 6); over budget, nothing is fetched or recorded and the message
+  refuses `lookup-failed`.
+- **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
+  the gate decision it supports, content-free as described for `awp gate status`.
+- **Resolver:** when registers or blocks are configured, the gate passes a trust resolver.
+  A register acceptance answers a source question only within its receive, for the
+  register's purpose and claim kinds, and a recipient question only for the operations the
+  operator listed (`operations`), never for a registered role. Outbound, an intent with a
+  task that is not a reply to the verified sender, to a party neither pinned nor so
+  accepted, resolves `no-route`, which the reference outbound gate records as
+  `indeterminate` with reason `lookup-failed`; a blocked recipient fails `not-authorised`.
+  Intents without a task and replies to the verified sender pass as before.
+
+A register-only sender's invocation that needs no reply is admitted. When the reply needs
+the sender's key, the reference runtime's reply release still requires a pinned recipient
+key (`recipientBound`), so that step is refused `not-authorised` after the inbound admit
+(engine follow-up sst-ans.290). The document path (`resolveDeclared`) applies pins and
+blocks only; it carries no declared party to look up.
 
 Refused content stays outside the inbox, models and suite audit. The reference
 ledger records the decision locally. Plain human mail and chat remain available
