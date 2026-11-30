@@ -17743,16 +17743,16 @@
       "trace": "mortgage-fee-refusals--receipt-differs--baseline.json"
     },
     {
-      "scenario": "mortgage-approval-refusals",
+      "scenario": "mortgage-authority-refusals",
       "useCase": "mortgage-in-principle",
       "path": "main",
       "settlement": "rdf-order",
       "status": "runs",
       "consequences": [],
-      "trace": "mortgage-approval-refusals--baseline.json"
+      "trace": "mortgage-authority-refusals--baseline.json"
     },
     {
-      "scenario": "mortgage-approval-refusals",
+      "scenario": "mortgage-authority-refusals",
       "useCase": "mortgage-in-principle",
       "path": "mandate-invalid",
       "settlement": "rdf-order",
@@ -17768,22 +17768,10 @@
         "reason": "mandate-invalid"
       },
       "consequences": [],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 23,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-approval-refusals--mandate-invalid--baseline.json"
+      "trace": "mortgage-authority-refusals--mandate-invalid--baseline.json"
     },
     {
-      "scenario": "mortgage-approval-refusals",
+      "scenario": "mortgage-authority-refusals",
       "useCase": "mortgage-in-principle",
       "path": "representation-expired",
       "settlement": "rdf-order",
@@ -17800,29 +17788,19 @@
       },
       "consequences": [
         {
-          "seq": 53,
+          "seq": 22,
           "agent": "lender",
           "outcome": "go"
         }
       ],
       "setup": [
         {
-          "seq": 8,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 31,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 40,
+          "seq": 9,
           "agent": "sams-agent",
           "outcome": "go"
         }
       ],
-      "trace": "mortgage-approval-refusals--representation-expired--baseline.json"
+      "trace": "mortgage-authority-refusals--representation-expired--baseline.json"
     }
   ]
 }

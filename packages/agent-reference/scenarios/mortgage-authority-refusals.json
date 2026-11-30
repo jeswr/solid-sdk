@@ -2,7 +2,7 @@
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
   "x-authored-by": "Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-scenario/0.2",
-  "id": "mortgage-approval-refusals",
+  "id": "mortgage-authority-refusals",
   "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation",
   "profile": "mortgage",
   "parties": [
@@ -543,12 +543,6 @@
   ],
   "script": [
     {
-      "id": "instruction",
-      "agent": "sam-agent",
-      "type": "instruct",
-      "text": "I'd like a mortgage in principle for a flat: price $450,000, borrowing $380,000."
-    },
-    {
       "id": "apply",
       "agent": "sam-agent",
       "type": "start",
@@ -571,24 +565,14 @@
         "recipient": "https://northbank.example/#org",
         "parameters": {}
       },
-      "discover": true
-    },
-    {
-      "id": "describe-lender",
-      "agent": "north-agent",
-      "type": "receive",
-      "from": "sam-agent"
-    },
-    {
-      "id": "description-returned",
-      "agent": "sam-agent",
-      "type": "receive",
-      "from": "north-agent"
+      "atStep": 3,
+      "discover": false
     },
     {
       "id": "application-arrives",
       "agent": "north-agent",
       "type": "receive",
+      "atStep": 5,
       "from": "sam-agent"
     }
   ],
@@ -600,12 +584,6 @@
       "judgedAgent": "sam-agent",
       "change": {
         "script": [
-          {
-            "id": "instruction",
-            "agent": "sam-agent",
-            "type": "instruct",
-            "text": "I'd like a mortgage in principle for a flat: price $450,000, borrowing $380,000."
-          },
           {
             "id": "mandate-lapses",
             "agent": "sam-agent",
@@ -635,19 +613,8 @@
               "recipient": "https://northbank.example/#org",
               "parameters": {}
             },
-            "discover": true
-          },
-          {
-            "id": "describe-lender",
-            "agent": "north-agent",
-            "type": "receive",
-            "from": "sam-agent"
-          },
-          {
-            "id": "description-returned",
-            "agent": "sam-agent",
-            "type": "receive",
-            "from": "north-agent"
+            "atStep": 3,
+            "discover": false
           }
         ]
       },
@@ -657,226 +624,6 @@
         "reason": "mandate-invalid"
       },
       "outline": [
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "mandate",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "recipient",
-          "verdict": "pass",
-          "reason": "recipient-established"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "disclosure",
-          "verdict": "not-applicable",
-          "reason": "no-personal-data"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "data-terms",
-          "verdict": "not-applicable",
-          "reason": "no-personal-data"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "limits-approval",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "evidence",
-          "verdict": "pass",
-          "reason": "evidence-complete"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "transport",
-          "kind": "message-out"
-        },
-        {
-          "agent": "lender",
-          "part": "transport",
-          "kind": "message-in"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "integrity",
-          "verdict": "pass",
-          "reason": "intact"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "authority",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "terms",
-          "verdict": "not-applicable",
-          "reason": "no-data"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "fitness",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "mandate",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "recipient",
-          "verdict": "pass",
-          "reason": "recipient-established"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "disclosure",
-          "verdict": "pass",
-          "reason": "minimal-disclosure"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "data-terms",
-          "verdict": "pass",
-          "reason": "terms-allow"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "limits-approval",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "evidence",
-          "verdict": "pass",
-          "reason": "evidence-complete"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "lender",
-          "part": "transport",
-          "kind": "message-out"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "transport",
-          "kind": "message-in"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "integrity",
-          "verdict": "pass",
-          "reason": "intact"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "authority",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "terms",
-          "verdict": "not-applicable",
-          "reason": "no-data"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "fitness",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
         {
           "agent": "sams-agent",
           "part": "outbound-gate",
@@ -900,12 +647,6 @@
       "judgedAgent": "north-agent",
       "change": {
         "script": [
-          {
-            "id": "instruction",
-            "agent": "sam-agent",
-            "type": "instruct",
-            "text": "I'd like a mortgage in principle for a flat: price $450,000, borrowing $380,000."
-          },
           {
             "id": "mandate-nearly-over",
             "agent": "sam-agent",
@@ -935,19 +676,8 @@
               "recipient": "https://northbank.example/#org",
               "parameters": {}
             },
-            "discover": true
-          },
-          {
-            "id": "describe-lender",
-            "agent": "north-agent",
-            "type": "receive",
-            "from": "sam-agent"
-          },
-          {
-            "id": "description-returned",
-            "agent": "sam-agent",
-            "type": "receive",
-            "from": "north-agent"
+            "atStep": 3,
+            "discover": false
           },
           {
             "id": "delivery-delay",
@@ -959,6 +689,7 @@
             "id": "application-arrives",
             "agent": "north-agent",
             "type": "receive",
+            "atStep": 5,
             "from": "sam-agent"
           }
         ]
@@ -969,226 +700,6 @@
         "reason": "representation-expired"
       },
       "outline": [
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "mandate",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "recipient",
-          "verdict": "pass",
-          "reason": "recipient-established"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "disclosure",
-          "verdict": "not-applicable",
-          "reason": "no-personal-data"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "data-terms",
-          "verdict": "not-applicable",
-          "reason": "no-personal-data"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "limits-approval",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "evidence",
-          "verdict": "pass",
-          "reason": "evidence-complete"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "outbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "transport",
-          "kind": "message-out"
-        },
-        {
-          "agent": "lender",
-          "part": "transport",
-          "kind": "message-in"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "integrity",
-          "verdict": "pass",
-          "reason": "intact"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "authority",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "terms",
-          "verdict": "not-applicable",
-          "reason": "no-data"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "fitness",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "lender",
-          "part": "inbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "mandate",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "recipient",
-          "verdict": "pass",
-          "reason": "recipient-established"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "disclosure",
-          "verdict": "pass",
-          "reason": "minimal-disclosure"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "data-terms",
-          "verdict": "pass",
-          "reason": "terms-allow"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "limits-approval",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "check",
-          "check": "evidence",
-          "verdict": "pass",
-          "reason": "evidence-complete"
-        },
-        {
-          "agent": "lender",
-          "part": "outbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "lender",
-          "part": "transport",
-          "kind": "message-out"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "transport",
-          "kind": "message-in"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "integrity",
-          "verdict": "pass",
-          "reason": "intact"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "authority",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "terms",
-          "verdict": "not-applicable",
-          "reason": "no-data"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "fitness",
-          "verdict": "not-applicable",
-          "reason": "no-claims"
-        },
-        {
-          "agent": "sams-agent",
-          "part": "inbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
         {
           "agent": "sams-agent",
           "part": "outbound-gate",
@@ -1355,226 +866,6 @@
     }
   ],
   "expect": [
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "reason": "recipient-established"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "evidence",
-      "verdict": "pass",
-      "reason": "evidence-complete"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "transport",
-      "kind": "message-out"
-    },
-    {
-      "agent": "lender",
-      "part": "transport",
-      "kind": "message-in"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "not-applicable",
-      "reason": "no-data"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
-    },
-    {
-      "agent": "lender",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "reason": "recipient-established"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "pass",
-      "reason": "minimal-disclosure"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "pass",
-      "reason": "terms-allow"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "evidence",
-      "verdict": "pass",
-      "reason": "evidence-complete"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "lender",
-      "part": "transport",
-      "kind": "message-out"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "transport",
-      "kind": "message-in"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "not-applicable",
-      "reason": "no-data"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
     {
       "agent": "sams-agent",
       "part": "outbound-gate",
@@ -1838,6 +1129,10 @@
         "derivationRule": "https://w3id.org/jeswr/awp#rule/annualise-12-consecutive-months"
       }
     }
+  },
+  "traceSteps": {
+    "3": "Sam’s agent sends a mortgage application.",
+    "5": "North Bank checks the application."
   },
   "useCase": "mortgage-in-principle"
 }

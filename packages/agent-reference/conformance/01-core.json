@@ -461,7 +461,7 @@
         "mortgage-main--token-as-the-person--authority-authorization-server.json",
         "salary-account-change--branch-2--baseline.json",
         "mortgage-main--baseline.json",
-        "mortgage-approval-refusals--representation-expired--baseline.json"
+        "mortgage-authority-refusals--representation-expired--baseline.json"
       ],
       "reasons": [
         "authority-valid",
@@ -556,7 +556,7 @@
         "missing-context",
         "structured-form-required"
       ],
-      "note": "Fitness evaluates age, method, confidence and completeness with a published refusal for each, including the stale-evidence mortgage run, but no committed trace shows the missing-context case."
+      "note": "Fitness evaluates age, method, confidence and completeness, with published refusals for stale data and an unaccepted method and published requests for more for low confidence and unestablished completeness, but no committed trace shows the missing-context case."
     },
     {
       "id": "CORE-IN-14",
@@ -697,7 +697,7 @@
         "mortgage-over-ask--baseline.json",
         "mortgage-main--baseline.json",
         "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
-        "mortgage-approval-refusals--mandate-invalid--baseline.json"
+        "mortgage-authority-refusals--mandate-invalid--baseline.json"
       ],
       "reasons": ["not-authorised", "within-mandate", "mandate-invalid"],
       "note": "Actions are evaluated as proposed and a published run stops an action under a mandate that fails its own check with mandate-invalid, but no committed trace shows a mandate prohibition overriding an otherwise applicable permission."

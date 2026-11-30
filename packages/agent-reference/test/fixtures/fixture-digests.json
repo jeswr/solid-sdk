@@ -109,7 +109,7 @@
     "scenarios/joint-mortgage.json": "sha-256:84b6e1f2e9845ccc6887878d0eb388d453bf6628fe4d441f84194ecf81131353",
     "scenarios/master-data-change.json": "sha-256:b428c1b33cb9c7cfa61502c61f79fd73b1b7cdf4c267efd1d4f4893ddc30e3a1",
     "scenarios/meeting-notes.json": "sha-256:e3c6fd9dcc154e1c979bb9f2d28ba05279fc9c6b5c592411965416bfefbda4b3",
-    "scenarios/mortgage-approval-refusals.json": "sha-256:7641271e2c48abf6a26db8cbd54aeb4577b54575352ad6dccfabf3fedfd225fc",
+    "scenarios/mortgage-authority-refusals.json": "sha-256:dae9b2420e5fe717c34712df008f0765f08c3de451365de3b79f666863aeb01f",
     "scenarios/mortgage-claim.json": "sha-256:d9c5084253df8ba582218a80b9e5e7641b727ebdbe85de6d8c5e5413115ac574",
     "scenarios/mortgage-core.json": "sha-256:d048cfe96131bf28fda503f5c7de894a196559c361e8bec5ad45e92009817ccc",
     "scenarios/mortgage-deposit-missing-attestation.json": "sha-256:f985adb6d5de8781cfe660822a12e59f7b44532232652762cb7e567146637aa7",

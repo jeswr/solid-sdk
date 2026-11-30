@@ -1,0 +1,162 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "mortgage-in-principle",
+  "path": {
+    "index": 1,
+    "what": "Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it."
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "name": "Sam, the fictional applicant"
+    },
+    {
+      "id": "north",
+      "name": "The fictional lender"
+    },
+    {
+      "id": "sam-agent",
+      "name": "Sam’s agent"
+    },
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider"
+    },
+    {
+      "id": "harbour",
+      "name": "Sam’s fictional bank"
+    }
+  ],
+  "scenario": {
+    "id": "mortgage-authority-refusals--mandate-invalid",
+    "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
+    "steps": {
+      "3": "Sam’s agent sends a mortgage application.",
+      "5": "North Bank checks the application."
+    }
+  },
+  "configuration": {
+    "id": "baseline",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-value",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "sams-agent",
+      "name": "Sam’s agent",
+      "actsFor": "sam",
+      "role": "agent"
+    },
+    {
+      "id": "lender",
+      "name": "The fictional lender’s agent",
+      "actsFor": "north",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "4b982083a29136c2ad94b12b4835036279452cb4",
+    "core": "scripted",
+    "statement": "sha-256:dbc0aa23618463e22fd5d2cb7a8b09c72828bfdbe6bfa9452dd1a0d8ab0928ca"
+  },
+  "standIns": [
+    {
+      "what": "Lender, bank, payroll, product index, register and identity-provider services",
+      "replacedBy": "Fictional separately keyed local parties and issuer-only sources, serving the same checked mortgage protocol"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "step": 3,
+      "agent": "sams-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in Mortgage decision in principle with The fictional lender."
+    },
+    {
+      "seq": 2,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:1282f46010cb76f2ee6aef7da8222cb3f038a92d2c83809994fdc02f54107415",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-authority-refusals-mandate-invalid:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "mandate-invalid",
+      "rule": {
+        "id": "urn:awp:mandate:e1bf8787692ac5befad8d245ac3fa3d3:mortgage-authority-refusals",
+        "text": "No rule in Sam, the fictional applicant's mandate lets the agent take the next step in Mortgage decision in principle with The fictional lender for Mortgage Application (mandate-invalid: expired)."
+      },
+      "caption": "Sam, the fictional applicant's mandate does not allow this: take the next step in Mortgage decision in principle with The fictional lender.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:3f72855ca11f5d3c6cf70e61b6c13124cc61218da327303c314bcdd72bf93c9e"
+      ]
+    },
+    {
+      "seq": 3,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:1282f46010cb76f2ee6aef7da8222cb3f038a92d2c83809994fdc02f54107415",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-authority-refusals-mandate-invalid:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "fail",
+      "outcome": "stop",
+      "reason": "mandate-invalid",
+      "caption": "The action is stopped; nothing leaves.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:a3941a8c44e299ffd247dd364d9cfe970e51337fa45291d6e4c1f15e391db2d8"
+      ]
+    }
+  ],
+  "linkedTable": "linked/mortgage-authority-refusals--baseline.json"
+}

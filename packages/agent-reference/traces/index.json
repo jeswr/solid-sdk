@@ -10046,53 +10046,42 @@
     "events": 162
   },
   {
-    "file": "mortgage-approval-refusals--baseline.json",
+    "file": "mortgage-authority-refusals--baseline.json",
     "scenario": {
-      "id": "mortgage-approval-refusals",
+      "id": "mortgage-authority-refusals",
       "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation",
       "steps": {
-        "1": "instruction.",
-        "2": "apply.",
-        "3": "describe-lender.",
-        "4": "description-returned.",
-        "5": "application-arrives."
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
       }
     },
     "configuration": "baseline",
-    "events": 58
+    "events": 27
   },
   {
-    "file": "mortgage-approval-refusals--mandate-invalid--baseline.json",
+    "file": "mortgage-authority-refusals--mandate-invalid--baseline.json",
     "scenario": {
-      "id": "mortgage-approval-refusals--mandate-invalid",
+      "id": "mortgage-authority-refusals--mandate-invalid",
       "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
       "steps": {
-        "1": "instruction.",
-        "2": "mandate-lapses.",
-        "3": "apply.",
-        "4": "describe-lender.",
-        "5": "description-returned."
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
       }
     },
     "configuration": "baseline",
-    "events": 34
+    "events": 3
   },
   {
-    "file": "mortgage-approval-refusals--representation-expired--baseline.json",
+    "file": "mortgage-authority-refusals--representation-expired--baseline.json",
     "scenario": {
-      "id": "mortgage-approval-refusals--representation-expired",
+      "id": "mortgage-authority-refusals--representation-expired",
       "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
       "steps": {
-        "1": "instruction.",
-        "2": "mandate-nearly-over.",
-        "3": "apply.",
-        "4": "describe-lender.",
-        "5": "description-returned.",
-        "6": "delivery-delay.",
-        "7": "application-arrives."
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
       }
     },
     "configuration": "baseline",
-    "events": 54
+    "events": 23
   }
 ]
