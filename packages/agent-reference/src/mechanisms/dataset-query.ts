@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
@@ -18,11 +19,10 @@ import {
   currentRuleInput,
   type DerivationRule,
   evaluateRule,
-  ruleInputField,
-  ruleInputProjection,
   ruleInputRecords,
   ruleInputRows,
   ruleInputs,
+  ruleInputValue,
   ruleSchema,
   validateRules,
 } from "../derive/rules.js";
@@ -149,22 +149,26 @@ interface QueryReservation {
   nonce: string;
   sequence: number;
 }
-interface InputRecord {
+interface InputAtom {
   person: string;
   kind: string;
+  contribution: number | string;
   ordinal: number;
-  projection: string[];
-  fields: Record<string, string>;
 }
 interface RuleRelease {
   aggregate: "sum" | "count" | "min" | "max" | "value" | "other";
-  field: string | null;
-  records: InputRecord[];
+  records: InputAtom[];
 }
 interface SubjectRelease extends RuleRelease {
   person: string;
 }
+interface RecordInput {
+  kind: string;
+  field: string | null;
+  expandMonthly: boolean;
+}
 interface PopulationRuleRelease extends RuleRelease {
+  input: RecordInput;
   output?: boolean;
 }
 interface PopulationRelease {
@@ -179,10 +183,11 @@ interface ReaderReleases {
   excludedPeople?: string[];
   legacySubjects?: string[];
   legacyPopulations?: LegacyPopulationRelease[];
-  legacyKnown?: (LegacyContribution | LegacyInputRecord)[];
+  legacyKnown?: LegacyKnown[];
+  legacyCoConsented?: ProjectedRelease[];
 }
 interface HolderRegistry {
-  version: 5;
+  version: 6;
   grants: Record<string, string>;
   withdrawn: string[];
   readers: Record<string, ReaderReleases>;
@@ -200,25 +205,36 @@ interface LegacyInputRecord {
   kind: string;
   digest: string;
 }
+interface ProjectedRelease {
+  records: {
+    person: string;
+    kind: string;
+    ordinal: number;
+    projection: string[];
+    fields: Record<string, string>;
+  }[];
+}
+type LegacyKnown = LegacyContribution | LegacyInputRecord | (ProjectedRelease & { person: string });
 type LegacyPopulationRelease =
   | { minimumPeople: number; contributors: string[][] }
   | { minimumPeople: number; rules: { contributions: LegacyContribution[]; sumFamily?: string }[] }
-  | { minimumPeople: number; rules: { records: LegacyInputRecord[] }[] };
+  | { minimumPeople: number; rules: ({ records: LegacyInputRecord[] } | ProjectedRelease)[] };
 type LegacyRegistry = Partial<Omit<HolderRegistry, "version" | "readers">> & {
   version?: 2;
   readers?: Record<string, { subjects: string[]; populations: LegacyPopulationRelease[] }>;
 };
 type EarlierRegistry = Omit<HolderRegistry, "version" | "readers"> & {
-  version: 3 | 4;
+  version: 3 | 4 | 5;
   readers: Record<
     string,
     {
-      known: (LegacyContribution | LegacyInputRecord)[];
+      known: LegacyKnown[];
+      coConsented?: ProjectedRelease[];
       populations: LegacyPopulationRelease[];
       excludedPeople?: string[];
       legacySubjects?: string[];
       legacyPopulations?: LegacyPopulationRelease[];
-      legacyKnown?: (LegacyContribution | LegacyInputRecord)[];
+      legacyKnown?: LegacyKnown[];
     }
   >;
 };
@@ -269,10 +285,10 @@ export class DatasetHolderState {
       | EarlierRegistry
       | LegacyRegistry
       | undefined;
-    if (current?.version === 5) return current;
-    if (current?.version === 3 || current?.version === 4) {
+    if (current?.version === 6) return current;
+    if (current?.version === 3 || current?.version === 4 || current?.version === 5) {
       const readers = Object.fromEntries(
-        Object.entries(current.readers).map(([reader, releases]) => [
+        Object.entries(current.readers).map(([reader, { coConsented, ...releases }]) => [
           reader,
           {
             ...releases,
@@ -282,14 +298,18 @@ export class DatasetHolderState {
               ...new Set([
                 ...(releases.legacySubjects ?? []),
                 ...releases.known.map(({ person }) => person),
+                ...(coConsented ?? []).flatMap(({ records }) =>
+                  records.map(({ person }) => person),
+                ),
               ]),
             ],
             legacyPopulations: [...(releases.legacyPopulations ?? []), ...releases.populations],
             legacyKnown: [...(releases.legacyKnown ?? []), ...releases.known],
+            ...(coConsented ? { legacyCoConsented: coConsented } : {}),
           },
         ]),
       );
-      return { ...current, version: 5, readers };
+      return { ...current, version: 6, readers };
     }
     const grants = { ...current?.grants };
     const legacySubjects = new Set(current?.legacySubjects);
@@ -322,7 +342,7 @@ export class DatasetHolderState {
       (state.domain[legacyGrantsKey] !== undefined ||
         (!current?.readers && queryAttempts.length > 0));
     return {
-      version: 5,
+      version: 6,
       grants,
       withdrawn: current?.version === 2 ? (current.withdrawn ?? []) : [],
       readers,
@@ -443,75 +463,8 @@ function queryRuleInputs(rule: DerivationRule): string[] {
     : ruleInputs(rule);
 }
 
-function projectedRecordKey(record: InputRecord, fields: string[]): string | undefined {
-  if (fields.some((field) => !Object.hasOwn(record.fields, field))) return undefined;
-  return JSON.stringify([
-    record.person,
-    record.kind,
-    fields.map((field) => [field, record.fields[field]]),
-  ]);
-}
-
-function inputRecordKey(record: InputRecord): string {
-  return JSON.stringify([projectedRecordKey(record, record.projection), record.ordinal]);
-}
-
-function projectionBatches(records: InputRecord[]): InputRecord[][] {
-  const batches = new Map<string, InputRecord[]>();
-  for (const record of records) {
-    const projection = JSON.stringify(record.projection);
-    const batch = batches.get(projection);
-    if (batch) batch.push(record);
-    else batches.set(projection, [record]);
-  }
-  return [...batches.values()];
-}
-
-/** A narrower projection may number occurrences differently in the same batch. */
-function projectRecords(records: InputRecord[], fields: string[]) {
-  const ordinals = new Map<string, number>();
-  return records.flatMap((record) => {
-    const key = projectedRecordKey(record, fields);
-    if (key === undefined) return [];
-    const ownProjection =
-      fields.length === record.projection.length &&
-      fields.every((field, index) => field === record.projection[index]);
-    const ordinal = ownProjection ? record.ordinal : (ordinals.get(key) ?? 0) + 1;
-    ordinals.set(key, ordinal);
-    return [{ record, key: JSON.stringify([key, ordinal]) }];
-  });
-}
-
-function recordClasses(batches: InputRecord[][]) {
-  const parents = new Map<string, string>();
-  const root = (key: string) => {
-    let parent = parents.get(key);
-    while (parent !== undefined && parent !== key) {
-      const next = parents.get(parent);
-      if (next !== undefined) parents.set(key, next);
-      key = parent;
-      parent = next;
-    }
-    return key;
-  };
-  const projections = new Map<string, string[]>();
-  for (const batch of batches) {
-    const fields = required(batch[0]).projection;
-    projections.set(JSON.stringify(fields), fields);
-  }
-  if (projections.size < 2) return inputRecordKey;
-  for (const fields of projections.values()) {
-    const matching = new Map<string, string>();
-    for (const batch of batches) {
-      for (const { record, key } of projectRecords(batch, fields)) {
-        const ownKey = inputRecordKey(record);
-        const match = matching.get(key);
-        if (match === undefined) matching.set(key, ownKey);
-        else parents.set(root(ownKey), root(match));
-      }
-    }
-  }
-  return (record: InputRecord) => root(inputRecordKey(record));
+function atomKey({ person, kind, contribution, ordinal }: InputAtom): string {
+  return JSON.stringify([person, kind, contribution, ordinal]);
 }
 
 type PopulationEvaluation = PopulationRuleRelease & { minimum: number };
@@ -525,47 +478,9 @@ function releaseGroups(
   const evaluations = populations.flatMap(({ minimumPeople, rules }) =>
     rules.map((rule) => ({ ...rule, minimum: minimumPeople })),
   );
-  const subjectBatches = subjectReleases.flatMap(({ records }) => projectionBatches(records));
-  const classOf = recordClasses([...evaluations.map(({ records }) => records), ...subjectBatches]);
-  const groups = recordGroups(evaluations, subjectReleases, classOf);
-
-  // Count and other narrower projections may connect two different versions of a
-  // value. Preserve distinctions visible to releases with that value's projection.
-  const byProjection = new Map<
-    string,
-    { populations: PopulationEvaluation[]; subjects: ReleaseCoverage[] }
-  >();
-  function forProjection(records: InputRecord[]) {
-    const projection = JSON.stringify(required(records[0]).projection);
-    const matching = byProjection.get(projection) ?? { populations: [], subjects: [] };
-    byProjection.set(projection, matching);
-    return matching;
-  }
-  for (const evaluation of evaluations) {
-    if (evaluation.records.length) forProjection(evaluation.records).populations.push(evaluation);
-  }
-  for (const records of subjectBatches) forProjection(records).subjects.push({ records });
-  for (const { populations, subjects } of byProjection.values()) {
-    if (!populations.length || populations.length + subjects.length < 2) continue;
-    const records = new Map(
-      [...populations, ...subjects].flatMap(({ records }) =>
-        records.map((record) => [inputRecordKey(record), record]),
-      ),
-    );
-    if (new Set([...records.values()].map(classOf)).size < records.size)
-      groups.push(...recordGroups(populations, subjects, inputRecordKey));
-  }
-  return groups;
-}
-
-function recordGroups(
-  evaluations: PopulationEvaluation[],
-  subjectReleases: ReleaseCoverage[],
-  classOf: (record: InputRecord) => string,
-) {
   const membership = new Map<string, number[]>();
   for (const [index, { records }] of [...evaluations, ...subjectReleases].entries()) {
-    for (const key of new Set(records.map(classOf))) {
+    for (const key of new Set(records.map(atomKey))) {
       const members = membership.get(key);
       if (members) members.push(index);
       else membership.set(key, [index]);
@@ -582,11 +497,10 @@ function recordGroups(
       );
     groupOf.set(key, signature);
   }
-  // Keep each evaluation's occurrence bag, even when a class contains several keys.
   return evaluations.flatMap((evaluation) => {
-    const grouped = new Map<string, InputRecord[]>();
+    const grouped = new Map<string, InputAtom[]>();
     for (const record of evaluation.records) {
-      const signature = required(groupOf.get(classOf(record)));
+      const signature = required(groupOf.get(atomKey(record)));
       const records = grouped.get(signature);
       if (records) records.push(record);
       else grouped.set(signature, [record]);
@@ -599,32 +513,25 @@ function recordGroups(
   });
 }
 
-function distinctPeople(records: InputRecord[]): Set<string> {
+function distinctPeople(records: InputAtom[]): Set<string> {
   return new Set(records.map(({ person }) => person));
 }
 
 function mergeReleases<T extends ReleaseCoverage>(releases: T[], additions: T[]): T[] {
-  // Retain supplemental digests and order, which can affect later projections.
   return [
     ...new Map([...releases, ...additions].map((release) => [digestOf(release), release])).values(),
   ];
 }
 
 function groupKnown(group: PopulationEvaluation, releases: SubjectRelease[]): boolean {
-  const { person, projection } = required(group.records[0]);
+  const { person } = required(group.records[0]);
   if (group.aggregate === "other" || group.records.some((record) => record.person !== person))
     return false;
-  const groupKeys = new Set(group.records.map(inputRecordKey));
+  const groupKeys = new Set(group.records.map(atomKey));
   return releases.some((release) => {
-    if (
-      release.person !== person ||
-      release.aggregate !== group.aggregate ||
-      release.field !== group.field ||
-      release.records.length !== group.records.length
-    )
-      return false;
-    const keys = new Set(projectRecords(release.records, projection).map(({ key }) => key));
-    return keys.size === release.records.length && [...groupKeys].every((key) => keys.has(key));
+    if (release.person !== person || release.aggregate !== group.aggregate) return false;
+    const knownKeys = new Set(release.records.map(atomKey));
+    return knownKeys.size === groupKeys.size && [...groupKeys].every((key) => knownKeys.has(key));
   });
 }
 
@@ -640,7 +547,7 @@ function releaseBasis(
     ...(releases.legacySubjects ?? []),
     ...(releases.excludedPeople ?? []),
   ]),
-  offered: InputRecord[][] = [],
+  offered: (input: RecordInput) => InputAtom[] = () => [],
 ) {
   const known = "known" in candidate ? [...releases.known, ...candidate.known] : releases.known;
   const subjectReleases = [...known, ...(releases.coConsented ?? [])];
@@ -670,16 +577,13 @@ function releaseBasis(
         remaining.push(group);
         continue;
       }
-      const fields = required(records[0]).projection;
-      const projection = JSON.stringify(fields);
-      let keys = offeredKeys.get(projection);
+      const input = JSON.stringify(group.input);
+      let keys = offeredKeys.get(input);
       if (!keys) {
-        keys = new Set(
-          offered.flatMap((batch) => projectRecords(batch, fields).map(({ key }) => key)),
-        );
-        offeredKeys.set(projection, keys);
+        keys = new Set(offered(group.input).map(atomKey));
+        offeredKeys.set(input, keys);
       }
-      if (!records.every((record) => keys.has(inputRecordKey(record)))) return undefined;
+      if (!records.every((record) => keys.has(atomKey(record)))) return undefined;
 
       for (const person of people) reliedOn.add(person);
       const person = required(records[0]).person;
@@ -688,8 +592,7 @@ function releaseBasis(
       const additiveOutput =
         group.output && (group.aggregate === "sum" || group.aggregate === "count");
       if (people.size === 1 && !excluded.has(person) && additiveOutput) {
-        const { aggregate, field } = group;
-        newlyKnown.push({ person, aggregate, field, records });
+        newlyKnown.push({ person, aggregate: group.aggregate, records });
       } else {
         newlyConsented.push({ records });
         for (const person of people) {
@@ -707,19 +610,16 @@ function releaseBasis(
   const knownCoConsents = newlyKnown.filter(({ person }) => !newlyExcluded.has(person));
   if (reliedOn.size) {
     const coConsentReleases = [...knownCoConsents, ...newlyConsented];
-    const covered = new Set(
-      coConsentReleases.flatMap(({ records }) => records.map(inputRecordKey)),
-    );
+    const covered = new Set(coConsentReleases.flatMap(({ records }) => records.map(atomKey)));
     const finalKnown = [...known, ...knownCoConsents];
-    // A co-consented release can refine another projection's groups. Check the
-    // history as it will be saved using only the co-consents already relied on.
+    // Check the history as it will be saved using only the co-consents already relied on.
     const finalGroups = releaseGroups(populations, [...subjectReleases, ...coConsentReleases]);
     if (
       finalGroups.some(
         (group) =>
           !groupKnown(group, finalKnown) &&
           !meetsMinimum(group) &&
-          group.records.some((record) => !covered.has(inputRecordKey(record))),
+          group.records.some((record) => !covered.has(atomKey(record))),
       )
     )
       return undefined;
@@ -732,40 +632,65 @@ function releaseBasis(
   };
 }
 
-function calculation(rule: DerivationRule): Omit<RuleRelease, "records"> {
+function calculation(rule: DerivationRule, kind: string): PopulationRuleRelease {
   const { params, template } = rule;
-  if ("field" in params)
-    return template === "count"
-      ? { aggregate: "count", field: null }
-      : {
-          aggregate: template === "min" || template === "max" ? template : "sum",
-          field: params.field,
-        };
-  // A population threshold may reveal information about its operand. A subject
-  // threshold releases just a boolean and cannot make the operand known.
-  if ("operator" in params && params.aggregate)
-    return { aggregate: params.aggregate, field: "value" };
-  return { aggregate: "value", field: "value" };
+  if (
+    template === "sum" ||
+    template === "count" ||
+    template === "min" ||
+    template === "max" ||
+    template === "annualise-consecutive-months"
+  ) {
+    const aggregate = template === "annualise-consecutive-months" ? "sum" : template;
+    return {
+      aggregate,
+      input: { kind, field: aggregate === "count" ? null : params.field, expandMonthly: true },
+      records: [],
+    };
+  }
+  // Population predicates can reveal information about their operands. Their
+  // Boolean subject answers do not make those operands known.
+  const aggregate =
+    "operator" in params && kind === params.input ? (params.aggregate ?? "value") : "value";
+  return {
+    aggregate,
+    input: { kind, field: aggregate === "count" ? null : "value", expandMonthly: false },
+    records: [],
+  };
 }
 
-function fieldsReadByKind(
-  releases: ReaderReleases,
-  inputs: { kind: string; rule: DerivationRule }[],
-) {
-  const fieldsByKind = new Map<string, Set<string>>();
-  const add = (kind: string, fields: string[]) => {
-    const existing = fieldsByKind.get(kind) ?? new Set<string>();
-    for (const field of fields) existing.add(field);
-    fieldsByKind.set(kind, existing);
-  };
-  for (const { records } of [
-    ...releases.populations.flatMap(({ rules }) => rules),
-    ...releases.known,
-    ...(releases.coConsented ?? []),
-  ])
-    for (const { kind, projection } of records) add(kind, projection);
-  for (const { kind, rule } of inputs) add(kind, ruleInputProjection(rule));
-  return fieldsByKind;
+function collectInputAtoms(
+  rows: readonly DatasetRow[],
+  { kind, field, expandMonthly }: RecordInput,
+  at: string,
+  rule?: DerivationRule,
+): InputAtom[] {
+  const records: InputAtom[] = [];
+  const ordinals = new Map<string, number>();
+  for (const { person, claims } of rows) {
+    for (const claim of claims) {
+      if (claim.claimType !== kind || !currentRuleInput(claim, at)) continue;
+      const asOf = typeof claim.asOf === "string" ? claim.asOf : at;
+      const statement = { ...claim, asOf };
+      const inputs = rule
+        ? ruleInputRecords(statement, rule)
+        : expandMonthly
+          ? ruleInputRows(statement)
+          : [statement];
+      for (const input of inputs) {
+        const value = field === null ? 1 : ruleInputValue(input, field);
+        // Qualitative operands in compound rules retain an opaque identity.
+        const contribution =
+          typeof value === "number" ? value : digestOf(value === undefined ? [] : [value]);
+        // Equal contributions fill the same numbered slots in any input order.
+        const key = JSON.stringify([person, contribution]);
+        const ordinal = (ordinals.get(key) ?? 0) + 1;
+        ordinals.set(key, ordinal);
+        records.push({ person, kind, contribution, ordinal });
+      }
+    }
+  }
+  return records;
 }
 
 function collectRuleRecords(
@@ -774,8 +699,6 @@ function collectRuleRecords(
   rows: readonly DatasetRow[],
   at: string,
   holder: string,
-  fieldsByKind: ReadonlyMap<string, Set<string>>,
-  coverInputKinds = false,
 ) {
   const leaves: PopulationRuleRelease[] = [];
   const evaluated = new Map<DerivationRule, RuleRelease>();
@@ -783,7 +706,7 @@ function collectRuleRecords(
     const cached = evaluated.get(rule);
     if (cached) return cached;
     // An invalid dependency cycle cannot supply records or pass evaluation.
-    const result: RuleRelease = { aggregate: "other", field: null, records: [] };
+    const result: RuleRelease = { aggregate: "other", records: [] };
     evaluated.set(rule, result);
     const { params } = rule;
     const kinds = [...new Set(queryRuleInputs(rule))].filter(
@@ -795,44 +718,16 @@ function collectRuleRecords(
         result.records.push(...collect(dependency).records);
         continue;
       }
-      const records: InputRecord[] = [];
-      const projection = ruleInputProjection(rule);
-      const fieldNames = fieldsByKind.get(kind) ?? projection;
-      const ordinals = new Map<string, number>();
-      if (rule.inputsFrom.includes(holder)) {
-        for (const { person, claims } of rows) {
-          for (const claim of claims) {
-            if (claim.claimType !== kind || !currentRuleInput(claim, at)) continue;
-            const asOf = typeof claim.asOf === "string" ? claim.asOf : at;
-            const statement = { ...claim, asOf };
-            const inputs =
-              coverInputKinds && "field" in params
-                ? ruleInputRows(statement)
-                : ruleInputRecords(statement, rule);
-            for (const input of inputs) {
-              const fields = Object.fromEntries(
-                Array.from(fieldNames, (name) => {
-                  const value = ruleInputField(statement, input, name);
-                  return [name, digestOf(value === undefined ? [] : [value])];
-                }),
-              );
-              const record = { person, kind, ordinal: 0, projection, fields };
-              const key = required(projectedRecordKey(record, projection));
-              record.ordinal = (ordinals.get(key) ?? 0) + 1;
-              ordinals.set(key, record.ordinal);
-              records.push(record);
-            }
-          }
-        }
-      }
-      const leaf = { ...calculation(rule), records };
+      const leaf = calculation(rule, kind);
+      if (rule.inputsFrom.includes(holder))
+        leaf.records = collectInputAtoms(rows, leaf.input, at, rule);
       const directAggregate = kinds.length === 1 && "field" in params;
       leaves.push({ ...leaf, output: directAggregate && rule === rules[0] });
-      if (directAggregate) Object.assign(result, leaf);
-      else result.records.push(...records);
+      if (directAggregate) result.aggregate = leaf.aggregate;
+      result.records.push(...leaf.records);
     }
     result.records = [
-      ...new Map(result.records.map((record) => [inputRecordKey(record), record])).values(),
+      ...new Map(result.records.map((record) => [atomKey(record), record])).values(),
     ];
     return result;
   };
@@ -1289,50 +1184,34 @@ export class LocalDatasetHolder {
       );
       const at = this.options.now();
       const inputTime = (asOf: unknown) => (typeof asOf === "string" ? asOf : at);
-      const gather = (releases: ReaderReleases) => {
-        const fieldsByKind = fieldsReadByKind(releases, leaves);
-        const coverage = collectRuleRecords(
-          reachable,
-          dependencyFor,
-          selected,
-          at,
-          this.options.identity,
-          fieldsByKind,
-        );
-        if (
-          !coverage.leaves.length ||
-          (g.type === "SubjectQueryGrant" &&
-            (selected.some((row) => row.person !== subject) ||
-              coverage.leaves.some(
-                ({ records }) =>
-                  !records.length || records.some(({ person }) => person !== subject),
-              )))
-        )
-          return undefined;
-        const candidate: ReleaseCandidate =
-          g.type === "SubjectQueryGrant"
-            ? { known: [{ person: subject, ...required(coverage.rules[0]) }] }
-            : { minimumPeople: g.minimumPeople, rules: coverage.leaves };
-        const offered = coConsents.flatMap(({ consent }) =>
-          collectRuleRecords(
-            reachable,
-            dependencyFor,
-            this.subjectRows(consent.subject),
-            at,
-            this.options.identity,
-            fieldsByKind,
-            true,
-          ).leaves.map(({ records }) => records),
-        );
-        return { candidate, offered, coverage };
-      };
-      const initial = gather(releases);
-      if (!initial) return required(release("disclosure", "prohibited"));
-      const checkBasis = (
-        registry: HolderRegistry,
-        releases: ReaderReleases,
-        { candidate, offered }: typeof initial,
-      ) => {
+      const coverage = collectRuleRecords(
+        reachable,
+        dependencyFor,
+        selected,
+        at,
+        this.options.identity,
+      );
+      if (
+        !coverage.leaves.length ||
+        (g.type === "SubjectQueryGrant" &&
+          (selected.some((row) => row.person !== subject) ||
+            coverage.leaves.some(
+              ({ records }) => !records.length || records.some(({ person }) => person !== subject),
+            )))
+      )
+        return required(release("disclosure", "prohibited"));
+      const candidate: ReleaseCandidate =
+        g.type === "SubjectQueryGrant"
+          ? { known: [{ person: subject, ...required(coverage.rules[0]) }] }
+          : { minimumPeople: g.minimumPeople, rules: coverage.leaves };
+      const offeredKinds = new Set(coverage.leaves.map(({ input }) => input.kind));
+      const offered = (input: RecordInput) =>
+        offeredKinds.has(input.kind)
+          ? coConsents.flatMap(({ consent }) =>
+              collectInputAtoms(this.subjectRows(consent.subject), input, at),
+            )
+          : [];
+      const checkBasis = (registry: HolderRegistry, releases: ReaderReleases) => {
         const basis = releaseBasis(
           releases,
           candidate,
@@ -1346,13 +1225,11 @@ export class LocalDatasetHolder {
         return { ...basis, charged };
       };
       const checkDisclosure = () => {
-        const checked = checkBasis(registry, releases, initial);
+        const checked = checkBasis(registry, releases);
         if (checked.refusal) return checked.refusal;
         if (
           g.type === "QueryGrant" &&
-          initial.coverage.leaves.some(
-            ({ records }) => distinctPeople(records).size < g.minimumPeople,
-          )
+          coverage.leaves.some(({ records }) => distinctPeople(records).size < g.minimumPeople)
         )
           return release("disclosure", "prohibited");
         release("disclosure");
@@ -1443,6 +1320,7 @@ export class LocalDatasetHolder {
         at,
         purpose: g.purpose,
         assurance: "by-source",
+        sumContributionsExactly: true,
       });
       if (!evaluated.ok) return required(release("evidence", evaluated.reason));
       // One source-private snapshot commitment, never per-person rows or identifiers.
@@ -1493,10 +1371,7 @@ export class LocalDatasetHolder {
       if (unavailable) return required(release("data-terms", unavailable));
       const historyRefusal = checkHistory(latestRegistry, latestReleases);
       if (historyRefusal) return historyRefusal;
-      // A concurrent release may add a field to the projections that history can compare.
-      const latestInputs = required(gather(latestReleases));
-      const { candidate } = latestInputs;
-      const checked = checkBasis(latestRegistry, latestReleases, latestInputs);
+      const checked = checkBasis(latestRegistry, latestReleases);
       if (checked.refusal) return checked.refusal;
       if ("known" in candidate && consent && capKey) {
         const committed = (latest.domain[key] as unknown as QueryState | undefined) ?? stored;

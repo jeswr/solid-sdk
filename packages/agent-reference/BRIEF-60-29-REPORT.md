@@ -1403,3 +1403,137 @@ regressions fail. Restoring grouping made both pass.
 
 The full workspace gate would invoke the trace-generating package build, so
 validation used the package compile command specified in the brief.
+
+
+## Contribution atoms (60-29j)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j) -->
+
+The holder records one atom per input occurrence. The atom consists of the person,
+input kind, numeric contribution and ordinal among equal contributions in that
+person and kind. The ordinal runs from one to the number of such inputs selected
+by the release. Exchange any two equal contributions and the evaluation still
+reads one copy of each ordinal with the same value. Two releases may therefore
+share those atoms regardless of which identical-valued physical records fill their
+slots. The atom set retains multiplicity and keeps different contributions distinct.
+The holder keeps a field selector on a population evaluation to check a co-consenter's
+current records of that kind against its historical atoms. Nonnumeric operands of
+compound rules retain one opaque operand identity.
+
+The membership partition puts each atom in exactly one group. An evaluation reads
+all the atoms in every group it intersects. Sum and count combine the group sums,
+with each count contribution equal to one. Min and max combine group extrema.
+Scaling applies a fixed factor to the sum. A compound calculation uses its leaf
+results. Dataset sums accumulate binary64 contributions exactly before rounding,
+so metadata or input ordering cannot change the numerical answer through rounding.
+The holder applies the largest relevant minimum to each population group, with the
+existing exceptions for exact known aggregates and relied-on co-consent. Subject
+answers and co-consented releases participate in the membership partition.
+
+Version 6 retains earlier release entries. Version 5 field-digest history cannot
+in general recover the consumed numbers. Readers with that population history fail
+closed. Earlier subject and co-consent entries still exclude their people from the
+minimum. DA-16 and its conformance entry reflect the new identity and the matching
+rule for known sets. DA-16 retains its limits for known value transformations and
+information conveyed by aggregate bounds.
+
+### DA-16 text before this change
+
+> - **DA-16. Mixing the two.** An *input record* is one occurrence of a record of
+>   one person that a rule reads, including records read through its dependencies.
+>   Each rule evaluation compares records under its own projection. The projection
+>   contains the aggregated field when read, the time used to filter the record, and
+>   the fields read by other filters or validity checks. The inputs to a count need
+>   no value field unless the calculation checks that field. Rule names and unread
+>   fields do not affect identity. An occurrence key contains the person, input
+>   kind, named field digests for the projection, and a stable ordinal starting at
+>   one among identical projected records of that person and kind. Duplicate records
+>   count separately. For each reader across all its datasets, the holder MUST
+>   durably record the population evaluations, their input occurrences with
+>   per-field digests, and their minimums. The current records carry digests for
+>   fields used by the current or earlier releases for that input kind, so that
+>   the holder can compare them under those projections. When releasing a
+>   subject-scoped answer, it MUST record the person, the set of occurrence keys,
+>   the aggregate and its field for the released value. It MUST also record the
+>   occurrences covered by each co-consented release.
+>
+>   Before grouping, the holder MUST merge keys of the same person and kind that
+>   have matching field digests and ordinals under a projection of an earlier or
+>   candidate release. It MUST take the transitive closure of these matches. Each
+>   class belongs to one person. The holder MUST preserve differences visible to
+>   evaluations sharing a projection when a narrower projection links distinct
+>   keys under that shared projection.
+
+### DA-16 text after this change
+
+> - **DA-16. Mixing the two.** An *input record* is one occurrence read by a rule,
+>   including through its dependencies. Its *contribution* is the number the
+>   calculation takes from the record. Count takes one. Sum, min, max and scaled
+>   sums take the selected numeric value before any scaling. The holder identifies
+>   each occurrence by an *atom* containing the person, the input kind, the
+>   contribution and its position among that person's records of that kind with
+>   the same contribution in the evaluation, numbered from one in canonical order.
+>   Filters determine which records enter an evaluation. Field names, dates,
+>   validity, units, identifiers and other metadata do not affect atom identity.
+>   Every duplicate still has its own position. The same atoms can occur in any
+>   release, including in both a count and a sum of ones. A nonnumeric operand of
+>   a compound rule uses the opaque identity of the operand in place of a number.
+>
+>   For each reader across all its datasets, the holder MUST durably record the
+>   population evaluations, their input atoms and their minimums. When releasing
+>   a subject-scoped answer, it MUST record the person, the set of atoms and the
+>   aggregate for the released value. It MUST also record the atoms covered by
+>   each co-consented release.
+
+### Regression coverage
+
+- Five versus nine records with different future expiries, dates inside one period,
+  currencies or units. Each variant tests both release orders.
+- A January sum followed by January–February after a prior count. Both a January
+  count and a January–February count permit the January sum and block the extension.
+- Count versus sum of ones over nested and overlapping cohorts. Other signed tests
+  cover matching known atoms across field names, co-consent checked with the historic
+  operand, order-independent sums and fail-closed version 5 history.
+- A seeded oracle generated 64 mixed count, sum and max histories with random date,
+  validity and currency filters. It enumerated alternative record multiplicities and
+  checked that the observed answers left each participating person's exact total and
+  count ambiguous in those histories. The fixtures give each batch at least two
+  records so alternatives preserve the contributor set. This tests membership-based
+  isolation within DA-16's limits. For example, a maximum at a known value floor or
+  a count of two with exactly two known contributors can disclose individual values
+  or counts through the bound alone.
+
+The earlier release outcomes from 60-29h and 60-29i still pass. These fixtures and
+assertions changed with the record model.
+
+- “Uses previously read fields to match two numeric projections” now checks that
+  equal contributions produce identical stored atoms across two fields. The old
+  assertion inspected the field digests on each occurrence.
+- “Checks each rule's input records in a compound answer” still checks both input
+  kinds and now compares their numerical atoms. Its old assertions required a
+  projection and four field digests per record.
+- “Merges mixed projections under count occurrence ordinals” now describes the
+  shared atoms of count and sum of ones. Its release assertions still pass.
+- The earlier generated oracle constructs atoms in place of field-digest fixtures.
+  The legacy rule-era history test expects registry version 6.
+
+| Temporary mutation | Signed test result |
+|---|---|
+| Add claim expiry to atom identity | The second count succeeded and failed the refusal assertion. |
+| Restore transitive matching through a count projection | The January–February regression failed at the expected January acceptance. The merge split the earlier count's group. |
+| Add a per-field discriminator to count identity | Both count-versus-sum-of-ones tests failed their refusal assertions. |
+
+Each mutation ran once and the source was restored after it.
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Package compile, typecheck and lint | Passed. The RDF pipeline reported zero failures and 215 allowlisted findings. |
+| Agent layer guard, schema export and `git diff --check` | Passed. |
+| No-trace-change replay | Passed. Both replays preserved traces, outlines and manifest rows and reported 298 runs, zero disagreements and five blocked paths. |
+| Trace generation | Exited zero with a 3 GB heap and wrote five traces. The trace and manifest paths were restored with the requested checkout and cleanup using a temporary copy of the read-only git index. |
+| Vitest | 421 tests passed across 14 files, one file at a time with one worker and a 2 GB heap. The signed dataset-query suite passed 152 tests and the release oracle passed five. |
+
+The full workspace gate invokes the trace-generating build. Validation used the
+package compile and checks specified in the brief.

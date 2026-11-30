@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
@@ -194,26 +195,9 @@ const timeOf = (row: unknown) => {
   return String(month ?? date ?? asOf ?? "");
 };
 
-/** Fields that affect a dataset calculation, with claim and row fields kept distinct. */
-export function ruleInputProjection(rule: DerivationRule): string[] {
-  const fields = ["claim.currency", "claim.validUntil"];
-  const { params } = rule;
-  if (!("field" in params)) fields.push("row.value");
-  else {
-    if (rule.template !== "count") fields.push(`row.${params.field}`);
-    fields.push("period-time");
-  }
-  return [...new Set(fields)].sort();
-}
-
-export function ruleInputField(
-  statement: Readonly<Record<string, unknown>>,
-  input: unknown,
-  field: string,
-): unknown {
-  if (field === "period-time") return timeOf(input);
-  if (field.startsWith("claim.")) return statement[field.slice("claim.".length)];
-  return inputRow(input)[field.slice("row.".length)];
+/** Read the operand selected by an aggregate rule. */
+export function ruleInputValue(input: unknown, field: string): unknown {
+  return inputRow(input)[field];
 }
 
 const periodTime = (value: string, end = false) =>
@@ -264,6 +248,30 @@ export function contributesRuleInput(
   return ruleInputRecords(statement, rule).length > 0;
 }
 
+/** Add binary64 values in units of the smallest subnormal, then round once. */
+function exactSum(values: number[]): number {
+  const bits = new DataView(new ArrayBuffer(8));
+  const hiddenBit = 1n << 52n;
+  let total = 0n;
+  for (const value of values) {
+    bits.setFloat64(0, value);
+    const binary = bits.getBigUint64(0);
+    const exponent = (binary >> 52n) & 0x7ffn;
+    const fraction = binary & (hiddenBit - 1n);
+    const units = exponent ? (hiddenBit | fraction) << (exponent - 1n) : fraction;
+    total += binary >> 63n ? -units : units;
+  }
+  const magnitude = total < 0n ? -total : total;
+  const shift = BigInt(Math.max(0, magnitude.toString(2).length - 53));
+  let rounded = magnitude >> shift;
+  if (shift > 0n) {
+    const remainder = magnitude - (rounded << shift);
+    const half = 1n << (shift - 1n);
+    if (remainder > half || (remainder === half && (rounded & 1n) !== 0n)) rounded++;
+  }
+  return (total < 0n ? -1 : 1) * Number(rounded) * 2 ** (Number(shift) - 1074);
+}
+
 /** Called only with the runtime's memory. Unadmitted or foreign-task items are never inputs. */
 export function evaluateRule(options: {
   rules: readonly DerivationRule[];
@@ -275,6 +283,7 @@ export function evaluateRule(options: {
   at: string;
   purpose: string;
   assurance?: "recomputed" | "by-source" | "attested";
+  sumContributionsExactly?: boolean;
   recordAt?: string;
   attestedDerivers?: readonly { deriver: string; rule: string; purposes: readonly string[] }[];
   sources?: Readonly<Record<string, string>>;
@@ -282,6 +291,12 @@ export function evaluateRule(options: {
 }): DerivedResult {
   const { rules, memory, task, subject, deriver, at, purpose } = options;
   validateRules(rules);
+  // Dataset answers must depend on the contribution multiset, even when
+  // floating-point rounding would make summation depend on statement order.
+  const sum = (numbers: number[]) =>
+    options.sumContributionsExactly && numbers.every(Number.isFinite)
+      ? exactSum(numbers)
+      : numbers.reduce((total, value) => total + value, 0);
   const seen = new Set<string>();
   const evaluate = (id: string, depth: number): DerivedResult => {
     const r = rules.find((candidate) => candidate.id === id || candidate.output === id);
@@ -380,7 +395,7 @@ export function evaluateRule(options: {
             ? p.aggregate === "count"
               ? numbers.length
               : p.aggregate === "sum"
-                ? numbers.reduce((a, b) => a + b, 0)
+                ? sum(numbers)
                 : p.aggregate === "min"
                   ? Math.min(...numbers)
                   : Math.max(...numbers)
@@ -396,7 +411,7 @@ export function evaluateRule(options: {
           ? allRows
           : statements?.flatMap((statement) => ruleInputRecords(statement, r));
       const numeric =
-        r.template === "count" ? undefined : rows?.map((row) => inputRow(row)[p.field]);
+        r.template === "count" ? undefined : rows?.map((row) => ruleInputValue(row, p.field));
       const currency = new Set(statements?.map((s) => s.currency).filter((c) => c !== undefined));
       const dates = rows?.map((row) =>
         row && typeof row === "object" && !Array.isArray(row)
@@ -437,7 +452,7 @@ export function evaluateRule(options: {
         if (r.template === "count") value = rows?.length;
         else if (r.template === "min") value = Math.min(...ns);
         else if (r.template === "max") value = Math.max(...ns);
-        else value = ns.reduce((a, b) => a + b, 0) * ("months" in p ? 12 / p.months : 1);
+        else value = sum(ns) * ("months" in p ? 12 / p.months : 1);
       }
     }
     seen.delete(r.id);

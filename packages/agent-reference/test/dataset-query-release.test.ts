@@ -1,11 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 import { expect, it } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
-import { ruleInputField, ruleInputProjection, ruleSchema } from "../src/derive/rules.js";
 import { releaseAllowed } from "../src/mechanisms/dataset-query.js";
 
 type History = Parameters<typeof releaseAllowed>[0];
@@ -13,7 +12,7 @@ type Candidate = Parameters<typeof releaseAllowed>[1];
 type InputRecord = History["populations"][number]["rules"][number]["records"][number];
 type RecordValue = { person: string; kind: string; period: number; value: number };
 type Evaluation = { aggregate: "sum" | "max" | "count"; reads: number[]; minimum: number };
-type Observation = ({ subject: Evaluation } | { evaluations: Evaluation[] }) & { unit?: string };
+type Observation = { subject: Evaluation } | { evaluations: Evaluation[] };
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Missing record or fixture value");
@@ -23,34 +22,15 @@ function required<T>(value: T | undefined): T {
 function candidateFor(universe: RecordValue[], observation: Observation): Candidate {
   const evaluation = ({ aggregate, reads }: Evaluation) => {
     const ordinals = new Map<string, number>();
-    const rule = ruleSchema.parse({
-      id: "urn:rule",
-      output: "answer",
-      inputsFrom: ["urn:holder"],
-      template: aggregate,
-      params: {
-        input: "X",
-        field: "value",
-        period: { start: "2026-01", end: "2026-02" },
-        completeness: "complete",
-      },
-    });
     const records = reads.map((index): InputRecord => {
-      const { person, kind, period, value } = required(universe[index]);
-      const claim = { value, date: `2026-0${period}-01`, unit: observation.unit };
-      const projection = ruleInputProjection(rule);
-      const fields = Object.fromEntries(
-        projection.map((field) => {
-          const value = ruleInputField(claim, claim, field);
-          return [field, digestOf(value === undefined ? [] : [value])];
-        }),
-      );
-      const projected = JSON.stringify([person, kind, fields]);
-      const ordinal = (ordinals.get(projected) ?? 0) + 1;
-      ordinals.set(projected, ordinal);
-      return { person, kind, ordinal, projection, fields };
+      const { person, kind, value } = required(universe[index]);
+      const contribution = aggregate === "count" ? 1 : value;
+      const key = JSON.stringify([person, kind, contribution]);
+      const ordinal = (ordinals.get(key) ?? 0) + 1;
+      ordinals.set(key, ordinal);
+      return { person, kind, contribution, ordinal };
     });
-    return { aggregate, field: aggregate === "count" ? null : "value", records };
+    return { aggregate, records };
   };
   return "subject" in observation
     ? {
@@ -63,7 +43,14 @@ function candidateFor(universe: RecordValue[], observation: Observation): Candid
       }
     : {
         minimumPeople: required(observation.evaluations[0]).minimum,
-        rules: observation.evaluations.map(evaluation),
+        rules: observation.evaluations.map((rule) => ({
+          ...evaluation(rule),
+          input: {
+            kind: required(universe[required(rule.reads[0])]).kind,
+            field: rule.aggregate === "count" ? null : "value",
+            expandMonthly: true,
+          },
+        })),
       };
 }
 
@@ -311,7 +298,6 @@ it("allows no below-minimum isolation across generated multiset histories", () =
       const subject = required(people[random(people.length)]);
       const kind = random(2) ? "X" : "Y";
       const periods = required([[1], [2], [1, 2]][random(3)]);
-      const unit = `export-${i}`;
       const multiset = (indices: number[]) =>
         indices.flatMap((index) =>
           index === duplicateOf && random(2) ? [index, duplicate] : [index],
@@ -322,7 +308,6 @@ it("allows no below-minimum isolation across generated multiset histories", () =
         if (selected.length)
           observations.push({
             subject: { aggregate: pickAggregate(), reads: selected, minimum: 0 },
-            unit,
           });
       } else {
         const cohort = people.filter(() => random(5) !== 0);
@@ -337,7 +322,7 @@ it("allows no below-minimum isolation across generated multiset histories", () =
             }),
           )
           .filter(({ reads }) => reads.length > 0);
-        if (evaluations.length) observations.push({ evaluations, unit });
+        if (evaluations.length) observations.push({ evaluations });
       }
     }
 
@@ -398,5 +383,135 @@ it("allows no below-minimum isolation across generated multiset histories", () =
   expect(releasedDuplicates).toBeGreaterThan(0);
   expect(checkedMaxHistories).toBeGreaterThan(0);
   expect(releasedSubjects).toBeGreaterThan(0);
+  expect(refused).toBeGreaterThan(0);
+});
+
+type RecordBatch = RecordValue & {
+  date: number;
+  validUntil: number;
+  currency: string;
+  copies: number;
+};
+type PopulationProbe = {
+  aggregate: Evaluation["aggregate"];
+  cohort: string[];
+  periods: number[];
+  cutoff: number;
+  at: number;
+  currency: string;
+};
+
+function probeReads(probe: PopulationProbe, record: RecordBatch): boolean {
+  return (
+    probe.cohort.includes(record.person) &&
+    probe.periods.includes(record.period) &&
+    record.date <= probe.cutoff &&
+    record.validUntil > probe.at &&
+    record.currency === probe.currency
+  );
+}
+
+function probeValue(probe: PopulationProbe, batches: RecordBatch[]): number {
+  const inputs = batches.filter((batch) => probeReads(probe, batch));
+  if (probe.aggregate === "max") return Math.max(...inputs.map(({ value }) => value));
+  return inputs.reduce(
+    (total, { value, copies }) => total + (probe.aggregate === "count" ? 1 : value) * copies,
+    0,
+  );
+}
+
+it("finds alternative individual totals and counts for generated mixed releases by brute force", () => {
+  let seed = 0x6029b;
+  const random = (range: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % range;
+  };
+  const people = ["A", "B", "C", "D"];
+  const cohorts = [["A", "B"], ["C", "D"], ["A", "B", "C"], ["B", "C", "D"], people];
+  let mixed = 0;
+  let refused = 0;
+  for (let trial = 0; trial < 64; trial++) {
+    const batches = [1, 2].flatMap((period) => {
+      const value = period === 1 ? 1 : 2 + random(8);
+      const date = 2 + random(24);
+      const validUntil = 1 + random(3);
+      const currency = random(2) === 0 ? "USD" : "EUR";
+      return people.map(
+        (person): RecordBatch => ({
+          person,
+          kind: "X",
+          period,
+          value,
+          date,
+          validUntil,
+          currency,
+          copies: 2 + random(2),
+        }),
+      );
+    });
+    const universe = batches.flatMap((batch) => Array.from({ length: batch.copies }, () => batch));
+    const history: History = { known: [], populations: [] };
+    const released: PopulationProbe[] = [];
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const aggregate = required((["sum", "count", "max"] as const)[attempt % 3]);
+      const period = aggregate === "count" ? 1 : 1 + random(2);
+      const { currency } = required(batches.find((batch) => batch.period === period));
+      const probe: PopulationProbe = {
+        aggregate,
+        cohort: attempt < 3 ? people : required(cohorts[random(cohorts.length)]),
+        periods: aggregate !== "count" && random(3) === 0 ? [1, 2] : [period],
+        cutoff: attempt < 3 ? 31 : 8 + random(24),
+        at: attempt < 3 ? 0 : random(3),
+        currency,
+      };
+      const reads = universe.flatMap((record, i) => (probeReads(probe, record) ? [i] : []));
+      if (!reads.length) continue;
+      const candidate = candidateFor(universe, { evaluations: [{ aggregate, reads, minimum: 2 }] });
+      if (!("rules" in candidate)) throw new Error("Expected a population candidate");
+      if (releaseAllowed(history, candidate)) {
+        history.populations.push(candidate);
+        released.push(probe);
+      } else refused++;
+    }
+    if (new Set(released.map(({ aggregate }) => aggregate)).size === 3) mixed++;
+
+    // Each batch has at least two records, so transferring one copy preserves
+    // the people who contributed and avoids inferring counts from a known floor.
+    // Search alternative snapshots using only the numeric answers as constraints.
+    const expected = released.map((probe) => probeValue(probe, batches));
+    const alternatives = batches.flatMap((_, from) =>
+      batches.flatMap((_, to) => {
+        if (from === to) return [];
+        const world = batches.map((batch, i) => ({
+          ...batch,
+          copies: batch.copies + Number(i === to) - Number(i === from),
+        }));
+        return released.every((probe, i) => probeValue(probe, world) === expected[i])
+          ? [world]
+          : [];
+      }),
+    );
+    for (const probe of released) {
+      for (const person of probe.cohort) {
+        const own = (world: RecordBatch[]) =>
+          world.filter((batch) => batch.person === person && probeReads(probe, batch));
+        if (!own(batches).length) continue;
+        const count = (world: RecordBatch[]) =>
+          own(world).reduce((n, batch) => n + batch.copies, 0);
+        const sum = (world: RecordBatch[]) =>
+          own(world).reduce((n, batch) => n + batch.value * batch.copies, 0);
+        const context = JSON.stringify({ trial, person, probe, released });
+        expect(
+          alternatives.some((world) => count(world) !== count(batches)),
+          context,
+        ).toBe(true);
+        expect(
+          alternatives.some((world) => sum(world) !== sum(batches)),
+          context,
+        ).toBe(true);
+      }
+    }
+  }
+  expect(mixed).toBe(64);
   expect(refused).toBeGreaterThan(0);
 });

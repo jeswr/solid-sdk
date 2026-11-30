@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
@@ -1503,14 +1504,8 @@ it.each([
     const primaryInputs = [0, 1, 2].map((i) => ({
       person: person(i),
       kind: sum.params.input,
+      contribution: (i + 1) * 10,
       ordinal: 1,
-      projection: ["claim.currency", "claim.validUntil", "period-time", "row.value"],
-      fields: {
-        "claim.currency": expect.stringMatching(/^sha-256:[a-f0-9]{64}$/),
-        "claim.validUntil": expect.stringMatching(/^sha-256:[a-f0-9]{64}$/),
-        "period-time": expect.stringMatching(/^sha-256:[a-f0-9]{64}$/),
-        "row.value": expect.stringMatching(/^sha-256:[a-f0-9]{64}$/),
-      },
     }));
     const secondInputs = secondInput.map((i) => ({
       ...required(primaryInputs[i]),
@@ -1760,7 +1755,7 @@ it.each([
   ["count", 50, 2],
   ["max", 50, 20],
   ["min", 5, 10],
-] as const)("uses the %s projection when an export relabels units and adds a record", async (template, extra, firstValue) => {
+] as const)("uses %s contributions when an export relabels units and adds a record", async (template, extra, firstValue) => {
   const f = await sumFixture([[0, 1]]);
   const makeExport = (unit: string): DatasetRow[] =>
     f.options.rows.map((row) => ({
@@ -1784,7 +1779,104 @@ it.each([
   expectSum(await f.population(0, 2, relabelled, rule), firstValue);
 });
 
-it("merges mixed projections under count occurrence ordinals", async () => {
+it.each([
+  ["validUntil", "2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"],
+  ["date", "2026-11-02", "2026-11-18"],
+  ["currency", "USD", "EUR"],
+  ["unit", "hours", "minutes"],
+] as const)("refuses counts of five and nine across exports that change %s", async (field, before, after) => {
+  for (const expandedFirst of [false, true]) {
+    const f = await sumFixture(
+      [
+        [0, 1],
+        [0, 1, 2],
+      ],
+      {
+        extraRecords: [0, 0, 1, 2, 2, 2].map((person) => ({ person, value: 10 })),
+      },
+    );
+    const exportRows = (annotation: string) =>
+      f.options.rows.map((row) => ({
+        ...row,
+        claims: row.claims.map((claim) => ({ ...claim, [field]: annotation })),
+      }));
+    const narrow = new LocalDatasetHolder({ ...f.options, rows: exportRows(before) });
+    const wide = new LocalDatasetHolder({
+      ...f.options,
+      dataset: "urn:expanded",
+      rows: exportRows(after),
+    });
+    const count = periodRule(f.sum, "2026-11", "2026-11", "count");
+    const releases = [
+      { cohort: 0, holder: narrow, value: 5 },
+      { cohort: 1, holder: wide, value: 9 },
+    ];
+    if (expandedFirst) releases.reverse();
+    const first = required(releases[0]);
+    const second = required(releases[1]);
+    expectSum(await f.population(first.cohort, 2, first.holder, count), first.value);
+    expect(await f.population(second.cohort, 2, second.holder, count)).toEqual(ruleNotAccepted);
+  }
+});
+
+it.each([
+  ["2026-01", 2],
+  ["2026-02", 3],
+] as const)("refuses a January–February sum after a count through %s and a January sum", async (end, countValue) => {
+  const f = await sumFixture([[0, 1]], {
+    date: "2026-01-01",
+    extraRecord: { person: 0, value: 7, date: "2026-02-01" },
+  });
+  const count = periodRule(f.sum, "2026-01", end, "count");
+  const january = periodRule(f.sum, "2026-01", "2026-01");
+  const both = periodRule(f.sum, "2026-01", "2026-02");
+  expectSum(await f.population(0, 2, f.service, count), countValue);
+  expectSum(await f.population(0, 2, f.service, january), 30);
+  expect(await f.population(0, 2, f.service, both)).toEqual(ruleNotAccepted);
+});
+
+it("sums the same contribution atoms across exports despite cancellation", async () => {
+  const f = await sumFixture([[0, 1, 2, 3, 4]]);
+  const values = [Number.MAX_VALUE, -Number.MAX_VALUE, 1, Number.MAX_VALUE, -Number.MAX_VALUE];
+  const view = (dataset: string, order: number[]) =>
+    new LocalDatasetHolder({
+      ...f.options,
+      dataset,
+      rows: order.map((i) => {
+        const row = required(f.options.rows[i]);
+        return {
+          ...row,
+          claims: row.claims.map((claim) => ({
+            ...claim,
+            value: required(values[i]),
+            note: dataset,
+          })),
+        };
+      }),
+    });
+  expectSum(await f.population(0, 2, view("urn:forward", [0, 1, 2, 3, 4])), 1);
+  expectSum(await f.population(0, 2, view("urn:reverse", [4, 3, 2, 1, 0])), 1);
+});
+
+it("compares a count with a sum of ones over a wider cohort", async () => {
+  const f = await sumFixture([
+    [0, 1],
+    [0, 1, 2],
+  ]);
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    rows: f.options.rows.map((row) => ({
+      ...row,
+      claims: row.claims.map((claim) => ({ ...claim, weight: 1 })),
+    })),
+  });
+  const count = periodRule(f.sum, "2026-11", "2026-11", "count");
+  const sum = { ...f.sum, params: { ...f.sum.params, field: "weight" } };
+  expectSum(await f.population(0, 2, service, count), 2);
+  expect(await f.population(1, 2, service, sum)).toEqual(ruleNotAccepted);
+});
+
+it("shares count atoms with an all-ones field", async () => {
   const f = await sumFixture(
     [
       [0, 1],
@@ -1809,7 +1901,7 @@ it("merges mixed projections under count occurrence ordinals", async () => {
   expect(await f.population(1, 2, service, f.sum)).toEqual(ruleNotAccepted);
 });
 
-it("uses previously read fields to match two numeric projections", async () => {
+it("matches equal contributions across two numeric fields", async () => {
   const f = await sumFixture([
     [0, 1],
     [0, 2],
@@ -1828,12 +1920,56 @@ it("uses previously read fields to match two numeric projections", async () => {
   ).populations;
   const value = required(first).rules[0];
   const units = required(second).rules[0];
-  expect(required(value).records[0]?.projection).toContain("row.value");
-  expect(required(units).records[0]?.projection).toContain("row.unit");
-  expect(required(units).records[0]?.fields).toHaveProperty(["row.value"]);
+  expect(required(value).records).toEqual(required(units).records);
+  expect(required(units).records).toEqual(
+    [10, 20].map((contribution, i) => ({
+      contribution,
+      person: person(i),
+      kind: f.sum.params.input,
+      ordinal: 1,
+    })),
+  );
 });
 
-it("keeps changes to a numeric projection visible after a count release", async () => {
+it("recognizes a known sum when another field supplied the same atoms", async () => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [0, 1],
+  ]);
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    rows: f.options.rows.map((row) => ({
+      ...row,
+      claims: row.claims.map((claim) => ({ ...claim, other: required(claim.value) })),
+    })),
+  });
+  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
+  expectSum(await f.subject(2, undefined, service, other), 30);
+  expectSum(await f.population(0, 2, service), 60);
+  expectSum(await f.population(1, 2, service), 30);
+});
+
+it("uses the historical aggregate's operand to check current co-consented inputs", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    rows: f.options.rows.map((row, i) => ({
+      ...row,
+      claims: row.claims.map((claim) => ({
+        ...claim,
+        other: i === 0 ? required(claim.value) : 50,
+      })),
+    })),
+  });
+  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
+  expectSum(await f.population(0, 2, service), 30);
+  const consent = await f.sumConsent(1, { rules: [digestOf(other)] });
+  expectSum(await f.subject(0, [consent], service, other), 10);
+  expect(consentSpend(service, consent)).toEqual({ count: 1 });
+  expectSum(await f.population(0, 2, service), 30);
+});
+
+it("keeps changes to a numeric contribution visible after a count release", async () => {
   const f = await sumFixture([[0, 1]]);
   const count = periodRule(f.sum, "2026-11", "2026-11", "count");
   const rows = structuredClone(f.options.rows) as DatasetRow[];
@@ -2116,7 +2252,7 @@ it("preserves rule-era history and refuses both grants when it cannot recover in
     ruleNotAccepted,
   );
   expect(f.options.holderState.load()).toMatchObject({
-    version: 5,
+    version: 6,
     grants: registry.grants,
     readers: {
       "urn:reader": {
@@ -2158,6 +2294,46 @@ it("retains version 4 history and refuses releases without projection or multipl
     excludedPeople: [person(1)],
     legacyPopulations: old,
     legacyKnown: [record],
+  });
+});
+
+it("retains version 5 release records and refuses queries without contribution atoms", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const store = f.options.holderState.store;
+  const state = store.load();
+  const record = (i: number) => ({
+    person: person(i),
+    kind: f.sum.params.input,
+    ordinal: 1,
+    projection: ["row.value"],
+    fields: { "row.value": digestOf([(i + 1) * 10]) },
+  });
+  const old = [
+    {
+      minimumPeople: 2,
+      rules: [{ aggregate: "sum", field: "value", records: [record(0), record(1)] }],
+    },
+  ];
+  const known = [{ person: person(0), ...required(old[0]?.rules[0]), records: [record(0)] }];
+  const coConsented = [{ records: [record(1)] }];
+  state.domain["dataset-holder:urn:holder"] = {
+    version: 5,
+    grants: {},
+    withdrawn: [],
+    readers: {
+      "urn:reader": { known, populations: old, coConsented, excludedPeople: [person(1)] },
+    },
+  };
+  store.save(state);
+  expect(await f.population(0)).toEqual(ruleNotAccepted);
+  expect(await f.subject(0)).toEqual(ruleNotAccepted);
+  expect(f.options.holderState.load().readers["urn:reader"]).toMatchObject({
+    known: [],
+    populations: [],
+    legacySubjects: [person(0), person(1)],
+    legacyPopulations: old,
+    legacyKnown: known,
+    legacyCoConsented: coConsented,
   });
 });
 
