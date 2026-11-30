@@ -106,6 +106,8 @@ export class Engine {
   #questionChat?: string;
   #writes: Promise<void> = Promise.resolve();
   #chatHandover = false;
+  #handoverDecision?: Promise<void>;
+  #liveTurn = false;
   #directProjections = 0;
   #run = new AbortController();
   #chatContext?: ChatContext;
@@ -143,17 +145,17 @@ export class Engine {
         return;
       }
       this.#host = host;
+      let flushedWrites: Promise<void> | undefined;
       const flushChat = async (signal: AbortSignal) => {
         // The window saves chat after receiving a checkpoint from the worker.
         if (this.#chatSaveFailed) this.#saveChat();
-        let writes: Promise<void>;
         do {
-          writes = this.#writes;
-          await writes;
+          flushedWrites = this.#writes;
+          await flushedWrites;
           signal.throwIfAborted();
-        } while (writes !== this.#writes);
+        } while (flushedWrites !== this.#writes);
         if (this.#chatSaveFailed) throw new Error(CHAT_HANDOVER_FAILED);
-        // Fence writes before the worker can receive the acknowledgement.
+        // Freeze new edits and turns. An existing turn can still project its result.
         this.#chatHandover = true;
         signal.addEventListener(
           "abort",
@@ -163,8 +165,33 @@ export class Engine {
           { once: true },
         );
       };
-      if ("compactTrace" in host) host.beforeTabHandover(flushChat);
-      else host.beforeTabHandover(flushChat, (suspended) => this.#directProjections > suspended);
+      const confirmChat = (signal: AbortSignal) => {
+        // A live model can still produce text without sending anything to the worker.
+        if (this.#liveTurn || flushedWrites !== this.#writes) return false;
+        signal.throwIfAborted();
+        this.#handoverDecision = new Promise<void>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              this.#handoverDecision = undefined;
+              this.#update({ handoverPending: false });
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        this.#update({ handoverPending: true });
+        return true;
+      };
+      if ("compactTrace" in host) host.beforeTabHandover(flushChat, confirmChat);
+      else
+        host.beforeTabHandover(
+          async (signal) => {
+            await flushChat(signal);
+            return confirmChat(signal);
+          },
+          (suspended) => this.#directProjections > suspended,
+        );
       this.#unsubscribe = host.subscribe(() => {
         this.#trace = undefined;
         this.#sync();
@@ -288,19 +315,14 @@ export class Engine {
     if (this.#closed || (!change && !kid)) return this.#writes;
     const context = this.#chatContext;
     this.#writes = this.#writes.then(async () => {
+      if (this.#handoverDecision) await this.#handoverDecision;
       if (context !== this.#chatContext) return;
       const state = this.#state;
       const patch = change?.(state);
       if (change && !patch) return;
       const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
       let saveFailed = this.#chatSaveFailed;
-      if (
-        kid &&
-        owner !== undefined &&
-        !this.#chatHandover &&
-        this.#host?.readOnly === false &&
-        this.#storage.saveChat
-      ) {
+      if (kid && owner !== undefined && this.#host?.readOnly === false && this.#storage.saveChat) {
         try {
           await withChatSaveDeadline(async (signal) => {
             await this.#storage.saveChat?.(
@@ -684,8 +706,16 @@ export class Engine {
   setLiveAvailable(liveAvailable: boolean) {
     this.#update({ liveAvailable });
   }
-  setWorking(working: boolean) {
-    this.#update({ working });
+  beginTurn(live: boolean): boolean {
+    if (this.#chatHandover) return false;
+    this.#liveTurn = live;
+    this.#update({ working: true });
+    return true;
+  }
+
+  endTurn(signal: AbortSignal) {
+    this.#liveTurn = false;
+    if (!signal.aborted) this.#update({ working: false });
   }
   get signal() {
     return this.#run.signal;

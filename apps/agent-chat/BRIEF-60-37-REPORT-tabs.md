@@ -357,3 +357,93 @@ Playwright remains for the lead.
   All 283 tests in 16 files passed in 836.80 seconds. V8 reported 92.31% statements
   (2836/3072), 87.18% branches (2020/2317), 96.54% functions (754/781), and
   95.77% lines (2564/2677). All configured thresholds passed.
+
+## Review round 4
+
+### sst-ans.66
+
+- **Live reply after the chat acknowledgment.** Open at
+  `src/engine/engine.ts:299` on the starting checkout. The first acknowledgment
+  froze all chat saves, and completion of a window-side model sample did not
+  change the worker's sequence. The window could display the answer while leaving
+  it out of IndexedDB. The first acknowledgment now freezes new edits and turns
+  while letting an existing turn save its reply. Before confirming the transfer,
+  the window checks that the chat queue still matches the acknowledged queue and
+  that a live turn cannot produce another reply. A busy window refuses the
+  transfer. The requester can renew its request after the turn finishes. The
+  regression resolves a hidden owner's sampler just after the acknowledgment and
+  checks that both tabs display the reply. Before the fix, the new owner restored
+  only the prompt. [Window](src/engine/engine.ts#L149) ·
+  [Regression](test/tab-takeover.test.ts#L679)
+- **Visible verification sheet reopens after the chat acknowledgment.** Open at
+  `src/engine/host/host.ts:505`. The worker decided whether to release while the
+  sheet update was still queued behind the acknowledgment. The worker now asks
+  the window to confirm after acknowledging the chat. The window checks its own
+  current presence. It postpones new sheets after confirmation until the worker
+  announces the outcome. The worker still checks its sequence before release.
+  The worker regression queues the reopening behind the acknowledgment and checks
+  that the owner keeps the lock until the sheet closes. It failed before the fix
+  because the lock was released. The App regression checks that a sheet cannot
+  reopen during final confirmation and reappears when confirmation ends. It also
+  failed before the fix. [Protocol](src/engine/worker/serve.ts#L220) ·
+  [Window](src/engine/worker/proxy.ts#L127) ·
+  [Worker regression](test/tab-takeover.test.ts#L203) ·
+  [App regression](test/tab-handover-ui.test.ts#L10)
+- **Failed checkpoint read in a queued owner.** Open at
+  `src/engine/host/host.ts:1507`. Refresh consumed the read failure and halted the
+  host without publishing a new view or releasing the Web Lock. The failed grant
+  now publishes a local reload notice, clears the in-memory owner generation and
+  releases the lock. A queued peer can restore the session. The regression closes
+  the old owner, fails the first queued tab's checkpoint read and verifies that the
+  next tab restores the same key and mandate. Before the fix, the failed tab kept
+  its previous view without a notice. [Host](src/engine/host/host.ts#L346) ·
+  [Regression](test/tab-takeover.test.ts#L238)
+
+### sst-ans.67
+
+- **Generation conflicts escape the retry limit.** Open at
+  `src/engine/host/host.ts:671`. The conflict branch discarded the signed draft
+  and immediately continued, bypassing the shared retry count. Both storage
+  conflicts and I/O failures now consume the same three retries for read-only
+  Stop. A conflict rereads control and signs for the new revision. Other write
+  failures reuse the draft. The regression advances the revision with real owner
+  checkpoints and checks four attempts, fresh signatures, delays of 25, 50 and
+  100 ms, and the final “Stop could not be saved. Please try again.” notice.
+  It observed six attempts before the fix. [Host](src/engine/host/host.ts#L662) ·
+  [Regression](test/stop-write-retry.test.ts#L186)
+- **Preservation regression bypasses IndexedDB.** The coverage gap was open at
+  `test/stop-write-retry.test.ts:121`. The test replaced `queueStop` with an
+  immediate rejection. It now uses the real IndexedDB adapter and aborts each
+  transaction after the control row is staged. It checks the retry boundaries,
+  signed instruction reuse, unchanged checkpoint, and the chats, Activity and
+  signed records after the owner reloads. The strengthened test passed against
+  the existing adapter and failed when the transaction abort handler was temporarily
+  changed to resolve the staged result. The adapter already rejected correctly.
+  [Regression](test/stop-write-retry.test.ts#L104)
+
+### Cross-lane edits
+
+- `src/engine/host/host.ts` handles handover confirmation, the queued-grant failure
+  and Stop retry. `src/engine/worker/{protocol,proxy,serve}.ts` carry the confirmation.
+- `src/engine/session.ts` tracks the live turn through its last chat projection.
+  `src/ui/App.tsx` gates sheets during confirmation and shows the failed restore notice.
+- `test/host-persist.test.ts` uses the staged IndexedDB double moved into
+  `test/helpers/staged-indexed-db.ts`. Its checkpoint tests share the double with
+  the Stop abort regression.
+
+### Round 4 verification
+
+Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` exited 0. Biome checked 64 files and reported zero errors and
+  seven existing warnings, six in `src/styles.css` and one in `test/trace.test.ts`.
+  The error-level check passed on all 14 changed TypeScript files.
+- `pnpm run typecheck` exited 0 with zero diagnostics.
+- The focused run passed all 30 tests in three files in 43.33 seconds.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` exited 0.
+  All 288 tests in 17 files passed in 835.95 seconds. V8 reported 92.28% statements
+  (2896/3138), 87.05% branches (2057/2363), 96.56% functions (758/785) and
+  95.86% lines (2619/2732). All configured thresholds passed.
+- `git diff --check` passed.
+
+Playwright remains for the lead.

@@ -112,7 +112,8 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
     | {
         id: number;
         through: number;
-        finish: (ok: boolean) => void;
+        confirming: boolean;
+        finish: (status: "ready" | "busy" | "failed") => void;
       }
     | undefined;
   const verifications = new Map<number, (result: AuthorizationResult) => void>();
@@ -143,15 +144,16 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
         const host = await opening;
         host.beforeTabHandover(
           (signal) =>
-            new Promise<void>((resolve, reject) => {
+            new Promise<boolean>((resolve, reject) => {
               const id = ++flushId;
               const through = sequence;
               chatFlush = {
                 id,
                 through,
-                finish: (ok) => {
-                  if (ok) resolve();
-                  else reject(new Error(CHAT_HANDOVER_FAILED));
+                confirming: false,
+                finish: (status) => {
+                  if (status === "failed") reject(new Error(CHAT_HANDOVER_FAILED));
+                  else resolve(status === "ready");
                 },
               };
               signal.addEventListener(
@@ -191,7 +193,7 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
       if (command === "close") {
         closing = true;
         unsubscribe?.();
-        chatFlush?.finish(false);
+        chatFlush?.finish("failed");
         chatFlush = undefined;
         for (const complete of verifications.values()) complete({ status: "cancelled" });
         verifications.clear();
@@ -216,9 +218,16 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
 
   endpoint.addEventListener("message", ({ data }) => {
     if (data.type === "chat-flushed") {
-      if (chatFlush?.id === data.id) {
-        chatFlush.finish(data.ok);
+      if (chatFlush?.id === data.id && !chatFlush.confirming) {
+        if (sequence !== chatFlush.through) chatFlush.finish("busy");
+        else if (!data.ok) chatFlush.finish("failed");
+        else {
+          chatFlush.confirming = true;
+          endpoint.postMessage({ type: "confirm-chat-flush", id: data.id });
+        }
       }
+    } else if (data.type === "chat-confirmed") {
+      if (chatFlush?.id === data.id && chatFlush.confirming) chatFlush.finish(data.status);
     } else if (data.type === "tab") {
       void opening?.then(
         (host) => host.updateTab(data.hidden, data.verificationOpen, data.takeOver),

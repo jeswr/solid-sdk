@@ -23,6 +23,7 @@ export class Session {
     signal: AbortSignal,
     task: (tools: ReturnType<Engine["tools"]>) => Promise<unknown>,
     takeInstruction?: () => string | undefined,
+    live = false,
   ): Promise<void> {
     const { engine } = this;
     const run = this.#queue.then(async () => {
@@ -30,7 +31,7 @@ export class Session {
       const state = engine.getState();
       if (signal.aborted || state.readOnly || state.stopped || state.needsSetup || state.pending)
         return;
-      engine.setWorking(true);
+      if (!engine.beginTurn(live)) return;
       try {
         let complete!: () => void;
         const stopped = new Promise<void>((resolve) => {
@@ -47,7 +48,7 @@ export class Session {
       } catch (error) {
         if (!signal.aborted && !(error instanceof StoppedError)) engine.reportError(error);
       } finally {
-        if (!signal.aborted) engine.setWorking(false);
+        engine.endTurn(signal);
         await engine.flushPersistence();
       }
     });
@@ -109,6 +110,7 @@ export class Session {
           await engine.recordInstruction(instruction);
       },
       takeInstruction,
+      !!live,
     );
   }
 

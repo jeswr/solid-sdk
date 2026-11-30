@@ -2,8 +2,15 @@
 import { expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
-import type { PeerEvent, SessionPeers } from "../src/engine/storage.js";
+import {
+  type EngineStorage,
+  GenerationConflict,
+  indexedDbEngineStorage,
+  type PeerEvent,
+  type SessionPeers,
+} from "../src/engine/storage.js";
 import { sessionStorage } from "./helpers/session-storage.js";
+import { idbKeyRange, stagedIndexedDb } from "./helpers/staged-indexed-db.js";
 
 const STOP_ERROR = "Stop could not be saved. Please try again.";
 
@@ -15,8 +22,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture() {
-  const store = sessionStorage();
+function fixture(store: EngineStorage = sessionStorage()) {
   const queueStop = vi.fn(store.queueStop);
   const loadControl = vi.fn(store.loadControl);
   const load = vi.fn(store.load);
@@ -96,7 +102,18 @@ it("clears working when the owner's Stop write fails after aborting a turn", asy
 });
 
 it("keeps a paid order's chat, Activity and signed records when all Stop writes fail", async () => {
-  const f = fixture();
+  const firstWrite = deferred();
+  const abortStop = vi.fn();
+  const db = stagedIndexedDb<{ stops?: readonly string[] }>({
+    beforeFinish(writes) {
+      if (!writes.get("engine-control")?.stops?.length) return;
+      abortStop();
+      firstWrite.resolve();
+      return false;
+    },
+  });
+  vi.stubGlobal("IDBKeyRange", idbKeyRange);
+  const f = fixture(indexedDbEngineStorage(true, db));
   const owner = f.open(true);
   let reader: Session | undefined;
   let reloaded: Session | undefined;
@@ -117,11 +134,6 @@ it("keeps a paid order's chat, Activity and signed records when all Stop writes 
     reader = f.open(false);
     await reader.engine.ready;
     expect(reader.engine.getState().readOnly).toBe(true);
-    const firstWrite = deferred();
-    f.storage.queueStop.mockImplementation(async () => {
-      firstWrite.resolve();
-      throw new DOMException("I/O fault", "UnknownError");
-    });
     f.storage.loadControl.mockClear();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -133,6 +145,7 @@ it("keeps a paid order's chat, Activity and signed records when all Stop writes 
         expect(f.storage.queueStop).toHaveBeenCalledTimes(attempts);
         await vi.advanceTimersByTimeAsync(1);
         expect(f.storage.queueStop).toHaveBeenCalledTimes(++attempts);
+        expect(abortStop).toHaveBeenCalledTimes(attempts);
       }
       await stop;
     } finally {
@@ -166,6 +179,48 @@ it("keeps a paid order's chat, Activity and signed records when all Stop writes 
     await reader?.engine.close();
     await reloaded?.engine.close();
     await owner.engine.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("backs off and reports Stop failure after four checkpoint generation conflicts", async () => {
+  const store = sessionStorage();
+  const f = fixture(store);
+  const owner = await EngineHost.open(f.options(true));
+  const reader = f.open(false);
+  const conflicts: GenerationConflict[] = [];
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  try {
+    await owner.setMandate(owner.mandateDraft(), authorize);
+    await reader.engine.ready;
+    expect(reader.engine.getState().readOnly).toBe(true);
+    const { generation: firstGeneration } = await store.loadControl();
+    timers.mockClear();
+    f.storage.queueStop.mockImplementation(async (instruction, generation) => {
+      // A real owner checkpoint advances the revision between the reader's read and write.
+      if (conflicts.length < 5) await owner.recordInstruction("Save an owner checkpoint");
+      try {
+        return await store.queueStop(instruction, generation);
+      } catch (error) {
+        if (error instanceof GenerationConflict) conflicts.push(error);
+        throw error;
+      }
+    });
+    await reader.engine.stop();
+    expect(f.storage.queueStop).toHaveBeenCalledTimes(4);
+    expect(conflicts).toHaveLength(4);
+    expect(timers.mock.calls.map(([, delay]) => delay)).toEqual([25, 50, 100]);
+    const writes = f.storage.queueStop.mock.calls;
+    expect(new Set(writes.map(([signature]) => signature)).size).toBe(4);
+    expect(writes.map(([, generation]) => generation)).toEqual(
+      [0, 1, 2, 3].map((offset) => firstGeneration + offset),
+    );
+    expect(reader.engine.getState()).toMatchObject({ stopped: false, storageNotice: STOP_ERROR });
+    expect((await store.loadControl()).stops).toEqual([]);
+  } finally {
+    timers.mockRestore();
+    await reader.engine.close();
+    await owner.close();
   }
 });
 

@@ -37,7 +37,10 @@ export class WorkerHost {
   #catalogue!: Catalogue;
   #failure?: Error;
   #flushBeforeYield?: (signal: AbortSignal) => Promise<void>;
-  #chatFlush?: { id: number; controller: AbortController };
+  #confirmBeforeYield?: (signal: AbortSignal) => boolean;
+  #chatFlush?: { id: number; through: number; controller: AbortController };
+  #visibleVerification = false;
+  #presenceRevision = 0;
 
   private constructor(
     private readonly endpoint: ClientEndpoint,
@@ -107,7 +110,7 @@ export class WorkerHost {
     if (message.type === "flush-chat") {
       this.#chatFlush?.controller.abort();
       const controller = new AbortController();
-      this.#chatFlush = { id: message.id, controller };
+      this.#chatFlush = { id: message.id, through: message.through, controller };
       const ok = await Promise.resolve()
         .then(async () => {
           if (this.#sequence !== message.through) return false;
@@ -119,6 +122,27 @@ export class WorkerHost {
         .catch(() => false);
       if (!controller.signal.aborted)
         this.endpoint.postMessage({ type: "chat-flushed", id: message.id, ok });
+      return;
+    }
+    if (message.type === "confirm-chat-flush") {
+      const flush = this.#chatFlush;
+      if (flush?.id !== message.id) return;
+      const { signal } = flush.controller;
+      const revision = this.#presenceRevision;
+      let status: Extract<ToHost, { type: "chat-confirmed" }>["status"] = "busy";
+      try {
+        if (
+          this.#sequence === flush.through &&
+          !this.#visibleVerification &&
+          this.#confirmBeforeYield?.(signal) !== false &&
+          this.#presenceRevision === revision
+        )
+          status = "ready";
+      } catch {
+        status = "failed";
+      }
+      if (!signal.aborted)
+        this.endpoint.postMessage({ type: "chat-confirmed", id: message.id, status });
       return;
     }
     if (message.type === "flush-chat-done") {
@@ -302,12 +326,21 @@ export class WorkerHost {
   }
 
   updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
+    const visibleVerification = !hidden && verificationOpen;
+    if (visibleVerification !== this.#visibleVerification) {
+      this.#visibleVerification = visibleVerification;
+      this.#presenceRevision++;
+    }
     if (!this.#failure)
       this.endpoint.postMessage({ type: "tab", hidden, verificationOpen, takeOver });
   }
 
-  beforeTabHandover(flush: (signal: AbortSignal) => Promise<void>): void {
+  beforeTabHandover(
+    flush: (signal: AbortSignal) => Promise<void>,
+    confirm?: (signal: AbortSignal) => boolean,
+  ): void {
     this.#flushBeforeYield = flush;
+    this.#confirmBeforeYield = confirm;
   }
 
   resume(authorize = this.authorize) {

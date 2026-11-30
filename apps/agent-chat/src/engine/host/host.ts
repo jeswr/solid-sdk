@@ -165,6 +165,7 @@ const NOTICE =
 const APPROVAL_DURATION = 5 * 60_000;
 const INTERRUPTED = "A task was interrupted when the page reloaded.";
 const READ_ONLY = "The shopping session is open in another tab.";
+const RESTORE_FAILED = "The saved session could not be loaded. Reload to try again.";
 const STOP_WRITE_BACKOFF = [25, 50, 100];
 const EMPTY_TRACE: TraceCheckpoint = { events: [], dropped: 0, step: 0, steps: {} };
 
@@ -230,7 +231,7 @@ export class EngineHost {
   #yielding = false;
   #handoverSignal?: AbortSignal;
   #requestedYield?: TakeoverRequest;
-  #flushBeforeYield?: (signal: AbortSignal) => Promise<void>;
+  #flushBeforeYield?: (signal: AbortSignal) => Promise<boolean>;
   #ready = false;
   #halted = false;
   #stopped = false;
@@ -342,30 +343,38 @@ export class EngineHost {
     host.#observe(saved);
     host.#peers = options.peers ?? browserPeers(demo);
     try {
-      const restoreOwner = (opening = false) =>
+      const restoreOwner = (grant: "initial" | "queued") =>
         host.#serial(async () => {
           if (host.#closed) return;
-          host.#ownerGeneration = await host.#storage?.acquireOwnership();
-          host.#writer = true;
-          await host.#refresh(true, true, opening);
+          try {
+            host.#ownerGeneration = await host.#storage?.acquireOwnership();
+            host.#writer = true;
+            await host.#refresh(true, true, grant);
+          } catch (error) {
+            if (grant === "initial") throw error;
+            // A failed read is local to this tab. Let a queued peer try the saved session.
+            host.#writer = false;
+            host.#ownerGeneration = undefined;
+            host.#halted = host.#stopped = true;
+            host.#discard();
+            host.#notices.add(RESTORE_FAILED);
+            host.#peers?.close?.();
+            host.#publish();
+          }
         });
       host.#peers.listen(() => {
         if (!host.#closed) void host.#serial(() => host.#refresh()).catch(() => undefined);
       });
       const acquire = await host.#peers.acquire(
         () => {
-          void restoreOwner().catch(() => {
-            void host.#halt();
-            host.#peers?.close?.();
-            host.#publish();
-          });
+          void restoreOwner("queued");
         },
         (request) => {
           host.#requestedYield = request;
           host.reconsiderTabHandover();
         },
       );
-      if (acquire) await restoreOwner(true);
+      if (acquire) await restoreOwner("initial");
       return host;
     } catch (error) {
       await host.close();
@@ -471,7 +480,7 @@ export class EngineHost {
   }
 
   beforeTabHandover(
-    flush: (signal: AbortSignal) => Promise<void>,
+    flush: (signal: AbortSignal) => Promise<boolean>,
     hasPendingCall?: (suspendedVerifications: number) => boolean,
   ): void {
     this.#flushBeforeYield = flush;
@@ -501,7 +510,13 @@ export class EngineHost {
       const controller = new AbortController();
       this.#handoverSignal = controller.signal;
       try {
-        if (this.#flushBeforeYield) await withChatSaveDeadline(this.#flushBeforeYield, controller);
+        const ready =
+          this.#flushBeforeYield &&
+          (await withChatSaveDeadline(this.#flushBeforeYield, controller));
+        if (ready === false) {
+          if (this.#requestedYield === request) this.#requestedYield = undefined;
+          return;
+        }
         if (!request.isCurrent() || !this.#canYield(1)) return;
         this.#requestedYield = undefined;
         this.#notices.delete(CHAT_HANDOVER_FAILED);
@@ -668,11 +683,8 @@ export class EngineHost {
         await storage.queueStop(attempt.instruction, attempt.generation);
         break;
       } catch (error) {
-        if (error instanceof GenerationConflict) {
-          attempt = undefined;
-          continue;
-        }
-        if (!retryWrites) throw error;
+        if (error instanceof GenerationConflict) attempt = undefined;
+        else if (!retryWrites) throw error;
         const backoff = STOP_WRITE_BACKOFF[failures++];
         if (backoff === undefined)
           throw new Error("Stop could not be saved. Please try again.", { cause: error });
@@ -1315,7 +1327,7 @@ export class EngineHost {
           if (error instanceof GenerationConflict) return await this.#writeError(error);
           if (!this.#storage) throw error;
           let recovered: T | undefined;
-          await this.#refresh(true, false, false, async () => {
+          await this.#refresh(true, false, undefined, async () => {
             if (onFailure && !this.stopped && !(error instanceof MandateChanged))
               recovered = await onFailure(error);
           });
@@ -1485,7 +1497,7 @@ export class EngineHost {
   async #refresh(
     force = false,
     reportInterrupted = true,
-    opening = false,
+    grant?: "initial" | "queued",
     afterRollback?: () => Promise<void>,
   ): Promise<void> {
     if (this.#closed || !this.#storage) return;
@@ -1504,7 +1516,8 @@ export class EngineHost {
             return;
           if (this.#writer) saved = await this.#storage.load();
         }
-      } catch {
+      } catch (error) {
+        if (grant === "queued") throw error;
         await this.#halt();
         return;
       }
@@ -1515,7 +1528,7 @@ export class EngineHost {
         this.#peers?.close?.();
       } else if (!force && saved.generation === this.#generation) return;
       const reset =
-        !opening &&
+        grant !== "initial" &&
         saved.generation > 0 &&
         saved.snapshot === undefined &&
         !saved.invalid &&
@@ -1538,6 +1551,7 @@ export class EngineHost {
         return;
       } catch (error) {
         if (error instanceof GenerationConflict) continue;
+        if (grant === "queued") throw error;
         await this.#halt();
         return;
       }

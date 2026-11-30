@@ -200,6 +200,69 @@ it("keeps the requester read-only while the visible owner has an open verificati
   }
 });
 
+it("keeps the lock when the visible owner reopens a sheet after acknowledging the chat flush", async () => {
+  const f = fixture();
+  const flushDone = deferred();
+  let reopened = false;
+  try {
+    const owner = await f.open(
+      true,
+      undefined,
+      (message) => {
+        if (message.type === "chat-flushed" && message.ok && !reopened) {
+          reopened = true;
+          // Both messages go through the port with the sheet update behind the ack.
+          queueMicrotask(() => presence(owner, false, true));
+        }
+      },
+      (message) => {
+        if (message.type === "flush-chat-done") flushDone.resolve();
+      },
+    );
+    const follower = await f.open();
+    presence(owner, false);
+    presence(follower, false, false, true);
+    await flushDone.promise;
+    expect(reopened).toBe(true);
+    expect(f.released).not.toHaveBeenCalled();
+    expect(owner.readOnly).toBe(false);
+    expect(follower.readOnly).toBe(true);
+
+    presence(owner, false);
+    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+  } finally {
+    await f.close();
+  }
+});
+
+it("publishes a queued owner's checkpoint read failure and releases its lock", async () => {
+  const storage = sessionStorage();
+  const load = vi.fn(storage.load);
+  const f = fixture({ ...storage, load });
+  try {
+    const owner = await f.open();
+    await owner.setMandate(await owner.mandateDraft());
+    const kid = owner.deviceKid;
+    const failed = await f.open();
+    const next = await f.open();
+    expect(failed.readOnly && next.readOnly).toBe(true);
+
+    load.mockRejectedValueOnce(new DOMException("I/O fault", "UnknownError"));
+    await owner.close();
+    // This query waits behind the queued owner's restore.
+    await failed.exportRecords();
+    expect(failed.notices).toContain("The saved session could not be loaded. Reload to try again.");
+    expect(failed.readOnly && failed.halted && failed.stopped).toBe(true);
+    expect(failed.ownerGeneration).toBeUndefined();
+    await vi.waitFor(() => expect(next.readOnly).toBe(false));
+    expect(f.released).toHaveBeenCalledTimes(2);
+    expect(next.deviceKid).toBe(kid);
+    expect(next.hasMandate).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 it.each([
   true,
   false,
@@ -610,6 +673,56 @@ it("does not save a New chat click after the outgoing window acknowledges its fl
     allowLateWrite.resolve();
     await f.close();
     await Promise.all([owner.engine.close(), follower?.engine.close()]);
+  }
+});
+
+it("hands over a hidden owner's live reply that arrives just after the chat flush ack", async () => {
+  const f = fixture();
+  const sampling = deferred();
+  const reply = deferred();
+  const acknowledged = deferred();
+  const answer = "I have finished checking the catalogue.";
+  const owner = f.session((message) => {
+    if (message.type === "chat-flushed" && message.ok) {
+      reply.resolve();
+      acknowledged.resolve();
+    }
+  });
+  let follower: Session | undefined;
+  let turn: Promise<void> | undefined;
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), authorize);
+    owner.enableLive(async () => {
+      sampling.resolve();
+      await reply.promise;
+      return { text: answer };
+    });
+    owner.engine.setCore("live");
+    turn = owner.send("Check the catalogue");
+    await sampling.promise;
+    await owner.engine.flushPersistence();
+    owner.engine.updateTab(true, true);
+    follower = f.session();
+    await follower.engine.ready;
+    follower.engine.updateTab(false, false, true);
+    await acknowledged.promise;
+    await turn;
+    const message = expect.objectContaining({ type: "text", role: "agent", text: answer });
+    expect(owner.engine.getState().chats.flatMap(({ messages }) => messages)).toContainEqual(
+      message,
+    );
+
+    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    expect(follower.engine.getState().chats.flatMap(({ messages }) => messages)).toContainEqual(
+      message,
+    );
+  } finally {
+    reply.resolve();
+    await turn;
+    await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
   }
 });
 

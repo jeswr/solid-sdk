@@ -13,10 +13,10 @@ const TAKEOVER_LEASE_MS = 2_000;
 export const CHAT_HANDOVER_FAILED = "The outgoing tab could not save its chat.";
 export const IN_MEMORY = "This session will not be kept.";
 
-export async function withChatSaveDeadline(
-  save: (signal: AbortSignal) => Promise<void>,
+export async function withChatSaveDeadline<T>(
+  save: (signal: AbortSignal) => Promise<T>,
   controller = new AbortController(),
-): Promise<void> {
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -26,7 +26,7 @@ export async function withChatSaveDeadline(
     }, CHAT_SAVE_TIMEOUT_MS);
   });
   try {
-    await Promise.race([save(controller.signal), deadline]);
+    return await Promise.race([save(controller.signal), deadline]);
   } finally {
     clearTimeout(timer);
   }

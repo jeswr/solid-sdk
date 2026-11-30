@@ -25,6 +25,7 @@ export type ToHost =
   | Call
   | { type: "tab"; hidden: boolean; verificationOpen: boolean; takeOver?: boolean }
   | { type: "chat-flushed"; id: number; ok: boolean }
+  | { type: "chat-confirmed"; id: number; status: "ready" | "busy" | "failed" }
   | { type: "verification"; id: number; result: AuthorizationResult };
 
 export interface Failure {
@@ -40,6 +41,7 @@ export type HostOutput =
 export type FromHost =
   | (HostOutput & { sequence: number })
   | { type: "flush-chat"; id: number; through: number }
+  | { type: "confirm-chat-flush"; id: number }
   | { type: "flush-chat-done"; id: number }
   | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> };
 
