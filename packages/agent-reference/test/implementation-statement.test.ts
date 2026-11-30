@@ -458,6 +458,144 @@ it("concludes an unreconcilable conversation effect under a stop and sends its r
   expect(execute).toHaveBeenCalledOnce();
 });
 
+/**
+ * An effect left `attempting` on an agreed conversation that still owes the peer a final
+ * receipt (re-review 2: an owed receipt must always end in a defined state).
+ */
+async function owedReceipt(
+  f: Awaited<ReturnType<typeof controlsFixture>>,
+  id: string,
+  extra: Parameters<Awaited<ReturnType<typeof controlsFixture>>["make"]>[0] = {},
+) {
+  const taskId = `${id}:task`;
+  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }], ...extra });
+  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
+  const result = await runtime.runTask({
+    taskId,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: taskId,
+        parameters: {},
+      },
+    },
+  });
+  expect(result.effect?.status).toBe("attempting");
+  await runtime.close();
+  const state = f.store.load();
+  state.effects[id] = {
+    ...required(state.effects[id]),
+    conversation,
+    receiptSent: false,
+    attempts: 3,
+  };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "agreed",
+    requiredOutcomes: ["self"],
+  };
+  f.store.save(state);
+  return conversation;
+}
+
+const undeliverable = (f: Awaited<ReturnType<typeof controlsFixture>>) =>
+  f.ledger.entries().filter(({ record }) => record.type === "receipt-undeliverable");
+
+it("records once an owed receipt whose failed release closed its conversation", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:flush-failure-effect";
+  const conversation = await owedReceipt(f, id);
+  const reconcile = vi.fn(async () => ({ conclusion: "not-executed" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute: vi.fn(), reconcile }] });
+  // The second record-mirror flush of the receipt fails, after the final not-executed receipt
+  // has moved the conversation to `failed` (re-review 2, High).
+  const outbound = (
+    runtime as unknown as { outbound: { ensureRecord(key: string): Promise<boolean> } }
+  ).outbound;
+  const ensureRecord = outbound.ensureRecord.bind(outbound);
+  const flushes = new Map<string, number>();
+  const flush = vi.spyOn(outbound, "ensureRecord").mockImplementation(async (key) => {
+    const n = (flushes.get(key) ?? 0) + 1;
+    flushes.set(key, n);
+    return n === 2 ? false : ensureRecord(key);
+  });
+  expect(await runtime.reconcile()).toMatchObject({
+    disposition: "rejected",
+    reason: "record-unavailable",
+    outbound: [],
+  });
+  flush.mockRestore();
+  const saved = f.store.load();
+  expect(saved.conversations[conversation]?.phase).toBe("failed");
+  expect(saved.effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+    receiptSent: false,
+  });
+  // The receipt can no longer be sent; recovery records that instead of dropping it.
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(required(undeliverable(f)[0]).record).toMatchObject({
+    effect: id,
+    conversation,
+    phase: "failed",
+    outcome: "not-executed",
+  });
+  expect(f.store.load().effects[id]).toMatchObject({
+    receiptSent: false,
+    receiptDisposition: "conversation-closed",
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  expect(reconcile).toHaveBeenCalledOnce();
+});
+
+it("records once an owed receipt whose conversation expired idle before recovery", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:idle-expiry-effect";
+  const limits = { conversationTtlMs: 60_000 };
+  const conversation = await owedReceipt(f, id, { limits });
+  const runtime = await f.make({ effects: [], limits });
+  // Under a stop the conclusion is saved and the receipt stays owed.
+  await runtime.stop(await f.instruction("stop", 1));
+  expect(await runtime.reconcile()).toMatchObject({ disposition: "local", outbound: [] });
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "uncertain",
+    receiptSent: false,
+  });
+  f.advance(120_000);
+  await runtime.resume(await f.instruction("resume", 2));
+  // Opening new work expires the idle conversation before recovery runs.
+  await f.start(runtime);
+  expect(f.store.load().conversations[conversation]?.phase).toBe("expired");
+  const recovered = await runtime.reconcile();
+  expect(recovered.outbound.filter((m) => m.conversation === conversation)).toEqual([]);
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(required(undeliverable(f)[0]).record).toMatchObject({
+    effect: id,
+    conversation,
+    phase: "expired",
+    outcome: "uncertain",
+  });
+  expect(f.store.load().effects[id]).toMatchObject({
+    receiptSent: false,
+    receiptDisposition: "conversation-closed",
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+});
+
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {
   const f = await controlsFixture();
   const runtime = await f.make();

@@ -18,8 +18,12 @@ import {
 
 const MAX_ID = 512;
 
-/** The first millisecond clock tick at or after a valid, explicitly offset ISO instant. */
-export function instantClockTick(value: string): number {
+/**
+ * The first millisecond clock tick at or after a valid, explicitly offset ISO instant.
+ * Anything that is not a string is not an instant: NaN, never a throw (fail closed).
+ */
+export function instantClockTick(value: unknown): number {
+  if (typeof value !== "string") return NaN;
   const match =
     /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match || match[0] !== value) return NaN;
@@ -35,9 +39,9 @@ export function instantClockTick(value: string): number {
  * Exact nanoseconds since the epoch of a valid, explicitly offset ISO instant, or undefined.
  * Unlike a millisecond clock tick, it keeps two sub-millisecond instants distinct.
  */
-export function instantNanoseconds(value: string): bigint | undefined {
+export function instantNanoseconds(value: unknown): bigint | undefined {
   const tick = instantClockTick(value);
-  if (!Number.isFinite(tick)) return undefined;
+  if (typeof value !== "string" || !Number.isFinite(tick)) return undefined;
   const fraction = /\.(\d{1,9})(?:Z|[+-]\d{2}:\d{2})$/.exec(value)?.[1] ?? "";
   const below = BigInt(fraction.slice(3).padEnd(6, "0"));
   // The clock tick rounds a sub-millisecond remainder up; take that rounding back.
@@ -45,23 +49,23 @@ export function instantNanoseconds(value: string): bigint | undefined {
 }
 
 /** Whether instant `a` is strictly before instant `b`; false unless both are valid. */
-export function instantBefore(a: string | undefined, b: string | undefined): boolean {
+export function instantBefore(a: unknown, b: unknown): boolean {
   const x = a === undefined ? undefined : instantNanoseconds(a);
   const y = b === undefined ? undefined : instantNanoseconds(b);
   return x !== undefined && y !== undefined && x < y;
 }
 
 /** Whether instant `a` is at or before instant `b`; false unless both are valid. */
-export function instantAtOrBefore(a: string | undefined, b: string | undefined): boolean {
+export function instantAtOrBefore(a: unknown, b: unknown): boolean {
   return instantBefore(a, b) || (a !== undefined && b !== undefined && sameInstant(a, b));
 }
 
-function sameInstant(a: string, b: string): boolean {
+function sameInstant(a: unknown, b: unknown): boolean {
   const x = instantNanoseconds(a);
   return x !== undefined && x === instantNanoseconds(b);
 }
 
-export function isIsoInstant(value: string): boolean {
+export function isIsoInstant(value: unknown): boolean {
   return Number.isFinite(instantClockTick(value));
 }
 

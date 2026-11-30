@@ -245,3 +245,95 @@ rebuilt that order from the receipt dataset without checking it.
 - `node scripts/check-no-trace-change.mjs` passed (295 runs, 0 disagree, 5 blocked; traces,
   outlines and manifest rows preserved).
 - Biome at error level on the eight changed TypeScript files and `git diff --check` are clean.
+
+### Re-review 2 (`728-small-fixes-gpt-review-2.md`)
+
+I fixed only the High and the Low finding, as asked. The settlement and conversation instant
+comparisons and the duplicate-announcement ordering are left alone; they are tracked as beads
+sst-ans.142 and sst-ans.143.
+
+#### High: a failed release can strand an owed receipt
+
+**Verified.** In the non-pointer path of `prepareRelease`, the conversation transition is saved
+before the second record-mirror flush (`ensureRecord`). With a final not-executed receipt,
+the transition moves the conversation to `failed`. If the flush then fails, `emit` throws
+before the receipt is published, and `exclusive()` persists both the `failed` conversation and
+the concluded effect with `receiptSent: false`. The `recover()` receipt branch requires a
+non-terminal owner, so the receipt was skipped silently on every later recovery. An idle expiry
+between the conclusion save and recovery strands the receipt in the same way.
+
+**Chosen: an explicit, recorded disposition, not a staged transition.**
+- Staging would change when the conversation is saved for every non-pointer message. It would
+  also not cover the idle-expiry case, which needs a disposition anyway.
+- The disposition is one helper that covers both cases.
+
+**Change.**
+- `settleUnsendableReceipt(key)` in `src/runtime/agent.ts` applies to a concluded effect that
+  meets all of these conditions:
+  - it has a conclusion;
+  - its receipt was not sent;
+  - it has no disposition yet;
+  - its conversation exists and is terminal.
+- For such an effect it records one `receipt-undeliverable` ledger event (`effect`, `activity`,
+  `conversation`, `phase`, `outcome`, `at`). It sets the new optional
+  `EffectState.receiptDisposition: "conversation-closed"` (`src/store/state.ts`), so the event
+  is recorded only once. Effects are a generic state section, so the field needs no RDF mapping.
+- `recover()` calls the helper for each effect after its existing branches. A receipt that
+  recovery itself concludes on a closed conversation is therefore settled in the same pass.
+- `compactNow()` calls the helper for every effect before retention runs. Retention removes a
+  closed conversation together with its settled effects, so this stops pruning from dropping
+  an owed receipt silently.
+- A local-task effect has no conversation, so it is not touched.
+
+**Tests** (`test/implementation-statement.test.ts`):
+- **Flush failure:** "records once an owed receipt whose failed release closed its
+  conversation".
+  - Setup: a final not-executed reconciliation on an agreed conversation. The receipt's second
+    `ensureRecord` is stubbed to fail.
+  - The reconcile is rejected with `record-unavailable`. The saved conversation is `failed` and
+    the effect is concluded with `receiptSent: false`.
+  - The next recovery records exactly one `receipt-undeliverable` (phase `failed`) and marks the
+    effect.
+  - A further recovery adds no ledger entry.
+- **Idle expiry:** "records once an owed receipt whose conversation expired idle before
+  recovery".
+  - Setup: under a stop, the conclusion is saved and the receipt stays owed. Time then moves
+    past the idle limit, and after resume, opening new work expires the conversation.
+  - The next recovery sends nothing for that conversation and leaves one `receipt-undeliverable`
+    (phase `expired`). Running it again adds nothing.
+- **Before the fix:** both tests fail. Each reaches the stranded state and then finds no
+  recorded disposition.
+
+#### Low: the shared instant parser throws on non-string input
+
+**Verified.** `instantClockTick` passed its argument straight to `RegExp.exec`, which throws for
+a `Symbol`, or for an object whose `toString` throws. The helpers built on it threw as well:
+`isIsoInstant`, `instantNanoseconds`, `instantBefore` and `instantAtOrBefore`.
+
+**Change** (`src/core/schema.ts`):
+- `instantClockTick` now returns `NaN` for any non-string.
+- `instantNanoseconds` returns `undefined` for any non-string.
+- The parameter types are widened to `unknown`. This is compatible with every existing caller.
+
+**Test.** `test/body-instants.test.ts`, "the shared instant parser on non-string input":
+- Inputs: a `Symbol`, an object whose `toString` returns a valid instant, an object whose
+  `toString` throws, an array, a number and `null`.
+- Every helper returns NaN, false or `undefined` and never throws.
+- **Before the fix:** the test fails with `TypeError: Cannot convert a Symbol value to a string`.
+
+#### Re-review 2 validation
+
+- Compiled with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
+  `npx tsc -p tsconfig.json --noEmit` is clean.
+- Ran with `NODE_OPTIONS=--max-old-space-size=2048`, `--maxWorkers=1`, one file at a time.
+  These passed:
+  - `implementation-statement` (18), `body-instants` (22), `principal-stop` (11),
+    `email` (36), `solid-by-reference` (25), `durable-capabilities` (14), `state-rdf` (2),
+    `runtime-graph-ingress` (20), `labels` (5) and `fixtures-jsonld` (10).
+  - `engine -t "data contracts"` (5).
+- `test/state-file-format.test.ts` runs out of heap at 2048 MB after 21 of 43 tests. The same
+  thing happens with this change's `src` reverted, so it comes from the lower heap cap, not
+  this change.
+- Biome at error level on the five changed TypeScript files and `git diff --check` are clean.
+- `node scripts/check-no-trace-change.mjs` passed: 295 runs, 0 disagree, 5 blocked. Traces,
+  outlines and manifest rows are preserved.

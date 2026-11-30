@@ -9243,6 +9243,38 @@ export class AgentRuntime {
     return out;
   }
 
+  /**
+   * A concluded effect's final receipt that was never sent cannot be sent once its
+   * conversation has closed: a failed release (the record flush) can move the conversation
+   * to `failed` before the receipt is published, and an idle expiry can close it before
+   * recovery runs. Rather than drop it silently, record it once in the ledger and mark the
+   * effect, so the owed receipt ends in a defined, auditable state.
+   */
+  private settleUnsendableReceipt(key: string): void {
+    const effect = this.state.effects[key];
+    if (
+      !effect ||
+      effect.status !== "concluded" ||
+      !effect.conclusion ||
+      effect.receiptSent ||
+      effect.receiptDisposition
+    )
+      return;
+    const owner = this.state.conversations[effect.conversation];
+    if (!owner || !isTerminal(owner.phase)) return;
+    this.record({
+      type: "receipt-undeliverable",
+      effect: key,
+      activity: effect.activity,
+      conversation: owner.id,
+      phase: owner.phase,
+      outcome: effect.conclusion,
+      at: this.now(),
+    });
+    this.state.effects[key] = { ...effect, receiptDisposition: "conversation-closed" };
+    this.persist();
+  }
+
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
     const intent = this.findEffectIntent(effect);
     const plan = this.planOf(effect);
@@ -9351,7 +9383,8 @@ export class AgentRuntime {
    *  - `planned` effects (never attempted) run now, after re-authorisation, unless an owner
    *    approval is pending for them or their conversation has closed;
    *  - `attempting` effects are reconciled with the adapter first;
-   *  - concluded effects whose receipt never reached the outbox get it now;
+   *  - concluded effects whose receipt never reached the outbox get it now, or, when their
+   *    conversation has closed meanwhile, a recorded `receipt-undeliverable` disposition;
    *  - replay entries still `processing` are marked `interrupted` (duplicates return the
    *    responses recorded so far; the message is not dispatched a second time).
    */
@@ -9411,6 +9444,7 @@ export class AgentRuntime {
           this.state.effects[effect.key] = { ...effect, receiptSent: true };
           this.persist();
         }
+        this.settleUnsendableReceipt(effect.key);
       }
       let interrupted = 0;
       for (const [id, s] of Object.entries(this.state.seen)) {
@@ -9958,6 +9992,9 @@ export class AgentRuntime {
   }
 
   private compactNow(): CompactionReport {
+    // Retention removes a closed conversation with its settled effects: settle any receipt
+    // they still owe first, so pruning never drops one silently.
+    for (const key of Object.keys(this.state.effects)) this.settleUnsendableReceipt(key);
     const report = compactState(this.state, Date.parse(this.now()), this.retention, {
       trackHandOff: this.options.trackHandOff ?? false,
       maxClockSkewMs: this.limits.maxClockSkewMs,

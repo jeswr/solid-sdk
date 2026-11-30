@@ -6,7 +6,13 @@
 import { join } from "path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import { instantAtOrBefore, instantBefore, instantNanoseconds } from "../src/core/schema.js";
+import {
+  instantAtOrBefore,
+  instantBefore,
+  instantClockTick,
+  instantNanoseconds,
+  isIsoInstant,
+} from "../src/core/schema.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
@@ -450,5 +456,35 @@ describe("a provider receipt's linked order validity", () => {
       expect(receiptOrder(receipt(`${NO_OFFSET}${offset}`))?.order.validUntil).toBe(
         `${NO_OFFSET}${offset}`,
       );
+  });
+});
+
+describe("the shared instant parser on non-string input (re-review 2, Low)", () => {
+  const valid = "2026-11-30T12:00:00Z";
+  const nonStrings: unknown[] = [
+    Symbol("instant"),
+    { toString: () => valid },
+    {
+      toString: () => {
+        throw new Error("toString");
+      },
+    },
+    [valid],
+    1_764_504_000_000,
+    null,
+  ];
+
+  it("fails closed instead of throwing", () => {
+    for (const value of nonStrings) {
+      expect(Number.isNaN(instantClockTick(value))).toBe(true);
+      expect(isIsoInstant(value)).toBe(false);
+      expect(instantNanoseconds(value)).toBeUndefined();
+      expect(instantBefore(value, valid)).toBe(false);
+      expect(instantBefore(valid, value)).toBe(false);
+      expect(instantAtOrBefore(value, valid)).toBe(false);
+      expect(instantAtOrBefore(valid, value)).toBe(false);
+      expect(instantAtOrBefore(value, value)).toBe(false);
+    }
+    expect(instantAtOrBefore(valid, valid)).toBe(true);
   });
 });
