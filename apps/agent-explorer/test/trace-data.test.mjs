@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   closeSync,
   copyFileSync,
@@ -22,6 +23,97 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import vm from "node:vm";
 import traceData from "../js/trace-data.js";
+
+test("expands the shared engine digest vectors without rewriting data members", async () => {
+  const { vectors } = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../packages/agent-reference/test/fixtures/trace-digest-vectors.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const { value, repeat, key } of vectors) {
+    const raw = repeat ? repeat.text.repeat(repeat.count) : value;
+    const trace = {
+      schema: "agent-trace/0.2",
+      records: { [key]: raw },
+      events: [
+        { packet: { layers: { content: { rawRef: key } } } },
+        { packet: { layers: { content: { rawRef: key } } } },
+      ],
+    };
+    const expanded = await traceData.expandRecords(trace, 1_000_000);
+    assert.equal(expanded.schema, "agent-trace/0.1");
+    assert.equal(Object.hasOwn(expanded, "records"), false);
+    const [first, second] = expanded.events.map(({ packet }) => packet.layers.content.raw);
+    assert.deepEqual(first, raw);
+    assert.deepEqual(second, raw);
+    if (typeof raw === "object") assert.notEqual(first, second);
+    assert.deepEqual(trace.events[0].packet.layers.content, { rawRef: key });
+  }
+});
+
+test("refuses an oversized expansion before cloning even the first record", async (t) => {
+  const value = "x".repeat(256);
+  const key = `sha-256:${createHash("sha256").update(JSON.stringify(value)).digest("hex")}`;
+  const trace = {
+    schema: "agent-trace/0.2",
+    records: { [key]: value },
+    events: Array.from({ length: 3 }, () => ({
+      packet: { layers: { content: { rawRef: key } } },
+    })),
+  };
+  const bytes = Buffer.byteLength(JSON.stringify(trace));
+  const clone = t.mock.method(globalThis, "structuredClone");
+  await assert.rejects(
+    traceData.expandRecords(trace, bytes + 2 * 258),
+    /events\[2\].*Expanded trace exceeds the byte limit/,
+  );
+  assert.equal(clone.mock.callCount(), 0);
+});
+
+test("refuses too many records before hashing any of them", async (t) => {
+  const records = Object.fromEntries(
+    Array.from({ length: 20_001 }, (_, index) => [
+      `sha-256:${index.toString(16).padStart(64, "0")}`,
+      null,
+    ]),
+  );
+  const digest = t.mock.method(crypto.subtle, "digest");
+  await assert.rejects(
+    traceData.expandRecords({ schema: "agent-trace/0.2", records, events: [] }, 12_000_000),
+    /at most 20,000 records/,
+  );
+  assert.equal(digest.mock.callCount(), 0);
+});
+
+test("refuses missing, unused, mixed and inherited compact records", async () => {
+  const key = "sha-256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
+  const records = { [key]: {} };
+  const compact = (events, table = records) => ({
+    schema: "agent-trace/0.2",
+    records: table,
+    events,
+  });
+  const raw = (part) => [{ packet: { layers: { content: part } } }];
+  for (const [trace, error] of [
+    [compact(raw({ rawRef: key }), {}), /content\.rawRef: Missing record/],
+    [compact(raw({ rawRef: key }), Object.create(records)), /content\.rawRef: Missing record/],
+    [compact(raw({ rawRef: "constructor" })), /content\.rawRef: Invalid record key/],
+    [compact(raw({ rawRef: "__proto__" })), /content\.rawRef: Invalid record key/],
+    [compact(raw({ raw: false, rawRef: key })), /content\.rawRef: Conflicts/],
+    [compact([{ settlement: {}, settlementRef: key }]), /settlementRef: Conflicts/],
+    [compact([{ settlementRef: key }]), /settlementRef: Record must contain a settlement object/],
+    [compact([{ packet: { rdf: "inline", documentRef: key } }]), /documentRef: Conflicts/],
+    [compact([{ packet: { documentRef: key } }]), /documentRef: Record must contain/],
+    [compact([{ packet: { rdf: "inline" } }], {}), /packet: Expected a complete inline/],
+    [compact([]), /records\[.*\]: Unreferenced record/],
+  ]) {
+    await assert.rejects(traceData.expandRecords(trace, 100_000), error);
+  }
+});
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const util = readFileSync(new URL("../js/util.js", import.meta.url), "utf8");

@@ -162,6 +162,51 @@
       "note": "Signed descriptions can carry host-supplied claims, but no conforming claim is tied to the signed statement of what runs."
     },
     {
+      "id": "CF-13",
+      "status": "met",
+      "code": ["src/trace/compact.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader recognises settlementRef, documentRef and rawRef only in their three places and treats the same names elsewhere as data; every reference must name a key of records."
+    },
+    {
+      "id": "CF-14",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/wire/strict-json.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader checks every key against its record's digest, refuses missing, unused and mixed references and invalid record shapes before using any event, and readTraceText rejects duplicate member names."
+    },
+    {
+      "id": "CF-15",
+      "status": "met",
+      "code": ["src/trace/compact.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "Expansion yields an agent-trace/0.1 trace; every committed trace, including the one listed, round-trips byte for byte through compact and expand."
+    },
+    {
+      "id": "CF-16",
+      "status": "met",
+      "code": ["src/trace/compact.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The writer replaces only eligible values of 256 bytes or more in the three places, writes records in key order and keeps byte-different occurrences and separated document groups inline."
+    },
+    {
+      "id": "CF-17",
+      "status": "met",
+      "code": ["src/trace/compact.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader computes the expanded size and structural depth before copying any record and refuses a trace over its default or explicit limits."
+    },
+    {
       "id": "CF-12",
       "status": "partly",
       "code": ["src/engine/run.ts", "src/engine/publication.ts", "src/profile/description.ts"],
