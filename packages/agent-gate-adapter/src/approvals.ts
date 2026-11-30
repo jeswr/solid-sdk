@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 import type { PaymentApprovalBinding } from "@jeswr/agent-reference/settlement/types";
-import { lstatSync, readdirSync, unlinkSync } from "fs";
+import { lstatSync, readdirSync, rmSync } from "fs";
 import { join, resolve } from "path";
 import { readOptional, writeLocal } from "./files.js";
 
@@ -63,11 +63,11 @@ export function readAnswer(directory: string, id: string) {
 }
 
 export function removeAnswer(directory: string, id: string) {
-  unlinkSync(path(directory, id, "answer.jws"));
+  rmSync(path(directory, id, "answer.jws"), { force: true });
 }
 
 export function removeRequest(directory: string, id: string) {
-  unlinkSync(path(directory, id, "request.json"));
+  rmSync(path(directory, id, "request.json"), { force: true });
 }
 
 export function writeAnswer(directory: string, id: string, jws: string) {

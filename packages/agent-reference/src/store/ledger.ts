@@ -24,7 +24,7 @@
 
 import { DataFactory } from "n3";
 import { digestOf } from "../core/canonical.js";
-import { recordEntryDataset, recordEntryFrom } from "../model/store/record.js";
+import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../model/store/record.js";
 import {
   appendFileSync,
   Buffer,
@@ -476,11 +476,17 @@ function readSegment(path: string, allowIncompleteTail = false) {
     start = end;
   }
   if (format === "nquads" && text.slice(start).trim()) {
-    if (!unterminated) throw new LedgerRowError(rows.length, "Incomplete record block");
+    if (!allowIncompleteTail) throw new LedgerRowError(rows.length, "Incomplete record block");
     // Every newline-terminated quad in the partial block must still parse.
     const quads = readRecordQuads(text.slice(start, lastLineStart), rows.length);
-    const graphs = quads.getGraphs(null, null, null);
-    if (graphs.length > 1 || (graphs.length === 1 && graphs[0]?.termType !== "NamedNode"))
+    const [graph, other] = quads.getGraphs(null, null, null);
+    if (
+      other ||
+      (graph &&
+        (graph.termType !== "NamedNode" ||
+          !/^urn:awp:record:[a-f0-9]{64}$/.test(graph.value) ||
+          rows.some(({ entry }) => recordGraphIri(entry.hash) === graph.value)))
+    )
       throw new LedgerRowError(rows.length, "Record block contains another graph");
     incompleteTail = true;
   }

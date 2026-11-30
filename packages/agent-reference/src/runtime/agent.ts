@@ -356,6 +356,8 @@ export interface AgentRuntimeOptions {
    */
   readonly trackHandOff?: boolean;
   readonly retention?: Partial<RetentionPolicy>;
+  /** Keep the principal's question in the private checkpoint with the held action. */
+  readonly retainApprovalPrompts?: boolean;
   /**
    * The declared policy module deciding each mandate policy (default `@jeswr/solid-odrl`;
    * `sparqPolicyEngine` for the Rust sparq-policy evaluator). Explicitly selected; a failing
@@ -629,6 +631,8 @@ export class AgentRuntime {
   private retrying = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
   private readonly seenByWireDigest = new Map<string, Iri>();
+  private readonly approvalQuestions = new Map<string, string>();
+  private savedPending: Readonly<Record<string, PendingAction>> | undefined;
   private inboundCheckpointPending = false;
   private pendingRateRefusals = 0;
   private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
@@ -745,6 +749,7 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    if (options.retainApprovalPrompts) this.savedPending = { ...this.state.pending };
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
     // File ledgers can have a crash tail and recover only against the verified prefix.
@@ -790,6 +795,12 @@ export class AgentRuntime {
         observation?: import("../trace/recorder.js").TraceObservation,
       ) => {
         let entry: LedgerEntry | undefined;
+        if (options.retainApprovalPrompts && event.actionDigest) {
+          if (event.part === "outbound-gate" && event.kind === "decision")
+            this.approvalQuestions.delete(event.actionDigest);
+          if (event.part === "principal" && event.kind === "ask-principal" && event.chat?.text)
+            this.approvalQuestions.set(event.actionDigest, event.chat.text);
+        }
         if (event.kind === "record" && event.fact?.claimType === "usage-model.opinion")
           entry = this.record({
             type: "usage-model-opinion",
@@ -1459,6 +1470,7 @@ export class AgentRuntime {
     const run = () =>
       this.inside.run(true, () => {
         this.decisions = [];
+        this.approvalQuestions.clear();
         this.current = undefined;
         this.carriage = undefined;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
@@ -2432,6 +2444,12 @@ export class AgentRuntime {
           conversation: intent.conversation,
         })),
     ];
+  }
+
+  /** The question from the saved checkpoint, if it still belongs to the current hold. */
+  approvalPrompt(digest: string): string | undefined {
+    const pending = this.state.pending[digest];
+    return pending === this.savedPending?.[digest] ? pending?.prompt : undefined;
   }
 
   domainState(key: string): Json | undefined {
@@ -10321,12 +10339,15 @@ export class AgentRuntime {
         : undefined,
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
+    const prompt = this.approvalQuestions.get(digest);
+    this.approvalQuestions.delete(digest);
     this.state.pending[digest] = {
       actionDigest: digest,
       intent: copyData(intent),
       conversation: ownerId,
       continuation: copyData(continuation) as unknown as Json,
       releaseBinding,
+      ...(prompt ? { prompt } : {}),
       createdAt: this.now(),
     };
     if (continuation.type === "effect")
@@ -12645,6 +12666,7 @@ export class AgentRuntime {
       this.state.ledgerAuditHead = this.ledger.head?.();
     }
     this.store.save(copyData(this.state));
+    if (this.options.retainApprovalPrompts) this.savedPending = { ...this.state.pending };
     this.inboundCheckpointPending = false;
   }
 

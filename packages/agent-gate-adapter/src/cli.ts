@@ -13,7 +13,7 @@ import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
 import { resolve } from "path";
 import { parseArgs } from "util";
-import { Adapter, approvalPrompts } from "./adapter.js";
+import { Adapter } from "./adapter.js";
 import { approvalsDirectory } from "./approvals.js";
 import { peerCarriage } from "./carriage.js";
 import { readLocal } from "./files.js";
@@ -153,7 +153,6 @@ export async function adapterCli(args: string[]) {
         maxRetentionDays: 180,
         allowedOnward: values["allow-onward"] ?? [],
       });
-      const { prompts, sink } = approvalPrompts(undefined, dir);
       runtime = await AgentRuntime.create({
         identity: stored.identity,
         actorKeys: [stored.actorKey],
@@ -164,7 +163,8 @@ export async function adapterCli(args: string[]) {
         trust,
         store,
         ledger: new FileLedger(ledgerFile(dir)),
-        gates: { sink, taskId: "urn:gate-adapter:mortgage-preview" },
+        retainApprovalPrompts: true,
+        gates: { taskId: "urn:gate-adapter:mortgage-preview" },
       });
       if (wallet.length)
         await runtime.admitStatements(wallet, {
@@ -177,7 +177,6 @@ export async function adapterCli(args: string[]) {
         runtime,
         stateDir: dir,
         approvals,
-        prompts,
         carry,
         operations: mortgageOperations(runtime, { actor, party: peer.party }, configuration),
         receipts: handler.receipts,

@@ -8,7 +8,6 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
-import type { TraceSink } from "@jeswr/agent-reference/trace/recorder";
 import { randomUUID } from "crypto";
 import { mkdirSync, readdirSync } from "fs";
 import { join } from "path";
@@ -18,7 +17,6 @@ import {
   readAnswer,
   removeAnswer,
   removeRequest,
-  requestIdPattern,
   writeRequest,
 } from "./approvals.js";
 import { readOptional, writeLocal } from "./files.js";
@@ -46,33 +44,6 @@ type Outcome = { id: string } & (
 type Status = { conversation: string; result: Outcome };
 const proposalId = /^urn:uuid:[0-9a-f-]{36}$/;
 const reasons = new Set<string>(CORE_REASON_CODES);
-
-const promptFile = (directory: string, digest: string) => join(directory, "gate-prompts", digest);
-
-export function approvalPrompts(next?: TraceSink, directory?: string) {
-  if (directory) mkdirSync(join(directory, "gate-prompts"), { recursive: true, mode: 0o700 });
-  const prompts = new Map<string, string>();
-  let ask: string | undefined;
-  return {
-    prompts,
-    sink: {
-      agent: next?.agent ?? "adapter",
-      observePayloads: next?.observePayloads,
-      linked: next?.linked,
-      emit(event, observation) {
-        if (event.part === "outbound-gate" && event.kind === "decision")
-          ask = event.outcome === "ask-principal" ? event.actionDigest : undefined;
-        if (event.part === "principal" && event.kind === "ask-principal" && event.chat && ask) {
-          if (directory && requestIdPattern.test(ask))
-            writeLocal(promptFile(directory, ask), event.chat.text);
-          prompts.set(ask, event.chat.text);
-          ask = undefined;
-        }
-        next?.emit(event, observation);
-      },
-    } satisfies TraceSink,
-  };
-}
 
 function projection(fact: AdmittedFact) {
   const content: JsonObject | undefined = fact.statement;
@@ -116,7 +87,6 @@ export class Adapter {
       runtime: AgentRuntime;
       stateDir: string;
       approvals: string;
-      prompts: Map<string, string>;
       operations: ReadonlyMap<string, Operation>;
       carry: Carriage;
       receipts?: Map<string, InboxReceipt>;
@@ -149,19 +119,21 @@ export class Adapter {
   }
 
   private publishApprovals() {
-    const { runtime, approvals, prompts } = this.options;
-    const waiting = new Set<string>();
+    const { runtime, approvals } = this.options;
     for (const pending of runtime.pendingApprovals()) {
-      waiting.add(pending.actionDigest);
-      const existing = approvalRequest(approvals, pending.actionDigest);
-      const text =
-        prompts.get(pending.actionDigest) ??
-        readOptional(promptFile(this.options.stateDir, pending.actionDigest));
+      const id = pending.actionDigest;
+      const text = runtime.approvalPrompt(id);
       const issuer = runtime.identity.party;
-      if (!text || !issuer) throw new Error("The gate did not provide an approval prompt");
-      const payment = runtime.paymentApprovalBinding(pending.actionDigest);
+      const payment = text && issuer ? runtime.paymentApprovalBinding(id) : undefined;
+      if (!text || !issuer || (pending.intent.action === "pay" && !payment)) {
+        // A legacy request or sidecar cannot establish which question the saved hold asked.
+        removeRequest(approvals, id);
+        removeAnswer(approvals, id);
+        continue;
+      }
+      const existing = approvalRequest(approvals, id);
       const request = {
-        id: pending.actionDigest,
+        id,
         actor: runtime.identity.actor,
         issuer,
         conversation: pending.conversation,
@@ -170,7 +142,6 @@ export class Adapter {
       };
       if (!isDeepStrictEqual(existing, request)) writeRequest(approvals, request, !!existing);
     }
-    for (const id of prompts.keys()) if (!waiting.has(id)) prompts.delete(id);
   }
 
   private async accept(delivery: Delivery): Promise<StepResult> {
@@ -210,7 +181,10 @@ export class Adapter {
     const request =
       pending.find(({ actionDigest }) => actionDigest === step.pendingApproval?.actionDigest) ??
       pending[0];
-    if (request) return { id, outcome: "ask-principal", requestId: request.actionDigest };
+    if (request)
+      return approvalRequest(this.options.approvals, request.actionDigest)
+        ? { id, outcome: "ask-principal", requestId: request.actionDigest }
+        : { id, outcome: "stop", reason: "approval-required" };
     if (handoff.messages.length > 0)
       return {
         id,
@@ -247,7 +221,13 @@ export class Adapter {
   status(id: string): Promise<Outcome> {
     return this.serial(async () => {
       await this.consumeAnswers();
-      return this.readStatus(id)?.result ?? { id, outcome: "stop", reason: "proposal-not-found" };
+      const result = this.readStatus(id)?.result;
+      if (
+        result?.outcome === "ask-principal" &&
+        !approvalRequest(this.options.approvals, result.requestId)
+      )
+        return { id, outcome: "stop", reason: "approval-required" };
+      return result ?? { id, outcome: "stop", reason: "proposal-not-found" };
     });
   }
 
@@ -291,7 +271,7 @@ export class Adapter {
     this.publishApprovals();
     const before = runtime.pendingApprovals();
     for (const { actionDigest } of before) {
-      if (!runtime.pendingApprovals().some((pending) => pending.actionDigest === actionDigest))
+      if (!runtime.approvalPrompt(actionDigest) || !approvalRequest(approvals, actionDigest))
         continue;
       const answer = readAnswer(approvals, actionDigest);
       if (answer === undefined) continue;

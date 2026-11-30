@@ -351,6 +351,41 @@ it.each([
     expect(readFileSync(archive)).toEqual(torn);
   }));
 
+it("recovers active N-Quads appends cut at a quad newline only against the saved prefix", () =>
+  temp((path) => {
+    const ledger = new FileLedger(path);
+    const first = ledger.append({ type: "retained", value: "évidence" }, now);
+    const saved = ledger.head();
+    const committed = readFileSync(path);
+    ledger.append({ type: "next", value: "a new record" }, now);
+    const next = ledger.head();
+    const full = readFileSync(path);
+    const archive = `${path}.seg-000001`;
+
+    const firstNewline = full.indexOf(0x0a, committed.length);
+    expect(firstNewline).toBeGreaterThan(committed.length);
+    expect(firstNewline).toBeLessThan(full.length - 1);
+    for (let end = firstNewline; end >= 0 && end < full.length - 1; ) {
+      const cut = full.subarray(0, end + 1);
+      writeFileSync(path, cut);
+      const reopened = new FileLedger(path);
+      expect(reopened.hasIncompleteTail).toBe(true);
+      expect(reopened.entries()).toEqual([first]);
+      expect(() => reopened.append({ type: "unsafe" }, now)).toThrow(/incomplete/i);
+      expect(() => reopened.recoverUncommittedSuffix(next)).toThrow(/invalid saved head/);
+      expect(readFileSync(path)).toEqual(cut);
+      expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
+      reopened.recoverUncommittedSuffix(saved);
+      expect(readFileSync(path)).toEqual(committed);
+
+      writeFileSync(archive, cut);
+      expect(() => reopened.recoverUncommittedSuffix(saved)).toThrow(/incomplete/i);
+      expect(readFileSync(archive)).toEqual(cut);
+      rmSync(archive);
+      end = full.indexOf(0x0a, end + 1);
+    }
+  }));
+
 it("refuses an incomplete terminator, a malformed quad and a foreign graph", () =>
   temp((path) => {
     const ledger = new FileLedger(path);

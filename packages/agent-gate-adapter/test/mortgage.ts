@@ -71,7 +71,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect } from "vitest";
-import { Adapter, approvalPrompts } from "../src/adapter.js";
+import { Adapter } from "../src/adapter.js";
 import { approvalRequest } from "../src/approvals.js";
 import { answerRequest } from "../src/approve.js";
 import { DIRECT_BINDING, directCarriage, peerCarriage } from "../src/carriage.js";
@@ -159,7 +159,6 @@ export async function mortgageFixture({
   };
   const handler = new MortgageHandler(wallet, SAM_POLICY);
   const purposeStore = new PurposeBoundStore(NORTH.party, lenderInternalRoles(), now);
-  const auth = approvalPrompts(recorder.sink("sams-agent"));
   const ledger = new MemoryLedger();
   let payments = 0;
   const common = (agent: typeof applicant) => ({
@@ -179,10 +178,11 @@ export async function mortgageFixture({
     ledger,
     trust: applicantTrust,
     handlers: [handler],
+    retainApprovalPrompts: true,
     gates: {
       taskId,
       name,
-      sink: auth.sink,
+      sink: recorder.sink("sams-agent"),
       reliance: MORTGAGE_RELIANCE,
       principalLimits: SAM_LIMITS,
       resolver: new TrustResolver({
@@ -305,7 +305,6 @@ export async function mortgageFixture({
     runtime,
     stateDir: directory,
     approvals,
-    prompts: auth.prompts,
     operations,
     carry,
     receipts: handler.receipts,

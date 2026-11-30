@@ -163,7 +163,9 @@ the closed checked implementations installed by the scenarios.
 
 If an opening proposal or invocation needs approval again during `submitApproval()`,
 the result has disposition `pending-approval` and carries the current `pendingApproval`.
-Its `actionDigest` still identifies the exact action.
+Its `actionDigest` still identifies the exact action. A host can enable
+`retainApprovalPrompts` to store the question with the pending action and its scope.
+`runtime.approvalPrompt(digest)` returns the question only for the current saved hold.
 
 Free text is detected recursively through the vocabulary's types and closed values.
 Unknown strings remain text, wherever they occur. Vocabulary paths use `*` for one
@@ -447,8 +449,9 @@ current segment until its normal rotation. The configured file name can keep
 its `.jsonl` suffix. Use `readLedgerSegment(path)` for one file or
 `FileLedger.entries()` for the retained ledger. The `segmentFormat: "jsonl"`
 constructor option creates legacy segments for compatibility tests and hosts
-holding a rollout. A torn append ending partway through a line in the active segment
-stays out of `FileLedger.entries()` until a writer recovers against the saved checkpoint.
+holding a rollout. An incomplete append in the active segment stays out of
+`FileLedger.entries()` until a writer recovers against the saved checkpoint. This
+includes N-Quads blocks interrupted at a quad newline before the final hash line.
 Malformed complete rows and incomplete archived segments still fail parsing.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`

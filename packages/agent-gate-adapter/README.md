@@ -97,9 +97,14 @@ or substitute `deny`. The command signs a short-lived answer bound to the exact 
 The adapter checks the answers in the background. The assistant can observe the outcome
 with `status`. The assistant's MCP connection has no approval method.
 On startup the adapter recovers the ledger to its saved checkpoint before processing
-retained answers. It also refreshes request files whose prompt or payment scope has
-changed, using the same request ID for the exact action. If the gate asks again while
-resuming a proposal, `status` reports `ask-principal` with the current request ID.
+retained answers. The adapter enables `retainApprovalPrompts` so the runtime saves
+each question with the pending action and its signing scope in the private checkpoint.
+The adapter refreshes the shared request atomically from that checkpoint, using the
+same request ID for the exact action. If the gate asks again while resuming a
+proposal, `status` reports `ask-principal` with the current request ID.
+If a checkpoint lacks the question, as with legacy holds or holds that emitted no
+question, the adapter starts and leaves the action parked. It withdraws the request
+and any queued answer. `status` reports `stop` with reason `approval-required`.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the ledger chain and display its
 saved head and the observed file head. These can differ while the engine is writing.

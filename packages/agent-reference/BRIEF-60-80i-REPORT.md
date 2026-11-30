@@ -127,3 +127,60 @@ failed one scheduling crash-replay assertion. Its fixture reopens a
 `MemoryLedger` after a 50 ms race and observed `accepted` instead of
 `duplicate`. All 18 tests in that file passed on a dedicated rerun, including
 the scheduling crash-replay case.
+
+## Review fixes (round 3)
+
+Three adapter regressions failed on `b8b5eba8a`. The policy re-pin regression
+passed on that checkout.
+
+- **Crash before saving a renewed approval.** The test parks a fictional payment,
+  uses up the task budget with another payment, and submits the original signed
+  approval. A simulated crash interrupts the save after the new budget-exception
+  question is emitted. Before the fix, the sidecar already contained the new
+  question, and the adapter republished it with the old payment scope. The
+  signing helper signed that old scope. The runtime now saves the question with
+  the pending continuation and its release binding in one checkpoint. The adapter
+  enables this via `retainApprovalPrompts`. The test checks that the saved bytes
+  survive the interrupted save, the new question is unavailable for publication,
+  and reopening shows the original question with the original signed scope. The
+  round-2 regression also checks the opposite boundary, where the renewal was saved
+  before its updated request was published.
+- **Restart without a prompt directory.** With `approvalPrompts()` and a fresh
+  map, the existing request survived but constructing the adapter threw. The
+  checkpoint now supplies the question without a separate directory or map. The
+  reopened adapter can release the original proposal with a new answer. Legacy
+  checkpoints lack a way to establish which question belonged to the saved hold.
+  The adapter starts with those actions parked and removes their published requests
+  and queued answers. Holds that emit no question are withheld on the same basis.
+- **Torn N-Quads append at a newline.** Cutting the first appended quad after its
+  newline prevented reopening with `Incomplete record block`. The active segment
+  reader now recognizes a partial final block before its hash line, including at
+  quad newlines. Recovery still requires a verified saved prefix. The unit test
+  covers each quad newline before the final hash, exact preservation of committed
+  bytes, and refusal to recover a saved head that includes the incomplete record.
+  Incomplete archived segments and malformed complete quads still fail parsing.
+  The adapter regression releases a retained answer immediately after recovering.
+- **Policy re-pin audit.** The existing `policy-config.test.ts` regression passed.
+  `status` preserved the entire ledger byte-for-byte after re-pinning, including
+  the last `policy-module-recorded` row.
+
+### Trace verification
+
+`check-no-trace-change.mjs` passed for `mortgage-core` and `pay-an-invoice`,
+with 295 manifest runs, zero disagreements and five blocked paths each.
+`generate-traces.mjs` updated provenance in five mortgage traces and rebuilt
+the index from 295 rows to the five identical entries it generated. The trace
+content matched and `scenario-runs.json` stayed byte-for-byte identical. All six
+modified files were restored with path-scoped `git checkout --` using a temporary
+copy of the read-only worktree index.
+
+### Validation
+
+The direct builds and typechecks passed for `agent-reference` and
+`agent-gate-adapter`. Biome passed at error level on the changed code and
+configuration. All 16 adapter tests passed across three files. The 13 selected
+engine files passed all 294 tests, including `engine.test.ts`, both oracle files,
+the conformance matrix, and the ledger and payment regressions. Vitest ran one
+process at a time with two workers. The oracle snapshot and conformance matrix
+also passed a 17-test rerun after trace restoration. The focused policy re-pin
+regression passed again with the rebuilt engine.
