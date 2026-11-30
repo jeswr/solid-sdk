@@ -642,7 +642,8 @@ export class EngineHost {
     previous: EngineSnapshot["questions"],
   ): PrincipalAsk[] {
     const { shopper, shopperState } = this.#world;
-    const { pending } = shopperState.load();
+    const approvals = shopper.pendingApprovals();
+    const pending = approvals.length ? shopperState.load().pending : {};
     const words = (digest: string) => {
       const explicit = events.findLast(
         (event) =>
@@ -687,7 +688,7 @@ export class EngineHost {
       return { chatText: question.chat.text, ruleText: check.rule.text };
     };
     return [
-      ...shopper.pendingApprovals().map((approval): PrincipalAsk => {
+      ...approvals.map((approval): PrincipalAsk => {
         if (digestOf(approval.intent) !== approval.actionDigest)
           throw new Error("The pending intent does not match the approval digest");
         const parked = pending[approval.actionDigest];
@@ -1549,7 +1550,7 @@ export class EngineHost {
         },
       ]),
     );
-    const stopped = this.#world.shopperState.load().principalControl?.stopped === true;
+    const stopped = this.#isStopped();
     const receipts = this.#newReceipt ? [...this.#receipts, this.#newReceipt] : this.#receipts;
     if (this.#storage) {
       const { checkpoints, paymentLedger } = this.#world;
@@ -1563,10 +1564,7 @@ export class EngineHost {
               id,
               { runtime, cursor, actorKey, sourceKey, mandateJws, representationJws },
             ]) => {
-              const head = cursor.ledger.head();
-              const stateHead = cursor.state.load().ledgerAuditHead;
-              if (head.seq !== stateHead?.seq || head.hash !== stateHead.hash)
-                await runtime.checkpoint();
+              if (cursor.needsCheckpoint) await runtime.checkpoint();
               return [
                 id,
                 cursor.delta(

@@ -4,17 +4,29 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 import { createDeviceKey, type DeviceKey } from "@jeswr/agent-consent";
 import {
+  AgentRuntime,
+  type AgentRuntimeOptions,
+  digestContent,
+  digestOf,
   LEDGER_GENESIS,
   type LedgerEntry,
   type LedgerHead,
   MemoryLedger,
   MemoryStateStore,
   type PaymentLedger,
+  type RuntimeState,
   type SigningKey,
   type TraceEvent,
   type WalletItem,
 } from "@jeswr/agent-reference/host";
-import { base64url, CompactSign, calculateJwkThumbprint, compactVerify, importJWK } from "jose";
+import {
+  base64url,
+  CompactSign,
+  calculateJwkThumbprint,
+  compactVerify,
+  decodeJwt,
+  importJWK,
+} from "jose";
 import type { EngineStorage, SessionPeers, StoredEngine } from "../storage.js";
 import type { DisclosureField, PurchaseReceipt } from "./tools.js";
 import type { PrincipalSignKind } from "./world.js";
@@ -222,8 +234,8 @@ export async function sign(
   return jws;
 }
 
-export async function runtimeStores(saved?: RuntimeCheckpoint) {
-  if (!saved) return { state: new MemoryStateStore(), ledger: new MemoryLedger() };
+export async function runtimeCursor(saved?: RuntimeCheckpoint): Promise<RuntimeCursor> {
+  if (!saved) return new RuntimeCursor(new MemoryStateStore(), new MemoryLedger());
   if (
     typeof saved.state !== "string" ||
     typeof saved.mandate !== "string" ||
@@ -237,22 +249,122 @@ export async function runtimeStores(saved?: RuntimeCheckpoint) {
     if (saved.ownerKey.alg !== "EdDSA") corrupt();
   }
   const state = MemoryStateStore.from(saved.state);
-  const head = state.load().ledgerAuditHead;
+  const restored = state.load();
+  const head = restored.ledgerAuditHead;
   if (!head) corrupt();
-  return { state, ledger: MemoryLedger.from(saved.entries, { expectedHead: head }) };
+  return new RuntimeCursor(
+    state,
+    MemoryLedger.from(saved.entries, { expectedHead: head }),
+    restored,
+  );
 }
 
-export class RuntimeCursor {
+function evidenceDigest({ at: _at, ...record }: { type: string; at?: unknown }): string {
+  return digestOf(record);
+}
+
+function mandateEvidence(
+  ledger: MemoryLedger,
+  grant: LedgerEntry | undefined,
+  mandate: string | undefined,
+  representation: string | undefined,
+) {
+  if (
+    !grant ||
+    !mandate ||
+    grant.record.digest !== digestOf(decodeJwt(mandate)) ||
+    grant.record.representationDigest !== (representation && digestOf(representation))
+  )
+    return;
+  const protectedObject = digestContent(mandate);
+  const verification = ledger
+    .entries()
+    .findLast(
+      ({ record }) =>
+        record.type === "verification" &&
+        record.outcome === "valid" &&
+        record.protectedObject === protectedObject,
+    );
+  if (verification) return { grant, verification };
+}
+
+class RuntimeCursor {
   #head: LedgerHead;
+  #stateHead?: LedgerHead;
+  #restored?: RuntimeState;
   #revision: number;
 
   constructor(
     readonly state: MemoryStateStore,
     readonly ledger: MemoryLedger,
-    saved: boolean,
+    restored?: RuntimeState,
   ) {
-    this.#head = saved ? ledger.head() : LEDGER_GENESIS;
-    this.#revision = saved ? state.revision : -1;
+    this.#head = restored ? ledger.head() : LEDGER_GENESIS;
+    this.#revision = restored ? state.revision : -1;
+    this.#stateHead = restored?.ledgerAuditHead;
+    this.#restored = restored;
+  }
+
+  async createRuntime({
+    savedGrant,
+    ...options
+  }: Omit<AgentRuntimeOptions, "ledger" | "store"> & {
+    savedGrant: LedgerEntry | undefined;
+  }): Promise<AgentRuntime> {
+    const { state, ledger } = this;
+    const store: AgentRuntimeOptions["store"] = {
+      load: () => {
+        // The first load can take ownership of the validated state used to check the ledger.
+        const restored = this.#restored;
+        this.#restored = undefined;
+        return restored ?? state.load();
+      },
+      save: (next) => {
+        state.save(next);
+        this.#stateHead = next.ledgerAuditHead;
+      },
+      close: () => state.close(),
+    };
+    let evidence = mandateEvidence(
+      ledger,
+      savedGrant,
+      options.mandateJws,
+      options.mandateRepresentationJws,
+    );
+    if (!evidence) return AgentRuntime.create({ ...options, store, ledger });
+    const startupLedger: AgentRuntimeOptions["ledger"] = {
+      reloaded: ledger.reloaded,
+      head: () => ledger.head(),
+      entries: () => ledger.entries(),
+      enableRangeCommitments: () => ledger.enableRangeCommitments(),
+      append: (record, at, statement) => {
+        const prior =
+          record.type === "verification"
+            ? evidence?.verification
+            : record.type === "grant"
+              ? evidence?.grant
+              : undefined;
+        // The runtime still verifies the signatures and constructs both records.
+        // Reuse sealed startup evidence only when its facts and implementation match.
+        if (
+          prior &&
+          prior.statement === statement &&
+          evidenceDigest(prior.record) === evidenceDigest(record)
+        )
+          return prior;
+        return ledger.append(record, at, statement);
+      },
+    };
+    try {
+      return await AgentRuntime.create({ ...options, store, ledger: startupLedger });
+    } finally {
+      evidence = undefined;
+    }
+  }
+
+  get needsCheckpoint(): boolean {
+    const next = this.ledger.head();
+    return this.#stateHead?.seq !== next.seq || this.#stateHead.hash !== next.hash;
   }
 
   delta(
@@ -260,9 +372,7 @@ export class RuntimeCursor {
     mandate: string,
     representation?: string,
   ) {
-    const next = this.ledger.head();
-    const saved = this.state.load().ledgerAuditHead;
-    if (saved?.seq !== next.seq || saved.hash !== next.hash) corrupt();
+    if (this.needsCheckpoint) corrupt();
     return {
       ...keys,
       mandate,

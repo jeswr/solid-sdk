@@ -51,6 +51,33 @@ async function explorer() {
   return { values, take: window.AX.takeTraceSession };
 }
 
+it("exports a no-reload session's text instruction without changing the archived events", async () => {
+  let host: EngineHost | undefined;
+  const app = new Session({
+    demoMode: true,
+    commit: "trace-test",
+    openHost: async (options) => {
+      host = await EngineHost.open(options);
+      return host;
+    },
+  });
+  try {
+    await app.engine.ready;
+    await app.engine.setup(app.engine.draftSetup(), simulated);
+    await app.send("hello");
+    const archived = await host?.trace();
+    const exported = await app.engine.sessionTrace();
+    if (!archived || !exported) throw new Error("Expected saved and exported traces");
+    validateTrace(exported);
+    expect(exported.events).toEqual(archived.events);
+    expect(exported.events.map(({ kind }) => kind)).toEqual(["principal-instruction"]);
+    expect(exported.events[0]).toMatchObject({ seq: 1, chat: { text: "hello" } });
+    expect(exported.scenario.steps).toEqual(archived.scenario.steps);
+  } finally {
+    await app.engine.close();
+  }
+});
+
 it("exports all five flows within budget and displays the engine's payment gate checks", async () => {
   const { values, take } = await explorer();
   const storage = memoryStorage();

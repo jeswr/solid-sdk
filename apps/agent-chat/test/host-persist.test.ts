@@ -10,6 +10,8 @@ import {
   digestOf,
   faceCheckAttestation,
   HARBOUR,
+  MemoryLedger,
+  MemoryStateStore,
   NORTH,
   PREQUAL_OP,
   verifyLedger,
@@ -1388,6 +1390,196 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     );
     expect(newRows).toBeGreaterThan(32);
     expect(f.ledgerWrites() - initialWrites).toBe(newRows);
+  });
+
+  it("keeps every ledger unchanged across ten idle reloads", async () => {
+    const f = fixture();
+    const host = await f.open();
+    await host.close();
+    const before = (await f.storage.load()).snapshot as EngineSnapshot;
+    const lengths = (snapshot: EngineSnapshot) =>
+      Object.values(snapshot.runtimes).map(({ entries }) => entries.length);
+    const writes = f.ledgerWrites();
+    for (let i = 0; i < 10; i++) {
+      f.advance(1000);
+      const restored = await f.open();
+      expect(restored.notices).toEqual([]);
+      await restored.close();
+    }
+    const after = (await f.storage.load()).snapshot as EngineSnapshot;
+    expect(after.principal.kid).toBe(before.principal.kid);
+    expect(lengths(after)).toEqual(lengths(before));
+    expect(f.ledgerWrites()).toBe(writes);
+  });
+
+  it("records each spending mandate change after reload exactly once, including turning off a limit", async () => {
+    const f = fixture();
+    let host = await f.open();
+    const checkpoint = async () =>
+      required(((await f.storage.load()).snapshot as EngineSnapshot).runtimes[SAM]);
+    for (const change of [
+      { store: "store:stride", kind: "monthly", limit: { minor: 2000, currency: "USD" } },
+      { store: "store:stride", kind: "off" },
+    ] as const) {
+      await host.close();
+      host = await f.open();
+      const before = await checkpoint();
+      await host.changeSpending(change);
+      const changed = await checkpoint();
+      const mandate = decodeJwt(changed.mandate);
+      const digest = digestOf(mandate);
+      expect(mandate.version).toBe(Number(decodeJwt(before.mandate).version) + 1);
+      expect(changed.entries.slice(before.entries.length).map(({ record }) => record)).toEqual([
+        expect.objectContaining({ type: "grant", kind: "owner-mandate", digest }),
+        expect.objectContaining({ type: "verification", outcome: "valid" }),
+      ]);
+      await host.close();
+      host = await f.open();
+      expect(host.notices).toEqual([]);
+      expect((await checkpoint()).entries).toEqual(changed.entries);
+    }
+    expect(await host.tools.explainRules()).toEqual([]);
+    await host.close();
+  });
+
+  it.each([
+    false,
+    true,
+  ])("checks a recorded mandate revocation on reload (state tampered: %s)", async (tampered) => {
+    const f = fixture();
+    const create = vi.spyOn(AgentRuntime, "create");
+    let host: EngineHost;
+    try {
+      host = await f.open();
+      const index = create.mock.calls.findIndex(([opts]) => opts.identity.actor === ERRAND);
+      const shopper = (await required(create.mock.results[index]).value) as AgentRuntime;
+      expect(await shopper.revokeMandate()).toMatchObject({ revoked: true });
+      await host.tools.explainRules();
+    } finally {
+      create.mockRestore();
+    }
+    await host.close();
+    const before = (await f.storage.load()).snapshot as EngineSnapshot;
+    const entries = required(before.runtimes[SAM]).entries;
+    expect(entries.at(-1)?.record).toMatchObject({ type: "mandate-revoked" });
+    if (tampered) {
+      const row = f.savedRow()[1].snapshot as unknown as MutableCheckpoint;
+      const shopper = required(row.runtimes[SAM]);
+      shopper.state = JSON.stringify({ ...JSON.parse(shopper.state), revokedMandates: [] });
+    }
+    const restored = await f.open();
+    const after = (await f.storage.load()).snapshot as EngineSnapshot;
+    if (tampered) {
+      expect(restored.notices).toContain(
+        "The saved session could not be verified and was discarded.",
+      );
+      expect(after.principal.kid).not.toBe(before.principal.kid);
+    } else {
+      expect(restored.notices).toEqual([]);
+      expect(after.principal.kid).toBe(before.principal.kid);
+      expect(required(after.runtimes[SAM]).entries).toEqual(entries);
+      expect((await restored.tools.buyProduct(socks)).receipt).toBeUndefined();
+    }
+    await restored.close();
+  });
+
+  it("measures checkpoint restore with a saved purchase and repeated searches", async () => {
+    const f = fixture();
+    let host = await f.open();
+    for (let i = 0; i < 10; i++) {
+      await host.close();
+      host = await f.open();
+    }
+    await limit(host, 2000);
+    expect((await host.tools.buyProduct(socks)).receipt).toBeDefined();
+    for (let i = 0; i < 3; i++) await host.tools.searchProducts("shoes");
+    await host.close();
+    const saved = await f.storage.load();
+    const control = await f.storage.loadControl();
+    const snapshot = saved.snapshot as EngineSnapshot;
+    const results: Record<string, number>[] = [];
+    const originalDecode = MemoryStateStore.from;
+    const originalRead = MemoryStateStore.prototype.load;
+    const originalLedger = MemoryLedger.from;
+    const originalCreate = AgentRuntime.create;
+    let decode = 0;
+    let stateReads = 0;
+    let ledger = 0;
+    let materialisationStart = Infinity;
+    let materialisationEnd = 0;
+    const decodeSpy = vi.spyOn(MemoryStateStore, "from").mockImplementation((...args) => {
+      const start = performance.now();
+      const state = originalDecode(...args);
+      decode += performance.now() - start;
+      return state;
+    });
+    const readSpy = vi.spyOn(MemoryStateStore.prototype, "load").mockImplementation(function (
+      this: MemoryStateStore,
+    ) {
+      stateReads++;
+      return originalRead.call(this);
+    });
+    const ledgerSpy = vi.spyOn(MemoryLedger, "from").mockImplementation((...args) => {
+      const start = performance.now();
+      const loaded = originalLedger(...args);
+      ledger += performance.now() - start;
+      return loaded;
+    });
+    const createSpy = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+      materialisationStart = Math.min(materialisationStart, performance.now());
+      const runtime = await originalCreate(options);
+      materialisationEnd = performance.now();
+      return runtime;
+    });
+    try {
+      // Each sample starts with the same durable snapshot. Time host work without IDB I/O.
+      for (let i = 0; i < 5; i++) {
+        decode = ledger = stateReads = materialisationEnd = 0;
+        materialisationStart = Infinity;
+        let generation = saved.generation;
+        const start = performance.now();
+        const restored = await EngineHost.open({
+          ...f.options,
+          peers: f.peers(),
+          storage: {
+            ...f.storage,
+            load: async () => saved,
+            loadControl: async () => ({ ...control, generation }),
+            commit: async (_checkpoint, expected) => {
+              generation = expected + 1;
+              return generation;
+            },
+          },
+        });
+        const total = performance.now() - start;
+        expect(restored.notices).toEqual([]);
+        expect(restored.readOnly).toBe(false);
+        expect(restored.hasMandate).toBe(true);
+        await restored.close();
+        results.push({
+          total,
+          decode,
+          ledger,
+          materialisation: materialisationEnd - materialisationStart,
+          stateReads,
+        });
+        decodeSpy.mockClear();
+        readSpy.mockClear();
+        ledgerSpy.mockClear();
+        createSpy.mockClear();
+      }
+    } finally {
+      createSpy.mockRestore();
+      ledgerSpy.mockRestore();
+      readSpy.mockRestore();
+      decodeSpy.mockRestore();
+    }
+    const rows = Object.values(snapshot.runtimes).reduce(
+      (sum, { entries }) => sum + entries.length,
+      0,
+    );
+    console.log(`Restore timing (ms), ${rows} ledger rows, ${snapshot.trace.events.length} events`);
+    console.table(results);
   });
 
   it("publishes neither a result nor a subscriber update before the checkpoint", async () => {
