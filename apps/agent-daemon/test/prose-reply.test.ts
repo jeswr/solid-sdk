@@ -1,7 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { DIRECT, encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
-import { MAX_PREVIEW_LENGTH } from "@jeswr/agent-channels/provider/send";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import * as execution from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
@@ -696,8 +695,12 @@ it.each([
   }
 });
 
+// The proposal record limit is agent-channels' MAX_PREVIEW_LENGTH (src/preview.ts). Its
+// send subpath is executor-only under the agent layer guard, so the value is pinned here.
+const PROPOSAL_RECORD_PREVIEW_LIMIT = 16384;
+
 it("keeps the gate's preview limit equal to the proposal record limit", () => {
-  expect(APPROVAL_PREVIEW_LIMIT).toBe(MAX_PREVIEW_LENGTH);
+  expect(APPROVAL_PREVIEW_LIMIT).toBe(PROPOSAL_RECORD_PREVIEW_LIMIT);
 });
 
 it("leaves free-text replies off unless the host configures the reply operation", async () => {
