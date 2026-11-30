@@ -596,6 +596,40 @@ it("records once an owed receipt whose conversation expired idle before recovery
   expect(f.ledger.entries()).toHaveLength(recorded);
 });
 
+it("settles in one recovery pass the receipt of a planned effect whose conversation expired", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:planned-expired-effect";
+  const conversation = await owedReceipt(f, id);
+  // A crash left the effect planned, and its conversation expired before recovery.
+  const state = f.store.load();
+  state.effects[id] = { ...required(state.effects[id]), status: "planned", attempts: 0 };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "expired",
+  };
+  f.store.save(state);
+  const execute = vi.fn();
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }] });
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.store.load().effects[id]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+    receiptSent: false,
+    receiptDisposition: "conversation-closed",
+  });
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(required(undeliverable(f)[0]).record).toMatchObject({
+    effect: id,
+    conversation,
+    phase: "expired",
+    outcome: "not-executed",
+  });
+  const recorded = f.ledger.entries().length;
+  expect((await runtime.reconcile()).outbound).toEqual([]);
+  expect(f.ledger.entries()).toHaveLength(recorded);
+  expect(execute).not.toHaveBeenCalled();
+});
+
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {
   const f = await controlsFixture();
   const runtime = await f.make();

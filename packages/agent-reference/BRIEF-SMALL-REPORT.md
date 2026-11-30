@@ -337,3 +337,9 @@ a `Symbol`, or for an object whose `toString` throws. The helpers built on it th
 - Biome at error level on the five changed TypeScript files and `git diff --check` are clean.
 - `node scripts/check-no-trace-change.mjs` passed: 295 runs, 0 disagree, 5 blocked. Traces,
   outlines and manifest rows are preserved.
+- **Re-review 3, first Medium:**
+  - **Bug:** recovery concluded a crash-left `planned` effect on an already closed conversation as not-executed. It then hit a `continue` before `settleUnsendableReceipt`, so the disposition was only recorded on a later pass.
+  - **Fix:** that branch now calls the helper before the `continue`.
+  - **Test:** "settles in one recovery pass the receipt of a planned effect whose conversation expired" in `test/implementation-statement.test.ts`. It fails without the fix.
+  - **Validation:** `implementation-statement` (19 tests) and `principal-stop` (11) pass. `check-no-trace-change` passes (295 runs, 0 disagree, 5 blocked). Biome and `git diff --check` are clean.
+  - **Left alone:** the second Medium (sst-ans.147).

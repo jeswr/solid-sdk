@@ -9419,6 +9419,8 @@ export class AgentRuntime {
                 "recovery",
               )),
             );
+            // Its conversation is already closed: settle the receipt in this same pass.
+            this.settleUnsendableReceipt(effect.key);
             continue;
           }
           outbound.push(...(await this.runEffect(effect.conversation, plan, effect.basis)));
