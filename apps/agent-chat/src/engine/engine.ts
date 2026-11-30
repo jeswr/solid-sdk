@@ -18,7 +18,14 @@ import type {
   SpendingMeter,
 } from "./host/tools.js";
 import { compactTrace, traceChecks } from "./host/trace.js";
-import { type EngineStorage, indexedDbEngineStorage, type SavedChat } from "./storage.js";
+import {
+  CHAT_HANDOVER_FAILED,
+  type EngineStorage,
+  IN_MEMORY,
+  indexedDbEngineStorage,
+  type SavedChat,
+  withChatSaveDeadline,
+} from "./storage.js";
 import type {
   ActivityChecks,
   ActivityEntry,
@@ -37,6 +44,11 @@ export type MandateRuleView = ReturnType<EngineHost["mandateRules"]>[number];
 export type LimitView = SpendingMeter & { label: string; summary: string };
 type LimitOption = NonNullable<ReturnType<EngineHost["limitOption"]>>;
 type ChatChange = (chat: SavedChat) => Partial<SavedChat> | undefined;
+interface ChatContext {
+  readonly kid: string | undefined;
+  readonly owner: number | undefined;
+  readonly readOnly: boolean;
+}
 
 export interface ApprovalView {
   readonly id: string;
@@ -131,10 +143,15 @@ export class Engine {
   #questionChat?: string;
   #historyConsents = new Map<string, string>();
   #writes: Promise<void> = Promise.resolve();
+  #tabHidden = false;
+  #chatHandover = false;
+  #handoverDecision?: Promise<void>;
+  #liveTurn = false;
+  #directProjections = 0;
   #run = new AbortController();
-  #sessionKid?: string;
-  #chatReadOnly = true;
+  #chatContext?: ChatContext;
   #chatLoad?: Promise<void>;
+  #chatLoadFailed = false;
   #closed = false;
   #actionError?: string;
   #chatSaveFailed = false;
@@ -167,13 +184,60 @@ export class Engine {
         return;
       }
       this.#host = host;
+      let flushedWrites: Promise<void> | undefined;
+      const flushChat = async (signal: AbortSignal) => {
+        // The window saves chat after receiving a checkpoint from the worker.
+        if (this.#chatSaveFailed) this.#saveChat();
+        do {
+          flushedWrites = this.#writes;
+          await flushedWrites;
+          signal.throwIfAborted();
+        } while (flushedWrites !== this.#writes);
+        if (this.#chatSaveFailed) throw new Error(CHAT_HANDOVER_FAILED);
+        // Freeze new edits and turns. An existing turn can still project its result.
+        this.#chatHandover = true;
+        signal.addEventListener(
+          "abort",
+          () => {
+            this.#chatHandover = false;
+          },
+          { once: true },
+        );
+      };
+      const confirmChat = (signal: AbortSignal) => {
+        if (flushedWrites !== this.#writes || (this.#liveTurn && !this.#tabHidden)) return false;
+        signal.throwIfAborted();
+        // Hold any late reply until the outcome. Losing ownership cancels the turn.
+        this.#handoverDecision = new Promise<void>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              this.#handoverDecision = undefined;
+              this.#update({ handoverPending: false });
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        this.#update({ handoverPending: true });
+        return true;
+      };
+      if ("compactTrace" in host) host.beforeTabHandover(flushChat, confirmChat);
+      else
+        host.beforeTabHandover(
+          async (signal) => {
+            await flushChat(signal);
+            return confirmChat(signal);
+          },
+          (suspended) => this.#directProjections > suspended,
+        );
       this.#unsubscribe = host.subscribe(() => {
         this.#trace = undefined;
         this.#sync();
         this.#update({ traceRevision: this.#state.traceRevision + 1 });
       });
-      await this.#refreshChat();
       this.#sync();
+      await this.#chatLoad;
       await this.#writes;
     } catch (error) {
       this.#update({ startupError: error instanceof Error ? error.message : String(error) });
@@ -198,22 +262,67 @@ export class Engine {
     return this.#host;
   }
 
-  #refreshChat(): Promise<void> {
-    if (this.#chatLoad) return this.#chatLoad;
-    const { deviceKid, readOnly } = this.#getHost();
-    this.#sessionKid = deviceKid;
-    this.#chatReadOnly = readOnly;
-    this.#chatLoad = this.#loadChat(deviceKid, readOnly).finally(() => {
-      this.#chatLoad = undefined;
+  #refreshChat(): Promise<void> | undefined {
+    const { deviceKid: kid, ownerGeneration: owner, readOnly } = this.#getHost();
+    const previous = this.#chatContext;
+    if (previous?.kid === kid && previous?.owner === owner && previous?.readOnly === readOnly)
+      return this.#chatLoad;
+
+    const context = { kid, owner, readOnly };
+    this.#chatContext = context;
+    this.#chatLoadFailed = false;
+    const sessionChanged = kid !== previous?.kid;
+    const lostWriter = previous?.readOnly === false && (readOnly || previous.owner !== owner);
+    if (sessionChanged || lostWriter) {
+      this.#cancelRun();
+      clearTimeout(this.#expiry);
+      this.#current = undefined;
+      this.#questionChat = undefined;
+    }
+    if (sessionChanged) {
+      this.#trace = undefined;
+      this.#historyConsents.clear();
+      this.#chatSaveFailed = false;
+    }
+    // A passive transition invalidates an in-flight read immediately. Keep displaying
+    // the last chat for this principal until the tab needs a snapshot for a new grant.
+    this.#chatLoad =
+      !previous || sessionChanged || !readOnly
+        ? this.#loadChat(context).finally(() => {
+            if (this.#chatContext !== context) return;
+            this.#chatLoad = undefined;
+            this.#sync();
+          })
+        : undefined;
+    this.#update({
+      ...(sessionChanged
+        ? {
+            ...initialState(),
+            traceRevision: this.#state.traceRevision + 1,
+            liveAvailable: this.#state.liveAvailable,
+          }
+        : {}),
+      ...(sessionChanged || lostWriter ? { pending: undefined, working: false } : {}),
+      readOnly: true,
     });
     return this.#chatLoad;
   }
 
-  async #loadChat(kid: string | undefined, readOnly: boolean) {
+  async #loadChat(context: ChatContext) {
+    const { kid, owner, readOnly } = context;
     const host = this.#getHost();
-    const saved = kid ? await this.#storage.loadChat?.(kid).catch(() => undefined) : undefined;
+    let saved: SavedChat | undefined;
+    try {
+      saved =
+        kid && !host.notices.includes(IN_MEMORY)
+          ? await this.#storage.loadChat?.(kid, owner)
+          : undefined;
+    } catch {
+      if (this.#chatContext === context) this.#chatLoadFailed = true;
+      return;
+    }
     if (
-      kid !== host.deviceKid ||
+      this.#chatContext !== context ||
       this.#closed ||
       !Array.isArray(saved?.chats) ||
       !Array.isArray(saved.activity) ||
@@ -226,7 +335,7 @@ export class Engine {
       ),
     );
     const checked = await this.#checkActivity(saved.activity.slice(0, ACTIVITY_PAGE_SIZE));
-    if (kid !== host.deviceKid || this.#closed) return;
+    if (this.#chatContext !== context || this.#closed) return;
     const activity = saved.activity.map((entry, index) => {
       if (checked[index]) return checked[index];
       const { consentJws: _consent, ...rest } = entry;
@@ -276,7 +385,7 @@ export class Engine {
       !readOnly &&
       !host.readOnly
     )
-      await this.#saveChat(() => chat, undefined, kid);
+      await this.#saveChat(() => chat, undefined, context);
     else this.#update(chat);
   }
 
@@ -350,14 +459,14 @@ export class Engine {
   }
 
   async reviewActivity(ids: readonly string[]) {
-    const kid = this.#sessionKid;
+    const context = this.#chatContext;
     const requested = new Set(ids);
     const entries = this.#state.activity.filter(
       ({ id, savedHistory }) => requested.has(id) && savedHistory,
     );
     if (!entries.length) return;
     const checked = await this.#checkActivity(entries, true);
-    if (this.#closed || kid !== this.#sessionKid) return;
+    if (this.#closed || context !== this.#chatContext) return;
     const replacements = new Map(entries.map((entry, index) => [entry, checked[index]]));
     this.#update({
       activity: this.#state.activity.map((entry) => replacements.get(entry) ?? entry),
@@ -367,35 +476,40 @@ export class Engine {
   #saveChat(
     change?: ChatChange,
     afterSave?: () => Partial<EngineState> | undefined,
-    kid = this.#state.readOnly ? undefined : this.#state.deviceKid,
+    writer = this.#state.readOnly ? undefined : this.#chatContext,
   ): Promise<void> {
+    const kid = writer?.kid;
+    const owner = writer?.owner;
     if (this.#closed || (!change && !kid)) return this.#writes;
-    const sessionKid = this.#sessionKid;
+    const context = this.#chatContext;
     this.#writes = this.#writes.then(async () => {
-      if (sessionKid !== this.#sessionKid) return;
+      if (this.#handoverDecision) await this.#handoverDecision;
+      if (context !== this.#chatContext) return;
       const state = this.#state;
       const patch = change?.(state);
       if (change && !patch) return;
       const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
       let saveFailed = this.#chatSaveFailed;
-      if (kid && this.#host?.readOnly === false && this.#storage.saveChat) {
+      if (kid && owner !== undefined && this.#host?.readOnly === false && this.#storage.saveChat) {
         try {
           const storedActivity = activity.map((entry) => {
             const consentJws = this.#historyConsents.get(entry.id);
             return consentJws && !entry.consentJws ? { ...entry, consentJws } : entry;
           });
-          await this.#storage.saveChat(kid, {
-            chats,
-            activeChat,
-            activity: storedActivity,
-            usedLive,
+          await withChatSaveDeadline(async (signal) => {
+            await this.#storage.saveChat?.(
+              kid,
+              { chats, activeChat, activity: storedActivity, usedLive },
+              signal,
+              owner,
+            );
           });
           saveFailed = false;
         } catch {
           saveFailed = true;
         }
       }
-      if (sessionKid !== this.#sessionKid) return;
+      if (context !== this.#chatContext) return;
       const noticeChanged = saveFailed !== this.#chatSaveFailed;
       this.#chatSaveFailed = saveFailed;
       if (!change && !noticeChanged) return;
@@ -411,9 +525,8 @@ export class Engine {
 
   #storageNotice() {
     const notices = this.#actionError ? [this.#actionError] : (this.#host?.notices ?? []);
-    const unsaved = "This session will not be kept.";
     return (
-      this.#chatSaveFailed && !notices.includes(unsaved) ? [...notices, unsaved] : notices
+      this.#chatSaveFailed && !notices.includes(IN_MEMORY) ? [...notices, IN_MEMORY] : notices
     ).join(" ");
   }
 
@@ -421,35 +534,20 @@ export class Engine {
     return this.#writes;
   }
 
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
+    this.#tabHidden = hidden;
+    this.#host?.updateTab(hidden, verificationOpen, takeOver);
+  }
+
   #sync() {
-    if (this.#closed || this.#chatLoad) return;
+    if (this.#closed || this.#refreshChat()) return;
     const host = this.#getHost();
-    const { deviceKid, halted, readOnly, stopped } = host;
-    const sessionChanged = deviceKid !== this.#sessionKid;
-    if (sessionChanged) {
-      clearTimeout(this.#expiry);
-      this.#cancelRun();
-      this.#current = undefined;
-      this.#trace = undefined;
-      this.#questionChat = undefined;
-      this.#historyConsents.clear();
-      this.#chatSaveFailed = false;
-      this.#update({
-        ...initialState(),
-        traceRevision: this.#state.traceRevision + 1,
-        pending: undefined,
-        liveAvailable: this.#state.liveAvailable,
-      });
-    }
-    // The writer can have saved newer chat even if the principal stayed the same.
-    if (sessionChanged || (this.#chatReadOnly && !readOnly)) {
-      void this.#refreshChat().then(() => this.#sync());
-      return;
-    }
+    const { deviceKid, halted, readOnly: hostReadOnly, stopped } = host;
+    const readOnly = hostReadOnly || this.#chatLoadFailed;
     const stoppedNow = stopped && !this.#state.stopped;
     if (stoppedNow) this.#cancelRun();
     const previous = this.#current;
-    const ask = host.pending()[0];
+    const ask = this.#chatLoadFailed ? undefined : host.pending()[0];
     clearTimeout(this.#expiry);
     if (ask) {
       this.#expiry = setTimeout(() => this.#sync(), host.remainingTime(ask));
@@ -479,7 +577,11 @@ export class Engine {
       pending:
         savedChat || this.#state.pending?.request.id === ask?.actionDigest ? pending : undefined,
       storageNotice: this.#storageNotice(),
+      restoreNotice: this.#chatLoadFailed
+        ? "Chat could not be loaded. This tab is read-only. Reload to try again."
+        : undefined,
     });
+    if (this.#chatLoadFailed) return;
     for (const receipt of host.receipts()) this.#projectReceipt(receipt);
     if (previous && (stopped || host.remainingTime(previous.ask) <= 0))
       this.#resolve(previous.chatId, previous.ask.actionDigest, stopped ? "cancelled" : "expired");
@@ -557,7 +659,7 @@ export class Engine {
   }
 
   async setup(draft: MandateDrafts, authorize: Authorize) {
-    await this.#getHost().setMandate(draft, authorize);
+    await this.#project(() => this.#getHost().setMandate(draft, authorize));
   }
 
   #limit(meter: SpendingMeter): LimitView {
@@ -574,6 +676,10 @@ export class Engine {
   }
 
   async respond(requestId: string, response: ApprovalResponse, authorize: Authorize) {
+    await this.#project(async () => this.#respond(requestId, response, authorize));
+  }
+
+  async #respond(requestId: string, response: ApprovalResponse, authorize: Authorize) {
     const current = this.#current;
     if (!current || current.ask.actionDigest !== requestId)
       throw new Error("This question is no longer pending");
@@ -647,6 +753,10 @@ export class Engine {
   }
 
   async revokeRule(store: string, authorize: Authorize) {
+    await this.#project(async () => this.#revokeRule(store, authorize));
+  }
+
+  async #revokeRule(store: string, authorize: Authorize) {
     const host = this.#getHost();
     const rule = this.#state.rules.find((entry) => entry.store === store);
     if (!rule) return;
@@ -675,8 +785,10 @@ export class Engine {
   async stop() {
     if (!this.#host) return;
     this.#cancelRun();
+    this.#update({ working: false });
     try {
-      await this.#host.stop();
+      await this.#host.stop(this.#state.readOnly);
+      this.#actionError = undefined;
       this.#sync();
     } catch (error) {
       this.reportError(error);
@@ -686,7 +798,7 @@ export class Engine {
   }
 
   async resume(authorize: Authorize) {
-    await this.#getHost().resume(authorize);
+    await this.#project(() => this.#getHost().resume(authorize));
     this.#sync();
     await this.#writes;
   }
@@ -694,28 +806,18 @@ export class Engine {
   async startOver() {
     if (!this.#host || this.#state.resetting || this.#state.readOnly) return;
     this.#cancelRun();
-    this.#update({ resetting: true });
+    this.#update({ resetting: true, working: false });
     clearTimeout(this.#expiry);
     try {
       await this.#writes;
-      this.#update({
-        ...initialState(),
-        traceRevision: this.#state.traceRevision + 1,
-        resetting: true,
-        pending: undefined,
-        deviceKid: undefined,
-        liveAvailable: this.#state.liveAvailable,
-      });
-      this.#current = undefined;
-      this.#trace = undefined;
-      this.#questionChat = undefined;
-      this.#actionError = undefined;
       await this.#host.startOver(true);
+      this.#actionError = undefined;
       await this.#refreshChat();
       this.#sync();
       this.#update({ resetting: false });
     } catch (error) {
       this.reportError(error);
+      this.#sync();
       this.#update({ resetting: false });
     }
   }
@@ -755,12 +857,12 @@ export class Engine {
 
   async sessionTrace() {
     if (!this.#canExportTrace()) return;
-    const kid = this.#sessionKid;
+    const context = this.#chatContext;
     const host = this.#getHost();
     const trace = await ("compactTrace" in host
       ? host.compactTrace()
       : compactTrace(await host.trace(true)));
-    if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
+    if (context !== this.#chatContext || !this.#canExportTrace()) return;
     return trace;
   }
 
@@ -778,8 +880,16 @@ export class Engine {
   setLiveAvailable(liveAvailable: boolean) {
     this.#update({ liveAvailable });
   }
-  setWorking(working: boolean) {
-    this.#update({ working });
+  beginTurn(live: boolean): boolean {
+    if (this.#chatHandover) return false;
+    this.#liveTurn = live;
+    this.#update({ working: true });
+    return true;
+  }
+
+  endTurn(signal: AbortSignal) {
+    this.#liveTurn = false;
+    if (!signal.aborted) this.#update({ working: false });
   }
   get signal() {
     return this.#run.signal;
@@ -811,6 +921,7 @@ export class Engine {
   }
 
   newChat() {
+    if (this.#chatHandover) return;
     const chat = newChat();
     this.#editChat({ activeChat: chat.id, chats: [...this.#state.chats, chat] });
   }
@@ -824,8 +935,10 @@ export class Engine {
   }
 
   #editChat(patch: Partial<SavedChat>) {
+    if (this.#chatHandover) return false;
     this.#saveChat();
     this.#update(patch);
+    return true;
   }
 
   #now() {
@@ -841,14 +954,14 @@ export class Engine {
   push(chatId: string, message: NewMessage) {
     if (message.type === "text" && message.role === "user") {
       const line = this.#stamp(message);
-      this.#editChat({
+      return this.#editChat({
         chats: this.#state.chats.map((chat) =>
           chat.id === chatId ? { ...chat, messages: [...chat.messages, line] } : chat,
         ),
       });
-      return;
     }
     this.#appendMessage(chatId, message);
+    return true;
   }
 
   #stamp(message: NewMessage): ChatMessage {
@@ -1016,7 +1129,26 @@ export class Engine {
     );
   }
 
-  async #progress<T>(chatId: string, title: string, work: () => Promise<T>, signal: AbortSignal) {
+  async #project<T>(apply: () => Promise<T>): Promise<T> {
+    const host = this.#getHost();
+    if ("compactTrace" in host) return apply();
+    this.#directProjections++;
+    try {
+      return await apply();
+    } finally {
+      this.#directProjections--;
+      host.reconsiderTabHandover();
+    }
+  }
+
+  async #progress<T, R>(
+    chatId: string,
+    title: string,
+    work: () => Promise<T>,
+    signal: AbortSignal,
+    project: (result: T) => R,
+    waitForChat: boolean,
+  ): Promise<R> {
     if (signal.aborted || this.#state.stopped) throw new StoppedError();
     this.#questionChat = chatId;
     const id = crypto.randomUUID();
@@ -1036,107 +1168,109 @@ export class Engine {
       const result = await work();
       if (signal.aborted || this.#state.stopped) throw new StoppedError();
       finish(this.#current ? "asked" : "done");
-      return result;
+      // Queue the result alongside the completed progress before a handover can drain the writes.
+      return project(result);
     } catch (error) {
       finish("stopped");
       throw error;
     } finally {
       this.#questionChat = undefined;
-      await this.#writes;
+      if (waitForChat) await this.#writes;
     }
   }
 
-  tools(chatId: string, signal: AbortSignal, takeInstruction?: () => string | undefined) {
+  tools(
+    chatId: string,
+    signal: AbortSignal,
+    takeInstruction?: () => string | undefined,
+    waitForChat = true,
+  ) {
     const host = this.#getHost();
+    const progress = <T, R>(title: string, work: () => Promise<T>, apply: (result: T) => R) =>
+      this.#project(() => this.#progress(chatId, title, work, signal, apply, waitForChat));
     return {
-      searchProducts: async (query: ProductQuery, excludeSocks = false) => {
-        const hits = await this.#progress(
-          chatId,
+      searchProducts: (query: ProductQuery, excludeSocks = false) =>
+        progress(
           "Finding products",
           () => host.tools.searchProducts(query, takeInstruction?.()),
-          signal,
-        );
-        const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
-        const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
-        if (items.length) this.push(chatId, { type: "products", items });
-        return matching;
-      },
+          (hits) => {
+            const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
+            const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
+            if (items.length) this.push(chatId, { type: "products", items });
+            return matching;
+          },
+        ),
       chooseVariant: (productId: string, variant?: string) =>
         host.chooseVariant(productId, variant),
-      buyProduct: async (productId: string, variant?: string) => {
-        const result = await this.#progress(
-          chatId,
+      buyProduct: (productId: string, variant?: string) =>
+        progress(
           "Checking the purchase",
           () => host.tools.buyProduct(productId, variant, chatId, takeInstruction?.()),
-          signal,
-        );
-        this.#purchase(chatId, result);
-        return result.status;
-      },
-      compareLenders: async () => {
-        const products = await this.#progress(
-          chatId,
+          (result) => {
+            this.#purchase(chatId, result);
+            return result.status;
+          },
+        ),
+      compareLenders: () =>
+        progress(
           "Finding mortgages",
           () => host.tools.compareLenders(takeInstruction?.()),
-          signal,
-        );
-        this.push(chatId, {
-          type: "comparison",
-          columns: products.map(({ id, product, lender }) => ({
-            id,
-            title: product,
-            party: lender,
-          })),
-          rows: [
-            { label: "Rate", values: products.map(({ ratePercent }) => `${ratePercent}%`) },
-            {
-              label: "Maximum loan to value",
-              values: products.map(({ maxLoanToValuePercent }) => `${maxLoanToValuePercent}%`),
-            },
-          ],
-        });
-        return products;
-      },
-      applyForDecision: async (lenderId: string) => {
-        const result = await this.#progress(
-          chatId,
+          (products) => {
+            this.push(chatId, {
+              type: "comparison",
+              columns: products.map(({ id, product, lender }) => ({
+                id,
+                title: product,
+                party: lender,
+              })),
+              rows: [
+                { label: "Rate", values: products.map(({ ratePercent }) => `${ratePercent}%`) },
+                {
+                  label: "Maximum loan to value",
+                  values: products.map(({ maxLoanToValuePercent }) => `${maxLoanToValuePercent}%`),
+                },
+              ],
+            });
+            return products;
+          },
+        ),
+      applyForDecision: (lenderId: string) =>
+        progress(
           "Applying for a decision in principle",
           () => host.tools.applyForDecision(lenderId, takeInstruction?.()),
-          signal,
-        );
-        this.#mortgage(chatId, result);
-        return result.status;
-      },
-      explainRules: async () => {
-        const limits = await this.#progress(
-          chatId,
+          (result) => {
+            this.#mortgage(chatId, result);
+            return result.status;
+          },
+        ),
+      explainRules: () =>
+        progress(
           "Reading your mandate",
           () => host.tools.explainRules(takeInstruction?.()),
-          signal,
-        );
-        this.say(
-          chatId,
-          limits.length
-            ? limits.map((limit) => this.#limit(limit).summary).join(". ")
-            : "You have no spending limits.",
-        );
-        return limits;
-      },
-      unlistedTool: async (name: string) => {
-        const stop = await this.#progress(
-          chatId,
+          (limits) => {
+            this.say(
+              chatId,
+              limits.length
+                ? limits.map((limit) => this.#limit(limit).summary).join(". ")
+                : "You have no spending limits.",
+            );
+            return limits;
+          },
+        ),
+      unlistedTool: (name: string) =>
+        progress(
           "Checking a proposed tool",
           () => host.unlistedTool(name),
-          signal,
-        );
-        if (stop)
-          this.#appendMessage(
-            chatId,
-            { type: "text", role: "agent", text: stop.notice },
-            this.#blockedActivity(stop),
-          );
-        return stop;
-      },
+          (stop) => {
+            if (stop)
+              this.#appendMessage(
+                chatId,
+                { type: "text", role: "agent", text: stop.notice },
+                this.#blockedActivity(stop),
+              );
+            return stop;
+          },
+        ),
     };
   }
 }

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
 import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
@@ -37,10 +37,15 @@ export function App({
   const resume = useSigning(engine.demoMode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
+  const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
+  const sentPresence = useRef(false);
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
   const pending = state.pending;
+  const canVerify = !state.handoverPending && !state.readOnly;
+  const showSetup = canVerify && state.needsSetup && view === "chat";
   const showSheet =
+    canVerify &&
     pending &&
     pending.request.id !== hiddenRequest &&
     pending.chatId === state.activeChat &&
@@ -62,6 +67,33 @@ export function App({
 
   const starting = !opened && !state.startupError;
   const ready = opened && !state.startupError;
+  const verificationOpen = Boolean(
+    showSheet || showSetup || resume.locked || state.working || state.resetting,
+  );
+
+  useLayoutEffect(() => {
+    const update = (takeOver?: boolean) => {
+      if (ready) engine.updateTab(document.hidden, verificationOpen, takeOver);
+      else if (takeOver !== undefined) pendingTakeover.current = takeOver;
+    };
+    const focus = () => update(true);
+    const blur = () => update(false);
+    const visibility = () => update(document.hidden ? false : document.hasFocus() || undefined);
+    if (ready) {
+      const initiallyFocused = !sentPresence.current && !document.hidden && document.hasFocus();
+      update(pendingTakeover.current ?? (initiallyFocused || undefined));
+      pendingTakeover.current = undefined;
+      sentPresence.current = true;
+    }
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+    };
+  }, [engine, ready, verificationOpen]);
 
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
@@ -163,10 +195,9 @@ export function App({
         )}
         {ready && (state.readOnly || state.storageNotice || state.restoreNotice) && (
           <div className="column muted" role="status">
-            {state.readOnly && (
+            {state.readOnly && !state.restoreNotice && !state.resumeBlocked && (
               <div>
-                Errand is open in another tab. You can press Stop here. When the active tab closes,
-                the next tab in line takes over automatically.
+                Errand is open in another tab. This tab is read-only. You can still press Stop here.
               </div>
             )}
             {state.storageNotice && <div>{state.storageNotice}</div>}
@@ -178,10 +209,12 @@ export function App({
             <Icon name="pause" size={16} />
             <span>
               {state.resumeBlocked
-                ? "Stopped. Use Start over to clear the saved session."
+                ? state.readOnly
+                  ? "Stopped. Reload to try again."
+                  : "Stopped. Use Start over to clear the saved session."
                 : `Stopped. ${AGENT_NAME} will take no action until you resume.`}
             </span>
-            {!state.readOnly &&
+            {canVerify &&
               !state.resumeBlocked &&
               (resuming && !resume.locked ? (
                 <div style={{ width: 170 }}>
@@ -244,8 +277,8 @@ export function App({
         ))}
       </nav>
 
-      {resume.dialog}
-      {state.needsSetup && view === "chat" && <SetupSheet engine={engine} />}
+      {!state.handoverPending && resume.dialog}
+      {showSetup && <SetupSheet engine={engine} />}
       {showSheet && pending && (
         <ApprovalSheet
           key={pending.request.id}

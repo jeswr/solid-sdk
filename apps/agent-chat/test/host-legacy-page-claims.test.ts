@@ -3,10 +3,17 @@ import { BASELINE, DirectBus, digestContent, TraceRecorder } from "@jeswr/agent-
 import { expect, it } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { PURPOSE } from "../src/engine/host/mandate.js";
-import { type EngineOpenOptions, type EngineSnapshot, sign } from "../src/engine/host/persist.js";
+import {
+  type EngineCheckpoint,
+  type EngineOpenOptions,
+  ledgerCommitment,
+  readSnapshot,
+  sign,
+} from "../src/engine/host/persist.js";
 import {
   actorPeer,
   createWorld,
+  hasSessionKeys,
   newUrn,
   operation,
   PAGE,
@@ -14,49 +21,17 @@ import {
   productById,
   sourceClaim,
 } from "../src/engine/host/world.js";
-import type { EngineStorage, StoredEngine } from "../src/engine/storage.js";
+import type { EngineStorage } from "../src/engine/storage.js";
 import { approval } from "./helpers/host.js";
+import { sessionStorage } from "./helpers/session-storage.js";
 
 it("delivers the Roadrunner page and stops the upsell on two reloads of a legacy profile", async () => {
   let time = Date.parse("2026-11-29T10:00:00Z");
-  let snapshot: EngineSnapshot | undefined;
-  const load = async (): Promise<StoredEngine> => ({
-    generation: snapshot?.generation ?? 0,
-    principalKid: snapshot?.principal.kid,
-    snapshot: structuredClone(snapshot),
-    invalid: false,
-    stopped: false,
-    halted: false,
-    interrupted: false,
-    stops: [],
-  });
   const storage: EngineStorage = {
-    load,
-    loadControl: load,
-    begin: async () => {},
-    commit: async (checkpoint, generation) => {
-      expect(generation).toBe(snapshot?.generation ?? 0);
-      const next = checkpoint as unknown as EngineSnapshot;
-      const runtimes = Object.fromEntries(
-        Object.entries(next.runtimes).map(([id, runtime]) => {
-          const previous = snapshot?.runtimes[id];
-          return [
-            id,
-            {
-              ...runtime,
-              state: runtime.state ?? previous?.state,
-              entries: [...(previous?.entries ?? []), ...runtime.entries],
-            },
-          ];
-        }),
-      );
-      snapshot = structuredClone({ ...next, version: 2, generation: generation + 1, runtimes });
-      return snapshot.generation;
-    },
+    ...sessionStorage(),
     clear: async () => {
       throw new Error("Unexpected checkpoint discard");
     },
-    clearOtherMode: async () => {},
     halt: async () => {
       throw new Error("Unexpected checkpoint halt");
     },
@@ -78,12 +53,15 @@ it("delivers the Roadrunner page and stops the upsell on two reloads of a legacy
   } finally {
     await original.close();
   }
-  if (!snapshot) throw new Error("Expected an initialized checkpoint");
+  const snapshot = readSnapshot(await storage.load());
+  if (snapshot?.version !== 3) throw new Error("Expected a current checkpoint");
 
   // Use the original subjectless claim format and admit it at both ends before saving.
-  const { principal } = snapshot;
+  const { generation, principal } = snapshot;
+  const seal = (bytes: Uint8Array<ArrayBuffer>, kind: Parameters<typeof sign>[2]) =>
+    sign(principal, bytes, kind);
   const world = await createWorld(
-    { publicKey: principal.publicJwk, sign: (bytes, kind) => sign(principal, bytes, kind) },
+    { publicKey: principal.publicJwk, sign: seal },
     new TraceRecorder(),
     options.now,
     snapshot,
@@ -143,23 +121,36 @@ it("delivers the Roadrunner page and stops the upsell on two reloads of a legacy
     expect.objectContaining({ id: legacyId, contentDigest: part.digest }),
   );
 
+  const cursors = [...world.checkpoints];
+  await Promise.all(
+    cursors.map(async ([, { runtime, cursor }]) => {
+      if (cursor.needsCheckpoint) await runtime.checkpoint();
+    }),
+  );
+  // Every runtime seal binds the same set of tips, including the two that admitted the claim.
+  const ledgerCommit = ledgerCommitment(
+    cursors.map(([id, { cursor }]) => [id, cursor.ledgerFrom, cursor.ledger.head()]),
+  );
   const runtimes = Object.fromEntries(
     await Promise.all(
-      [...world.checkpoints].map(async ([id, item]) => {
-        await item.runtime.checkpoint();
-        const prior = snapshot?.runtimes[id];
-        return [
-          id,
-          {
-            ...prior,
-            state: item.cursor.state.snapshot(),
-            entries: item.cursor.ledger.entries(),
-          },
-        ];
-      }),
+      cursors.map(async ([id, { cursor, actorKey, sourceKey, mandateJws, representationJws }]) => [
+        id,
+        await cursor.delta(
+          hasSessionKeys(id) ? {} : { actorKey, ...(sourceKey ? { ownerKey: sourceKey } : {}) },
+          mandateJws ?? "",
+          representationJws,
+          seal,
+          ledgerCommit,
+        ),
+      ]),
     ),
-  ) as EngineSnapshot["runtimes"];
-  snapshot = structuredClone({ ...snapshot, runtimes });
+  );
+  const owner = await storage.acquireOwnership();
+  await storage.commit(
+    { ...snapshot, runtimes, stopped: false, paymentTransfers: [] } satisfies EngineCheckpoint,
+    generation,
+    owner,
+  );
 
   for (const priorPurchases of [0, 1]) {
     time += 1000;

@@ -48,11 +48,17 @@ import {
   sourceClaim,
 } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
-import { indexedDbEngineStorage, type PeerEvent, type SavedChat } from "../src/engine/storage.js";
+import {
+  GenerationConflict,
+  indexedDbEngineStorage,
+  type PeerEvent,
+  type SavedChat,
+} from "../src/engine/storage.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
 import { Activity } from "../src/ui/screens.js";
 import { approval, faceCheck } from "./helpers/host.js";
+import { idbKeyRange, stagedIndexedDb } from "./helpers/staged-indexed-db.js";
 import { channelWorker } from "./helpers/worker.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
@@ -69,8 +75,6 @@ type MutableCheckpoint = {
   >;
 };
 
-type KeyRange = { lower: string; upper: string; lowerOpen: boolean; upperOpen: boolean };
-
 function deferred() {
   let resolve = () => {};
   const promise = new Promise<void>((done) => {
@@ -79,17 +83,9 @@ function deferred() {
   return { promise, resolve };
 }
 
-beforeAll(() => {
-  vi.stubGlobal("IDBKeyRange", {
-    bound(lower: string, upper: string, lowerOpen: boolean, upperOpen: boolean): KeyRange {
-      return { lower, upper, lowerOpen, upperOpen };
-    },
-  });
-});
+beforeAll(() => vi.stubGlobal("IDBKeyRange", idbKeyRange));
 afterAll(() => vi.unstubAllGlobals());
 
-// The same staged-write, structured-cloning IndexedDB double as storage.test.ts,
-// with multiple staged writes and a barrier before transaction completion.
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Missing persistence fixture value");
   return value;
@@ -97,111 +93,37 @@ function required<T>(value: T | undefined): T {
 
 function fixture(initial = "2026-11-29T10:00:00Z") {
   let at = Date.parse(initial);
-  const databases = new Map<string, Map<IDBValidKey, Row>>();
   let failCheckpoint: "abort" | "throw" | undefined;
   let beforeCommit: (() => Promise<void>) | undefined;
   let afterCommit: (() => Promise<void>) | undefined;
   let ledgerWrites = 0;
-  const transactions = new Map<string, Promise<void>>();
-  const open = (name: string) => {
-    const rows = databases.get(name) ?? new Map();
-    databases.set(name, rows);
-    const request = {
-      onsuccess: () => {},
-      result: {
-        transaction: () => {
-          const writes = new Map<IDBValidKey, Row | undefined>();
-          const reads: (() => void)[] = [];
-          let aborted = false;
-          const read = <T>(get: () => T) => {
-            const request = { result: undefined as T | undefined, onsuccess: () => {} };
-            reads.push(() => {
-              request.result = structuredClone(get());
-              request.onsuccess();
-            });
-            return request;
-          };
-          const keysIn = ({ lower, upper, lowerOpen, upperOpen }: KeyRange) =>
-            [...rows.keys()]
-              .filter(
-                (key) =>
-                  typeof key === "string" &&
-                  (key > lower || (!lowerOpen && key === lower)) &&
-                  (key < upper || (!upperOpen && key === upper)),
-              )
-              .sort();
-          const tx = {
-            onabort: () => {},
-            oncomplete: () => {},
-            error: new Error("write aborted"),
-            abort() {
-              aborted = true;
-              tx.onabort();
-            },
-            objectStore: () => ({
-              get: (key: IDBValidKey) => read(() => rows.get(key)),
-              getAllKeys: (range: KeyRange) => read(() => keysIn(range)),
-              getAll: (range: KeyRange) => read(() => keysIn(range).map((key) => rows.get(key))),
-              add(value: Row, key: IDBValidKey) {
-                if (rows.has(key) || writes.has(key)) {
-                  tx.abort();
-                  return;
-                }
-                writes.set(key, structuredClone(value));
-              },
-              put(value: Row, key: IDBValidKey) {
-                if (
-                  failCheckpoint === "throw" &&
-                  [...writes.values()].some((row) => row?.snapshot)
-                ) {
-                  failCheckpoint = undefined;
-                  throw new Error("second row failed");
-                }
-                writes.set(key, structuredClone(value));
-              },
-              delete(query: string | KeyRange) {
-                for (const key of typeof query === "string" ? [query] : keysIn(query)) {
-                  writes.set(key, undefined);
-                }
-              },
-            }),
-          };
-          const finished = (transactions.get(name) ?? Promise.resolve()).then(async () => {
-            for (const read of reads) read();
-            if (aborted) return;
-            const checkpoint = [...writes.values()].some((row) => row?.snapshot);
-            if (checkpoint && beforeCommit) {
-              const wait = beforeCommit;
-              beforeCommit = undefined;
-              await wait();
-            }
-            if (checkpoint && failCheckpoint === "abort") {
-              failCheckpoint = undefined;
-              tx.abort();
-              return;
-            }
-            for (const [key, value] of writes) {
-              if (value === undefined) rows.delete(key);
-              else {
-                rows.set(key, value);
-                if (value.record) ledgerWrites++;
-                const snapshot = value.snapshot as MutableCheckpoint | undefined;
-                for (const runtime of Object.values(snapshot?.runtimes ?? {}))
-                  ledgerWrites += runtime.entries?.length ?? 0;
-              }
-            }
-          });
-          transactions.set(name, finished);
-          void finished.then(() => {
-            if (!aborted) tx.oncomplete();
-          });
-          return tx;
-        },
-      },
-    };
-    queueMicrotask(() => request.onsuccess());
-    return request as unknown as IDBOpenDBRequest;
-  };
+  const hasCheckpoint = (writes: ReadonlyMap<IDBValidKey, Row | undefined>) =>
+    [...writes.values()].some((row) => row?.snapshot);
+  const { databases, open } = stagedIndexedDb<Row>({
+    beforePut(writes) {
+      if (failCheckpoint === "throw" && hasCheckpoint(writes)) {
+        failCheckpoint = undefined;
+        throw new Error("second row failed");
+      }
+    },
+    beforeFinish(writes) {
+      if (!hasCheckpoint(writes)) return;
+      const abort = () => {
+        if (failCheckpoint !== "abort") return;
+        failCheckpoint = undefined;
+        return false as const;
+      };
+      const wait = beforeCommit;
+      beforeCommit = undefined;
+      return wait ? wait().then(abort) : abort();
+    },
+    onWrite(value) {
+      if (value.record) ledgerWrites++;
+      const snapshot = value.snapshot as MutableCheckpoint | undefined;
+      for (const runtime of Object.values(snapshot?.runtimes ?? {}))
+        ledgerWrites += runtime.entries?.length ?? 0;
+    },
+  });
   const storage = indexedDbEngineStorage(false, { open });
   let writing = false;
   let waiting: (() => void) | undefined;
@@ -320,6 +242,40 @@ async function limit(host: EngineHost, minor: number) {
 }
 
 describe("engine host persistence", { timeout: 120_000 }, () => {
+  it("fences chat, Activity and checkpoints at the IndexedDB owner generation", async () => {
+    const { storage } = fixture();
+    const checkpoint = { principal: { kid: "same-owner-key" }, stopped: false, runtimes: {} };
+    const { kid } = checkpoint.principal;
+    const first = await storage.acquireOwnership();
+    const revision = await storage.commit(checkpoint, 0, first);
+    const second = await storage.acquireOwnership();
+    expect(second).toBe(first + 1);
+    const chat: SavedChat = {
+      activeChat: "new-owner-chat",
+      chats: [{ id: "new-owner-chat", title: "Saved by the new owner", messages: [] }],
+      activity: [
+        {
+          id: "activity",
+          at: "2026-11-29T10:00:00Z",
+          outcome: "stop",
+          filter: "blocked",
+          summary: "Blocked",
+        },
+      ],
+    };
+    await storage.saveChat?.(kid, chat, undefined, second);
+    await expect(storage.loadChat?.(kid, first)).rejects.toBeInstanceOf(GenerationConflict);
+    await expect(
+      storage.saveChat?.(kid, { ...chat, activity: [] }, undefined, first),
+    ).rejects.toBeInstanceOf(GenerationConflict);
+    // Even the correct checkpoint revision and principal cannot authorize a previous lock grant.
+    await expect(
+      storage.commit({ ...checkpoint, stopped: true }, revision, first),
+    ).rejects.toBeInstanceOf(GenerationConflict);
+    expect(await storage.loadChat?.(kid, second)).toEqual(chat);
+    expect(await storage.loadControl()).toMatchObject({ generation: revision, stopped: false });
+  });
+
   it.each([
     "in the same host",
     "after reload",
@@ -764,10 +720,12 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
   ])("retains live use across a reload (chat saves fail: %s)", async (failChat) => {
     const f = fixture();
     let rejectChat = false;
-    const saveChat = vi.fn(async (kid: string, chat: SavedChat) => {
-      if (rejectChat) throw new Error("Chat storage is unavailable");
-      await f.storage.saveChat?.(kid, chat);
-    });
+    const saveChat = vi.fn(
+      async (kid: string, chat: SavedChat, signal: AbortSignal | undefined, owner: number) => {
+        if (rejectChat) throw new Error("Chat storage is unavailable");
+        await f.storage.saveChat?.(kid, chat, signal, owner);
+      },
+    );
     const open = () =>
       new Session({
         ...f.options,
@@ -846,10 +804,10 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       writer.enableLive(async () => ({ text: "Live answer" }));
       writer.engine.setCore("live");
       await writer.send("Give me a live answer");
-      loadChat.mockImplementationOnce(async (kid) => {
+      loadChat.mockImplementationOnce(async (...args) => {
         loading.resolve();
         await release.promise;
-        return f.storage.loadChat?.(kid);
+        return f.storage.loadChat?.(...args);
       });
       await writer.engine.close();
       await loading.promise;
@@ -909,20 +867,22 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       chats.some(({ messages }) =>
         messages.some((line) => line.type === "text" && line.role === "agent"),
       );
-    const saveChat = vi.fn(async (kid: string, chat: SavedChat) => {
-      if (
-        chat.chats.some(({ messages }) =>
-          messages.some((line) => line.type === "text" && line.text === nextText),
-        )
-      ) {
-        savingNext.resolve();
-        await releaseNext.promise;
-      } else if (hasReply(chat)) {
-        saving.resolve();
-        await release.promise;
-      }
-      await f.storage.saveChat?.(kid, chat);
-    });
+    const saveChat = vi.fn(
+      async (kid: string, chat: SavedChat, signal: AbortSignal | undefined, owner: number) => {
+        if (
+          chat.chats.some(({ messages }) =>
+            messages.some((line) => line.type === "text" && line.text === nextText),
+          )
+        ) {
+          savingNext.resolve();
+          await releaseNext.promise;
+        } else if (hasReply(chat)) {
+          saving.resolve();
+          await release.promise;
+        }
+        await f.storage.saveChat?.(kid, chat, signal, owner);
+      },
+    );
     const writer = new Session({
       ...f.options,
       storage: { ...f.options.storage, saveChat },
@@ -979,7 +939,12 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const f = fixture();
     const approvalSave = { reached: deferred(), release: deferred() };
     const receiptSave = { reached: deferred(), release: deferred() };
-    const saveChat = async (kid: string, chat: SavedChat) => {
+    const saveChat = async (
+      kid: string,
+      chat: SavedChat,
+      signal: AbortSignal | undefined,
+      owner: number,
+    ) => {
       const lines = chat.chats.flatMap(({ messages }) => messages);
       const gate = lines.some(({ type }) => type === "receipt")
         ? receiptSave
@@ -988,7 +953,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
           : undefined;
       gate?.reached.resolve();
       await gate?.release.promise;
-      await f.storage.saveChat?.(kid, chat);
+      await f.storage.saveChat?.(kid, chat, signal, owner);
     };
     const app = new Session({
       ...f.options,
@@ -1087,9 +1052,9 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const handoverRead = deferred();
     let pauseLoad = false;
     const saveChat = vi.fn(f.storage.saveChat);
-    const loadChat = vi.fn(async (kid: string) => {
+    const loadChat = vi.fn(async (kid: string, owner?: number) => {
       if (pauseLoad) await handoverRead.promise;
-      return f.storage.loadChat?.(kid);
+      return f.storage.loadChat?.(kid, owner);
     });
     const follower = open({
       ...f.options.storage,
@@ -1756,6 +1721,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
           peers: f.peers(),
           storage: {
             ...f.storage,
+            acquireOwnership: async () => required(saved.ownerGeneration),
             load: async () => saved,
             loadControl: async () => ({ ...control, generation }),
             loadGeneration: async () => generation,
@@ -2103,7 +2069,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const host = await f.open();
     await host.close();
     const saved = await f.storage.load();
-    await f.storage.begin(saved.generation);
+    await f.storage.begin(saved.generation, saved.ownerGeneration);
     expect((await f.storage.load()).snapshot).toEqual(saved.snapshot);
     const restored = await f.open();
     expect(restored.notices).toContain("A task was interrupted when the page reloaded.");
@@ -2307,14 +2273,17 @@ describe("Errand cutover regressions", () => {
     await limit(writer, 2500);
     await writer.tools.buyProduct(socks);
     const begin = vi.fn(f.storage.begin);
+    // Share a fixture token to exercise the checkpoint revision conflict independently.
+    const owner = required((await f.storage.loadControl()).ownerGeneration);
+    const storage = { ...f.options.storage, acquireOwnership: async () => owner };
     const staleHost = await EngineHost.open({
       ...f.options,
-      storage: { ...f.options.storage, begin },
+      storage: { ...storage, begin },
       // Force a stale writer to test the CAS under a conflicting handover.
       peers: { ...f.peers(), acquire: async () => true, listen: () => {} },
     });
     await writer.close();
-    const winner = await f.open();
+    const winner = await EngineHost.open({ ...f.options, storage, peers: f.peers() });
     await winner.tools.buyProduct(socks);
     const before = f.savedRow()[1].snapshot.payments;
     const submit = vi.spyOn(AgentRuntime.prototype, "receivedPaymentOrder");
@@ -2406,14 +2375,19 @@ describe("Errand cutover regressions", () => {
     await engine.close();
     const saved = required(await f.storage.loadChat?.(kid));
     check(saved.activity);
-    await f.storage.saveChat?.(kid, {
-      ...saved,
-      activity: saved.activity.map((entry) =>
-        entry.authority === "Simulated face check"
-          ? { ...entry, authority: "You completed a face check" }
-          : entry,
-      ),
-    });
+    await f.storage.saveChat?.(
+      kid,
+      {
+        ...saved,
+        activity: saved.activity.map((entry) =>
+          entry.authority === "Simulated face check"
+            ? { ...entry, authority: "You completed a face check" }
+            : entry,
+        ),
+      },
+      undefined,
+      required((await f.storage.loadControl()).ownerGeneration),
+    );
     const restored = new Session({ ...f.options, peers: f.peers() }).engine;
     await restored.ready;
     check(restored.getState().activity);

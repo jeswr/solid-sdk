@@ -226,8 +226,8 @@ it("opens a checkpoint with 5,000 historical rows without reading or walking tho
   const kid = restored.deviceKid;
   await restored.close();
 
-  if (!kid || !f.storage.saveChat) throw new Error("Missing saved chat storage");
-  await f.storage.saveChat(kid, {
+  if (!kid) throw new Error("Missing saved chat storage");
+  await f.seedChat(kid, {
     chats: [{ id: "chat", title: "Purchases", messages: [] }],
     activeChat: "chat",
     activity: [

@@ -3,7 +3,7 @@
 import { vi } from "vitest";
 import { EngineHost } from "../../src/engine/host/host.js";
 import type { EngineSnapshot } from "../../src/engine/host/persist.js";
-import { indexedDbEngineStorage } from "../../src/engine/storage.js";
+import { indexedDbEngineStorage, type SavedChat } from "../../src/engine/storage.js";
 
 type Range = { lower: string; upper: string; lowerOpen: boolean; upperOpen: boolean };
 type Query = string | Range;
@@ -109,6 +109,10 @@ export function trustStorage() {
     options,
     rows,
     open: () => EngineHost.open(options),
+    async seedChat(kid: string, chat: SavedChat) {
+      if (!storage.saveChat) throw new Error("Missing chat storage");
+      await storage.saveChat(kid, chat, undefined, await storage.acquireOwnership());
+    },
     checkpoint: () => (rows.get("engine") as { snapshot: EngineSnapshot }).snapshot,
     control: () => rows.get("engine-control") as { stopped: boolean },
     countLedgerReads: () => ledgerReads,

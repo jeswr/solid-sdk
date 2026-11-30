@@ -1,12 +1,22 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-37)
-import { expect, type Locator, type Page } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 
 export const browserLaunchOptions = {
   executablePath: process.env.PW_CHROMIUM,
   // Pages includes optional Google Fonts. Use the local font fallbacks in browser tests.
   args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"],
 };
+
+export async function openBackgroundPage(context: BrowserContext) {
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    // Chromium can emulate focus for every Playwright page. Exercise Stop from a waiting tab.
+    Object.defineProperty(document, "hasFocus", { value: () => false });
+    window.addEventListener("focus", (event) => event.stopImmediatePropagation(), true);
+  });
+  return page;
+}
 
 /**
  * Hold a press-and-hold control with Space the way a person does: hold until the control

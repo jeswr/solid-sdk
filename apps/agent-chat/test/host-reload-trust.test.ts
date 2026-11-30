@@ -187,8 +187,7 @@ it("labels unverified saved receipts and Activity, while omitting unverified evi
     principalRecords: [...(snapshot.principalRecords ?? []), fakeReceiptJws, accepted.receiptJws],
     trace: { ...snapshot.trace, events: [...snapshot.trace.events, fakePass] },
   });
-  if (!f.storage.saveChat) throw new Error("Missing chat storage");
-  await f.storage.saveChat(kid, {
+  await f.seedChat(kid, {
     chats: [
       {
         id: "chat",
@@ -395,9 +394,9 @@ it("binds saved Activity to the order the device approved and rebuilds its displ
   const [, unrelated] = host.receipts();
   const kid = host.deviceKid;
   await host.close();
-  if (!approved || !unrelated || !approval || !kid || !f.storage.saveChat)
+  if (!approved || !unrelated || !approval || !kid)
     throw new Error("Missing signed purchase records");
-  await f.storage.saveChat(kid, {
+  await f.seedChat(kid, {
     chats: [{ id: "chat", title: "Purchases", messages: [] }],
     activeChat: "chat",
     activity: [approved, unrelated].map(({ receipt, receiptJws }, index) => ({
@@ -443,8 +442,8 @@ it("labels an approved Activity row with no order and leaves it out of Recent pu
   );
   const kid = host.deviceKid;
   await host.close();
-  if (!approval || !kid || !f.storage.saveChat) throw new Error("Missing signed approval");
-  await f.storage.saveChat(kid, {
+  if (!approval || !kid) throw new Error("Missing signed approval");
+  await f.seedChat(kid, {
     chats: [{ id: "chat", title: "Saved activity", messages: [] }],
     activeChat: "chat",
     activity: [
@@ -487,8 +486,8 @@ it("labels a saved rule-change card when its claimed revocation cannot be verifi
   const kid = host.deviceKid;
   const [rule] = host.meters();
   await host.close();
-  if (!kid || !rule || !f.storage.saveChat) throw new Error("Missing active rule");
-  await f.storage.saveChat(kid, {
+  if (!kid || !rule) throw new Error("Missing active rule");
+  await f.seedChat(kid, {
     chats: [
       {
         id: "chat",
@@ -535,8 +534,8 @@ it("labels a saved chat approval without a matching signed decision", async () =
   const host = await f.open();
   const kid = host.deviceKid;
   await host.close();
-  if (!kid || !f.storage.saveChat) throw new Error("Missing chat storage");
-  await f.storage.saveChat(kid, {
+  if (!kid) throw new Error("Missing chat storage");
+  await f.seedChat(kid, {
     chats: [
       {
         id: "chat",
@@ -584,7 +583,7 @@ it("opens verified state and safely displays a saved chat receipt without a tota
   const [bought] = host.receipts();
   const kid = host.deviceKid;
   await host.close();
-  if (!bought || !kid || !f.storage.saveChat) throw new Error("Missing purchase records");
+  if (!bought || !kid) throw new Error("Missing purchase records");
   const message = {
     ...bought.receipt,
     type: "receipt" as const,
@@ -594,7 +593,7 @@ it("opens verified state and safely displays a saved chat receipt without a tota
     authority: "",
   };
   Reflect.deleteProperty(message, "total");
-  await f.storage.saveChat(kid, {
+  await f.seedChat(kid, {
     chats: [{ id: "chat", title: "Saved receipt", messages: [message] }],
     activeChat: "chat",
     activity: [],
@@ -663,7 +662,6 @@ it("labels an Activity row whose outcome differs from the signed decision it car
   if (!denial || !kid) throw new Error("Missing signed denial");
   await host.close();
 
-  if (!f.storage.saveChat) throw new Error("Missing chat storage");
   const row = {
     at: START,
     filter: "purchases" as const,
@@ -671,7 +669,7 @@ it("labels an Activity row whose outcome differs from the signed decision it car
     digest: ask.actionDigest,
     consentJws: denial.jws,
   };
-  await f.storage.saveChat(kid, {
+  await f.seedChat(kid, {
     chats: [{ id: "chat", title: "Saved activity", messages: [] }],
     activeChat: "chat",
     activity: [

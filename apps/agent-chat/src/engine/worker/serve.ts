@@ -3,7 +3,15 @@ import { EngineHost } from "../host/host.js";
 import type { AuthorizationResult, Authorize } from "../host/persist.js";
 import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
 import { lenders, PRODUCTS } from "../host/world.js";
-import type { Catalogue, Command, CommandArgs, HostEndpoint, ToHost } from "./protocol.js";
+import { CHAT_HANDOVER_FAILED } from "../storage.js";
+import type {
+  Catalogue,
+  Command,
+  CommandArgs,
+  HostEndpoint,
+  HostOutput,
+  ToHost,
+} from "./protocol.js";
 
 export function readHostView(host: EngineHost) {
   const pending = host.pending();
@@ -29,6 +37,7 @@ export function readHostView(host: EngineHost) {
   }
   return {
     deviceKid: host.deviceKid,
+    ownerGeneration: host.ownerGeneration,
     hasMandate: host.hasMandate,
     readOnly: host.readOnly,
     usedLive: host.usedLive,
@@ -53,7 +62,7 @@ function commands(
   return {
     close: () => host.close(),
     startOver: (restart: boolean) => host.startOver(restart),
-    stop: () => host.stop(),
+    stop: (readOnly: boolean) => host.stop(readOnly),
     resume: () => host.resume(authorize),
     mandateDraft: (...args: Parameters<EngineHost["mandateDraft"]>) => host.mandateDraft(...args),
     setMandate: (draft: Parameters<EngineHost["setMandate"]>[0]) =>
@@ -113,7 +122,19 @@ export function serveEngineHost(
   let closing = false;
   let trace: ReturnType<EngineHost["trace"]> | undefined;
   let verificationId = 0;
+  let pendingCalls = 0;
+  let flushId = 0;
+  let sequence = 0;
+  let chatFlush:
+    | {
+        id: number;
+        through: number;
+        confirming: boolean;
+        finish: (status: "ready" | "busy" | "failed") => void;
+      }
+    | undefined;
   const verifications = new Map<number, (result: AuthorizationResult) => void>();
+  const send = (message: HostOutput) => endpoint.postMessage({ ...message, sequence: ++sequence });
 
   const authorize =
     (callId: number): Authorize =>
@@ -128,25 +149,57 @@ export function serveEngineHost(
         endpoint.postMessage({ type: "verify", id, callId, args });
       });
 
-  async function dispatch(message: Exclude<ToHost, { type: "verification" }>) {
+  async function dispatch(message: Extract<ToHost, { type: "open" | "call" }>) {
     const { id } = message;
     const verify = message.type === "call" && message.verify ? authorize(id) : undefined;
+    pendingCalls++;
     try {
       if (closing) throw new Error("The shopping session is closed.");
       if (message.type === "open") {
         if (opening) throw new Error("The shopping session is already open.");
         opening = open(message.options);
         const host = await opening;
+        host.beforeTabHandover(
+          (signal) =>
+            new Promise<boolean>((resolve, reject) => {
+              const id = ++flushId;
+              const through = sequence;
+              chatFlush = {
+                id,
+                through,
+                confirming: false,
+                finish: (status) => {
+                  if (status === "failed") reject(new Error(CHAT_HANDOVER_FAILED));
+                  else resolve(status === "ready");
+                },
+              };
+              signal.addEventListener(
+                "abort",
+                () => {
+                  if (chatFlush?.id === id) {
+                    chatFlush = undefined;
+                    reject(signal.reason);
+                  }
+                  endpoint.postMessage({ type: "flush-chat-done", id });
+                },
+                { once: true },
+              );
+              endpoint.postMessage({ type: "flush-chat", id, through });
+            }),
+          (suspendedVerifications) =>
+            pendingCalls > suspendedVerifications ||
+            (chatFlush !== undefined && sequence !== chatFlush.through),
+        );
         const publish = () => {
           trace = undefined;
-          endpoint.postMessage({ type: "state", view: readHostView(host) });
+          send({ type: "state", view: readHostView(host) });
         };
         unsubscribe = host.subscribe(publish);
         publish();
         const catalogue: Catalogue = Object.fromEntries(
           PRODUCTS.map(({ id }) => [id, host.describeProduct(id)]),
         );
-        endpoint.postMessage({ type: "result", id, value: catalogue });
+        send({ type: "result", id, value: catalogue });
         return;
       }
       if (!opening) throw new Error("The agent is not ready");
@@ -157,23 +210,47 @@ export function serveEngineHost(
       if (command === "close") {
         closing = true;
         unsubscribe?.();
+        chatFlush?.finish("failed");
+        chatFlush = undefined;
         for (const complete of verifications.values()) complete({ status: "cancelled" });
         verifications.clear();
       }
       // The discriminated call pairs each command with that command's parameter tuple.
       const execute = allowed[command] as (...args: CommandArgs<Command>) => unknown;
-      endpoint.postMessage({ type: "result", id, value: await execute(...args) });
+      send({ type: "result", id, value: await execute(...args) });
     } catch (failure) {
       const error =
         failure instanceof Error
           ? { name: failure.name, message: failure.message }
           : { name: "Error", message: String(failure) };
-      endpoint.postMessage({ type: "error", id, error });
+      send({ type: "error", id, error });
+    } finally {
+      pendingCalls--;
+      void opening?.then(
+        (host) => host.reconsiderTabHandover(),
+        () => undefined,
+      );
     }
   }
 
   endpoint.addEventListener("message", ({ data }) => {
-    if (data.type === "verification") {
+    if (data.type === "chat-flushed") {
+      if (chatFlush?.id === data.id && !chatFlush.confirming) {
+        if (sequence !== chatFlush.through) chatFlush.finish("busy");
+        else if (!data.ok) chatFlush.finish("failed");
+        else {
+          chatFlush.confirming = true;
+          endpoint.postMessage({ type: "confirm-chat-flush", id: data.id });
+        }
+      }
+    } else if (data.type === "chat-confirmed") {
+      if (chatFlush?.id === data.id && chatFlush.confirming) chatFlush.finish(data.status);
+    } else if (data.type === "tab") {
+      void opening?.then(
+        (host) => host.updateTab(data.hidden, data.verificationOpen, data.takeOver),
+        () => undefined,
+      );
+    } else if (data.type === "verification") {
       const complete = verifications.get(data.id);
       verifications.delete(data.id);
       complete?.(data.result);

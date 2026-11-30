@@ -178,6 +178,7 @@ export interface EngineState {
   readonly storageNotice?: string;
   readonly resumeBlocked?: boolean;
   readonly restoreNotice?: string;
+  readonly handoverPending?: boolean;
   readonly resetting?: boolean;
 }
 
