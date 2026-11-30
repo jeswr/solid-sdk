@@ -253,7 +253,10 @@ it("produces verifiable nonnumeric below-minimum and too-few outcomes, and never
     await f.protocol.verifyOutcome({ session: f.made.session, contributions, outcome }),
   ).toMatchObject({ ok: false, partyAtFault: f.parties[0] });
 });
-it("resumes the holder's durable joint state between its contribution and partial after a file-store restart", async () => {
+it.each([
+  true,
+  false,
+])("resumes durable holder state after restart with requireQuestion=%s", async (requireQuestion) => {
   const directory = mkdtempSync(join(tmpdir(), "joint-restart-"));
   let store = new FileStateStore(join(directory, "joint.json"));
   let runtimeStore = new FileStateStore(join(directory, "runtime.json"));
@@ -353,7 +356,7 @@ it("resumes the holder's durable joint state between its contribution and partia
         inputs,
         purpose,
         recipient: "urn:requester",
-        requireQuestion: true,
+        requireQuestion,
       });
     const ctx = { peer: { party: "urn:requester" }, record: () => {} } as unknown as HandlerContext;
     let holder = make();
@@ -363,18 +366,26 @@ it("resumes the holder's durable joint state between its contribution and partia
       ruleDigest: f.made.ruleDigest,
     };
     const question = { rule: fixed.rule, receiver: "urn:requester" };
-    expect(await holder.receive(ctx, "urn:op:joint:open", open)).toEqual({
-      ok: false,
-      reason: "rule-not-accepted",
-    });
+    if (requireQuestion)
+      expect(await holder.receive(ctx, "urn:op:joint:open", open)).toEqual({
+        ok: false,
+        reason: "rule-not-accepted",
+      });
     for (const altered of [
       { ...question, rule: "urn:wrong-rule" },
       { ...question, receiver: "urn:wrong-receiver" },
+      "malformed question",
     ])
       expect(
         await holder.receive(ctx, "urn:op:joint:open", { ...open, question: altered }),
       ).toEqual({ ok: false, reason: "rule-not-accepted" });
-    expect(await holder.receive(ctx, "urn:op:joint:open", { ...open, question })).toEqual({
+    expect(
+      await holder.receive(
+        ctx,
+        "urn:op:joint:open",
+        requireQuestion ? { ...open, question } : open,
+      ),
+    ).toEqual({
       ok: true,
     });
     const contributed = await holder.contribute();

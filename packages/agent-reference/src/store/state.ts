@@ -181,6 +181,12 @@ export interface RememberedConfiguration {
   readonly lastSeenAt?: string;
 }
 
+export interface ConfigurationMemoryEviction {
+  readonly party: Iri;
+  readonly lastSeenAt: string;
+  readonly at: string;
+}
+
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
   readonly intent: ActionIntent;
@@ -197,6 +203,8 @@ export interface RuntimeState {
   senderWindows?: Record<string, number[]>;
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
+  /** Recent floor evictions, oldest first. */
+  configurationEvictions?: ConfigurationMemoryEviction[];
   configurationHolds?: Record<string, ConfigurationHold>;
   configurationRefusals?: Record<string, string>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;

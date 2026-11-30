@@ -161,10 +161,21 @@ run the reference agent.
   limit. Time alone never expires an entry. When the memory is full and a new verified
   party needs an entry, the agent evicts only the least recently seen entry older than the
   replay window (the maximum message lifetime plus two clock-skew allowances). If no entry
-  qualifies, the agent refuses with `capacity`.
+  qualifies, the agent refuses with `capacity` before asking for configuration approval.
   The agent records each eviction with the party, its last-seen time and the eviction time.
-  A first contact through a verified key without a party binding requires approval only
-  if the host accepts a configuration declared stronger than the offer.
+  A party with no entry, including one whose entry was evicted, has no remembered floor.
+  The agent separately retains the most recent evicted parties across restarts, up to the
+  replay-set capacity. On upgrade, the reference engine seeds this list from retained eviction
+  records when the state has no list yet. It removes a party from this list when it remembers a
+  configuration for that party again. For a listed party, the agent requires approval if the
+  host accepts a configuration declared stronger than the offer. It records that the eviction
+  prompted the approval request. The same rule applies when a new conversation starts through
+  a verified key without a party binding, even if the key claims to act for a party with a
+  remembered floor. A key binding or a verified representation can identify the party for
+  memory updates.
+  A refusal based on a remembered floor advertises only accepted configurations that meet
+  that floor, excluding the refused offer. An explicitly empty list closes the conversation
+  without advertising alternatives.
 - **BL-10.** Moving up changes suites, never the checks. A record made under the entry
   configuration and one made under the baseline are read the same way.
 - **BL-11.** The footer supplies no evidence of identity, authority or capability. Readable-copy

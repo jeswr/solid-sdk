@@ -40,6 +40,7 @@ import {
   storeText,
 } from "./common.js";
 import { readMemoryFact, readPolicy, writeMemoryFact, writePolicy } from "./memory.js";
+import { configurationEvictionFields } from "./record.js";
 
 const ROOT = "urn:awp:state";
 const SECTION = AWP + "section";
@@ -90,6 +91,7 @@ const typedSections = {
   trustHolds: "TrustHold",
   trustRefusals: "TrustRefusal",
   strongestConfigurations: "RememberedConfiguration",
+  configurationEvictions: "ConfigurationMemoryEviction",
   configurationHolds: "ConfigurationHold",
   configurationRefusals: "ConfigurationRefusal",
   agreements: "Agreement",
@@ -109,6 +111,7 @@ type Section = Exclude<keyof RuntimeState, "version">;
 const sections = [...Object.keys(typedSections), ...GENERIC_SECTIONS].sort() as Section[];
 const arraySections: ReadonlySet<Section> = new Set([
   "descriptionAddresses",
+  "configurationEvictions",
   "trustPins",
   "revokedMandates",
 ]);
@@ -119,6 +122,7 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "senderWindows",
   "taskBudgets",
   "strongestConfigurations",
+  "configurationEvictions",
   "configurationHolds",
   "configurationRefusals",
   "mandateVersions",
@@ -150,6 +154,7 @@ storeModel("RememberedConfiguration", {
   configuration: iri("rememberedConfiguration"),
   lastSeenAt: instant("configurationLastSeenAt", true),
 });
+storeModel("ConfigurationMemoryEviction", configurationEvictionFields);
 storeModel("ConfigurationHold", {
   intent: field("open", "configurationHoldIntent"),
   wire: field("open", "configurationHoldWire"),

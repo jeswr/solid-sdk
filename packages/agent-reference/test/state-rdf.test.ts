@@ -29,6 +29,10 @@ it("round-trips a populated real state across every section, including native or
     "urn:party:fictional": { configuration: CONFIG_ED25519, lastSeenAt: expiresAt },
     "urn:party:legacy": { configuration: CONFIG_ED25519 },
   };
+  state.configurationEvictions = [
+    { party: "urn:party:oldest", lastSeenAt: "2026-11-10T10:00:00.000Z", at: expiresAt },
+    { party: "urn:party:latest", lastSeenAt: "2026-11-11T10:00:00.000Z", at: expiresAt },
+  ];
   state.configurationHolds = {
     [digestOf("hold")]: {
       intent: {

@@ -316,6 +316,7 @@ export class InboundGate {
           carriageSummary: `Arrived over ${binding ?? "an unnamed binding"}.`,
           name: this.name,
           vocabulary: this.deps.gate.vocabulary,
+          inbound: true,
         }),
         ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,

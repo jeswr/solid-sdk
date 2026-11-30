@@ -16,6 +16,7 @@ import {
   freeMessageStrings,
   freeStrings,
   type KnownContent,
+  peerConfigurationNotice,
 } from "../profile/content.js";
 import type { WireMessage } from "../store/state.js";
 import { decodeJws } from "../wire/inspect.js";
@@ -60,19 +61,7 @@ export function freeTextOf(
   return freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known);
 }
 
-function contentSummary(
-  m: AnyMessage,
-  name: Namer,
-  vocabulary?: ContentVocabulary,
-  known?: KnownContent,
-): string {
-  const base = baseContentSummary(m, name);
-  const free = freeMessageStrings(m, vocabulary, known);
-  if (free.length === 0) return base;
-  return `${base} It also carries untrusted free text; the original is available separately as content.`;
-}
-
-function baseContentSummary(m: AnyMessage, name: Namer): string {
+function contentSummary(m: AnyMessage, name: Namer): string {
   const b = m.body as unknown as JsonObject;
   switch (m.kind) {
     case "describe":
@@ -136,6 +125,7 @@ export function packetView(
     name: Namer;
     vocabulary?: ContentVocabulary;
     known?: KnownContent;
+    inbound?: true;
   },
 ): PacketView {
   const { name } = opts;
@@ -188,10 +178,14 @@ export function packetView(
           digest: digestOf(reps),
         }
       : { present: false, summary: "No statement of who the sender acts for." };
-  const freeText = freeMessageStrings(message, opts.vocabulary, opts.known);
+  const contentMessage = opts.inbound ? (peerConfigurationNotice(message) ?? message) : message;
+  const freeText = freeMessageStrings(contentMessage, opts.vocabulary, opts.known);
+  const summary = contentSummary(message, name);
   const content: PacketLayerView = {
     present: true,
-    summary: contentSummary(message, name, opts.vocabulary, opts.known),
+    summary: freeText.length
+      ? `${summary} It also carries untrusted free text; the original is available separately as content.`
+      : summary,
     raw: message.content?.length ? { body: message.body, content: message.content } : message.body,
     digest: digestOf(message.body as unknown as JsonObject),
     ...(freeText.length > 0 ? { untrusted: freeText } : {}),

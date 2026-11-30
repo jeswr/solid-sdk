@@ -179,6 +179,7 @@ import {
   freeMessageStrings,
   freeStrings,
   identifiersIn,
+  peerConfigurationNotice,
   readingValueAllowed,
 } from "../profile/content.js";
 import {
@@ -211,6 +212,7 @@ import {
 } from "../store/ledger.js";
 import type {
   ConfigurationHold,
+  ConfigurationMemoryEviction,
   EffectState,
   EmailChallenge,
   OutboxEntry,
@@ -585,6 +587,7 @@ export class AgentRuntime {
   private readonly handlers = new Map<string, OperationHandler>();
   private readonly effectAdapters = new Map<string, EffectAdapter>();
   private readonly keysByAlg = new Map<KeyAlg, SigningKey>();
+  private readonly configurationEvictions = new Map<Iri, ConfigurationMemoryEviction>();
   private state: RuntimeState;
   private mandate: (LoadedMandate & { readonly jws: string }) | undefined;
   private mandateFailure: string | undefined;
@@ -1297,6 +1300,7 @@ export class AgentRuntime {
         configurationMemory[party] = { ...entry, lastSeenAt };
       }
     }
+    rt.restoreConfigurationEvictions();
     rt.#implementationKey =
       options.gateKey ??
       rt.keysByAlg.get("EdDSA") ??
@@ -6198,7 +6202,7 @@ export class AgentRuntime {
       configurationDecision,
     );
     if (blocked) return blocked;
-    this.gateMemory.rememberIdentifiers(msg.conversation, msg);
+    this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
       : undefined;
@@ -6346,6 +6350,53 @@ export class AgentRuntime {
     throw new RejectError("capacity", detail);
   }
 
+  private restoreConfigurationEvictions(): void {
+    const memory = this.state.strongestConfigurations ?? {};
+    const restore = (eviction: ConfigurationMemoryEviction) => {
+      if (!Object.hasOwn(memory, eviction.party)) this.addConfigurationEviction(eviction);
+    };
+    const saved = this.state.configurationEvictions;
+    if (saved) {
+      for (const eviction of saved) restore(eviction);
+    } else {
+      // Only legacy snapshots need the ledger. Respect the saved checkpoint if the writer ran ahead.
+      const head = this.state.ledgerAuditHead ?? this.trustedAuditHead();
+      if (head?.seq === LEDGER_GENESIS.seq) return;
+      const entries = this.auditEntries();
+      const prefix =
+        head && entries.at(-1)?.seq !== head.seq
+          ? entries.filter(({ seq }) => seq <= head.seq)
+          : entries;
+      if (prefix.length === 0) return;
+      const check =
+        head || this.ledger.requiresTrustedCheckpoint
+          ? verifyLedgerAtHead(prefix, head)
+          : verifyLedger(prefix);
+      if (!check.ok) return;
+      for (const { record } of prefix) {
+        const { type, party, lastSeenAt, at } = record;
+        if (
+          type === "configuration-memory-evicted" &&
+          typeof party === "string" &&
+          typeof lastSeenAt === "string" &&
+          typeof at === "string"
+        )
+          restore({ party, lastSeenAt, at });
+      }
+    }
+    this.state.configurationEvictions = [...this.configurationEvictions.values()];
+  }
+
+  private addConfigurationEviction(eviction: ConfigurationMemoryEviction): void {
+    const evictions = this.configurationEvictions;
+    evictions.delete(eviction.party);
+    evictions.set(eviction.party, eviction);
+    if (evictions.size > Math.ceil(this.limits.maxSeenMessages)) {
+      const oldest = evictions.keys().next();
+      if (!oldest.done) evictions.delete(oldest.value);
+    }
+  }
+
   private rememberConfiguration(party: Iri, configuration: string): void {
     if (!this.options.accepted.includes(configuration)) return;
     const at = this.now();
@@ -6353,10 +6404,14 @@ export class AgentRuntime {
     this.state.strongestConfigurations ??= {};
     const memory = this.state.strongestConfigurations;
     // Claim the slot only once the new party has passed the authority check.
+    if (eviction) this.record({ type: "configuration-memory-evicted", ...eviction, at });
+    const returned = this.configurationEvictions.delete(party);
     if (eviction) {
-      this.record({ type: "configuration-memory-evicted", ...eviction, at });
       delete memory[eviction.party];
+      this.addConfigurationEviction({ ...eviction, at });
     }
+    if (returned || eviction)
+      this.state.configurationEvictions = [...this.configurationEvictions.values()];
     const previous = memory[party]?.configuration;
     memory[party] = {
       configuration:
@@ -6381,7 +6436,6 @@ export class AgentRuntime {
       return undefined;
     const at = this.now();
     const { party, subject } = sender;
-    if (party) this.configurationMemorySlot(party, at, ingress.admission);
     const previous = party
       ? (this.state.strongestConfigurations?.[party]?.configuration ?? decision?.previous)
       : undefined;
@@ -6389,29 +6443,37 @@ export class AgentRuntime {
     if (decision?.approve === false || (refused && Date.parse(refused) > Date.parse(at))) {
       this.state.configurationRefusals ??= {};
       this.state.configurationRefusals[messageDigest] = msg.expiresAt;
-      return this.refuseConfigurationStepDown(msg, ingress, party);
+      return this.refuseConfigurationStepDown(msg, ingress, party, previous);
     }
+    if (party) this.configurationMemorySlot(party, at, ingress.admission);
     const conv = this.state.conversations[msg.conversation];
-    if (conv && (conv.peer.actor !== subject || conv.history.some((h) => h.direction === "in")))
-      return undefined;
-    const floor = party
-      ? previous
-      : this.acceptedConfigurationList().find(
-          (id) =>
-            configurationAtLeast(id, msg.configuration) &&
-            !configurationAtLeast(msg.configuration, id),
+    if (!conv || (conv.peer.actor === subject && !conv.history.some((h) => h.direction === "in"))) {
+      const evicted = !!party && this.configurationEvictions.has(party);
+      const floor =
+        previous ??
+        (!party || evicted
+          ? this.acceptedConfigurationList().find(
+              (id) =>
+                configurationAtLeast(id, msg.configuration) &&
+                !configurationAtLeast(msg.configuration, id),
+            )
+          : undefined);
+      if (floor && !configurationAtLeast(msg.configuration, floor)) {
+        const blocked = await this.checkConfigurationStepDown(
+          msg,
+          messageDigest,
+          wire,
+          ingress,
+          sender,
+          floor,
+          previous,
+          evicted,
+          decision,
         );
-    if (!floor || configurationAtLeast(msg.configuration, floor)) return undefined;
-    return this.checkConfigurationStepDown(
-      msg,
-      messageDigest,
-      wire,
-      ingress,
-      sender,
-      floor,
-      previous,
-      decision,
-    );
+        if (blocked) return blocked;
+      }
+    }
+    return undefined;
   }
 
   private async checkConfigurationStepDown(
@@ -6422,6 +6484,7 @@ export class AgentRuntime {
     sender: { party?: Iri; subject: Iri },
     floor: string,
     previous: string | undefined,
+    evicted: boolean,
     decision?: ConfigurationDecision,
   ): Promise<StepResult | undefined> {
     const now = Date.parse(this.now());
@@ -6442,7 +6505,7 @@ export class AgentRuntime {
       !this.stopped &&
       Date.parse(msg.expiresAt) > now &&
       this.mandateDecision(intent, this.now(), new Map()).outcome === "approval-required";
-    if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party);
+    if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
     if (decision?.digest === digest && decision.approve) return undefined;
     const prior = Object.values(holds).find((hold) => hold.messageId === msg.id);
     if (prior && prior.intent.parameters.message !== messageDigest)
@@ -6452,7 +6515,7 @@ export class AgentRuntime {
         Object.keys(holds).length >= this.limits.maxOpenConversations ||
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
       )
-        return this.refuseConfigurationStepDown(msg, ingress, sender.party);
+        return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
       holds[digest] = {
         intent,
         messageId: msg.id,
@@ -6469,6 +6532,7 @@ export class AgentRuntime {
         conversation: msg.conversation,
         party: identity,
         ...(previous ? { previous } : { stronger: floor }),
+        ...(!previous && evicted ? { evicted: true } : {}),
         offered: msg.configuration,
         at: this.now(),
       });
@@ -6486,8 +6550,10 @@ export class AgentRuntime {
     msg: AnyMessage,
     ingress: ConfigurationIngress,
     party?: Iri,
+    previous?: string,
   ): Promise<StepResult> {
-    if (!ingress.settlement) return this.refuseConfiguration(msg, party, msg.configuration);
+    if (!ingress.settlement)
+      return this.refuseConfiguration(msg, party, msg.configuration, previous);
     const reason = "unsupported-configuration";
     ingress.admission.refuse(
       reason,
@@ -6501,6 +6567,7 @@ export class AgentRuntime {
     msg: AnyMessage,
     party?: Iri,
     refusedConfiguration?: string,
+    refusalFloor?: string,
   ): Promise<StepResult> {
     const reason = "unsupported-configuration";
     this.admission?.refuse(
@@ -6551,6 +6618,7 @@ export class AgentRuntime {
             force: true,
             refusalOperation: interactionOperation(msg),
             refusedConfiguration,
+            refusalFloor,
           },
         ),
       );
@@ -7042,6 +7110,13 @@ export class AgentRuntime {
     conv: ConversationState,
     msg: Extract<AnyMessage, { kind: "refuse" | "challenge" | "unsupported" | "indeterminate" }>,
   ) {
+    const notice = peerConfigurationNotice(msg);
+    if (
+      (msg.kind === "refuse" || msg.kind === "unsupported") &&
+      msg.body.accepted?.length &&
+      notice?.body.accepted?.length === 0
+    )
+      this.reject("unsupported-configuration", "The peer listed no known configuration.");
     const admission = await this.admission?.complete(conv, msg);
     if (admission && !admission.ok)
       return {
@@ -7069,7 +7144,7 @@ export class AgentRuntime {
       at: this.now(),
     });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
-    handler?.onClosed?.(this.context(conv, msg), msg.kind, msg.body.reason);
+    handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     for (const [digest, p] of Object.entries(this.state.pending)) {
       if (p.conversation === conv.id) delete this.state.pending[digest];
     }
@@ -10702,6 +10777,7 @@ export class AgentRuntime {
       configuration?: string;
       refusalOperation?: OperationRef;
       refusedConfiguration?: string;
+      refusalFloor?: string;
       force?: boolean;
       /** The action authorised for this message; re-authorised at provider transmission. */
       intent?: ActionIntent;
@@ -10770,7 +10846,9 @@ export class AgentRuntime {
         ref: (body as { ref: Iri }).ref,
         reason: "unsupported-configuration",
         accepted: this.acceptedConfigurationList(opts.refusalOperation ?? operation).filter(
-          (id) => id !== opts.refusedConfiguration,
+          (id) =>
+            id !== opts.refusedConfiguration &&
+            (!opts.refusalFloor || configurationAtLeast(id, opts.refusalFloor)),
         ),
       };
     }

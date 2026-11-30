@@ -34,6 +34,22 @@ const lenderEvidence = (events: readonly TraceEvent[]) =>
     .filter((event) => event.agent === "north-agent" && event.kind === "message-in")
     .flatMap((event) => (event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? []);
 
+it.each([
+  "mortgage-income-answer",
+  ...deposits,
+])("%s keeps the shared mortgage claim rules in order", (id) => {
+  const { profile, scenario } = loadCase(root, id);
+  const claims = scenario.profileChange?.claims;
+  if (!Array.isArray(claims)) throw new Error(`Missing copied claim list: ${id}`);
+  expect(profile.claims.length).toBeGreaterThan(0);
+  const sharedKinds = new Set(profile.claims.map(({ kind }) => kind));
+  expect(
+    (claims as JsonObject[]).filter(
+      ({ kind }) => typeof kind === "string" && sharedKinds.has(kind),
+    ),
+  ).toEqual(profile.claims);
+});
+
 function compareOutline(file: string, trace: TraceFile) {
   expect(outlineOf(trace)).toEqual(
     readJson<{ entries: OutlineEntry[] }>(`outlines/${file}`).entries,
@@ -46,6 +62,7 @@ function checkRefusal(trace: TraceFile, reason: string) {
   );
   if (!decision) throw new Error(`Missing refusal: ${reason}`);
   expect(afterRefusalProblem(trace.events, decision)).toBeUndefined();
+  return decision;
 }
 
 it.each([
@@ -91,12 +108,15 @@ it.each([
           ({ kind, fact }) => kind === "store" && fact?.claimType === "income.gross.annual",
         ),
       ).toBe(true);
-      expect(JSON.stringify(lenderEvents)).not.toContain('"monthly":');
+      const payrollEvents = trace.events.filter(({ agent }) => agent === "paywell-agent");
+      expect(JSON.stringify(payrollEvents)).toContain('"gross":7500');
+      expect(JSON.stringify(lenderEvents)).not.toContain('"gross":');
+      expect(JSON.stringify(lenderEvents)).not.toMatch(/\b7500\b/);
     }
   }
 });
 
-it.each(deposits)("%s matches its outline on two reads of the verified recording", async (id) => {
+it.each(deposits)("%s matches its outline on two verified reads and any live run", async (id) => {
   const { profile, scenario } = loadCase(root, id);
   expect(profile.id).toBe("mortgage");
   const [blocked] = await runScenario(profile, scenario, { registry: verifierRegistry() });
@@ -138,10 +158,13 @@ it.each(deposits)("%s matches its outline on two reads of the verified recording
     expect(live?.actual).toEqual(first.actual);
     if (!live?.trace) throw new Error(`Missing live aggregate trace: ${id}`);
     compareOutline(first.trace, live.trace);
+    console.info(`${id}: verified recording and live sparq-aggregate/1 run checked`);
+  } else {
+    console.info(`${id}: verified recording checked. Live sparq-aggregate/1 adapter unavailable.`);
   }
 }, 30_000);
 
-it("shows the deposit total and both contributors only to the lender", () => {
+it("projects the deposit total and both contributors to the lender alone in the trace", () => {
   const { events } = readJson<TraceFile>("traces/mortgage-deposit--baseline.json");
   const visible = (agent: string) =>
     JSON.stringify(events.filter((event) => event.agent === agent));
@@ -232,6 +255,6 @@ it("decides the fee dispute on both records and rejects a gap in either chain", 
     });
     const [run] = await runScenario(profile, { ...damaged, result: undefined }, { compare: false });
     if (!run?.trace) throw new Error(`Missing trace for a gap in ${record}`);
-    checkRefusal(run.trace, "record-unavailable");
+    expect(checkRefusal(run.trace, "record-unavailable").agent).toBe("forum");
   }
 });

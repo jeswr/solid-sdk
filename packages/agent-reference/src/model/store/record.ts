@@ -150,7 +150,7 @@ const evictionShape = model.manifest.entities.find(({ name }) => name === evicti
 if (!evictionShape || evictionShape.kind === "composite")
   throw new TypeError("Expected a flat configuration memory eviction model");
 // The ledger codec uses the generated predicates and preserves the sealed date-time spelling.
-const evictionFields = Object.fromEntries(
+export const configurationEvictionFields = Object.fromEntries(
   evictionShape.fields.map(({ name, predicate, kind }) => [
     name,
     field(kind === "iri" ? "iri" : "time", predicate),
@@ -354,7 +354,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   "item-released": transfer,
   "configuration-memory-evicted": {
     className: evictionEntity.name,
-    fields: evictionFields,
+    fields: configurationEvictionFields,
   },
   "approval-requested": approval,
   approval,
