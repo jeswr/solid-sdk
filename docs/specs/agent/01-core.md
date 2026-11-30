@@ -528,6 +528,9 @@ come from a domain profile.
 - **CORE-L-13.** An agent MUST have a signed statement of what it runs: its configurations,
   the tools its core can call, and the model or program that is its core. Record entries
   MUST name the statement in force. A tool that is not in the statement MUST NOT be callable.
+  An entry that names a statement shows which statement its writer attributed the entry to.
+  It does not show that the statement was signed or is true; the accountability layer says
+  what a reader of the record may conclude (AC-10 to AC-16).
 
 ## 9. Reason codes
 

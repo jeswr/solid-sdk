@@ -19,6 +19,7 @@ import {
 import type { StateStore } from "../store/state.js";
 import type { TraceEventInput } from "../trace/types.js";
 import { verifyRecordedMessage } from "../wire/recorded-message.js";
+import { verifiedImplementationRecord } from "./implementation-record.js";
 import type { SigningKey } from "./jws.js";
 import { representationSchema, signStatement, TYP, verifyStatement } from "./statements.js";
 import type { TrustStore } from "./trust.js";
@@ -396,6 +397,17 @@ export class LocalForum {
         reason: "record-unavailable",
         point: { problem: chain.problem ?? "record-gap", sequence: chain.firstBadSeq ?? 0 },
       };
+    if (terminal.statement !== undefined && terminal.statement !== range.at(-1)?.statement)
+      return {
+        ok: false,
+        reason: "record-unavailable",
+        point: { problem: "terminal implementation statement mismatch", sequence: terminal.seq },
+      };
+    const resolveActorKey = this.options.trust.resolver("actor");
+    const resolveStatementKey = (kid: string) => {
+      const key = resolveActorKey(kid);
+      return key?.subject === segment.actor && key.party === segment.party ? key : undefined;
+    };
     const checks = new Set<string>();
     for (const item of segment.entries) {
       if (
@@ -427,6 +439,24 @@ export class LocalForum {
           ok: false,
           reason: "evidence-invalid",
           point: { problem: "entry-signature", sequence: item.entry.seq },
+        };
+      if (
+        item.entry.sealVersion === 2 &&
+        item.entry.record?.type === "implementation-statement" &&
+        !(await verifiedImplementationRecord(
+          item.entry,
+          segment.actor,
+          RECORD_LIMITS,
+          resolveStatementKey,
+        ))
+      )
+        return {
+          ok: false,
+          reason: "evidence-invalid",
+          point: {
+            problem: "invalid implementation activation signature",
+            sequence: item.entry.seq,
+          },
         };
       if (item.entry.record?.type === "gate-check") checks.add(digestOf(item.entry.record));
       if (

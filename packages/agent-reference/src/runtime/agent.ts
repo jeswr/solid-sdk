@@ -116,10 +116,10 @@ import {
   recordRequestSchema,
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
+import { readImplementationRecord } from "../mechanisms/implementation-record.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
 import {
-  checkPinnedRecord,
   generateSigningKey,
   type KeyAlg,
   type SigningKey,
@@ -4828,40 +4828,11 @@ export class AgentRuntime {
   private async readImplementationRecord(
     entry: LedgerRangeEntry,
   ): Promise<ImplementationStatement | undefined> {
-    if (
-      entry.record?.type !== "implementation-statement" ||
-      entry.record.producer === "core" ||
-      entry.sealVersion !== 2
-    )
-      return undefined;
-    const { jws, kid, publicJwk, id, digest } = entry.record;
-    if (
-      typeof jws !== "string" ||
-      typeof kid !== "string" ||
-      typeof id !== "string" ||
-      digest !== entry.statement ||
-      !publicJwk ||
-      typeof publicJwk !== "object"
-    )
-      return undefined;
-    const jwk = publicJwk as JWK;
-    const alg: KeyAlg | undefined =
-      jwk.crv === "Ed25519" ? "EdDSA" : jwk.crv === "P-256" ? "ES256" : undefined;
-    if (!alg || !this.trust.allowsKeyAt(kid, entry.at)) return undefined;
-    const key = { kid, alg, publicJwk: jwk };
-    if (!(await checkPinnedRecord(key))) return undefined;
-    const checked = await verifyCompact(jws, {
-      typ: TYP.implementation,
-      limits: RECORD_LIMITS,
-      allowedAlgs: [alg],
-      resolve: (requested) => (requested === kid ? key : undefined),
-    });
-    if (checked.outcome !== "valid" || digestOf(checked.payload) !== digest) return undefined;
-    const statement = checked.payload as ImplementationStatement;
-    return statement?.id === id &&
-      statement.key === kid &&
-      statement.description?.describes === statement.issuer
-      ? statement
+    const statement = await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
+      this.trust.allowsKeyAt(kid, at),
+    );
+    return statement?.description?.describes === statement?.issuer
+      ? (statement as unknown as ImplementationStatement | undefined)
       : undefined;
   }
 
