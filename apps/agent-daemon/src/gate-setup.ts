@@ -248,10 +248,13 @@ function ownIdentity(gate: Awaited<ReturnType<typeof readGate>>, id: string) {
   return id === gate.identity.actor || id === gate.identity.party || id === gate.trust.owner;
 }
 
-function registerReview(register: TrustRegister, position: number) {
+function registerReview(register: TrustRegister, position: number, current: TrustRegisters) {
+  const root = current.roots.find(({ id }) => id === register.root);
   return [
     `Trust register: ${register.id}`,
     `Delegated by root: ${register.root}`,
+    // The root's keys in effect now: a root re-added under the same IRI changes this review.
+    ...(root?.keys.map(({ kid }) => `Root thumbprint: ${kid}`) ?? []),
     `Accepted for purpose: ${register.purpose}`,
     `Accepted for claims: ${register.claimTypes.join(", ")}`,
     `Recipients for operations: ${register.operations?.join(", ") || "none"}`,
@@ -308,7 +311,7 @@ export async function addTrustRegister(o: {
         throw new Error("Trust register exists");
       return {
         next: { ...current, registers: [...current.registers, register] },
-        review: registerReview(register, current.registers.length + 1),
+        review: registerReview(register, current.registers.length + 1, current),
       };
     },
   });
@@ -386,7 +389,7 @@ export async function removeTrustRegister(o: {
       if (!register) throw new Error("No such trust register");
       return {
         next: { ...current, registers: current.registers.filter((_, i) => i !== index) },
-        review: `Withdraw ${registerReview(register, index + 1)}`,
+        review: `Withdraw ${registerReview(register, index + 1, current)}`,
       };
     },
   });
