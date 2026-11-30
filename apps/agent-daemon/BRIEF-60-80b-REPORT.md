@@ -256,3 +256,28 @@ against the round-0 sources (9cfd4363) first and failed there, except where note
 Hosts must now pass `bindings` to `createDaemon` (or return them from `prepare`). These are the
 same send bindings the projector and executor use. Construction throws "Missing send bindings for
 approval previews" when they are absent.
+
+## Review round 2
+
+Reviews: `reviews/60-80b-gpt-review-2.md` (FAIL) and `reviews/60-80b-claude-review-2.md` (PASS).
+Except where noted, each new test failed on the round-1 sources (5756b35a), which were checked out
+for that run and then restored.
+
+| Item | Finding | Status | Test |
+| --- | --- | --- | --- |
+| 1 | GPT high: an upgrade resurrects a proof voided by the old resolver | Moot. Ledger voiding and `resolve-mismatch` were never on `main` (only on this branch, before round 1), so no deployed gate holds a ledger-voided proof and no migration is needed. | None |
+| 2 | GPT medium: the inbound error handler wrote again after a decision write faulted | Fixed. Once any decision write has faulted, `check` rethrows the stored fault before any further ledger write. No `binding-rejection` is appended. | gate-setup: "appends nothing after an authorization whose checkpoint failed once ..." (one-shot state-save failure); "... whose sync failed once ..." (the row reaches the file but the head does not advance) |
+| 3 | GPT medium: a torn authorization append blocked recovery | Fixed in the daemon, with no `agent-reference` change. When the `FileLedger` constructor rejects the current segment, startup cuts it after the last complete record block and parses that prefix from a private copy. It replaces the segment (synced rename) only when the surviving rows reach the saved head. Suffix recovery then rolls back the rest, and the proof is withdrawn as indeterminate. Damage that reaches the saved head still fails closed, and the file is left unchanged. | "drops a torn authorization block beyond the saved head and recovers the check"; "fails closed when a torn block reaches the saved head" (a guard: it passes on 5756b35a too) |
+| 4 | GPT medium: resolve-mismatch validated only the last result | Fixed. Every unfinished result is validated (direction, binding, replay key, inbound digest) before the runtime opens and again under the lease. An outbound attempt without a replay key is refused. The inspection and confirmation list every result, and resolution requires the exact transaction list that was shown. | "refuses to resolve when an earlier unfinished result names another operation"; outbound "refuses to resolve outbound records that carry no replay key". Both failed when validation was cut back to the last result and the key check was removed (mutation run). On 5756b35a they fail on the changed API. |
+| 5 | GPT medium: a projector could mutate the shared release | Fixed. The daemon keeps a private `structuredClone` of the release, taken from the audit callback or `gate.release` before any projector sees it, and hands the projector a separate clone. It snapshots the returned entry before any await, then checks and publishes the snapshot. | daemon: "compares the projection with a private copy of the release ..."; "snapshots the projected entry before re-rendering it" |
+| 6 | Low (GPT, Claude 2): status exited 0 on a malformed attempt | Fixed. Startup and status share `malformedAttemptOf`. Status reports `malformedAttempt` and exits 1. SKILL and README now give "restore from backup" as the remedy. | "reports a malformed attempt in status and exits 1" |
+| 7 | Claude low 1: status threw on a tampered or rolled-back ledger | Fixed. Status catches the failure and prints `ledger: { ok: false, problem }` with `verifyLedger` or `verifyLedgerAtHead`'s problem. It reports no verdict counts and exits 1. | "reports a rolled-back gate ledger in status instead of throwing" |
+| 8 | Claude low 5: fence or cleanup failure left an unfenced proof | Fixed. Once the fence removal has been attempted, any failure triggers a strict withdrawal (unlink confirmation and commit, then sync). If the withdrawal also fails, the result is a `GateCommitFault`. Before that point the synced fence still holds, so cleanup stays best effort and the existing confirmation-sync behaviour (`indeterminate`) is unchanged. | "faults when the fence may be gone and the proof cannot be withdrawn" |
+| 9 | Claude low 3 (cheap part) | Fixed. The daemon throws `Outbox proposal mismatch` unless the entry's id, intent (binding, target, recipient, amount, purpose, everything except `termsDigest`) and `validUntil` equal the released draft. The account is not checked: the daemon has no trusted outbound account map, so that is left to the bindings follow-up. The daemon test harness now drafts a send proposal instead of rewriting intent in its projector. | daemon: "refuses a projected entry whose target / binding / purpose differs from the released proposal" |
+
+Claude low 4 (the mandate floor rewrite) is skipped on the coordinator's instruction, because it fails closed.
+
+Verification: the daemon suite (`--maxWorkers=2`, D-2 included) passed with 20 files and 395 tests,
+0 failed and 0 skipped. Biome passed on `apps/agent-daemon` and `packages/agent-executor`, and `tsc`
+passed for the daemon source and test configs. The new tests were run against the 5756b35a sources:
+14 failed as expected and 1 guard passed. `packages/agent-reference` is unchanged.
