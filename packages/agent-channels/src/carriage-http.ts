@@ -323,7 +323,16 @@ export function createCarriageSend(
           throw new ChannelParseError(`${name} wire differs from the signed message`);
         const { message, endpoint } = prepared;
         current(message);
-        const grant = await io.tokens.send(account);
+        // Snapshot the grant once: every request in this attempt uses only these values, so a
+        // provider that later mutates or replaces the object cannot redirect the credential.
+        const issued = await io.tokens.send(account);
+        // A missing grant throws here, before any request, and the send stays unsent.
+        const { access, accessToken, resource: issuedFor } = issued;
+        const grant: SendGrant = Object.freeze({
+          access,
+          accessToken,
+          ...(issuedFor === undefined ? {} : { resource: issuedFor }),
+        });
         assertGrant(grant, "send");
         // An audience-bound credential is checked before it is presented anywhere (TR-7).
         const resource = spec.authorize?.(grant, endpoint);

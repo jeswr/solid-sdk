@@ -720,8 +720,14 @@ recipient, endpoint, resource? }` (`resource` is the MCP grant's) to `receiveRep
 which must pass any signed copy to the host's inbound gate correlated with `id` (TR-4)
 and report `{ admitted }`. The executor records the send as `accepted` (delivered) when
 the gate admitted a reply, or when a 2xx body is a JSON-RPC 2.0 `result` for the sent ID
-with no `error` (for MCP, also not `isError: true`). Anything else, including a JSON-RPC
-error, a body that is not JSON-RPC, another ID or a hook failure, is uncertain. Neither
+with no `error` whose result is structurally valid: for A2A exactly one message
+(`messageId`, `ROLE_USER` or `ROLE_AGENT`, a `parts` array) or one task (an `id` and a
+`status.state`, with any `status.message` itself valid); for MCP a completed tool result
+(`resultType: "complete"`, a `content` array of typed items, `isError` absent or exactly
+`false`). Anything else, including `result: {}`, a partial result, a string `isError`, a
+JSON-RPC error, a body that is not JSON-RPC, another ID or a hook failure, is uncertain.
+The send grant is read once per attempt (`access`, `accessToken`, `resource`), and only
+that snapshot is checked and presented on every request. Neither
 path asserts that the peer acted. The daemon's `createCarriageReplies(gate)` supplies
 both hooks.
 

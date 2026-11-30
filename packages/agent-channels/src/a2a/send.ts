@@ -9,6 +9,7 @@ import {
   type CarriageSendOptions,
   createCarriageSend,
   readRequest,
+  record,
   signedCopy,
 } from "../carriage-http.js";
 import { ChannelParseError } from "../errors.js";
@@ -43,6 +44,35 @@ function request(compactJws: string, id: string): string {
   });
 }
 
+const ROLES: readonly unknown[] = ["ROLE_USER", "ROLE_AGENT"];
+function validMessage(value: unknown): boolean {
+  const message = record(value);
+  return (
+    typeof message.messageId === "string" &&
+    ROLES.includes(message.role) &&
+    Array.isArray(message.parts)
+  );
+}
+function validTask(value: unknown): boolean {
+  const task = record(value);
+  const status = record(task.status);
+  return (
+    typeof task.id === "string" &&
+    typeof status.state === "string" &&
+    (status.message === undefined || validMessage(status.message))
+  );
+}
+/** A JSON-RPC `SendMessage` result: exactly one valid message or task acknowledgement. */
+function delivered(result: Record<string, unknown>): boolean {
+  try {
+    const { message, task } = result;
+    if ((message === undefined) === (task === undefined)) return false;
+    return message === undefined ? validTask(task) : validMessage(message);
+  } catch {
+    return false;
+  }
+}
+
 /** Construct the send half. No lookup or idempotent resend: unresolved sends stay uncertain. */
 export function createA2aSend(options: A2aSendOptions): NonNullable<ChannelBinding["send"]> {
   return createCarriageSend(
@@ -70,8 +100,9 @@ export function createA2aSend(options: A2aSendOptions): NonNullable<ChannelBindi
         "A2A-Version": "1.0",
         "A2A-Extensions": A2A_EXTENSION,
       }),
-      // Any JSON-RPC result (a message or a task, in any state) means the peer took the message.
-      delivered: () => true,
+      // Delivery needs a structurally valid acknowledgement: one A2A message or one task with
+      // an ID and a status state, in any state. Anything else leaves delivery uncertain.
+      delivered,
     },
     options,
     options.peers,

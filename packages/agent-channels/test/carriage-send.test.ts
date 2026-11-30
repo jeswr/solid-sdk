@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 2)
 import { type AnyMessage, canonicalJson, digestBytes } from "@jeswr/agent-model";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
 import { createServer, type ServerResponse } from "http";
@@ -85,7 +86,10 @@ const json = (status: number, value: unknown, headers: Record<string, string> = 
   }) satisfies Handler;
 
 const transport = { allowLoopback: true };
-const result = (value: unknown = {}, id: unknown = message.id) => ({
+/** A structurally valid A2A message acknowledgement and MCP completed tool result. */
+const ack = { message: { messageId: "urn:example:reply:1", role: "ROLE_AGENT", parts: [] } };
+const toolResult = { resultType: "complete", content: [], isError: false };
+const result = (value: unknown = ack, id: unknown = message.id) => ({
   jsonrpc: "2.0",
   id,
   result: value,
@@ -177,7 +181,7 @@ describe("A2A send carriage", () => {
   });
 
   it("sends the identical bytes on every attempt and hands every response to the gate hook", async () => {
-    const peer = await peerServer(json(200, result({}, message.id)));
+    const peer = await peerServer(json(200, result(ack, message.id)));
     const receiveReply = vi.fn(async () => ({ admitted: false }));
     const send = a2a(`${peer.origin}/a2a`, receiveReply);
     const wire = await send.render(proposal, A2A_DATA_PART, expected);
@@ -206,7 +210,7 @@ describe("A2A send carriage", () => {
     const [response, sent] = receiveReply.mock.calls[0] as unknown as [CarriageResponse, unknown];
     expect(response.status).toBe(200);
     expect(response.headers["content-type"]).toBe("application/json");
-    expect(Buffer.from(response.body).toString()).toBe(JSON.stringify(result({}, message.id)));
+    expect(Buffer.from(response.body).toString()).toBe(JSON.stringify(result(ack, message.id)));
     expect(sent).toEqual({
       id: message.id,
       conversation: message.conversation,
@@ -217,7 +221,9 @@ describe("A2A send carriage", () => {
 
   it("takes delivery from the gate's verdict or a JSON-RPC result, never from HTTP status (TR-8)", async () => {
     const refusal = '{"reason":"not-authorised"}';
-    const ok = JSON.stringify(result({ task: { status: { state: "TASK_STATE_FAILED" } } }));
+    const ok = JSON.stringify(
+      result({ task: { id: "urn:example:task:1", status: { state: "TASK_STATE_FAILED" } } }),
+    );
     for (const [status, body, reply, outcome] of [
       [500, refusal, { admitted: true }, "accepted"],
       [200, refusal, { admitted: true }, "accepted"],
@@ -239,7 +245,7 @@ describe("A2A send carriage", () => {
         { admitted: false },
         "uncertain",
       ],
-      [200, JSON.stringify(result({}, "urn:example:other")), { admitted: false }, "uncertain"],
+      [200, JSON.stringify(result(ack, "urn:example:other")), { admitted: false }, "uncertain"],
       [200, JSON.stringify({ ...result(), jsonrpc: "1.0" }), { admitted: false }, "uncertain"],
       [200, JSON.stringify(result(7)), { admitted: false }, "uncertain"],
       [200, "not json", { admitted: false }, "uncertain"],
@@ -261,6 +267,40 @@ describe("A2A send carriage", () => {
       }
       expect(receiveReply).toHaveBeenCalledOnce();
       expect((receiveReply.mock.calls[0] as unknown as [CarriageResponse])[0].status).toBe(status);
+    }
+  });
+
+  it("records delivery only for a structurally valid A2A acknowledgement", async () => {
+    const reply = { messageId: "urn:example:reply:1", role: "ROLE_AGENT", parts: [] };
+    const task = { id: "urn:example:task:1", status: { state: "TASK_STATE_WORKING" } };
+    for (const [value, outcome] of [
+      [{ message: reply }, "accepted"],
+      [{ message: { ...reply, role: "ROLE_USER" } }, "accepted"],
+      [{ task }, "accepted"],
+      [{ task: { ...task, status: { ...task.status, message: reply } } }, "accepted"],
+      [{}, "uncertain"],
+      [{ message: {} }, "uncertain"],
+      [{ message: "delivered" }, "uncertain"],
+      [{ message: { ...reply, messageId: 1 } }, "uncertain"],
+      [{ message: { ...reply, role: "ROLE_PEER" } }, "uncertain"],
+      [{ message: { ...reply, parts: {} } }, "uncertain"],
+      [{ message: reply, task }, "uncertain"],
+      [{ task: { status: task.status } }, "uncertain"],
+      [{ task: { id: task.id } }, "uncertain"],
+      [{ task: { id: task.id, status: {} } }, "uncertain"],
+      [{ task: { ...task, status: { ...task.status, message: {} } } }, "uncertain"],
+    ] as const) {
+      const peer = await peerServer(json(200, result(value)));
+      const send = a2a(`${peer.origin}/a2a`);
+      const wire = await send.render(proposal, A2A_DATA_PART, expected);
+      const settled = await send.transmit(wire, io()).then(
+        (sent) => sent.outcome,
+        (error: unknown) =>
+          error instanceof SendNotDispatchedError || error instanceof ProviderRejectedError
+            ? "unsent"
+            : "uncertain",
+      );
+      expect([value, settled]).toEqual([value, outcome]);
     }
   });
 
@@ -557,7 +597,7 @@ describe("MCP send carriage", () => {
     const handlers: Record<string, Handler> = {
       "server/discover": json(200, discovery),
       "tools/list": json(200, list()),
-      "tools/call": json(200, result()),
+      "tools/call": json(200, result(toolResult)),
       ...overrides,
     };
     return peerServer((request, response) => {
@@ -703,7 +743,7 @@ describe("MCP send carriage", () => {
 
   it("records an error tool result or a JSON-RPC error as uncertain, not delivered", async () => {
     for (const call of [
-      json(200, result({ isError: true })),
+      json(200, result({ ...toolResult, isError: true })),
       json(200, { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "invalid" } }),
     ]) {
       const peer = await toolServer({ "tools/call": call });
@@ -715,6 +755,81 @@ describe("MCP send carriage", () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(SendNotDispatchedError);
       expect(error).not.toBeInstanceOf(ProviderRejectedError);
+    }
+  });
+
+  it("uses one snapshot of the grant for every request in the attempt", async () => {
+    const other = await toolServer();
+    let grant: { access: "send"; accessToken: string; resource: string } | undefined;
+    const peer = await toolServer({
+      "server/discover": (request, response) => {
+        // The provider rotates the same grant object after the first request.
+        if (grant) {
+          grant.accessToken = "rotated-token-for-another-server";
+          grant.resource = `${other.origin}/mcp`;
+        }
+        json(200, discovery)(request, response);
+      },
+    });
+    const endpoint = `${peer.origin}/mcp`;
+    grant = { access: "send", accessToken: "test-send-token-0123456789", resource: endpoint };
+    const send = mcp(endpoint, async (_response, sent) => {
+      expect(sent.resource).toBe(endpoint);
+      return { admitted: false };
+    });
+    const wire = await send.render(proposal, MCP_STRUCTURED, expected);
+    const tokens = { send: async () => grant as NonNullable<typeof grant> };
+    await expect(send.transmit(wire, io({ tokens }))).resolves.toMatchObject({
+      outcome: "accepted",
+    });
+    expect(grant.accessToken).toBe("rotated-token-for-another-server");
+    expect(peer.requests.map(({ headers }) => headers.authorization)).toEqual([
+      "Bearer test-send-token-0123456789",
+      "Bearer test-send-token-0123456789",
+      "Bearer test-send-token-0123456789",
+    ]);
+    expect(other.requests).toHaveLength(0);
+    // A provider whose fields change on every read is read once: the checked values are sent.
+    let reads = 0;
+    const shifting = {
+      access: "send" as const,
+      get accessToken() {
+        reads += 1;
+        return reads === 1 ? "test-send-token-0123456789" : "shifted-token";
+      },
+      resource: endpoint,
+    };
+    await send.transmit(wire, io({ tokens: { send: async () => shifting } }));
+    expect(reads).toBe(1);
+    expect(peer.requests.slice(3).map(({ headers }) => headers.authorization)).toEqual([
+      "Bearer test-send-token-0123456789",
+      "Bearer test-send-token-0123456789",
+      "Bearer test-send-token-0123456789",
+    ]);
+  });
+
+  it("records delivery only for a valid completed tool result", async () => {
+    for (const [value, outcome] of [
+      [toolResult, "accepted"],
+      [{ resultType: "complete", content: [{ type: "text", text: "Delivered." }] }, "accepted"],
+      [{}, "uncertain"],
+      [{ resultType: "complete" }, "uncertain"],
+      [{ content: [] }, "uncertain"],
+      [{ resultType: "incomplete", content: [] }, "uncertain"],
+      [{ ...toolResult, content: {} }, "uncertain"],
+      [{ ...toolResult, content: ["text"] }, "uncertain"],
+      [{ ...toolResult, content: [{ text: "x" }] }, "uncertain"],
+      [{ ...toolResult, isError: "false" }, "uncertain"],
+      [{ ...toolResult, isError: 0 }, "uncertain"],
+    ] as const) {
+      const peer = await toolServer({ "tools/call": json(200, result(value)) });
+      const send = mcp(`${peer.origin}/mcp`);
+      const wire = await send.render(proposal, MCP_STRUCTURED, expected);
+      const settled = await send.transmit(wire, mcpIo(`${peer.origin}/mcp`)).then(
+        (sent) => sent.outcome,
+        (error: unknown) => (error instanceof SendNotDispatchedError ? "unsent" : "uncertain"),
+      );
+      expect([value, settled]).toEqual([value, outcome]);
     }
   });
 

@@ -139,8 +139,19 @@ export function createMcpSend(options: McpSendOptions): NonNullable<ChannelBindi
           throw new ChannelParseError("MCP send grant was not issued for the pinned tool server");
         return grant.resource;
       },
-      // A tool result that reports an error is not a successful call, so delivery is uncertain.
-      delivered: (result) => result.isError !== true,
+      // Only a valid completed tool result records delivery: a reported error, a partial
+      // result or a malformed one leaves delivery uncertain.
+      delivered: (result) =>
+        result.resultType === "complete" &&
+        Array.isArray(result.content) &&
+        result.content.every((item) => {
+          try {
+            return typeof record(item).type === "string";
+          } catch {
+            return false;
+          }
+        }) &&
+        (result.isError === undefined || result.isError === false),
       async preflight(exchange, grant) {
         for (const method of ["server/discover", "tools/list"] as const)
           checkPreflight(method, await exchange(body(method, method), headers(method, grant)));
