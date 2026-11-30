@@ -1,0 +1,304 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+import { expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import { JOINT_ATTESTATION_MAX_BYTES } from "../src/core/limits.js";
+import type { JsonObject } from "../src/core/types.js";
+import { verifyJointMessageOutcome } from "../src/derive/verification.js";
+import { JointParty } from "../src/mechanisms/joint.js";
+import type { AgentRuntime } from "../src/runtime/agent.js";
+import type { HandlerContext } from "../src/runtime/operations.js";
+import { signClaim } from "../src/scenarios/common.js";
+import { MemoryStateStore } from "../src/store/state.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
+import {
+  completeness,
+  gateFixture,
+  item,
+  jointFacts,
+  now,
+  oldest,
+  required,
+  subject,
+} from "./helpers/joint.js";
+
+function bindGate(f: Awaited<ReturnType<typeof gateFixture>>) {
+  return f.inbound.checkInputAttestations.bind(f.inbound);
+}
+
+it("admits an identity-attested total about the subject with oldest observation and a reference per holder", async () => {
+  const f = await gateFixture({ attestCompleteness: true, requireCompleteness: true });
+  expect((await f.admit()).admitted).toBe(1);
+  expect(f.statement).toMatchObject({
+    subject,
+    asOf: oldest,
+    currency: "GBP",
+    value: { count: 15, sum: 1500 },
+  });
+  expect(f.statement.derivation).toMatchObject({
+    inputs: f.contributions.map((contribution, i) => ({
+      issuer: f.parties[i],
+      claimType: item,
+      method: "recorded-by-authority",
+      asOf: i === 1 ? oldest : now,
+      digest: digestOf(contribution),
+      currency: "GBP",
+    })),
+    basis: ["recorded-by-authority"],
+    completeness: f.parties.map((issuer) => ({ issuer, claimType: completeness })),
+  });
+  expect(f.events.filter((e) => e.rule?.id === "DER-18" && e.verdict === "pass")).toHaveLength(3);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({ rule: expect.objectContaining({ id: "DER-14c" }), verdict: "pass" }),
+  );
+});
+
+it("stops every computing party before it can make a partial when one holder omits its attestation", async () => {
+  const f = await gateFixture();
+  const performPartial = vi.spyOn(f.protocol, "receiveAndPartial");
+  for (const [index, party] of f.parties.entries()) {
+    const store = new MemoryStateStore();
+    const release = vi.fn();
+    const runtime = {
+      acceptedJointPolicy: () => f.gate.acceptedJoint?.[0],
+      admittedStatements: () => jointFacts(party),
+      verifyInputAttestations: bindGate(f),
+      derivationRelease: release,
+    } as unknown as AgentRuntime;
+    const holder = new JointParty({
+      fixed: f.fixed,
+      party,
+      protocol: f.protocol,
+      requester: f.fixed.question.receiver,
+      secretKeys: required(f.keys[index]).secretKeys,
+      purpose: f.fixed.purpose,
+      recipient: f.fixed.question.receiver,
+      store,
+      runtime: () => runtime,
+      inputs: jointFacts(party).map(({ id }) => id),
+    });
+    const from = (sender: string) =>
+      ({ peer: { party: sender }, record: () => {} }) as unknown as HandlerContext;
+    const sessionId = String(f.fixed.session.sessionId);
+    expect(
+      await holder.receive(from(f.fixed.question.receiver), "urn:op:joint:open", {
+        sessionId,
+        session: f.fixed.session,
+        ruleDigest: f.fixed.ruleDigest,
+        question: f.fixed.question,
+      }),
+    ).toMatchObject({ ok: true });
+    for (const [i, contribution] of f.contributions.entries()) {
+      expect(
+        await holder.receive(from(String(contribution.party)), "urn:op:joint:contribute", {
+          sessionId,
+          contribution,
+          share: {},
+          ...(i === 1 ? {} : { attestation: required(f.attestations[i]) }),
+        }),
+      ).toMatchObject(i === 1 ? { ok: false, reason: "derivation-not-verified" } : { ok: true });
+    }
+    expect(await holder.partial()).toEqual({ ok: false, reason: "derivation-not-verified" });
+    expect(release).toHaveBeenCalledWith(
+      expect.objectContaining({
+        evidenceOk: false,
+        way: "joint partial",
+        partyAtFault: f.parties[1],
+      }),
+      undefined,
+    );
+  }
+  expect(performPartial).not.toHaveBeenCalled();
+});
+
+it("refuses an otherwise verified outcome that omits one holder and leaves the session available", async () => {
+  const f = await gateFixture();
+  const omitted = { ...f.outcomeMessage, attestations: f.attestations.slice(1) };
+  expect(
+    await f.protocol.verifyOutcome({
+      session: f.fixed.session,
+      outcome: f.outcome,
+      contributions: f.contributions,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    await verifyJointMessageOutcome(f.gate, omitted, bindGate(f), () => true, f.fixed.purpose),
+  ).toMatchObject({ ok: false, reason: "derivation-not-verified" });
+  expect(f.fixed.outcomeConsumed).not.toBe(true);
+  expect(
+    await verifyJointMessageOutcome(
+      f.gate,
+      f.outcomeMessage,
+      bindGate(f),
+      () => true,
+      f.fixed.purpose,
+    ),
+  ).toMatchObject({ ok: true });
+});
+
+it.each([
+  "non-identity key",
+  "another party's key",
+  "another session",
+  "another question",
+  "another subject",
+  "another item",
+  "another commitment",
+  "another party",
+])("refuses an input attestation with %s", async (attack) => {
+  const f = await gateFixture({ nonIdentityFirst: attack === "non-identity key" });
+  const statement = structuredClone(required(f.claims[0]));
+  const value = statement.value;
+  if (attack === "another session") value.sessionId = "urn:session:other";
+  if (attack === "another question")
+    value.question = digestOf({ ...f.fixed.question, receiver: "urn:other" });
+  if (attack === "another subject") statement.subject = "urn:subject:other";
+  if (attack === "another item") value.item = "other.item";
+  if (attack === "another commitment") value.commitment = digestOf(required(f.contributions[1]));
+  if (attack === "another party") value.party = required(f.parties[1]);
+  const key =
+    attack === "non-identity key"
+      ? f.nonIdentityKey
+      : required(f.holderKeys[attack === "another party's key" ? 1 : 0]);
+  f.attestations[0] = await signClaim(key, statement);
+  expect(await f.admit()).toMatchObject({ admitted: 0, refused: 1 });
+  expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("derivation-not-verified");
+});
+
+it("refuses different currencies across attested holders", async () => {
+  const f = await gateFixture({ secondCurrency: "EUR" });
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      reason: "derivation-not-verified",
+      caption: expect.stringContaining("currency"),
+    }),
+  );
+});
+
+it("uses attested observation times for fitness", async () => {
+  const f = await gateFixture({ secondTime: "2026-11-09T09:00:00.000Z" });
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("stale-data");
+});
+
+it.each([
+  true,
+  false,
+])("uses the weakest attested method with profile acceptance set to %s", async (allowWeaker) => {
+  const f = await gateFixture({ secondMethod: "self-reported", allowWeaker });
+  expect(f.statement.derivation).toMatchObject({ basis: ["self-reported"] });
+  expect((await f.admit()).admitted).toBe(allowWeaker ? 1 : 0);
+  expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe(
+    allowWeaker ? undefined : "method-not-accepted",
+  );
+});
+
+it.each([
+  true,
+  false,
+])("checks missing completeness with a requirement set to %s", async (requireCompleteness) => {
+  const f = await gateFixture({ requireCompleteness, attestCompleteness: true });
+  const claim = structuredClone(required(f.claims[1]));
+  claim.value.completeness = null;
+  f.attestations[1] = await signClaim(required(f.holderKeys[1]), claim);
+  if (!requireCompleteness)
+    (f.statement.derivation as JsonObject).completeness = f.claims.flatMap(
+      ({ issuer, value }, index) =>
+        index === 1 ? [] : [{ issuer, ...required(value.completeness) }],
+    );
+  expect((await f.admit()).admitted).toBe(requireCompleteness ? 0 : 1);
+  if (requireCompleteness)
+    expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe(
+      "completeness-not-established",
+    );
+});
+
+it.each([
+  "asOf",
+  "currency",
+  "inputs",
+  "completeness",
+  "partial",
+  "basis",
+  "terms",
+])("refuses a finisher's incorrect %s", async (field) => {
+  const f = await gateFixture({ attestCompleteness: true, requireCompleteness: true });
+  const d = f.statement.derivation as JsonObject;
+  if (field === "asOf") f.statement.asOf = now;
+  if (field === "currency") f.statement.currency = "EUR";
+  if (field === "inputs") (d.inputs as JsonObject[]).push({ issuer: "urn:extra" });
+  if (field === "completeness") d.completeness = [];
+  if (field === "partial") f.statement.partial = true;
+  if (field === "basis") d.basis = ["self-reported"];
+  if (field === "terms") f.statement.terms = { policy: { id: "urn:replacement-terms" } };
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14c" }),
+      verdict: "fail",
+      reason: "derivation-not-verified",
+    }),
+  );
+});
+
+it("excludes a compute-only slot and rejects an attestation from it", async () => {
+  const f = await gateFixture({ computeOnly: true });
+  expect(f.attestations).toHaveLength(2);
+  expect((f.statement.derivation as JsonObject).inputs).toHaveLength(2);
+  expect((await f.admit()).admitted).toBe(1);
+  const invalid = await gateFixture({ computeOnly: true });
+  const third = required(invalid.parties[2]);
+  const claim = structuredClone(required(invalid.claims[0]));
+  claim.issuer = third;
+  claim.value.party = third;
+  claim.value.commitment = digestOf(required(invalid.contributions[2]));
+  invalid.attestations[0] = await signClaim(required(invalid.holderKeys[2]), claim);
+  expect((await invalid.admit()).admitted).toBe(0);
+  expect(invalid.events.findLast((e) => e.kind === "decision")?.reason).toBe(
+    "derivation-not-verified",
+  );
+});
+
+it("checks every identity-attested holder's source authority for the item and subject", async () => {
+  const f = await gateFixture({ missingSource: true });
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-18" }),
+      verdict: "fail",
+      reason: "source-not-authoritative",
+    }),
+  );
+});
+
+it("attests a commitment reference, quality, and policy without balances, shares or audit openings", async () => {
+  const f = await gateFixture();
+  for (const [i, token] of f.attestations.entries()) {
+    const parsed = decodeCompactPayload(token) as JsonObject;
+    expect(parsed.value).toEqual({
+      sessionId: f.fixed.session.sessionId,
+      question: digestOf(f.fixed.question),
+      party: f.parties[i],
+      item,
+      commitment: digestOf(required(f.contributions[i])),
+      currency: "GBP",
+      completeness: null,
+      terms: expect.any(Object),
+    });
+    expect(JSON.stringify(parsed)).not.toMatch(/\b500\b|"(?:shares?|auditOpening|audit_opening)"/);
+  }
+});
+
+it("refuses an attestation beyond its per-holder size allowance", async () => {
+  const f = await gateFixture();
+  f.attestations[0] = "x".repeat(JOINT_ATTESTATION_MAX_BYTES + 1);
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      caption: expect.stringContaining("out of bounds"),
+    }),
+  );
+});

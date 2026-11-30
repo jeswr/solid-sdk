@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -7,170 +8,23 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
-import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
-import { ruleSchema } from "../src/derive/rules.js";
 import { type FixedJointSession, verifierRegistry } from "../src/derive/verifiers.js";
-import { type GateContext, GateMemory } from "../src/gates/common.js";
-import { InboundGate } from "../src/gates/inbound.js";
-import { JointParty } from "../src/mechanisms/joint.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import type { GateContext } from "../src/gates/common.js";
+import { JointParty, jointPayloadSchema } from "../src/mechanisms/joint.js";
+import { buildAttestation, JOINT_INPUT_ATTESTATION } from "../src/mechanisms/joint-attestation.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
-import { FileStateStore } from "../src/store/state.js";
-import type { TraceEventInput } from "../src/trace/types.js";
+import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
 import { ToyJointProtocol } from "./doubles/joint.js";
+import { gateFixture, item, jointFacts, jointFixture, required, subject } from "./helpers/joint.js";
 
-async function jointFixture(n = 3, count = 5) {
-  const protocol = new ToyJointProtocol(),
-    parties = Array.from({ length: n }, (_, i) => `urn:party:${i}`);
-  const keys = await Promise.all(
-    parties.map((p) => protocol.generateKeys(new TextEncoder().encode(p))),
-  );
-  const made = await protocol.newSession({
-    sessionId: "urn:session:test",
-    statistic: "count-and-sum",
-    minimumGroup: 10,
-    minimumContributors: 3,
-    roster: parties.map((party, i) => ({ party, publicKeys: required(keys[i]).publicKeys })),
-  });
-  const all = await Promise.all(
-    parties.map((party, i) =>
-      protocol.contribute({
-        session: made.session,
-        party,
-        secretKeys: required(keys[i]).secretKeys,
-        count,
-        sum: count * 100,
-      }),
-    ),
-  );
-  const contributions = all.map((a) => a.contribution),
-    partials: JsonObject[] = [];
-  for (const [i, party] of parties.entries()) {
-    const p = await protocol.receiveAndPartial({
-      session: made.session,
-      party,
-      secretKeys: required(keys[i]).secretKeys,
-      contributions,
-      shares: all.flatMap((a) => (a.shares[party] ? [required(a.shares[party])] : [])),
-    });
-    if (!p.ok) throw new Error(p.reason);
-    partials.push(p.partial);
-  }
-  const outcome = await protocol.finish({ session: made.session, contributions, partials });
-  return { protocol, parties, keys, made, all, contributions, partials, outcome };
-}
-async function gateFixture() {
-  const f = await jointFixture(),
-    rule = ruleSchema.parse({
-      id: "urn:rule:joint",
-      output: "joint.total",
-      inputsFrom: f.parties,
-      template: "sum",
-      params: {
-        input: "joint.sum",
-        completeness: "joint.complete",
-        period: { start: "2026-10-01", end: "2026-10-31" },
-      },
-      assurances: ["joint"],
-    });
-  const fixed: FixedJointSession = {
-    method: f.protocol.method,
-    session: f.made.session,
-    ruleDigest: f.made.ruleDigest,
-    rule: rule.id,
-    purpose: "urn:purpose:test",
-    assurances: ["joint"],
-  };
-  const key = await testKey("joint/gate-signer"),
-    trust = await TrustStore.load({
-      version: 1,
-      owner: "urn:receiver",
-      keys: [
-        {
-          role: "issuer",
-          subject: "urn:computer",
-          kid: key.kid,
-          alg: key.alg,
-          publicJwk: key.publicJwk,
-        },
-      ],
-      sourceAuthority: [],
-    });
-  const events: TraceEventInput[] = [],
-    memory = new GateMemory();
-  const gate: GateContext = {
-    ...verifierRegistry([f.protocol]),
-    rules: [rule],
-    acceptedJoint: [
-      {
-        rule: rule.id,
-        method: f.protocol.method,
-        purposes: [fixed.purpose],
-        minimumContributors: 3,
-      },
-    ],
-    fixedJointSessions: { [String(f.made.session.sessionId)]: fixed },
-    reliance: {
-      id: "urn:reliance",
-      rules: [
-        {
-          id: "urn:reliance:joint",
-          claimType: "joint.total",
-          methods: ["derived"],
-          maxAgeDays: 1,
-          text: "Test joint result.",
-        },
-      ],
-    },
-    sink: { agent: "receiver", emit: (e) => events.push(e) },
-  };
-  const statement: JsonObject = {
-    id: "urn:joint-result",
-    issuer: "urn:computer",
-    subject: "urn:session:test",
-    method: "derived",
-    claimType: "joint.total",
-    value: { count: 15, sum: 1500 },
-    asOf: "2026-11-13T09:00:00.000Z",
-    derivation: {
-      rule: rule.id,
-      ruleDigest: digestOf(rule),
-      assurance: "joint",
-      deriver: "urn:computer",
-      outputDigest: digestOf({ count: 15, sum: 1500 }),
-      inputs: [],
-      joint: {
-        method: f.protocol.method,
-        session: structuredClone(f.made.session),
-        contributions: structuredClone(f.contributions),
-        outcome: f.outcome as unknown as JsonObject,
-        parties: f.parties,
-        assumption: f.protocol.assumption,
-      },
-    },
-  };
-  const inbound = new InboundGate({
-    identity: { actor: "urn:actor:receiver" },
-    trust,
-    limits: DEFAULT_LIMITS,
-    now: () => "2026-11-13T09:00:00.000Z",
-    record: () => {},
-    memory,
-    gate,
-    agreementTerms: () => undefined,
-  });
-  const admit = () =>
-    signClaim(key, statement).then((jws) =>
-      inbound.admitStatements([{ jws }], { task: "urn:task", purpose: fixed.purpose }),
-    );
-  return { ...f, gate, fixed, statement, events, memory, admit };
-}
 it("accepts a joint record only after every roster signature, contribution and outcome checks", async () => {
   const f = await gateFixture();
   expect((await f.admit()).admitted).toBe(1);
@@ -253,10 +107,7 @@ it("produces verifiable nonnumeric below-minimum and too-few outcomes, and never
     await f.protocol.verifyOutcome({ session: f.made.session, contributions, outcome }),
   ).toMatchObject({ ok: false, partyAtFault: f.parties[0] });
 });
-it.each([
-  true,
-  false,
-])("resumes durable holder state after restart with requireQuestion=%s", async (requireQuestion) => {
+it("resumes durable holder state with signed attestations after restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "joint-restart-"));
   let store = new FileStateStore(join(directory, "joint.json"));
   let runtimeStore = new FileStateStore(join(directory, "runtime.json"));
@@ -272,14 +123,43 @@ it.each([
       [],
     );
     const source = actor.ownerKey;
+    const peers = await Promise.all(
+      f.parties
+        .slice(1)
+        .map((member, index) =>
+          cast.add(
+            { name: `holder-${index}`, actor: `${member}:actor`, party: member },
+            mandateOf("joint", [], []),
+            [],
+          ),
+        ),
+    );
+    for (const peer of peers) cast.introduce("holder", peer.identity.name);
     cast.rule("holder", {
       id: "urn:rule:data",
       version: "1",
       source: party,
-      claimTypes: ["joint.count", "joint.sum"],
-      subjects: [party],
+      claimTypes: ["joint.count", "joint.sum", JOINT_INPUT_ATTESTATION],
+      subjects: [subject],
     });
+    for (const member of f.parties.slice(1))
+      cast.rule("holder", {
+        id: `${member}:attestation-source`,
+        version: "1",
+        source: member,
+        claimTypes: [JOINT_INPUT_ATTESTATION],
+        subjects: [subject],
+      });
     const gates: GateContext = {
+      acceptedJoint: [
+        {
+          rule: "urn:rule:joint",
+          method: f.protocol.method,
+          purposes: [purpose],
+          minimumContributors: 3,
+          item,
+        },
+      ],
       taskId: "urn:task",
       purposes: { [purpose]: ["joint.count", "joint.sum"] },
       reliance: {
@@ -299,6 +179,7 @@ it.each([
       AgentRuntime.create({
         identity: actor.identity,
         actorKeys: [actor.actorKey],
+        sourceKey: source,
         trust,
         mandateJws: actor.mandateJws,
         representationJws: actor.representationJws,
@@ -317,7 +198,7 @@ it.each([
           jws: await signClaim(source, {
             id,
             issuer: party,
-            subject: party,
+            subject,
             claimType: i ? "joint.sum" : "joint.count",
             value: i ? 500 : 5,
             method: "recorded-by-authority",
@@ -343,6 +224,7 @@ it.each([
       ruleDigest: f.made.ruleDigest,
       purpose,
       assurances: ["joint"],
+      question: { rule: "urn:rule:joint", receiver: "urn:requester", purpose, subject, item },
     };
     const make = () =>
       new JointParty({
@@ -356,7 +238,6 @@ it.each([
         inputs,
         purpose,
         recipient: "urn:requester",
-        requireQuestion,
       });
     const ctx = { peer: { party: "urn:requester" }, record: () => {} } as unknown as HandlerContext;
     let holder = make();
@@ -365,37 +246,35 @@ it.each([
       session: f.made.session,
       ruleDigest: f.made.ruleDigest,
     };
-    const question = { rule: fixed.rule, receiver: "urn:requester" };
-    if (requireQuestion)
-      expect(await holder.receive(ctx, "urn:op:joint:open", open)).toEqual({
-        ok: false,
-        reason: "rule-not-accepted",
-      });
-    for (const altered of [
-      { ...question, rule: "urn:wrong-rule" },
-      { ...question, receiver: "urn:wrong-receiver" },
-      "malformed question",
-    ])
-      expect(
-        await holder.receive(ctx, "urn:op:joint:open", { ...open, question: altered }),
-      ).toEqual({ ok: false, reason: "rule-not-accepted" });
     expect(
-      await holder.receive(
-        ctx,
-        "urn:op:joint:open",
-        requireQuestion ? { ...open, question } : open,
-      ),
-    ).toEqual({
-      ok: true,
-    });
+      await holder.receive(ctx, "urn:op:joint:open", { ...open, question: fixed.question }),
+    ).toEqual({ ok: true });
     const contributed = await holder.contribute();
     expect(contributed.ok).toBe(true);
-    for (let i = 1; i < 3; i++)
-      await holder.receive({ ...ctx, peer: { party: f.parties[i] } }, "urn:op:joint:contribute", {
-        sessionId: required(f.made.session.sessionId),
-        contribution: required(f.all[i]).contribution,
-        share: required(required(f.all[i]).shares[party]),
-      });
+    for (const [offset, peer] of peers.entries()) {
+      const i = offset + 1;
+      const contribution = required(f.all[i]).contribution;
+      const attestation = required(
+        buildAttestation(
+          jointFacts(required(f.parties[i])).map(({ currency: _, ...fact }) => fact),
+          fixed,
+          contribution,
+          undefined,
+          ["recorded-by-authority"],
+        ),
+      );
+      expect(
+        await holder.receive({ ...ctx, peer: { party: f.parties[i] } }, "urn:op:joint:contribute", {
+          sessionId: required(f.made.session.sessionId),
+          contribution,
+          share: required(required(f.all[i]).shares[party]),
+          attestation: await signClaim(peer.ownerKey, {
+            id: `urn:attestation:${i}`,
+            ...attestation,
+          }),
+        }),
+      ).toMatchObject({ ok: true });
+    }
     store.close();
     runtimeStore.close();
     store = new FileStateStore(join(directory, "joint.json"));
@@ -412,11 +291,6 @@ it.each([
   }
 });
 
-function required<T>(value: T | undefined | null): T {
-  if (value === undefined || value === null) throw new Error("Required test fixture is missing");
-  return value;
-}
-
 it("claims the joint outcome while verification is in flight and admits exactly one copy", async () => {
   const f = await gateFixture();
   const verify = f.protocol.verifyOutcome.bind(f.protocol);
@@ -428,4 +302,266 @@ it("claims the joint outcome while verification is in flight and admits exactly 
   expect(results.map((r) => r.admitted).sort()).toEqual([0, 1]);
   expect((await f.admit()).admitted).toBe(0);
   expect(f.events.some((e) => e.reason === "replay-conflict")).toBe(true);
+});
+
+it("requires the complete signed question even without a suite label", () => {
+  const opening = { sessionId: "urn:session:test", session: {}, ruleDigest: "digest" };
+  expect(jointPayloadSchema.safeParse(opening).success).toBe(false);
+  expect(
+    jointPayloadSchema.safeParse({
+      ...opening,
+      question: {
+        rule: "urn:rule:joint",
+        receiver: "urn:receiver",
+        purpose: "urn:purpose:test",
+        subject: "urn:subject",
+        item: "joint.sum",
+      },
+    }).success,
+  ).toBe(true);
+});
+it("requires attestations in a joint outcome message", () => {
+  expect(
+    jointPayloadSchema.safeParse({
+      sessionId: "urn:session:test",
+      outcome: { type: "release", sum: 3, evidence: {} },
+      contributions: [],
+    }).success,
+  ).toBe(false);
+});
+
+async function openingFixture() {
+  const f = await gateFixture();
+  const party = required(f.parties[0]);
+  const fixed = f.fixed;
+  const records: JsonObject[] = [];
+  const facts = jointFacts(party);
+  const local = { entry: f.gate.acceptedJoint?.[0], facts };
+  const make = (binding = fixed, store = new MemoryStateStore(), localParty = party) =>
+    new JointParty({
+      fixed: binding,
+      party: localParty,
+      requester: "urn:receiver",
+      recipient: "urn:receiver",
+      purpose: binding.purpose,
+      protocol: f.protocol,
+      secretKeys: required(f.keys[0]).secretKeys,
+      store,
+      inputs: localParty === party ? facts.map((f) => f.id) : [],
+      runtime: () =>
+        ({
+          acceptedJointPolicy: () => local.entry,
+          admittedStatements: () => local.facts,
+          derivationRelease: () => false,
+        }) as unknown as AgentRuntime,
+    });
+  const ctx = {
+    peer: { party: fixed.question.receiver },
+    record: (entry: JsonObject) => records.push(entry),
+  } as unknown as HandlerContext;
+  const message = {
+    sessionId: fixed.session.sessionId!,
+    session: fixed.session,
+    ruleDigest: fixed.ruleDigest,
+    question: fixed.question,
+  };
+  const receive = (holder: JointParty, opening: JsonObject = message) =>
+    holder.receive(ctx, "urn:op:joint:open", opening);
+  return { ...f, records, local, make, message, receive, party };
+}
+
+it.each([
+  "rule",
+  "purpose",
+  "receiver",
+  "item",
+  "subject",
+])("refuses an opening with a different %s and records the failed check privately", async (key) => {
+  const f = await openingFixture();
+  expect(
+    await f.receive(f.make(), {
+      ...f.message,
+      question: { ...f.fixed.question, [key]: "urn:wrong" },
+    }),
+  ).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toMatchObject({ failedTest: key, reason: "rule-not-accepted" });
+});
+
+it.each([
+  "none",
+  "string",
+  "array",
+  "extra key",
+  "missing field",
+])("refuses an opening with %s for the question", async (attack) => {
+  const f = await openingFixture();
+  const { question, ...base } = f.message;
+  const changed: Record<string, JsonObject["question"]> = {
+    string: "not a question",
+    array: [question],
+    "extra key": { ...question, extra: true },
+    "missing field": { rule: question.rule },
+  };
+  expect(
+    await f.receive(f.make(), attack === "none" ? base : { ...base, question: changed[attack]! }),
+  ).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "question");
+});
+
+it("requires local holder policy and an explicit exception for a receiver other than the requester", async () => {
+  const f = await openingFixture();
+  const entry = required(f.local.entry);
+  f.local.entry = undefined;
+  expect(await f.receive(f.make())).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "acceptedJoint");
+  const question = { ...f.fixed.question, receiver: "urn:allowed-third-party" };
+  const holder = f.make({ ...f.fixed, question });
+  f.local.entry = entry;
+  expect(await f.receive(holder, { ...f.message, question })).toEqual({
+    ok: false,
+    reason: "rule-not-accepted",
+  });
+  f.local.entry = { ...entry, receivers: [question.receiver] };
+  expect(await f.receive(holder, { ...f.message, question })).toEqual({ ok: true });
+});
+
+it("refuses facts about another subject and rechecks facts swapped after admission", async () => {
+  const f = await openingFixture();
+  const correct = f.local.facts;
+  f.local.facts = correct.map((fact) => ({ ...fact, subject: "urn:subject:other" }));
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "subject");
+  const swapped = f.local.facts;
+  f.local.facts = correct;
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  f.local.facts = swapped;
+  await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+});
+
+it("requires observations at or after the fixed floor", async () => {
+  const f = await openingFixture();
+  const question = { ...f.fixed.question, notBefore: "2026-11-14T09:00:00.000Z" };
+  expect(await f.receive(f.make({ ...f.fixed, question }), { ...f.message, question })).toEqual({
+    ok: false,
+    reason: "rule-not-accepted",
+  });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "notBefore");
+});
+
+it("admits the fixed question for a compute-only party with no inputs", async () => {
+  const f = await openingFixture();
+  const party = required(f.parties.at(-1));
+  const roster = (f.fixed.session.roster as JsonObject[]).map((member) =>
+    member.party === party ? { ...member, computeOnly: true } : member,
+  );
+  const holder = f.make({ ...f.fixed, session: { ...f.fixed.session, roster } }, undefined, party);
+  const message = { ...f.message, session: { ...f.fixed.session, roster } };
+  expect(
+    await f.receive(holder, {
+      ...message,
+      question: { ...f.fixed.question, rule: "urn:rule:wrong" },
+    }),
+  ).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(await f.receive(holder, message)).toEqual({ ok: true });
+});
+
+it("rejects a second opening under the same session ID with a changed question", async () => {
+  const f = await openingFixture();
+  const store = new MemoryStateStore();
+  const holder = f.make(f.fixed, store);
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  const question = { ...f.fixed.question, subject: "urn:another" };
+  expect(await f.receive(holder, { ...f.message, question })).toEqual({
+    ok: false,
+    reason: "replay-conflict",
+  });
+  await expect(
+    f.receive(f.make({ ...f.fixed, question }, store), { ...f.message, question }),
+  ).rejects.toThrow("replay-conflict");
+});
+
+it.each([
+  "other question",
+  "no question",
+  "other subject",
+  "session as subject",
+])("refuses a valid joint computation presented with %s", async (attack) => {
+  const f = await gateFixture();
+  const record = (f.statement.derivation as JsonObject).joint as JsonObject;
+  if (attack === "other question") record.question = { ...f.fixed.question, subject: "urn:wrong" };
+  if (attack === "no question") delete record.question;
+  if (attack === "other subject") f.statement.subject = "urn:wrong";
+  if (attack === "session as subject") f.statement.subject = f.fixed.session.sessionId!;
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events).toContainEqual(
+    expect.objectContaining({
+      rule: expect.objectContaining({ id: "DER-14d" }),
+      verdict: "fail",
+      reason: "derivation-not-verified",
+    }),
+  );
+});
+
+it("admits no total when the requester signs different subjects under one session ID", async () => {
+  const root = new URL("..", import.meta.url).pathname;
+  const { profile, scenario } = loadCase(root, "cohort-count");
+  const secondOpening = required(
+    scenario.script.find((step) => step.id === "open-requester-agent-to-contributor-2-agent"),
+  );
+  if (secondOpening.type !== "joint-send") throw new Error("Missing second opening");
+  const joint = required(scenario.jointSession);
+  const requester = required(scenario.parties.find((p) => p.id === "requester"));
+  secondOpening.payload.question = {
+    rule: joint.rule,
+    receiver: requester.identity,
+    purpose: joint.purpose,
+    subject: "urn:another",
+    item: joint.item,
+    notBefore: joint.notBefore!,
+  };
+  scenario.stopAfter = "receive-open-requester-agent-to-contributor-2-agent";
+  scenario.branches = [];
+  const [split] = await runScenario(profile, scenario, {
+    registry: verifierRegistry([new ToyJointProtocol()]),
+    testOnly: true,
+    compare: false,
+  });
+  const events = required(split?.trace).events;
+  const openings = events.filter(
+    ({ kind, agent }) =>
+      kind === "message-in" && ["contributor-1-agent", "contributor-2-agent"].includes(agent),
+  );
+  const evidence = openings.flatMap(
+    (opening) => opening.packet?.layers.evidence.raw as JsonObject[],
+  );
+  const values = evidence.map(({ value }) => value as JsonObject);
+  expect(values).toHaveLength(2);
+  expect(new Set(values.map(({ sessionId }) => sessionId)).size).toBe(1);
+  expect(new Set(values.map(({ question }) => (question as JsonObject).subject)).size).toBe(2);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      agent: "contributor-1-agent",
+      verdict: "pass",
+      rule: expect.objectContaining({ id: "DA-8" }),
+    }),
+  );
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      agent: "contributor-2-agent",
+      outcome: "refuse",
+      reason: "rule-not-accepted",
+    }),
+  );
+  expect(
+    events.some(({ kind, fact }) => kind === "store" && fact?.claimType === "cohort-count.total"),
+  ).toBe(false);
+}, 30_000);
+
+it("refuses to commit inputs with different currencies at a single holder", async () => {
+  const f = await openingFixture();
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  f.local.facts = f.local.facts.map((fact, i) => (i === 1 ? { ...fact, currency: "EUR" } : fact));
+  await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
 });

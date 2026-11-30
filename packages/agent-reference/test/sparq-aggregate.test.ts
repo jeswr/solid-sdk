@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // Research-grade, unaudited package: these checks establish integration, not an audit.
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { randomBytes } from "crypto";
@@ -20,12 +21,14 @@ import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { JointParty } from "../src/mechanisms/joint.js";
+import { buildAttestation, type VerifyAttestations } from "../src/mechanisms/joint-attestation.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { item, jointFacts, subject } from "./helpers/joint.js";
 
 const installed = loadSparqAggregate();
 if (!installed)
@@ -113,6 +116,13 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       purpose: "urn:purpose",
       assurances: ["joint"],
       outcomeConsumed: false,
+      question: {
+        rule: "urn:rule",
+        purpose: "urn:purpose",
+        receiver: "urn:receiver",
+        subject,
+        item,
+      },
     };
     const gate = {
       ...verifierRegistry([f.protocol]),
@@ -122,6 +132,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
           rule: fixed.rule,
           purposes: [fixed.purpose],
           minimumContributors: 3,
+          item,
         },
       ],
       fixedJointSessions: { [String(f.made.session.sessionId)]: fixed },
@@ -130,29 +141,34 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       sessionId: String(f.made.session.sessionId),
       outcome: outcome as unknown as JsonObject,
       contributions: f.contributions,
+      attestations: [],
     };
-    expect((await verifyJointMessageOutcome(gate, value, "urn:wrong-purpose")).reason).toBe(
-      "method-not-accepted",
-    );
-    expect((await verifyJointMessageOutcome({ ...gate, acceptedJoint: [] }, value)).reason).toBe(
-      "method-not-accepted",
-    );
+    const attestations = f.contributions.map((contribution, i) => ({
+      id: `urn:attestation:${i}`,
+      ...required(
+        buildAttestation(jointFacts(String(contribution.party)), fixed, contribution, undefined, [
+          "recorded-by-authority",
+        ]),
+      ),
+    }));
+    const attestationCheck: VerifyAttestations = async () => ({ ok: true, attestations });
+    const check = (policy: typeof gate, payload: typeof value, purpose?: string) =>
+      verifyJointMessageOutcome(policy, payload, attestationCheck, () => true, purpose);
+    expect((await check(gate, value, "urn:wrong-purpose")).reason).toBe("method-not-accepted");
+    expect((await check({ ...gate, acceptedJoint: [] }, value)).reason).toBe("method-not-accepted");
     const bad = structuredClone(value);
     (bad.outcome.evidence as JsonObject).signature = "AA";
-    expect((await verifyJointMessageOutcome(gate, bad)).ok).toBe(false);
+    expect((await check(gate, bad)).ok).toBe(false);
     expect(fixed.outcomeConsumed).toBe(false);
     const verify = f.protocol.verifyOutcome.bind(f.protocol);
     f.protocol.verifyOutcome = async (input) => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       return verify(input);
     };
-    const results = await Promise.all([
-      verifyJointMessageOutcome(gate, value),
-      verifyJointMessageOutcome(gate, value),
-    ]);
+    const results = await Promise.all([check(gate, value), check(gate, value)]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.find((r) => !r.ok)?.reason).toBe("replay-conflict");
-    expect((await verifyJointMessageOutcome(gate, value)).reason).toBe("replay-conflict");
+    expect((await check(gate, value)).reason).toBe("replay-conflict");
   }, 60000);
   it("checks a release and a hidden-total threshold verdict", async () => {
     for (const threshold of [
@@ -326,11 +342,26 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
   it("answers once to open/contribute, refuses a rule mismatch, and routes partials only to their encrypted recipient", async () => {
     const f = await fixture(),
       party = required(f.parties[0]);
+    const question = {
+      rule: "urn:rule",
+      receiver: "urn:requester",
+      purpose: "urn:purpose",
+      subject,
+      item,
+    };
+    const signingKey = await testKey("aggregate/holder-identity");
     const runtime = {
-      admittedStatements: () => [
-        { id: "urn:count", claimType: "joint.count", value: 5 },
-        { id: "urn:sum", claimType: "joint.sum", value: 500 },
-      ],
+      admittedStatements: () => jointFacts(party),
+      acceptedJointPolicy: () => ({
+        rule: question.rule,
+        method: f.protocol.method,
+        purposes: [question.purpose],
+        minimumContributors: 3,
+        item,
+      }),
+      jointMethodOrder: () => ["recorded-by-authority"],
+      signJointInputAttestation: (statement: JsonObject) =>
+        signClaim(signingKey, { id: "urn:attestation", ...statement }),
       derivationRelease: () => true,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
@@ -345,10 +376,11 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
         rule: "urn:rule",
         purpose: "urn:purpose",
         assurances: ["joint"],
+        question,
       },
       runtime: () => runtime,
       store: new MemoryStateStore(),
-      inputs: ["urn:count", "urn:sum"],
+      inputs: jointFacts(party).map(({ id }) => id),
       purpose: "urn:purpose",
       recipient: "urn:requester",
     });
@@ -357,6 +389,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       sessionId: String(f.made.session.sessionId),
       session: f.made.session,
       ruleDigest: f.made.ruleDigest,
+      question,
     };
     expect(
       await holder.receive(ctx, "urn:op:joint:open", { ...open, ruleDigest: "wrong" }),
@@ -384,6 +417,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
         sessionId: String(f.made.session.sessionId),
         contribution,
         share: {},
+        attestation: "signed-by-peer",
       }),
     ).toMatchObject({ ok: true });
     expect(
@@ -391,6 +425,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
         sessionId: String(f.made.session.sessionId),
         contribution,
         share: {},
+        attestation: "signed-by-peer",
       }),
     ).toMatchObject({ ok: false, reason: "replay-conflict" });
     expect(

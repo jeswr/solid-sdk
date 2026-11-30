@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 # Mortgage profile
@@ -70,6 +71,12 @@ digest. A lender's request names the claim it needs and the assurances it accept
 A total without `accounts.complete` from each bank is `partial`. This profile accepts a
 partial total for `product-search` and not for `mortgage-application`: a search can start
 from an estimate, and an application cannot rest on one (DER-24, DER-25).
+
+When `deposit-total` is assured `joint`, each bank's input attestation names the item
+`deposit.balance`, Sam as the subject, the time of its oldest balance, its currency, and
+its `accounts.complete` statement. The lender dates the total from the oldest of those
+times, refuses a total whose banks state different currencies, and refuses the total for
+`mortgage-application` when any bank's attestation has no `accounts.complete`.
 
 `deposit-total` says nothing about banks the subject did not name. No party can state that
 a person has no accounts anywhere else, so the profile does not ask for it. The lender's

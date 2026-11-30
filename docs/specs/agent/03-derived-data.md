@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 # Derived data and inference
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix DER.
@@ -134,14 +135,33 @@ rely on besides the sources and the rule.
   kind, the claim has the method `reported-by-subject`. A profile MAY accept `attested`
   with a stated `proofBinds` for a purpose. It MUST NOT count it as `proved`, and a request
   that accepts only `proved` (DER-16) is answered by disclosing the inputs or not at all.
-- **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access layer
-  defines. The record names the computing parties and the assumption. The receiver MUST
-  verify every attestation and MUST treat a missing one as a failed derivation, never as a
-  smaller total.
+- **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access
+  layer defines (DA-9). The record names the computing parties and the assumption, and
+  carries the attestations and the question. The receiver MUST verify every attestation:
+  its signature, that its signer is the roster party it names, that it names this session
+  and this question, and that its commitment digest matches that party's commitment in
+  the verified computation. The receiver MUST treat a missing or failing attestation as a
+  failed derivation, never as a smaller total.
 - **DER-14b. Who counts toward a minimum.** Where a rule or a profile sets a minimum number
   of contributors, only a party whose verified attestation commits at least one input
   counts. A party that only computes, or attests no inputs, does not, whatever role the
   roster gives it.
+- **DER-14c. Quality comes from the attestations.** For a `joint` derivation the record's
+  inputs are the attested inputs: one per holder, with the holder as issuer, the item as
+  the kind of claim, the attested method and observation time, and the commitment as the
+  reference. The receiver MUST run the source check on each holder for the item and the
+  subject (DER-18), and MUST take the output's quality from these inputs under DER-20:
+  its time is the oldest attested observation time and its basis is the weakest attested
+  method. Attested currencies or units MUST all be the same, and the output states that
+  one; otherwise the derivation fails. Where the rule needs complete inputs, each holder's
+  attestation MUST refer to its statement of completeness; if one does not, the output is
+  `partial`. The receiver MUST recompute these values from the attestations and refuse a
+  record whose stated inputs, time, basis, currency or completeness differ from them.
+- **DER-14d. The question travels with the result.** A `joint` derivation record MUST
+  carry the signed question. The output's subject is the question's subject. The
+  receiver MUST check that the question in the record is the one it fixed for the
+  session, and that the output is stated about that subject; otherwise
+  `derivation-not-verified`.
 - **DER-15. `attested`.** A deriver's signature shows only that the deriver says so. The
   receiver MUST establish, under the trust framework, that the deriver is accepted to
   attest derivations of this kind for this purpose. Hardware attestation of the deriver's

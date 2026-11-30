@@ -1,9 +1,17 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
 import type { GateContext } from "../gates/common.js";
+import { jointOutcomePayloadSchema } from "../mechanisms/joint.js";
+import {
+  attestedQuality,
+  jointMethodOrder,
+  jointPolicy,
+  type VerifyAttestations,
+} from "../mechanisms/joint-attestation.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
 import { queryPolicyOptions, SPARQ_ZK_QUERY } from "./adapters/sparq-zk-query.js";
 import {
@@ -37,18 +45,18 @@ export function contributorUpperBound(
 /** Bare outcome messages (including refusals) also verify before handler/core admission. */
 export async function verifyJointMessageOutcome(
   gate: GateContext,
-  value: JsonObject,
+  payload: unknown,
+  verifyAttestations: VerifyAttestations,
+  acceptsSource: (issuer: string, kind: string, subject: string) => boolean,
   purpose?: string,
+  event?: (step: DerivationStep) => void,
 ): Promise<{ ok: boolean; reason?: string; detail?: string }> {
-  const fixed = gate.fixedJointSessions?.[String(value.sessionId)];
+  const value = jointOutcomePayloadSchema.safeParse(payload).data;
+  if (!value) return { ok: false, reason: "derivation-not-verified" };
+  const fixed = gate.fixedJointSessions?.[value.sessionId];
   const protocol = fixed && gate.jointProtocols?.get(fixed.method);
-  if (!fixed || !protocol) return { ok: false, reason: "source-not-accepted" };
-  const accepted = gate.acceptedJoint?.find(
-    (entry) =>
-      entry.method === fixed.method &&
-      entry.rule === fixed.rule &&
-      entry.purposes.includes(fixed.purpose),
-  );
+  if (!fixed?.question || !protocol) return { ok: false, reason: "source-not-accepted" };
+  const accepted = jointPolicy(gate, fixed);
   if (!accepted || (purpose !== undefined && purpose !== fixed.purpose))
     return { ok: false, reason: "method-not-accepted" };
   if (fixed.outcomeConsumed || inFlight.has(fixed)) return { ok: false, reason: "replay-conflict" };
@@ -56,8 +64,8 @@ export async function verifyJointMessageOutcome(
   try {
     const checked = await protocol.verifyOutcome({
       session: fixed.session,
-      outcome: value.outcome as unknown as JointOutcome,
-      contributions: value.contributions as JsonObject[],
+      outcome: value.outcome,
+      contributions: value.contributions,
     });
     if (!checked.ok)
       return {
@@ -65,16 +73,27 @@ export async function verifyJointMessageOutcome(
         reason: "derivation-not-verified",
         detail: `${checked.reason}; check: ${checked.check ?? "unknown"}; roster index: ${checked.index ?? "unknown"}; party at fault: ${checked.partyAtFault ?? "unknown"}`,
       };
-    const outcome = value.outcome as JsonObject;
-    if (
-      !["below-minimum-group", "too-few-contributors"].includes(String(outcome.type)) &&
-      contributorUpperBound(fixed, checked.contributors) < accepted.minimumContributors
-    )
-      return {
-        ok: false,
-        reason: "derivation-not-verified",
-        detail: "The upper bound on contributors with inputs is below the receiver's minimum.",
-      };
+    const attestations = await verifyAttestations(fixed, value.contributions, value.attestations);
+    if (!attestations.ok)
+      return { ok: false, reason: "derivation-not-verified", detail: attestations.detail };
+    if (!["below-minimum-group", "too-few-contributors"].includes(value.outcome.type)) {
+      if (contributorUpperBound(fixed, checked.contributors) < accepted.minimumContributors)
+        return {
+          ok: false,
+          reason: "derivation-not-verified",
+          detail:
+            "The number of verified contributors with inputs is below the receiver's minimum.",
+        };
+      const quality = checkedJointQuality(
+        gate,
+        fixed,
+        attestations.attestations,
+        accepted.completeness,
+        (issuer, kind) => acceptsSource(issuer, kind, fixed.question.subject),
+        event,
+      );
+      if (!quality.ok) return quality;
+    }
     fixed.outcomeConsumed = true;
     gate.saveDerivationState?.();
     return { ok: true };
@@ -95,6 +114,73 @@ export interface DerivationStep {
   reason: string;
   text: string;
 }
+function checkedJointQuality(
+  gate: GateContext,
+  fixed: FixedJointSession,
+  attestations: Parameters<typeof attestedQuality>[0],
+  completeness: string | undefined,
+  acceptsSource: (issuer: string, kind: string) => boolean,
+  event?: (step: DerivationStep) => void,
+) {
+  const step = (clause: string, ok: boolean, reason: string, text: string) => {
+    event?.({ clause, ok, reason: ok ? "source-accepted" : reason, text });
+    return ok;
+  };
+  const fail = (reason: string) => ({ ok: false as const, reason });
+  let sourcesOk = true;
+  for (const { issuer, value } of attestations) {
+    if (
+      !step(
+        "DER-18",
+        acceptsSource(issuer, value.item),
+        "source-not-authoritative",
+        `${issuer} must be an accepted source for ${value.item} about the question's subject.`,
+      )
+    )
+      sourcesOk = false;
+  }
+  if (!sourcesOk) return fail("source-not-authoritative");
+  const quality = attestedQuality(
+    attestations,
+    jointMethodOrder(gate.reliance, fixed.question.item),
+    completeness,
+  );
+  if (!quality) {
+    step(
+      "DER-14c",
+      false,
+      "derivation-not-verified",
+      "The input attestations must agree on currency or unit.",
+    );
+    return fail("derivation-not-verified");
+  }
+  if (quality.partial) {
+    step(
+      "DER-25",
+      false,
+      "completeness-not-established",
+      "A holder did not attest the required completeness claim.",
+    );
+    return fail("completeness-not-established");
+  }
+  if (completeness) {
+    let completeSources = true;
+    for (const { issuer } of attestations) {
+      if (
+        !step(
+          "DER-25",
+          acceptsSource(issuer, completeness),
+          "completeness-not-established",
+          `${issuer} must be accepted to attest ${completeness} about the question's subject.`,
+        )
+      )
+        completeSources = false;
+    }
+    if (!completeSources) return fail("completeness-not-established");
+  }
+  return { ok: true as const, quality };
+}
+
 export function opaqueDerivation(statement: JsonObject): boolean {
   const d = statement.derivation as JsonObject | undefined;
   return !!d && (!!d.proof || d.assurance === "joint" || d.assurance === "proved");
@@ -163,7 +249,9 @@ export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
   gate: GateContext;
   purpose: string;
+  receiver?: string;
   acceptsSource: (issuer: string, kind: string) => boolean;
+  verifyAttestations?: VerifyAttestations;
   event: (step: DerivationStep) => void;
 }): Promise<
   | { ok: true; statement: JsonObject; reportedBySubject?: boolean; verifiedCondition?: false }
@@ -202,9 +290,9 @@ export async function verifyOpaqueDerivation(input: {
       a.assurance === d.assurance &&
       a.purposes.includes(purpose),
   );
-  const jointEntry = gate.acceptedJoint?.find(
-    (a) => a.rule === rule.id && a.method === method && a.purposes.includes(purpose),
-  );
+  const fixed =
+    gate.fixedJointSessions?.[String((joint?.session as JsonObject | undefined)?.sessionId ?? "")];
+  const jointEntry = fixed?.question && jointPolicy(gate, fixed);
   const verifier = gate.proofSystems?.get(method),
     protocol = gate.jointProtocols?.get(method);
   const realQuery = method === SPARQ_ZK_QUERY.method && verifier?.kind === "real";
@@ -225,8 +313,6 @@ export async function verifyOpaqueDerivation(input: {
   )
     return fail("method-not-accepted");
   const request = gate.derivedRequests?.[String(proof?.nonce ?? "")];
-  const fixed =
-    gate.fixedJointSessions?.[String((joint?.session as JsonObject | undefined)?.sessionId ?? "")];
   const acceptedAssurances =
     d.assurance === "joint" ? fixed?.assurances : (request?.assurances ?? rule.assurances);
   if (
@@ -251,6 +337,18 @@ export async function verifyOpaqueDerivation(input: {
     if (fixed.consumed || inFlight.has(fixed)) return fail("replay-conflict");
     inFlight.add(fixed);
     try {
+      if (
+        !step(
+          "DER-14d",
+          !!joint.question &&
+            digestOf(joint.question) === digestOf(fixed.question) &&
+            s.subject === fixed.question.subject &&
+            (input.receiver === undefined || input.receiver === fixed.question.receiver),
+          "derivation-not-verified",
+          "The signed result preserves the session's fixed question and subject.",
+        )
+      )
+        return fail("derivation-not-verified");
       const same =
         fixed.method === method &&
         fixed.rule === rule.id &&
@@ -299,6 +397,39 @@ export async function verifyOpaqueDerivation(input: {
               ? "The upper bound on contributors with inputs is below the receiver's minimum."
               : `Every roster contribution verifies; assumption: ${protocol.assumption}`
             : `Joint evidence failed: ${checked.reason}; check: ${checked.check ?? "unknown"}; roster index: ${checked.index ?? "unknown"}; party at fault: ${checked.partyAtFault ?? "unknown"}.`,
+        )
+      )
+        return fail("derivation-not-verified");
+      const attested = await input.verifyAttestations?.(fixed, contributions, joint.attestations);
+      if (!attested?.ok) return fail("derivation-not-verified");
+      const recomputed = checkedJointQuality(
+        gate,
+        fixed,
+        attested.attestations,
+        jointEntry.completeness,
+        input.acceptsSource,
+        event,
+      );
+      if (!recomputed.ok) return fail(recomputed.reason);
+      const { quality } = recomputed;
+      const matches =
+        s.asOf === quality.asOf &&
+        (s.currency ?? null) === quality.currency &&
+        (s.partial === undefined || s.partial === false) &&
+        d.inputs !== undefined &&
+        digestOf(d.inputs) === digestOf(quality.inputs) &&
+        d.basis !== undefined &&
+        digestOf(d.basis) === digestOf(quality.basis) &&
+        d.completeness !== undefined &&
+        digestOf(d.completeness) === digestOf(quality.completeness) &&
+        s.terms !== undefined &&
+        digestOf(s.terms) === digestOf(quality.terms);
+      if (
+        !step(
+          "DER-14c",
+          matches,
+          "derivation-not-verified",
+          "The output's input references, age, basis, currency, completeness and terms agree with the verified attestations.",
         )
       )
         return fail("derivation-not-verified");

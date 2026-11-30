@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 
 import {
   accessRequests,
@@ -561,9 +562,34 @@ export class OutboundGate {
       const { session, rule, method } = contributionSession;
       const roster = session.roster as JsonObject[];
       const slot = roster.find(({ party }) => party === this.deps.identity.party);
+      const subjectMatches =
+        slot?.computeOnly === true ||
+        input.inputs.every(
+          (id) =>
+            this.deps.memory.facts.get(id)?.statement?.subject ===
+            contributionSession.question.subject,
+        );
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        subjectMatches ? "pass" : "fail",
+        "Each input is a statement about the subject fixed in the question.",
+        {
+          reason: subjectMatches ? "terms-allow" : "prohibited",
+          rule: { id: "DA-8", text: "Only commit inputs about the subject fixed in the question." },
+        },
+      );
+      if (!subjectMatches) {
+        this.decide("stop", "The contribution stays with its holder.", "prohibited");
+        return false;
+      }
       const minimum = this.deps.gate.acceptedJoint?.find(
         (entry) =>
-          entry.rule === rule && entry.method === method && entry.purposes.includes(input.purpose),
+          entry.rule === rule &&
+          entry.method === method &&
+          entry.purposes.includes(input.purpose) &&
+          entry.item === contributionSession.question.item,
       )?.minimumContributors;
       const belowMinimum =
         minimum === undefined
