@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 
 import {
@@ -937,7 +938,8 @@ it("executes and audits daemon proposal evidence using the same signed approval"
   };
   const bytes = canonicalJson(renderable);
   const wire = { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
-  const summarize = () => "Fixture decision";
+  // The harness gate releases "Fixture preview"; the owner approves that same summary.
+  const summarize = () => "Fixture preview";
   proposal.renderedPreview = composeApprovalPreview(summarize(), wire.bytes);
   const outbox: OutboxEntry = {
     proposal,
@@ -2769,6 +2771,64 @@ it("caches and audits a gate refusal without publishing or trying the proposal a
     proposal: proposal.id,
     reason: "unsupported-operation",
   });
+});
+
+it.each([
+  ["a plain channel preview with no gate summary", (_summary: string, wire: string) => wire],
+  [
+    "a different gate summary",
+    (_summary: string, wire: string) => composeApprovalPreview("Host-written summary", wire),
+  ],
+  [
+    "the gate summary below the channel preview",
+    (summary: string, wire: string) => `${wire}\n\n${composeApprovalPreview(summary, wire)}`,
+  ],
+])("refuses a host projection whose approval preview has %s (CORE-OUT-7)", async (_case, preview) => {
+  const h = harness();
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const entry = await h.options.project(proposal, sign);
+    const released = await sign();
+    if (!released.ok) throw new Error(released.reason);
+    entry.proposal.renderedPreview = preview(released.preview, entry.wire.bytes);
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, project }).once();
+  expect(project).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+  const proposal = project.mock.calls[0]?.[0];
+  if (!proposal) throw new Error("Expected a projected proposal");
+  expect(h.pod.resources.has(proposal.id)).toBe(false);
+  expect(h.ledger.entries().filter(({ record }) => record.type === "proposal")).toEqual([]);
+  expect(
+    h.ledger
+      .entries()
+      .filter(({ record }) => record.type === "decision" && record.status === "refused")
+      .map(({ record }) => record),
+  ).toMatchObject([{ proposal: proposal.id, reason: "preview-mismatch" }]);
+});
+
+it("publishes a host projection whose preview starts with the gate's own summary", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon(h.options).once();
+  expect(publish).toHaveBeenCalledOnce();
+  expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
+    /^What the gate decided:\nFixture preview\n\n/,
+  );
+});
+
+it("refuses a Proposer declaration that a pre-opened gate would silently ignore", () => {
+  const h = harness();
+  expect("open" in h.options.gate).toBe(false);
+  expect(() =>
+    createDaemon({
+      ...h.options,
+      proposerImplementation: { id: "urn:test:proposal-model", version: "1", kind: "model" },
+    }),
+  ).toThrow(/proposerImplementation requires a gate the daemon opens/);
+  expect(() => createDaemon(h.options)).not.toThrow();
 });
 
 it("writes a gate decision before handing the signed proposal to the projector", async () => {

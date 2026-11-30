@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -8,7 +9,11 @@ import {
   ChannelParseError,
   type InboundRawMessage,
 } from "@jeswr/agent-channels";
-import { ProposalRefusedError, proposalApprovalTerms } from "@jeswr/agent-executor";
+import {
+  GATE_DECISION_HEADING,
+  ProposalRefusedError,
+  proposalApprovalTerms,
+} from "@jeswr/agent-executor";
 import { canonicalJson, digestBytes, digestOf, podRecordSchema } from "@jeswr/agent-model";
 import { GatewayError, type ModelCall } from "@jeswr/agent-model-gateway";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference";
@@ -109,6 +114,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
     ...o.proposerContext,
     memoryRecall: (query: string) => o.memory.recall(query),
   };
+  // Only a gate the daemon opens can sign the declaration. Never drop a trusted declaration.
+  if (o.proposerImplementation && typeof o.gate.open !== "function")
+    throw new Error(
+      "proposerImplementation requires a gate the daemon opens; pass core to openGate instead",
+    );
   const proposerImplementation = o.proposerImplementation && { ...o.proposerImplementation };
   const now = o.now ?? Date.now;
   const timers = o.timers ?? systemTimers;
@@ -478,6 +488,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         let entry: Awaited<ReturnType<DaemonOptions["project"]>>;
         let signed: ReturnType<Gate["release"]> | undefined;
         let audited: ReturnType<Gate["release"]> | undefined;
+        let gatePreview: string | undefined;
         const taskFields = { taskId: task.taskId, conversation: task.conversation };
         const recordRelease = (result: Awaited<ReturnType<Gate["release"]>>) =>
           recordGate(gate, { ...outboundAuditDecision(proposal, result), ...taskFields }).then(
@@ -504,6 +515,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
           const released = (await signed) ?? (await audited);
           if (!released?.ok || entry.renderable.compactJws !== released.renderable.compactJws)
             throw new Error("Outbox gate release mismatch");
+          gatePreview = released.preview;
         } catch (error) {
           // Surface a failed audit even if a projector converts it to a typed refusal.
           await signed;
@@ -517,6 +529,15 @@ export function createDaemon(o: DaemonOptions): Daemon {
         if (entry.proposal.id !== proposal.id) throw new Error("Outbox proposal mismatch");
         if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
           throw new Error("Outbox terms digest mismatch");
+        // CORE-OUT-7: the owner approves the gate's own summary on every channel, including
+        // plain channels whose preview carries no signed envelope.
+        if (
+          gatePreview === undefined ||
+          !entry.proposal.renderedPreview.startsWith(`${GATE_DECISION_HEADING}\n${gatePreview}\n\n`)
+        ) {
+          refused.push({ id: proposal.id, reason: "preview-mismatch" });
+          continue;
+        }
         entries.push(entry);
       }
       result = checkedProposalResult({
