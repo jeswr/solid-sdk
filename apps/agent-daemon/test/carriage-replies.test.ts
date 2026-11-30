@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
 // Reply intake for the A2A and MCP send carriage (TR-4, TR-8), over loopback HTTP only.
 
 import type { CarriageResponse, SentMessage } from "@jeswr/agent-channels";
@@ -46,6 +47,12 @@ const peer = {
   name: "peer",
   actor: "https://peer.example/#agent",
   party: "https://peer.example/#id",
+};
+/** Another pinned peer of the gate, never the recipient of the released message. */
+const third = {
+  name: "third",
+  actor: "https://third.example/#agent",
+  party: "https://third.example/#id",
 };
 const CONVERSATION = "urn:uuid:00000000-0000-4000-8000-100000000077";
 const OTHER_CONVERSATION = "urn:uuid:00000000-0000-4000-8000-100000000078";
@@ -142,8 +149,10 @@ async function world() {
   const cast = new Cast(now);
   const sender = await cast.add(agent, schedulingMandate([peer.party]), [SCHEDULE_OP.id]);
   const receiver = await cast.add(peer, schedulingMandate([agent.party]), [SCHEDULE_OP.id]);
+  const other = await cast.add(third, schedulingMandate([agent.party]), [SCHEDULE_OP.id]);
   cast.introduce(agent.name, peer.name);
-  for (const provisioned of [sender, receiver]) {
+  cast.introduce(agent.name, third.name);
+  for (const provisioned of [sender, receiver, other]) {
     const trust = cast.trust.get(provisioned.identity.name);
     if (!trust) throw new Error("the cast has no trust store");
     await saveAgent(root, { ...provisioned, trust }, [CONFIG_ED25519], {
@@ -276,13 +285,18 @@ async function world() {
     if (!reply) throw new Error(`the peer did not reply: ${step.reason ?? step.disposition}`);
     return reply;
   }
-  return { gate, receiver, sent, peerReply };
+  return { gate, receiver, other, sent, peerReply };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
 
 function sentTo(w: World, endpoint: string, id = w.sent.message.id): SentMessage {
   return { id, conversation: CONVERSATION, recipient: peer.actor, endpoint };
+}
+
+/** The MCP send half reports the resource its grant was issued for: the tool server here. */
+function mcpSent(w: World, endpoint: string, id = w.sent.message.id): SentMessage {
+  return { ...sentTo(w, endpoint, id), resource: endpoint };
 }
 
 /** A signed reply variant crafted by the peer's own key. */
@@ -431,6 +445,56 @@ describe("A2A send carriage replies", () => {
     expect(verdicts).toMatchObject([{ outcome: "refused", reason: "wrong-audience" }]);
   });
 
+  it("admits a correlated signed refusal carried by HTTP 200 as the gate's verdict", async () => {
+    const w = await world();
+    const endpoint = await a2aPeer(w, async (reply, id) => ({
+      status: 200,
+      frame: a2aResponse(
+        carriageBytes(
+          await variant(w, reply, {
+            kind: "refuse",
+            body: { ref: id, reason: "unsupported-operation" },
+          }),
+        ),
+        id,
+        "/a2a",
+        "TASK_STATE_COMPLETED",
+      ),
+    }));
+    const { gate, verdicts } = recording(w.gate);
+    const response = await post(endpoint, request(w));
+    expect(response.status).toBe(200);
+    // The refusal is the peer's signed answer: the gate admits it as the reply, whatever HTTP says.
+    await expect(createCarriageReplies(gate).a2a(response, sentTo(w, endpoint))).resolves.toEqual({
+      admitted: true,
+    });
+    expect(verdicts).toMatchObject([{ outcome: "admitted", conversation: CONVERSATION }]);
+  });
+
+  it("refuses a correlated reply signed by another pinned actor", async () => {
+    const w = await world();
+    const endpoint = await a2aPeer(w, async (reply, id) => ({
+      status: 200,
+      frame: a2aResponse(
+        carriageBytes(
+          await craftSigned(w.other, {
+            ...reply.message,
+            id: "urn:uuid:00000000-0000-4000-8000-0000000000ab",
+            from: { actor: third.actor, onBehalfOf: third.party },
+          }),
+        ),
+        id,
+        "/a2a",
+      ),
+    }));
+    const { gate, verdicts } = recording(w.gate);
+    const response = await post(endpoint, request(w));
+    await expect(createCarriageReplies(gate).a2a(response, sentTo(w, endpoint))).resolves.toEqual({
+      admitted: false,
+    });
+    expect(verdicts).toMatchObject([{ outcome: "refused", reason: "wrong-audience" }]);
+  });
+
   it("refuses tampered reply bytes", async () => {
     const w = await world();
     const endpoint = await a2aPeer(w, async (reply, id) => ({
@@ -510,7 +574,7 @@ describe("MCP send carriage replies", () => {
     const { w, endpoint, call } = await mcpWorld();
     const { gate, verdicts } = recording(w.gate);
     await expect(
-      createCarriageReplies(gate).mcp(await call(), sentTo(w, endpoint)),
+      createCarriageReplies(gate).mcp(await call(), mcpSent(w, endpoint)),
     ).resolves.toEqual({ admitted: true });
     expect(verdicts).toMatchObject([{ outcome: "admitted", conversation: CONVERSATION }]);
   });
@@ -519,8 +583,19 @@ describe("MCP send carriage replies", () => {
     const own = await mcpWorld();
     own.answer((reply, id) => mcpResponse(carriageBytes(reply.wire), id, own.endpoint));
     await expect(
-      createCarriageReplies(own.w.gate).mcp(await own.call(), sentTo(own.w, own.endpoint)),
+      createCarriageReplies(own.w.gate).mcp(await own.call(), mcpSent(own.w, own.endpoint)),
     ).resolves.toEqual({ admitted: true });
+
+    // Without the grant's resource there is nothing to check the result against: not a reply.
+    const unbound = await mcpWorld();
+    const quiet = recording(unbound.w.gate);
+    await expect(
+      createCarriageReplies(quiet.gate).mcp(
+        await unbound.call(),
+        sentTo(unbound.w, unbound.endpoint),
+      ),
+    ).resolves.toEqual({ admitted: false });
+    expect(quiet.verdicts).toEqual([]);
 
     const other = await mcpWorld();
     other.answer((reply, id) =>
@@ -528,7 +603,7 @@ describe("MCP send carriage replies", () => {
     );
     const { gate, verdicts } = recording(other.w.gate);
     await expect(
-      createCarriageReplies(gate).mcp(await other.call(), sentTo(other.w, other.endpoint)),
+      createCarriageReplies(gate).mcp(await other.call(), mcpSent(other.w, other.endpoint)),
     ).resolves.toEqual({ admitted: false });
     expect(verdicts).toMatchObject([{ outcome: "refused", reason: "not-authorised" }]);
   });
@@ -537,7 +612,7 @@ describe("MCP send carriage replies", () => {
     const { w, endpoint, call } = await mcpWorld();
     const { gate, verdicts } = recording(w.gate);
     await expect(
-      createCarriageReplies(gate).mcp(await call(), sentTo(w, endpoint, UNSENT)),
+      createCarriageReplies(gate).mcp(await call(), mcpSent(w, endpoint, UNSENT)),
     ).resolves.toEqual({ admitted: false });
     expect(verdicts).toMatchObject([{ outcome: "refused", reason: "wrong-audience" }]);
   });
@@ -547,7 +622,7 @@ describe("MCP send carriage replies", () => {
     tamper.answer((reply, id) => mcpResponse(carriageBytes(tampered(reply.wire)), id));
     const { gate, verdicts } = recording(tamper.w.gate);
     await expect(
-      createCarriageReplies(gate).mcp(await tamper.call(), sentTo(tamper.w, tamper.endpoint)),
+      createCarriageReplies(gate).mcp(await tamper.call(), mcpSent(tamper.w, tamper.endpoint)),
     ).resolves.toEqual({ admitted: false });
     expect(verdicts).toMatchObject([{ outcome: "refused", reason: "bad-signature" }]);
 
@@ -570,7 +645,7 @@ describe("MCP send carriage replies", () => {
     await expect(
       createCarriageReplies(quiet.gate).mcp(
         await unsigned.call(),
-        sentTo(unsigned.w, unsigned.endpoint),
+        mcpSent(unsigned.w, unsigned.endpoint),
       ),
     ).resolves.toEqual({ admitted: false });
     expect(quiet.verdicts).toEqual([]);

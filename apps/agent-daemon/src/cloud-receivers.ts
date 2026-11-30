@@ -153,7 +153,8 @@ function a2aCopies(result: Record<string, unknown>): unknown[] {
  * carriage only (TR-8): its HTTP status, A2A task state and MCP `isError` carry no verdict.
  * A response that declares a signed copy goes to this leased gate as result carriage
  * correlated with the sent message (TR-4); only the gate's verdict counts. A response with
- * no signed copy, such as a peer gate's unsigned receipt, is never treated as a reply.
+ * no signed copy, such as a peer gate's unsigned receipt, is never treated as a reply. An MCP
+ * response is passed only with the resource the send grant was issued for (`sent.resource`).
  */
 export function createCarriageReplies(gate: CarriageGate): {
   readonly a2a: ReplyIntake;
@@ -199,14 +200,17 @@ export function createCarriageReplies(gate: CarriageGate): {
       ),
     mcp: async (response, sent) =>
       intake(
-        claimsSignedCopy(response.body, (result) => [result.structuredContent])
+        // The send half reports the resource its grant was issued for. Without one there is no
+        // credential binding to check a result's requested token resource against.
+        typeof sent.resource === "string" &&
+          claimsSignedCopy(response.body, (result) => [result.structuredContent])
           ? {
               binding: MCP_BINDING,
               delivery: {
                 carriage: "mcp-result",
                 frame: frame(response, sent),
-                // The gate needs only the resource the credential was issued for, never its value.
-                token: { value: "withheld", issuer: "operator-pinned", resource: sent.endpoint },
+                // The gate compares only the grant's resource (TR-7); the token value is withheld.
+                token: { value: "withheld", issuer: "send-grant", resource: sent.resource },
                 replyTo: sent.id,
               },
             }
