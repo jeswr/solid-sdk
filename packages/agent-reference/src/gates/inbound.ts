@@ -2924,6 +2924,8 @@ export class InboundGate {
 
 /** One message's passage through the inbound gate. */
 export class Admission {
+  /** The principal approved this message against the verified party's unknown floor. */
+  approvedUnknownConfigurationFloor = false;
   private outcome: InboundOutcome | undefined;
   private signedBy?: VerifiedSender;
   private readonly done = new Set<InboundCheck>();
