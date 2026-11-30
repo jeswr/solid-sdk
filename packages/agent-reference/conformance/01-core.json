@@ -556,7 +556,7 @@
         "missing-context",
         "structured-form-required"
       ],
-      "note": "Fitness evaluates age, method, confidence and completeness, with published refusals for stale data and an unaccepted method and published requests for more for low confidence and unestablished completeness, but no committed trace shows the missing-context case."
+      "note": "Fitness evaluates age, method, confidence and completeness, and published runs show fitness failing on stale data and an unaccepted method and the gate asking for more on each of these and on low confidence and unestablished completeness, but no committed trace shows the missing-context case."
     },
     {
       "id": "CORE-IN-14",

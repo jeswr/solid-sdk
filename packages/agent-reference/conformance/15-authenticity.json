@@ -78,7 +78,7 @@
         "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json"
       ],
       "reasons": ["bad-signature"],
-      "note": "An unknown suite is refused without fallback in test/wire.test.ts and a changed selective disclosure fails integrity with bad-signature in a published run, but no verifier test or outline shows the unknown-suite refusal, and carried-statement failures surface at the source check rather than integrity."
+      "note": "digest() rejects an unregistered suite with configuration-mismatch in test/wire.test.ts and a changed selective disclosure fails integrity with bad-signature in a published run, but no verifier test or outline shows the unknown-suite refusal, and carried-statement failures surface at the source check rather than integrity."
     }
   ]
 }
