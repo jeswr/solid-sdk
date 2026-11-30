@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e) -->
 
 # Brief 60-35 report
 
@@ -382,4 +383,35 @@ heap.
   heap. Suite totals were outbound-content-binding 34/34, record-audit 7/7, traces 16/16,
   prose-reply 48/48, conformance-matrix 16/16, approval-release 9/9, solid-by-reference
   25/25, and mortgage-suite-scenarios 9/9.
+
+## Carriage flush (60-35e)
+
+Relayed releases still flush the `message-out` write-ahead row and recheck the binding
+before staging release effects. A second flush mirrors the signing evidence, any
+`payment-reserved` row and all `item-released` rows before the outbound `go` or carriage.
+The runtime retries the flush after mirror recovery and rechecks the binding when the wait
+ends. Conversation state, proof retention, approval use and carriage follow both barriers.
+
+If the second flush stays unavailable, the runtime restores the payment totals and order
+state, removes the staged transfers and records `payment-reservation-released`,
+`item-release-aborted` and `message-release-aborted` as applicable. The next successful
+flush sends the staged records and their compensations to the principal's pod.
+
+The paid-release regression uses a signed agreement and a principal-owned pod. It makes the
+pod unavailable immediately after the write-ahead flush. The outage case verifies that the
+conversation stays open, the reservation and transfer are rolled back, and the principal can
+read all original and compensating rows after recovery. The retry case checks that carriage
+happens once and that the principal's mirror already holds the staged rows at handoff.
+With the second flush removed, both cases failed. The second flush was restored.
+
+- Compilation with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`,
+  package typecheck, lint (with warnings) and the root agent-layer guard passed.
+- The no-trace-change check passed for `mortgage-core` and `pay-an-invoice`. Trace generation
+  exited zero with a 3 GB heap. Only `traces/` and `scenario-runs.json` were restored using a
+  temporary Git index for the read-only worktree index. Git reports clean trace, outline and
+  manifest paths.
+- All 202 Vitest tests passed, one file at a time with `--maxWorkers=1` and a 2 GB heap.
+  The suite totals were outbound-content-binding 36/36, record-audit 7/7, traces 16/16,
+  prose-reply 48/48, conformance-matrix 16/16, approval-release 9/9, solid-by-reference
+  25/25, mortgage-suite-scenarios 9/9, pod-mirror 3/3 and payment-mandate-reload 33/33.
 

@@ -20,6 +20,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -1142,7 +1143,7 @@ export class AgentRuntime {
         return (this.state.paymentTotals[key] ?? 0) - (reservation?.amountMinor ?? 0);
       },
       consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
-      reservePayment: (intent, releaseId) => {
+      reservePayment: (intent, releaseId, staged = false) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
         const decision = this.authorise(intent);
         if (decision.outcome !== "permit")
@@ -1154,40 +1155,66 @@ export class AgentRuntime {
         ].find((r) => r.id === decision.matchedRule);
         if (!rule?.id) throw new Error("Payment mandate needs an identified rule");
         const key = periodKey(rule.id, String(intent.parameters.currency), this.now());
-        this.state.paymentTotals[key] =
-          (this.state.paymentTotals[key] ?? 0) + Math.round(Number(intent.parameters.amount) * 100);
+        const previousTotal = this.state.paymentTotals[key];
+        const amountMinor = Math.round(Number(intent.parameters.amount) * 100);
+        const digest = actionDigest(intent);
         const facts = PaymentFacts.fromIntent(
           intent,
           this.identity.party ?? this.identity.actor,
           this.now(),
         );
-        if (facts.onceKey) {
-          const used = this.state.paymentOrderKeys[facts.onceKey];
-          if (used && used !== actionDigest(intent))
-            throw new Error("Payment instalment already ordered");
-          this.state.paymentOrderKeys[facts.onceKey] = actionDigest(intent);
-        }
+        const data = facts.data();
+        const previousKey = this.state.paymentOrderKeys[data.onceKey];
+        const previousOrder = this.state.paymentOrders[facts.id];
+        if (previousKey && previousKey !== digest)
+          throw new Error("Payment instalment already ordered");
+        this.state.paymentTotals[key] = (previousTotal ?? 0) + amountMinor;
+        this.state.paymentOrderKeys[data.onceKey] = digest;
         this.state.paymentOrders[facts.id] = {
-          data: facts.data(),
+          data,
           provider: this.options.settlementReceiptSource ?? intent.recipient ?? "",
-          intentDigest: actionDigest(intent),
+          intentDigest: digest,
         };
         this.state.paymentReleases[releaseId] = true;
         this.state.paymentReservations[releaseId] = {
-          digest: actionDigest(intent),
+          digest,
           period: key,
-          amountMinor: Math.round(Number(intent.parameters.amount) * 100),
+          amountMinor,
         };
         this.record({
           type: "payment-reserved",
           releaseId,
           rule: rule.id,
           period: key,
-          amountMinor: Math.round(Number(intent.parameters.amount) * 100),
+          amountMinor,
           totalMinor: this.state.paymentTotals[key],
           at: this.now(),
         });
-        this.persist();
+        if (!staged) {
+          this.persist();
+          return;
+        }
+        // The runtime serializes release attempts. Keep the reservation in this attempt's
+        // state until carriage is allowed, and restore the previous values if it aborts.
+        return (reason) => {
+          if (previousTotal === undefined) delete this.state.paymentTotals[key];
+          else this.state.paymentTotals[key] = previousTotal;
+          if (previousKey === undefined) delete this.state.paymentOrderKeys[data.onceKey];
+          else this.state.paymentOrderKeys[data.onceKey] = previousKey;
+          if (previousOrder === undefined) delete this.state.paymentOrders[facts.id];
+          else this.state.paymentOrders[facts.id] = previousOrder;
+          delete this.state.paymentReleases[releaseId];
+          delete this.state.paymentReservations[releaseId];
+          this.record({
+            type: "payment-reservation-released",
+            releaseId,
+            period: key,
+            amountMinor,
+            totalMinor: previousTotal ?? 0,
+            reason,
+            at: this.now(),
+          });
+        };
       },
       organisationApprovals: (intent, rule) =>
         checkOrganisationApprovals({
@@ -11875,6 +11902,19 @@ export class AgentRuntime {
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
     const relayed = bindings.length > 0;
+    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+      this.outbound.discardPendingRelease(opts.intent);
+      this.record({ type: "message-release-aborted", id: message.id, reason });
+      if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
+      if (staged) {
+        try {
+          await this.options.gates?.recordMirror?.flush();
+        } catch {
+          // The next successful flush includes the compensating entries.
+        }
+      }
+      throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+    };
     const prepareRelease = async (pointers?: ReadonlyMap<string, EvidenceItem>) => {
       if (opts.compactJws && pointers)
         throw new MessageReleaseError(
@@ -12027,22 +12067,39 @@ export class AgentRuntime {
         // Recovery can wait too, so recheck the bindings only once the record is ready.
         const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
         const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) {
-          this.outbound.discardPendingRelease(opts.intent);
-          this.record({ type: "message-release-aborted", id: message.id, reason: failure });
-          if (ready) refuseBinding(failure);
-          throw new MessageReleaseError(this.result("rejected", { reason: failure, outbound: [] }));
-        }
-        rememberOffer();
+        if (failure) return abortRelayedRelease(failure);
       }
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
+      const previousActions = relayed ? [...this.taskBudget(conversationId).actions] : undefined;
       this.countAction(conversationId);
-      const announce = this.outbound.seal(message, wire, {
+      const { announce, abortPayment } = this.outbound.seal(message, wire, {
         vocabulary,
         known,
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
+        stagePayment: relayed,
       });
+      if (previousActions) {
+        const transferStart = this.state.duties.transfers.length;
+        this.recordItemTransfer(message, conv, false);
+        // Signatures, reservations and transfers must reach the principal before carriage.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        const failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (failure) {
+          this.taskBudget(conversationId).actions = previousActions;
+          abortPayment?.(failure);
+          for (const transfer of this.state.duties.transfers.splice(transferStart))
+            this.record({
+              type: "item-release-aborted",
+              item: transfer.item,
+              message: transfer.message,
+              reason: failure,
+              at: this.now(),
+            });
+          return abortRelayedRelease(failure, true);
+        }
+        rememberOffer();
+      }
       if (pointers) {
         this.record({
           type: "message-release-sealed",
@@ -12086,12 +12143,14 @@ export class AgentRuntime {
           jws: encodeMessageProof(wire),
         };
       this.retainedMessageViews.set(message.id, message);
-      this.recordItemTransfer(message, conv, false);
       // Releases without relayed content mirror their staged records here.
-      if (!relayed && !(await this.outbound.ensureRecord(message.id)))
-        throw new MessageReleaseError(
-          this.result("rejected", { reason: "record-unavailable", outbound: [] }),
-        );
+      if (!relayed) {
+        this.recordItemTransfer(message, conv, false);
+        if (!(await this.outbound.ensureRecord(message.id)))
+          throw new MessageReleaseError(
+            this.result("rejected", { reason: "record-unavailable", outbound: [] }),
+          );
+      }
       if (pointers || relayed) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);

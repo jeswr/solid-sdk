@@ -6,6 +6,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
 
 import {
   accessRequests,
@@ -181,7 +182,11 @@ export interface OutboundDeps {
   readonly paymentRecord?: (facts: PaymentFacts, intent: ActionIntent) => HeldPayment;
   readonly paymentSpent?: (rule: string, currency: string, intent: ActionIntent) => number;
   readonly consumeApproval?: (intent: ActionIntent) => void;
-  readonly reservePayment?: (intent: ActionIntent, releaseId: string) => void;
+  readonly reservePayment?: (
+    intent: ActionIntent,
+    releaseId: string,
+    staged?: boolean,
+  ) => ((reason: string) => void) | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
     rule: import("./approvals.js").ApprovalsRule,
@@ -3988,7 +3993,7 @@ export class OutboundGate {
     return false;
   }
 
-  /** Seal the evidence now and return the announcement to emit when releasing the message. */
+  /** Seal the evidence now and defer the announcement until the message can be released. */
   seal(
     message: AnyMessage,
     wire: WireMessage,
@@ -3997,15 +4002,16 @@ export class OutboundGate {
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
+      stagePayment?: boolean;
     },
-  ): (recordConsumption?: OutboundDeps["consumeApproval"]) => void {
+  ) {
     const envelope =
       message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
     const verdicts: CheckVerdict[] = [];
-    if (opts.intent) {
-      this.deps.reservePayment?.(opts.intent, envelope.id);
-      this.discardPendingRelease(opts.intent);
-    }
+    const abortPayment = opts.intent
+      ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)
+      : undefined;
+    this.discardPendingRelease(opts.intent);
     const signed =
       wire.format === "awp-jws-compact/0.1" ||
       (isMessagePacket(wire) && documentConfiguration(wire).signed);
@@ -4029,7 +4035,7 @@ export class OutboundGate {
         },
       },
     );
-    return (recordConsumption = this.deps.consumeApproval) => {
+    const announce = (recordConsumption = this.deps.consumeApproval) => {
       this.decide(
         "go",
         `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
@@ -4056,6 +4062,7 @@ export class OutboundGate {
         { kind: "payload", value: { message, wire } },
       );
     };
+    return { announce, abortPayment };
   }
 
   discardPendingRelease(intent: ActionIntent | undefined): void {

@@ -2,6 +2,8 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
@@ -14,11 +16,13 @@ import type { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
-import type { ReplyPlan } from "../src/runtime/operations.js";
+import type { OperationHandler, ReplyPlan } from "../src/runtime/operations.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
+import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
   controlsFixture,
   operation,
@@ -43,6 +47,10 @@ const part = {
 const statusRef = "urn:status:publisher";
 const releaseConversation = "urn:conversation:catalogue-release";
 const otherConversation = "urn:conversation:catalogue-other";
+const service = { ...operation, version: "0.2" };
+const invoice = "urn:invoice:catalogue";
+const account = "urn:account:catalogue";
+const paymentRule = "urn:rule:pay-catalogue";
 const derivationRule = ruleSchema.parse({
   id: "urn:rule:catalogue-listing",
   template: "annualise-consecutive-months",
@@ -64,6 +72,7 @@ async function fixture({
   precedence = false,
   prose = false,
   otherSigner = false,
+  payment = false,
   intentParameters = {} as JsonObject,
   gates = (_f: Controls): Partial<Gates> => ({}),
 } = {}) {
@@ -81,7 +90,7 @@ async function fixture({
     id: "urn:rule:catalogue-source",
     version: "1",
     source,
-    claimTypes: [claimType],
+    claimTypes: payment ? [claimType, "payee-account"] : [claimType],
     subjects: scopedSource ? [subject] : "any",
     ...(expiringAuthority ? { validUntil: nextTick } : {}),
   });
@@ -123,8 +132,68 @@ async function fixture({
     mandateOf("catalogue-release", [
       permit("use", operation.id, [purpose], [sender.party]),
       permit("distribute", operation.id, [purpose], [sender.party]),
+      ...(payment
+        ? [
+            permit(
+              "pay" as OdrlRule["action"],
+              operation.id,
+              [purpose],
+              [sender.party],
+              paymentRule,
+            ),
+          ]
+        : []),
     ])({ owner: principal.party, actor: principal.actor, validFrom: at, validUntil: until }),
   );
+  const agreementHandler: OperationHandler = {
+    ...f.handler,
+    description: { ...f.handler.description, ...service, pattern: "negotiate" },
+    contentProfile: {
+      identifiers: [purpose, invoice, sender.party],
+      vocabulary: {
+        "terms.service": { type: "term", values: ["Catalogue"] },
+        "terms.compensation.amount": { type: "term", values: ["5"] },
+        "terms.compensation.currency": { type: "code", values: ["GBP"] },
+        "terms.compensation.payee": { type: "identifier" },
+        "terms.invoice": { type: "identifier" },
+        "terms.validFrom": { type: "date" },
+        "terms.validUntil": { type: "date" },
+        "terms.purpose": { type: "identifier" },
+      },
+    },
+    intentForProposal: (ctx) => ({
+      action: "use",
+      operation: service.id,
+      target: service.id,
+      recipient: ctx.peer.party,
+      conversation: ctx.conversation.id,
+      purpose,
+      parameters: {},
+    }),
+    onProposal: (ctx) => ({
+      type: "accept",
+      intent: required(agreementHandler.intentForProposal?.(ctx, {})),
+    }),
+    onAgreement: (ctx, agreement, role) => ({
+      requiredOutcomes: [],
+      ...(role === "offeror"
+        ? {
+            messages: [
+              {
+                kind: "receipt",
+                body: {
+                  ref: required(ctx.message).id,
+                  activity: agreement.id,
+                  outcome: "completed",
+                  final: false,
+                },
+              },
+            ],
+          }
+        : {}),
+    }),
+  };
+  let paymentParameters: JsonObject | undefined;
   const extraGates = gates(f);
   const make = () =>
     f.make({
@@ -149,6 +218,17 @@ async function fixture({
                     ? { precedence: { sources: [source], freshness: "newer-first" as const } }
                     : {}),
                 },
+                ...(payment
+                  ? [
+                      {
+                        id: "urn:rule:catalogue-payee-fitness",
+                        claimType: "payee-account",
+                        methods: [method],
+                        maxAgeDays: 1,
+                        text: "Current payee account.",
+                      },
+                    ]
+                  : []),
                 ...(derived
                   ? [
                       {
@@ -164,19 +244,21 @@ async function fixture({
             },
           },
           intentForInvoke: (ctx) => ({
-            action: "use",
+            action: paymentParameters ? "pay" : "use",
             operation: operation.id,
             target: operation.id,
             recipient: ctx.peer.party,
             conversation: ctx.conversation.id,
             purpose,
-            parameters: { ...intentParameters },
+            parameters: paymentParameters ?? { ...intentParameters },
           }),
         },
+        ...(payment ? [agreementHandler] : []),
       ],
       gates: {
         sink: f.trace.sink("receiver"),
-        purposes: { [purpose]: [claimType] },
+        purposes: { [purpose]: payment ? [claimType, "payee-account"] : [claimType] },
+        ...(payment ? { identifiers: [invoice, sender.party] } : {}),
         ...(derived ? { rules: [derivationRule] } : {}),
         ...(withStatus
           ? {
@@ -195,6 +277,70 @@ async function fixture({
       },
     });
   const runtime = await make();
+  if (payment) {
+    const supplier = (await f.cast.runtime(sender.name, [agreementHandler])).runtime;
+    const offer = await supplier.startNegotiation({
+      peer: principal,
+      operation: service,
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+      terms: {
+        service: "Catalogue",
+        compensation: { amount: "5", currency: "GBP", payee: sender.party },
+        invoice,
+        purpose,
+        validFrom: at,
+        validUntil: until,
+      },
+    });
+    const accepted = await runtime.receive(required(offer.outbound[0]).wire);
+    const confirmed = await supplier.receive(required(accepted.outbound[0]).wire);
+    expect((await runtime.receive(required(confirmed.outbound[0]).wire)).disposition).toBe(
+      "accepted",
+    );
+    supplier.close();
+    const binding = "urn:statement:catalogue-payee";
+    const jws = await signClaim(issuerKey, {
+      id: binding,
+      issuer: source,
+      subject: sender.party,
+      claimType: "payee-account",
+      method,
+      asOf: at,
+      payee: sender.party,
+      account,
+      reference: invoice,
+      validUntil: until,
+      terms: {
+        policy: {
+          id: `${binding}#terms`,
+          permissions: [
+            permit("use", binding, [purpose]),
+            permit("distribute", binding, [purpose], [sender.party]),
+          ],
+        },
+      },
+    });
+    const admitted = await runtime.admitStatements([{ jws }], {
+      task: releaseConversation,
+      taskId: releaseConversation,
+      purpose,
+    });
+    expect(admitted).toEqual({
+      admitted: 1,
+      refused: 0,
+    });
+    paymentParameters = {
+      agreement: required(runtime.agreements()[0]).termsDigest,
+      amount: 5,
+      currency: "GBP",
+      payee: sender.party,
+      account,
+      reference: invoice,
+      validUntil: until,
+    };
+  }
   const statement = (id: string, fields: JsonObject = {}, key = issuerKey) =>
     signClaim(key, {
       id,
@@ -648,7 +794,7 @@ it.each([
       personDecisions: [{ action: "use", decider: "principal" as const }],
       recordMirror: {
         flush: async () => {
-          // The first flush after the write-ahead record is the last one before the outbox.
+          // Fail the 60-35d barrier, before the release is staged.
           if (
             armed &&
             controls.ledger.entries().some(({ record }) => record.type === "message-out")
@@ -714,6 +860,7 @@ it("audits a relayed release after the final record flush recovers", async () =>
       recordMirror: {
         flush: async () => {
           if (!ledgerTypes(controls).includes("message-out")) return true;
+          if (ledgerTypes(controls).includes("item-released")) return true;
           finalFlushes++;
           return finalFlushes > 1;
         },
@@ -750,6 +897,155 @@ it("audits a relayed release after the final record flush recovers", async () =>
     unjudged: 0,
     outside: [],
   });
+});
+
+it.each([
+  false,
+  true,
+])("gates paid relayed carriage on the second mirror flush (retry recovers: %s)", async (recovers) => {
+  let mirror: PodRecordMirror | undefined;
+  let message: string | undefined;
+  let flushesAfterReservation = 0;
+  let recoveries = 0;
+  const carriage: { message: string | undefined; mirrored: number }[] = [];
+  const providerKey = await testKey("outbound-content-binding/mirror-provider");
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => {
+      const origin = "https://record-provider.example";
+      const storage = new FictionalSolidStorage(origin, `${origin}/#provider`, providerKey, () =>
+        controls.now().toISOString(),
+      );
+      const pod = new PodRecordMirror(
+        storage,
+        "https://operator.example/agent",
+        "https://principal.example/#me",
+        controls.receiver.actorKey,
+        controls.receiver.ownerKey,
+        () => controls.ledger,
+      );
+      mirror = pod;
+      const setup = pod.setup();
+      const sink = controls.trace.sink("receiver");
+      return {
+        sink: {
+          ...sink,
+          emit: (event, observation) => {
+            if (message && event.part === "transport" && event.kind === "message-out")
+              carriage.push({ message: event.messageId, mirrored: pod.count });
+            sink.emit(event, observation);
+          },
+        },
+        recordMirror: {
+          flush: async () => {
+            await setup;
+            const rows = records(controls);
+            const writeAhead = rows.find(
+              (row) => row.type === "message-out" && row.conversation === releaseConversation,
+            );
+            if (writeAhead && !message) {
+              expect(rows.some((row) => row.type === "payment-reserved")).toBe(false);
+              expect(await pod.flush()).toBe(true);
+              message = writeAhead.id as string;
+              storage.available = false;
+              return true;
+            }
+            if (rows.some((row) => row.type === "payment-reserved" && row.releaseId === message))
+              flushesAfterReservation++;
+            return pod.flush();
+          },
+          recover: async () => {
+            recoveries++;
+            if (recovers) storage.available = true;
+          },
+        },
+      };
+    },
+  });
+  const pod = required(mirror);
+  const item = "urn:statement:catalogue";
+  const evidence = await f.admit(item, { subject });
+  const before = f.store.load();
+  const result = await f.send(evidence);
+  expect(message, result.reason ?? result.decisions.at(-1)?.reason).toBeDefined();
+  const id = required(message);
+  const entries = f.ledger.entries();
+  const writeAhead = required(
+    entries.find(({ record }) => record.type === "message-out" && record.id === id),
+  );
+  const signing = required(
+    entries.find(
+      ({ seq, record }) =>
+        seq > writeAhead.seq &&
+        record.type === "gate-check" &&
+        record.gate === "outbound-gate" &&
+        record.check === "evidence" &&
+        record.verdict === "pass",
+    ),
+  );
+  const reserved = required(
+    entries.find(({ record }) => record.type === "payment-reserved" && record.releaseId === id),
+  );
+  const transfer = required(
+    entries.find(({ record }) => record.type === "item-released" && record.message === id),
+  );
+  expect(transfer.record).toMatchObject({
+    item,
+    subject,
+    to: { actor: sender.actor, party: sender.party },
+  });
+  const after = f.store.load();
+  const expectedMirrorEntries = [writeAhead, signing, reserved, transfer];
+  if (recovers) {
+    released(result, evidence);
+    expect(flushesAfterReservation).toBe(2);
+    expect(recoveries).toBe(1);
+    expect(carriage).toHaveLength(1);
+    expect(carriage[0]).toMatchObject({ message: id });
+    expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(transfer.seq);
+    expect(Object.keys(after.paymentReservations)).toEqual([id]);
+    expect(after.conversations[releaseConversation]?.phase).toBe("invoked");
+    expect(f.runtime.undeliveredOutbound().filter((outbound) => outbound.id === id)).toHaveLength(
+      1,
+    );
+  } else {
+    expect(result.disposition).toBe("rejected");
+    expect(result).toMatchObject({
+      reason: "record-unavailable",
+      outbound: [],
+    });
+    expect(carriage).toEqual([]);
+    expect(f.trace.events()).not.toContainEqual(
+      expect.objectContaining({ kind: "decision", outcome: "go", messageId: id }),
+    );
+    expect(f.runtime.undeliveredOutbound().some((outbound) => outbound.id === id)).toBe(false);
+    expect(after.outbox).toEqual(before.outbox);
+    expect(after.conversations[releaseConversation]?.phase).toBe("open");
+    expect(after.recordMessages).toEqual(before.recordMessages);
+    expect(after.duties.transfers).toEqual(before.duties.transfers);
+    expect(after.paymentTotals).toEqual(before.paymentTotals);
+    expect(after.paymentOrders).toEqual(before.paymentOrders);
+    expect(after.paymentOrderKeys).toEqual(before.paymentOrderKeys);
+    expect(after.paymentReleases).toEqual(before.paymentReleases);
+    expect(after.paymentReservations).toEqual(before.paymentReservations);
+    expect(pod.count).toBe(writeAhead.seq);
+    pod.storage.available = true;
+    expect(await pod.flush()).toBe(true);
+    for (const expected of [
+      { type: "payment-reservation-released", releaseId: id, amountMinor: 500, totalMinor: 0 },
+      { type: "item-release-aborted", message: id, item },
+      { type: "message-release-aborted", id },
+    ]) {
+      const compensation = required(entries.find(({ record }) => record.type === expected.type));
+      expect(compensation.record).toMatchObject({ ...expected, reason: "record-unavailable" });
+      expectedMirrorEntries.push(compensation);
+    }
+  }
+  for (const entry of expectedMirrorEntries) {
+    const response = await pod.principalRead(entry.seq);
+    expect(response.status).toBe(200);
+    expect(decodeCompactPayload(await response.text())).toEqual(entry);
+  }
 });
 
 it("refuses content whose distribution terms lapse while the recipient is verified", async () => {
