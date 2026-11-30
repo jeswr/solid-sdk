@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import {
   HUMAN_TEXT_HEADING,
   MAX_PREVIEW_LENGTH,
@@ -73,6 +74,26 @@ export async function approvalPreview(
       throw new Error("preview-mismatch");
   }
   return composeApprovalPreview(gateSummary, wirePreview);
+}
+
+/**
+ * Whether the signed payload carries free text a model wrote (an `authorship` or `content`
+ * member). Such text always needs the owner's approval of its exact terms, whatever the
+ * mandate permits for the action (CORE-OUT-14). An undecodable payload counts as authored.
+ */
+function modelAuthored(renderable: RenderableProposal, maxBytes: number): boolean {
+  try {
+    const payload: unknown = JSON.parse(signedPayloadJson(renderable.compactJws, maxBytes));
+    return (
+      typeof payload !== "object" ||
+      payload === null ||
+      Array.isArray(payload) ||
+      Object.hasOwn(payload, "authorship") ||
+      Object.hasOwn(payload, "content")
+    );
+  } catch {
+    return true;
+  }
 }
 
 /** Body-free approval preimage shared with the audit ledger. */
@@ -431,7 +452,11 @@ export function createExecutor(options: ExecutorOptions) {
     if (current.some((a) => a.decision === "deny"))
       return disposition(id, { status: "refused", reason: "approval-denied" });
     let approval: (typeof current)[number] | undefined;
-    if (decision.decision === "confirm-required") {
+    // An autonomous permission never covers model-written free text: the owner approves it.
+    if (
+      decision.decision === "confirm-required" ||
+      modelAuthored(entry.renderable, binding.carriage.maxBytes)
+    ) {
       approval = current.find((a) => a.decision === "approve");
       if (!approval?.id)
         return disposition(id, { status: "awaiting-approval", reason: "approval-required" });

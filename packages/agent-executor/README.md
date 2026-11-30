@@ -73,7 +73,9 @@ lookup and before handing over send credentials, closing asynchronous revocation
   and clock. It must never return parsed-but-unverified approvals. The executor also
   checks proposal/digest/expiry/decision on every authorization path and gives a verified
   denial precedence over autonomous permission as well as positive approvals. A positive
-  approval is required only when policy demands it. An unavailable approval store queues
+  approval is required when policy demands it, and always when the signed payload carries
+  model-written free text (an `authorship` or `content` member) or cannot be decoded: an
+  autonomous permission never covers prose the owner has not approved. An unavailable approval store queues
   the action as `awaiting-approval(approval-unavailable)` until denials can be checked.
 - `ControlStore.listVerified(ownerWebId)` must return only owner-proof-verified controls.
   Future, expired and wrong-owner records are ignored. An active Halt wins timestamp
