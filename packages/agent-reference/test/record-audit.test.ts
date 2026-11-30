@@ -31,6 +31,12 @@ const decision = (action: string, extra: object = {}) => ({
 });
 const check = { type: "gate-check", gate: "outbound-gate", check: "mandate", verdict: "pass" };
 const go = { type: "gate-decision", gate: "outbound-gate", outcome: "go", checks: [] };
+const message = {
+  type: "message-out",
+  id: "urn:test:message:1",
+  kind: "deliver",
+  conversation: intent("use").conversation,
+};
 const ledger = (...records: object[]) => {
   const l = new MemoryLedger();
   for (const record of records) l.append(record as { type: string }, at);
@@ -125,6 +131,27 @@ describe("record audit", () => {
     expect(report.unjudged).toHaveLength(1);
     expect(report.unjudged[0]?.checks).toEqual(["mandate:not-applicable"]);
     expect(report.judged).toHaveLength(1);
+  });
+
+  it.each([
+    { evidence: "two messages", rows: [message, { ...message, id: "urn:test:message:2" }] },
+    {
+      evidence: "a different conversation",
+      rows: [{ ...message, conversation: "urn:test:other-conversation" }],
+    },
+    {
+      evidence: "a no-action check within the same conversation",
+      rows: [
+        { ...check, check: "limits-approval", verdict: "not-applicable", reason: "no-action" },
+        message,
+      ],
+    },
+  ])("withholds a release verdict when the ledger records $evidence", async ({ rows }) => {
+    const entries = ledger(decision("use"), check, ...rows, go);
+    const report = await audit(entries, evaluate);
+    expect(report.chain).toBe("intact");
+    expect(report.judged).toEqual([]);
+    expect(report.unjudged).toEqual([expect.objectContaining({ seq: entries.at(-1)?.seq })]);
   });
 
   it("refuses to judge a broken chain", async () => {

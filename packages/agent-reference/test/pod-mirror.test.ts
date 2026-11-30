@@ -24,7 +24,7 @@ import {
   MemoryLedger,
 } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
-import { controlsFixture } from "./helpers/runtime-controls.js";
+import { controlsFixture, operation, sender } from "./helpers/runtime-controls.js";
 
 it("Sam reads exact signed entries independently; changed stored copies cannot silently verify", async () => {
   const [provider, actor, principal] = await Promise.all([
@@ -293,6 +293,97 @@ it("does not queue an invocation when the release decision append fails, even af
   } finally {
     runtime.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  "go",
+  "message-out",
+])("saves an invocation whose %s trace throws after the release is recorded", async (eventKind) => {
+  const f = await controlsFixture();
+  const flush = vi.fn(async () => true);
+  const sink = f.trace.sink("receiver");
+  const traceFailure = new Error("Fictional release trace failure");
+  const runtime = await f.make({
+    gates: {
+      recordMirror: { flush },
+      sink: {
+        ...sink,
+        emit(event, observation) {
+          if (
+            (eventKind === "go" && event.part === "outbound-gate" && event.outcome === "go") ||
+            (eventKind === "message-out" && event.part === "transport" && event.kind === eventKind)
+          )
+            throw traceFailure;
+          sink.emit(event, observation);
+        },
+      },
+    },
+  });
+  try {
+    await expect(f.start(runtime)).rejects.toBe(traceFailure);
+    expect(flush).toHaveBeenCalledTimes(2);
+    const messages = f.ledger.entries().filter(({ record }) => record.type === "message-out");
+    expect(messages).toHaveLength(1);
+    const ids = messages.map(({ record }) => record.id);
+    expect.soft(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
+    await runtime.checkpoint();
+    expect(Object.keys(f.store.load().outbox)).toEqual(ids);
+    expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+    expect(await runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, unjudged: 0 });
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  "go",
+  "message-out",
+])("keeps discovery unjudged after a recovered invocation fails to append %s", async (rowType) => {
+  const f = await controlsFixture();
+  const flush = vi
+    .fn(async () => true)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  const recover = vi.fn(async () => {});
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const append = f.ledger.append.bind(f.ledger);
+  const ledgerFailure = new Error("Fictional release record append failure");
+  const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    const row = record as LedgerEntry["record"];
+    if (
+      (rowType === "go" &&
+        row.type === "gate-decision" &&
+        row.gate === "outbound-gate" &&
+        row.outcome === "go") ||
+      (rowType === "message-out" && row.type === rowType)
+    ) {
+      fault.mockRestore();
+      throw ledgerFailure;
+    }
+    return append(record, ...args);
+  });
+  try {
+    await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(flush).toHaveBeenCalledTimes(3);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+
+    const discovery = await runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      models: [],
+      discover: true,
+    });
+    expect(discovery).toMatchObject({ outbound: [{ kind: "describe" }], decisions: [] });
+    expect(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(
+      discovery.outbound.map(({ id }) => id),
+    );
+    expect(await runtime.auditRecord()).toMatchObject({ judged: 0, unjudged: 1, released: [] });
+  } finally {
+    runtime.close();
   }
 });
 

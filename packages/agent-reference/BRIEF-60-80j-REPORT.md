@@ -104,3 +104,59 @@ and authorship metadata changed in the trace files. The generator rewrote the
 `HEAD`. I restored the five trace files and their index with `git checkout --`
 using a temporary copy of the read-only Git index. `traces/` and
 `scenario-runs.json` both match `HEAD`.
+
+## Review fixes (round 3)
+
+- **Trace error after release.** With both mirror flushes passing, a sink
+  exception on either the outbound `go` trace or the transport `message-out`
+  trace left an empty outbox in memory and at checkpoint on `f8d6e96c3`. The
+  ledger still counted one release. The runtime now tracks the successful
+  `go` append for that message and defers trace delivery until publication
+  and the inbound response link are settled. An exception still reaches the
+  caller. After `go`, a checkpoint saves the queued message with the ledger
+  head. Before `go`, an append failure still removes the staged outbox entry.
+- **Authorisation after an interrupted release.** When the final flush
+  recovered and the outbound `go` append failed, the next `describe` was
+  judged inside the mandate on `f8d6e96c3` using the failed invocation's
+  authorisation. The same error occurred when the failed append was
+  `message-out`. The audit now clears the candidate on the gate's existing
+  `no-action` check. It also withholds a verdict when multiple message rows
+  follow one authorisation or when the conversation fails to match. The
+  discovery release counts as unjudged and the failed invocation contributes
+  no release. The audit still judges a released invocation after a successful
+  final flush retry.
+
+The ledger can retain an attempted `message-out` without a corresponding
+`go`. Retained rows contain no explicit link from `go` to a specific
+authorisation. When the available message evidence leaves that association
+ambiguous, the audit counts the `go` and withholds the mandate verdict. A
+checkpoint after a trace exception still follows the host's existing save and
+recovery rules.
+
+### Verification
+
+All four new `pod-mirror.test.ts` cases and all three new
+`record-audit.test.ts` cases failed against the original implementation.
+The audit cases isolate multiple candidate messages, a different
+conversation, and an explicit `no-action` check in the same conversation.
+
+- Both touched test files, the conformance matrix and claim tests, and the
+  approval release, Solid by-reference, implementation statement, email, and
+  loadable store tests passed (178 tests).
+- `engine.test.ts` passed all 14 tests, and both `oracle*.test.ts` files
+  passed all three tests. The oracle used the SHA-verified aggregate
+  recordings. The full gate adapter suite passed all 10 tests.
+- Package typecheck, Biome at error level, and `git diff --check` passed.
+
+Two workers exited unexpectedly during the initial combined Vitest run. The
+smaller reruns passed with one Vitest process at a time.
+
+### Trace verification
+
+The direct engine build and `check-no-trace-change.mjs` passed.
+`generate-traces.mjs` regenerated five mortgage baselines with identical
+events. Only the generated commit and authorship metadata changed. The
+generator reduced the index from 295 entries to five, each identical to the
+corresponding committed entry. I restored the six rewritten files with
+`git checkout --` and a temporary copy of the read-only Git index.
+`traces/` and `scenario-runs.json` match `HEAD`.

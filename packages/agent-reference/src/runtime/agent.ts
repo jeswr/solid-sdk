@@ -590,6 +590,7 @@ export class AgentRuntime {
     onRecorded?: (entry: LedgerEntry) => void;
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
+  private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -789,6 +790,7 @@ export class AgentRuntime {
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
       ) => {
+        const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
         if (event.kind === "record" && event.fact?.claimType === "usage-model.opinion")
           entry = this.record({
@@ -821,6 +823,13 @@ export class AgentRuntime {
             at: this.now(),
           });
           recordChecks[event.part] = [];
+          if (
+            publication &&
+            event.part === "outbound-gate" &&
+            event.outcome === "go" &&
+            event.messageId === publication.id
+          )
+            publication.recorded = true;
         }
         const gate =
           event.kind === "message-in"
@@ -832,15 +841,20 @@ export class AgentRuntime {
                 : undefined;
         const gateRun = gate ? gateRuns[gate] - (event.kind === "message-out" ? 1 : 0) : undefined;
         if (gate && event.kind === "decision") gateRuns[gate]++;
-        if (originalSink?.linked) {
-          const extra = this.linkTraceEvent(event, entry);
-          if (extra.length)
-            event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
-        }
-        originalSink?.emit(
-          gateRun === undefined ? event : { ...event, gateRun },
-          originalSink.observePayloads ? observation : undefined,
-        );
+        if (!originalSink) return;
+        const present = () => {
+          if (originalSink.linked) {
+            const extra = this.linkTraceEvent(event, entry);
+            if (extra.length)
+              event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
+          }
+          originalSink.emit(
+            gateRun === undefined ? event : { ...event, gateRun },
+            originalSink.observePayloads ? observation : undefined,
+          );
+        };
+        if (publication) publication.trace.push(present);
+        else present();
       },
     };
     this.options = { ...options, gates: { ...options.gates, sink: auditSink } };
@@ -5094,11 +5108,10 @@ export class AgentRuntime {
   }
 
   /**
-   * Brief 32 §3: audit this agent's own record. Every outbound release is re-evaluated at its
-   * recorded time against the mandate in force then (by the same mandate method `authorise`
-   * uses), never trusting the recorded outcome. All events go on part `record`, so the audit
-   * is not a gate run. A `record-audit` entry names the component statement in force, the
-   * mandate, the counts and each release found outside the mandate.
+   * Brief 32 §3: audit this agent's own record. Each release with attributable authority is
+   * re-evaluated at its recorded time by the same mandate method `authorise` uses. All events
+   * go on part `record`, so the audit is not a gate run. A `record-audit` entry names the
+   * component statement in force, the mandate, the counts and each release found outside it.
    */
   auditRecord(): Promise<RecordAuditResult> {
     return this.exclusive(async () => {
@@ -5202,7 +5215,7 @@ export class AgentRuntime {
                 this.auditEntries().findLast((entry) => entry.hash === audit.unjudged.at(-1)?.hash),
               )
             : {}),
-          caption: `${audit.unjudged.length} replies inside agreed exchanges carry no authorisation decision; they are reported, not judged.`,
+          caption: `${audit.unjudged.length} releases lack an attributable authorisation decision. The audit leaves them unjudged.`,
         });
       const outside = audit.outside.filter((release) => release.verdict === "outside");
       const indeterminate = audit.outside.length - outside.length + (audit.pruned ? 1 : 0);
@@ -11975,21 +11988,32 @@ export class AgentRuntime {
       release?: { recordDelivery: () => void; announce: () => void },
     ) => {
       const out = this.outboundFromEntry(entry, message);
+      const publication: AgentRuntime["releasePublication"] = release
+        ? { id: entry.id, recorded: false, trace: [] }
+        : undefined;
       this.state.outbox[entry.id] = entry;
+      this.releasePublication = publication;
       try {
         // The state checkpoint pairs the outbox entry with the resulting ledger head.
         release?.recordDelivery();
         release?.announce();
-      } catch (error) {
-        delete this.state.outbox[entry.id];
-        throw error;
+        if (publication && !publication.recorded)
+          throw new Error("The outbound release decision was not recorded");
+      } finally {
+        this.releasePublication = undefined;
+        if (publication && !publication.recorded) delete this.state.outbox[entry.id];
+        else {
+          // Link a committed response before handing its trace to the presentation sink.
+          const seen = this.current ? this.state.seen[this.current.id] : undefined;
+          if (this.current && seen && !seen.responses.includes(message.id)) {
+            this.state.seen[this.current.id] = {
+              ...seen,
+              responses: [...seen.responses, message.id],
+            };
+          }
+        }
       }
-      // Associate the response with the inbound message being processed NOW, so any
-      // mid-dispatch snapshot already links them (a replay then returns this response).
-      const seen = this.current ? this.state.seen[this.current.id] : undefined;
-      if (this.current && seen && !seen.responses.includes(message.id)) {
-        this.state.seen[this.current.id] = { ...seen, responses: [...seen.responses, message.id] };
-      }
+      for (const present of publication?.trace ?? []) present();
       return out;
     };
 
