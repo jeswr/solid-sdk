@@ -583,6 +583,7 @@ export class AgentRuntime {
   private readonly clock: () => Date;
   /** The writer may advance the checkpoint only when it opened at the saved head. */
   private ledgerAuditTrusted: boolean;
+  private ledgerTailRecovered = false;
   private readonly deferredMandateRecords: Array<{
     record: LedgerRecord;
     at: string;
@@ -1344,6 +1345,14 @@ export class AgentRuntime {
     rt.protocolVocabulary = rt.descriptionVocabulary(rt.#implementation.statement.description);
     rt.#implementationPending = true;
     const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
+    if (deferRecords) {
+      try {
+        rt.recoverLedgerTail();
+      } catch {
+        // Keep prefix-only inspection available. A subsequent write retries recovery and
+        // surfaces the error if the ledger still cannot be recovered.
+      }
+    }
     if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
     if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
       // Persist only the migration without changing the ledger's recovery anchor.
@@ -10943,6 +10952,7 @@ export class AgentRuntime {
     }
     const resumed = this.apply(conv, { type: "approval-resolved", at: this.now() });
     let outbound: OutboundMessage[] = [];
+    let pendingApproval: StepResult["pendingApproval"];
     if (cont.type === "reply") {
       const handler = resumed.operation
         ? this.handlers.get(operationKey(resumed.operation))
@@ -10970,7 +10980,11 @@ export class AgentRuntime {
       }
     } else if (cont.type === "propose" || cont.type === "invoke") {
       if (a.decision === "deny") this.closeLocally(resumed, "refused", "owner declined");
-      else outbound = (await this.continueStart(resumed.id)).messages;
+      else {
+        const next = await this.continueStart(resumed.id);
+        outbound = next.messages;
+        pendingApproval = next.pending;
+      }
     } else if (cont.type === "message") {
       if (a.decision !== "deny") outbound = await this.performPlanMessage(resumed.id, cont.plan);
     } else if (cont.type === "effect") {
@@ -10992,9 +11006,10 @@ export class AgentRuntime {
     }
     this.persist();
     const after = this.state.conversations[resumed.id];
-    return this.result("accepted", {
+    return this.result(pendingApproval ? "pending-approval" : "accepted", {
       conversation: resumed.id,
       ...(after ? { phase: after.phase } : {}),
+      ...(pendingApproval ? { pendingApproval } : {}),
       outbound,
     });
   }
@@ -12548,13 +12563,18 @@ export class AgentRuntime {
     this.#implementationPending = false;
   }
 
+  private recoverLedgerTail(): void {
+    const head = this.ledger.head?.();
+    const saved = this.state.ledgerAuditHead;
+    if (!saved || !head || head.seq <= saved.seq || !this.ledger.recoverUncommittedSuffix)
+      throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
+    this.ledger.recoverUncommittedSuffix(saved);
+    this.ledgerTailRecovered = true;
+  }
+
   private ensureRecordWritable(): void {
     if (!this.ledgerAuditTrusted && this.ledger.recoverUncommittedSuffix) {
-      const head = this.ledger.head?.();
-      const saved = this.state.ledgerAuditHead;
-      if (!saved || !head || head.seq <= saved.seq)
-        throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
-      this.ledger.recoverUncommittedSuffix(saved);
+      if (!this.ledgerTailRecovered) this.recoverLedgerTail();
       this.ledgerAuditTrusted = true;
     }
     this.writeImplementation();

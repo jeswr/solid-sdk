@@ -98,10 +98,12 @@ it.each([
 });
 
 it.each([
-  false,
-  true,
-])("checks the actual prepared invocation before signing (tampered: %s)", async (tampered) => {
-  const cast = new Cast(() => new Date(at));
+  "valid",
+  "tampered",
+  "approval expires during resume",
+])("checks the actual prepared invocation before signing (%s)", async (mode) => {
+  let now = Date.parse(at);
+  const cast = new Cast(() => new Date(now));
   const sender = { name: "sender", actor: "urn:test:sender-agent", party: "urn:test:sender" };
   const recipient = {
     name: "recipient",
@@ -142,7 +144,17 @@ it.each([
         parameters: input,
       }) as ActionIntent,
   };
-  const { runtime, ledger } = await cast.runtime(sender.name, [handler], [], [CONFIG_ED25519]);
+  const { runtime, ledger } = await cast.runtime(sender.name, [handler], [], [CONFIG_ED25519], {
+    gates: {
+      sink: {
+        agent: sender.actor,
+        emit(event) {
+          if (mode === "approval expires during resume" && event.kind === "principal-reply")
+            now = Date.parse(at) + 3_600_000;
+        },
+      },
+    },
+  });
   const held = await runtime.startInvocation({
     peer: { actor: recipient.actor, party: recipient.party },
     operation: op,
@@ -158,7 +170,7 @@ it.each([
   const original = MessageNode.toNode;
   const spy = vi.spyOn(MessageNode, "toNode").mockImplementation((...args) => {
     const object = args[0];
-    if (tampered && object.kind === "invoke") {
+    if (mode === "tampered" && object.kind === "invoke") {
       args[0] = { ...object, body: { ...object.body, input: { amount: 495 } } };
     }
     return original(...args);
@@ -168,7 +180,7 @@ it.each([
     const result = await runtime.submitApproval(
       await cast.approval(sender.name, pending.actionDigest, pending.intent.conversation),
     );
-    if (tampered) {
+    if (mode === "tampered") {
       expect(signing).not.toHaveBeenCalled();
       expect(result).toMatchObject({
         disposition: "rejected",
@@ -176,8 +188,29 @@ it.each([
         outbound: [],
       });
       expect(ledger.entries().some((entry) => entry.record.type === "message-out")).toBe(false);
+    } else if (mode === "approval expires during resume") {
+      expect(signing).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        disposition: "pending-approval",
+        conversation: pending.intent.conversation,
+        pendingApproval: pending,
+        outbound: [],
+      });
+      expect(runtime.pendingApprovals()).toEqual([
+        { ...pending, conversation: pending.intent.conversation },
+      ]);
+      expect(ledger.entries().some((entry) => entry.record.type === "message-out")).toBe(false);
+      const released = await runtime.submitApproval(
+        await cast.approval(sender.name, pending.actionDigest, pending.intent.conversation),
+      );
+      expect(released.disposition).toBe("accepted");
+      expect(released.pendingApproval).toBeUndefined();
+      expect(released.outbound).toHaveLength(1);
+      expect(runtime.pendingApprovals()).toEqual([]);
     } else {
       expect(signing).toHaveBeenCalledTimes(1);
+      expect(result.disposition).toBe("accepted");
+      expect(result.pendingApproval).toBeUndefined();
       expect(result.outbound).toHaveLength(1);
       const binding = ledger
         .entries()

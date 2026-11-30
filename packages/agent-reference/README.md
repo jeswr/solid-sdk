@@ -161,6 +161,10 @@ The mortgage reference entry points load the data engine; their complete maintai
 outlines are unchanged. Public mortgage operation handlers remain available and supply
 the closed checked implementations installed by the scenarios.
 
+If an opening proposal or invocation needs approval again during `submitApproval()`,
+the result has disposition `pending-approval` and carries the current `pendingApproval`.
+Its `actionDigest` still identifies the exact action.
+
 Free text is detected recursively through the vocabulary's types and closed values.
 Unknown strings remain text, wherever they occur. Vocabulary paths use `*` for one
 member or index and `~1` for a literal dot in a key. Optional `claimType` labels
@@ -429,6 +433,12 @@ counter kept outside browser storage. That work belongs to host persistence (60-
 The runtime batches inbound rate-limit refusals for the next checkpoint or normal close.
 The refusal list keeps the latest 64 entries, each with a timestamp and a wire digest
 when available. The batch also records the total and how many entries were dropped.
+
+When `AgentRuntime.create` finds a file ledger ahead of the saved state checkpoint, it
+verifies the saved prefix and removes the uncommitted suffix before returning. Startup
+records for the recovered runtime are deferred until its first record write. If the
+prefix cannot be verified, the runtime remains in prefix-only inspection mode and a
+write must first pass recovery.
 
 `FileLedger` writes new segments as N-Quads. Each entry occupies a named graph
 identified by its existing chain hash. The hash still seals canonical JSON.

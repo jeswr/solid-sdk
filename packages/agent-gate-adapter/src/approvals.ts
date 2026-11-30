@@ -53,8 +53,8 @@ export function listRequests(directory: string): ApprovalRequest[] {
     .flatMap((id) => approvalRequest(directory, id) ?? []);
 }
 
-export function writeRequest(directory: string, request: ApprovalRequest) {
-  writeLocal(path(directory, request.id, "request.json"), JSON.stringify(request), 0o640, false);
+export function writeRequest(directory: string, request: ApprovalRequest, replace = false) {
+  writeLocal(path(directory, request.id, "request.json"), JSON.stringify(request), 0o640, replace);
 }
 
 export function readAnswer(directory: string, id: string) {

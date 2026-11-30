@@ -145,10 +145,11 @@ export class Adapter {
     return result;
   }
 
-  private publishApprovals() {
+  private publishApprovals(renewedId?: string) {
     const { runtime, approvals, prompts } = this.options;
     for (const pending of runtime.pendingApprovals()) {
-      if (approvalRequest(approvals, pending.actionDigest)) continue;
+      const renew = pending.actionDigest === renewedId;
+      if (!renew && approvalRequest(approvals, pending.actionDigest)) continue;
       const text =
         prompts.get(pending.actionDigest) ??
         (requestIdPattern.test(pending.actionDigest)
@@ -157,14 +158,18 @@ export class Adapter {
       const issuer = runtime.identity.party;
       if (!text || !issuer) throw new Error("The gate did not provide an approval prompt");
       const payment = runtime.paymentApprovalBinding(pending.actionDigest);
-      writeRequest(approvals, {
-        id: pending.actionDigest,
-        actor: runtime.identity.actor,
-        issuer,
-        conversation: pending.conversation,
-        text,
-        ...(payment ? { payment } : {}),
-      });
+      writeRequest(
+        approvals,
+        {
+          id: pending.actionDigest,
+          actor: runtime.identity.actor,
+          issuer,
+          conversation: pending.conversation,
+          text,
+          ...(payment ? { payment } : {}),
+        },
+        renew,
+      );
     }
     prompts.clear();
   }
@@ -202,8 +207,11 @@ export class Adapter {
     const { runtime } = this.options;
     const pending = runtime
       .pendingApprovals()
-      .find((request) => request.conversation === conversation);
-    if (pending) return { id, outcome: "ask-principal", requestId: pending.actionDigest };
+      .filter((request) => request.conversation === conversation);
+    const request =
+      pending.find(({ actionDigest }) => actionDigest === step.pendingApproval?.actionDigest) ??
+      pending[0];
+    if (request) return { id, outcome: "ask-principal", requestId: request.actionDigest };
     if (handoff.messages.length > 0)
       return {
         id,
@@ -291,14 +299,16 @@ export class Adapter {
       const step = await runtime.submitApproval(answer);
       removeAnswer(approvals, actionDigest);
       const awaiting = new Set(runtime.pendingApprovals().map((pending) => pending.actionDigest));
+      const renewedId = step.pendingApproval?.actionDigest;
       const released = before.find(
         (pending) =>
-          !awaiting.has(pending.actionDigest) && approvalRequest(approvals, pending.actionDigest),
+          (!awaiting.has(pending.actionDigest) || pending.actionDigest === renewedId) &&
+          approvalRequest(approvals, pending.actionDigest),
       );
       if (!released) continue;
       const { actionDigest: releasedId, conversation } = released;
-      removeRequest(approvals, releasedId);
-      this.publishApprovals();
+      this.publishApprovals(renewedId);
+      if (!awaiting.has(releasedId)) removeRequest(approvals, releasedId);
       const handoff = await this.dispatch(step.outbound);
       this.publishApprovals();
       for (const id of readdirSync(this.statuses)) {
