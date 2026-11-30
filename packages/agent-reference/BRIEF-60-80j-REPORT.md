@@ -160,3 +160,35 @@ generator reduced the index from 295 entries to five, each identical to the
 corresponding committed entry. I restored the six rewritten files with
 `git checkout --` and a temporary copy of the read-only Git index.
 `traces/` and `scenario-runs.json` match `HEAD`.
+
+## Review fixes (round 4)
+
+The regression recorded authorisation for `transfer`, its `message-out`,
+authorisation for permitted `use` in the same conversation, and an outbound `go`.
+On `927c5cb5c`, the audit reported the release as inside the mandate using the
+`use` decision. The new test failed on that verdict before the fix.
+
+The audit now keeps `message-out` evidence until the outbound gate decision.
+Any intervening authorisation clears the candidate, so `go` counts as an
+unjudged release. The ledger has no explicit link to resolve that ambiguity.
+Additional cases cover a later authorisation after a mismatched conversation
+and a second message before `go`. A fresh gate run after the ambiguous release
+still receives its own verdict.
+
+### Verification
+
+- `record-audit.test.ts` and `pod-mirror.test.ts` passed all 27 tests.
+- `engine.test.ts` passed all 14 tests. Both `oracle*.test.ts` files passed
+  all three tests, and the conformance matrix and claim tests passed all 42.
+- The full gate adapter suite passed all 10 tests.
+- The direct engine build, package typecheck, Biome at error level, and
+  `git diff --check` passed.
+
+### Trace verification
+
+`check-no-trace-change.mjs` passed. `generate-traces.mjs` regenerated five
+mortgage baselines. Their events matched `HEAD`, and only the generated commit
+and authorship metadata changed. The generator reduced the catalogue index from
+295 entries to five, and each retained entry matched `HEAD`. I restored
+the five trace files and index with `git checkout --` using a temporary copy of
+the read-only Git index. `traces/` and `scenario-runs.json` match `HEAD`.

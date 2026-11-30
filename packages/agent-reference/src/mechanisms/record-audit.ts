@@ -93,8 +93,9 @@ export async function auditReleases(
       approvals.set(record.id, entry);
     if (record.type === "approval-consumed" && typeof record.id === "string") spent.add(record.id);
     if (record.type === "authorisation-decision") {
-      pending = entry;
-      message = undefined;
+      // Keep message evidence until the gate decides. A later authorisation
+      // cannot establish which action the earlier message released.
+      pending = message ? undefined : entry;
     }
     if (record.type === "message-out") {
       const action = pending?.record.action as ActionIntent | undefined;

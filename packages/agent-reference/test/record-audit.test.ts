@@ -140,6 +140,10 @@ describe("record audit", () => {
       rows: [{ ...message, conversation: "urn:test:other-conversation" }],
     },
     {
+      evidence: "a different conversation followed by another authorisation",
+      rows: [{ ...message, conversation: "urn:test:other-conversation" }, decision("use")],
+    },
+    {
       evidence: "a no-action check within the same conversation",
       rows: [
         { ...check, check: "limits-approval", verdict: "not-applicable", reason: "no-action" },
@@ -152,6 +156,33 @@ describe("record audit", () => {
     expect(report.chain).toBe("intact");
     expect(report.judged).toEqual([]);
     expect(report.unjudged).toEqual([expect.objectContaining({ seq: entries.at(-1)?.seq })]);
+  });
+
+  it("does not attribute a message to a later authorisation in the same conversation", async () => {
+    const entries = ledger(decision("transfer"), message, decision("use"), go);
+    const report = await audit(entries, evaluate);
+    expect(report.chain).toBe("intact");
+    expect(report.judged).toEqual([]);
+    expect(report.unjudged).toEqual([expect.objectContaining({ seq: entries.at(-1)?.seq })]);
+  });
+
+  it("judges the next gate run after an ambiguous release", async () => {
+    const entries = ledger(
+      decision("transfer"),
+      message,
+      decision("use"),
+      { ...message, id: "urn:test:message:2" },
+      go,
+      decision("use"),
+      { ...message, id: "urn:test:message:3" },
+      go,
+    );
+    const report = await audit(entries, evaluate);
+    expect(report.chain).toBe("intact");
+    expect(report.unjudged).toEqual([expect.objectContaining({ seq: 5 })]);
+    expect(report.judged).toEqual([
+      expect.objectContaining({ verdict: "inside", release: expect.objectContaining({ seq: 8 }) }),
+    ]);
   });
 
   it("refuses to judge a broken chain", async () => {
