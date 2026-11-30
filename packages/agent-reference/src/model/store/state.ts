@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -230,6 +231,7 @@ storeModel(
     terms: { ...agreementSpec.fields.terms!, protocolOpen: true },
     selection: { ...agreementSpec.fields.selection!, protocolOpen: true },
     formedAt: instant("formedAt"),
+    crossingEligible: field("boolean", "crossingEligible", true),
   },
   agreementSpec.type,
 );

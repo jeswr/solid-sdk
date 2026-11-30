@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -8,12 +9,14 @@
  * judged at our first receipt of its exact bytes. A key reported lost verifies nothing.
  * Everything here is fictional.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
+import { anchorReceiptSchema, RECORD_LIMITS } from "../src/mechanisms/forum.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP, verifyStatement } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -328,7 +331,7 @@ it.each([
 it.each([
   "compact",
   "document",
-] as const)("pins the fetched %s sender on approval and delivers once", async (format) => {
+] as const)("retries an approved %s hold before discovery and keeps the key scoped", async (format) => {
   const f = await controlsFixture();
   const data = required(f.cast.trust.get(principal.name));
   const key = required(data.keys.find(({ kid }) => kid === f.peer.actorKey.kid));
@@ -336,17 +339,22 @@ it.each([
     ...data,
     keys: data.keys.filter(({ kid }) => kid !== key.kid),
   });
-  const resolve = async () => ({ ok: true as const, key });
+  const lookup = async () => ({ ok: true as const, key });
+  const resolve =
+    vi.fn<() => Promise<Awaited<ReturnType<typeof lookup>> | { ok: false; reason: "unknown-key" }>>(
+      lookup,
+    );
   const purpose = "urn:purpose:fictional-catalogue";
   const gates = {
     webId: { resolve, resolveDeclared: resolve, recipient: async () => undefined },
     purposes: { [purpose]: [] },
     trust: { levels: ["own-list" as const], onUnknown: "ask-principal" as const },
   };
-  const make = (discoverKey = true) =>
+  const make = (limits?: { maxSeenMessages: number }) =>
     f.make({
-      gates: discoverKey ? gates : { ...gates, webId: undefined },
+      gates,
       trust,
+      ...(limits ? { limits } : {}),
       handlers: [
         {
           ...f.handler,
@@ -387,7 +395,66 @@ it.each([
   roundTripState();
 
   f.advance(1_000);
-  const approval = await f.cast.approval(principal.name, hold.digest, hold.message.conversation);
+  const expiresAt =
+    format === "compact" ? new Date(f.now().getTime() + 5_000).toISOString() : hold.expiresAt;
+  const approval = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:test:owner-approval",
+    issuer: principal.party,
+    actor: principal.actor,
+    actionDigest: hold.digest,
+    conversation: hold.message.conversation,
+    decision: "approve",
+    issuedAt: f.now().toISOString(),
+    validUntil:
+      format === "compact" ? expiresAt : new Date(Date.parse(expiresAt) + 5_000).toISOString(),
+  });
+  resolve.mockClear();
+  resolve.mockResolvedValue({ ok: false, reason: "unknown-key" });
+  const saturated = f.store.load();
+  saturated.seen["urn:test:prior-message"] = {
+    digest: "sha-256:prior-message",
+    expiresAt: hold.expiresAt,
+    disposition: "accepted",
+    responses: [],
+  };
+  f.store.save(saturated);
+  const full = await make({ maxSeenMessages: 1 });
+  try {
+    expect(await full.submitTrustDecision(requestId, approval)).toMatchObject({
+      disposition: "rejected",
+      reason: "capacity",
+    });
+    expect(full.pendingTrustRequests()[requestId]).toEqual(hold);
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(f.store.load().trustPins).toEqual([]);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  } finally {
+    full.close();
+  }
+
+  const anchor = await signStatement(f.peer.actorKey, "awp-record-anchor+jws", {
+    type: "RecordAnchorReceipt",
+    actor: sender.actor,
+    party: sender.party,
+    subject: principal.actor,
+    subjectParty: principal.party,
+    seq: 1,
+    hash: "sha-256:anchor",
+    at: f.now().toISOString(),
+  });
+  const checkAnchor = (store: TrustStore) =>
+    verifyStatement(anchor, {
+      trust: store,
+      typ: "awp-record-anchor+jws",
+      role: "actor",
+      schema: anchorReceiptSchema,
+      limits: RECORD_LIMITS,
+      at: f.now().toISOString(),
+      verifier: principal.actor,
+    });
+  expect((await checkAnchor(await TrustStore.load(data))).verification.outcome).toBe("valid");
   const second = await make();
   try {
     const approved = await second.submitTrustDecision(requestId, approval);
@@ -395,15 +462,28 @@ it.each([
     expect(approved.outbound.map(({ kind }) => kind)).toEqual(["deliver"]);
     expect(second.pendingTrustRequests()).toEqual({});
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
+    expect(resolve).not.toHaveBeenCalled();
+    expect((await checkAnchor(second["trust"])).verification.outcome).toBe("unknown-key");
     expect(f.store.load().trustPins).toMatchObject([
-      { kid: key.kid, purpose, verifiedKey: { ...key, validFrom: receivedAt } },
+      {
+        kid: key.kid,
+        party: sender.party,
+        purpose,
+        expiresAt,
+        verifiedKey: { ...key, validFrom: receivedAt },
+      },
     ]);
+    expect(await second.receive(await wireFor(4))).toMatchObject({
+      disposition: "rejected",
+      reason: "unknown-key",
+    });
   } finally {
     second.close();
   }
 
   roundTripState();
-  const third = await make(false);
+  resolve.mockImplementation(lookup);
+  const third = await make();
   try {
     expect(await third.receive(wire)).toMatchObject({ disposition: "duplicate" });
     expect(await third.submitTrustDecision(requestId, approval)).toMatchObject({
@@ -418,6 +498,13 @@ it.each([
       outbound: [{ kind: "deliver" }],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(2);
+    f.advance(Date.parse(expiresAt) - f.now().getTime());
+    expect(await third.receive(await wireFor(3))).toMatchObject({
+      disposition: "pending-approval",
+      reason: "source-unknown",
+    });
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
+    expect((await checkAnchor(third["trust"])).verification.outcome).toBe("unknown-key");
   } finally {
     third.close();
   }

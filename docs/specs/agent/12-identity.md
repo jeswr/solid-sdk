@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -73,14 +74,22 @@ items and verification with keys fetched from identity documents. A local pin's 
 and block take precedence when the same key is fetched through WebID or DID.
 
 When the principal approves a held message verified with a WebID or DID key, the
-verifier MUST pin the exact public key that verified the message. The local key window
-begins at the verifier’s receipt of the held message. The approval remains limited to
-its recorded party, purpose and expiry.
+verifier MUST bind the approval to the exact key fingerprint, sender, purpose and expiry.
+The pin's validity begins at local receipt of the held message.
+Only the purpose check and the retry of the held message may use the approval pin.
+The pin expires at the earlier of the expiry shown to the principal and the expiry of
+the signed approval. The retry MUST try the saved key before consulting discovery and
+MUST consume the approval and hold only once it accepts the message. A rejected retry
+leaves both available while they remain valid. Record anchors, agreements, payments and
+other verifiers use the general trust store, which contains only independently installed keys.
 
 The verifier MUST keep the local provisioning time with each record-key delegation
 and check the signer’s key window at that time on subsequent loads. A delegation
 provisioned while its signer’s key was valid survives that key’s retirement. The
 signer’s block status and the delegation’s own validity and claim scope still apply.
+Existing Turtle and JSON trust stores may contain undated delegations. The verifier checks
+their signers at local load time and logs a setup warning. Newly written trust files MUST
+include the provisioning time.
 
 ### `webid`
 

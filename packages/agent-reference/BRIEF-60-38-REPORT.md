@@ -275,3 +275,41 @@ New:
   The compact trace commit metadata reflected the current HEAD. The events,
   linked traces, outlines and manifest rows matched the published artifacts,
   so no explorer import was needed.
+
+## Third re-review fix (60-38d)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
+
+- **Crossing withdrawal.** After the offer deadline, withdrawal requires a saved
+  `crossingEligible` marker and no offeror acknowledgement. The offeree writes the
+  marker when it sends its acceptance. A legacy agreement keeps the offer deadline
+  even if a discovery-verified acknowledgement cannot be restored after restart.
+- **Trust approval.** The pin binds the approved fingerprint, sender and purpose.
+  Its expiry is the earlier of the held message deadline and the signed approval
+  deadline. Compact and native message retries try the saved key before discovery.
+  Admission consumes the approval and hold in the same state checkpoint. A rejected
+  retry keeps both. Record anchors still resolve through the general trust store.
+- **Delegation files.** Legacy Turtle and JSON files with an undated delegation load
+  with one setup warning per file read. The verifier checks those delegations at local
+  load time. New writes include the provisioning time.
+- Updated the Identity and Commitments specs and conformance rows. Defined the local
+  agreement marker in the store vocabulary and regenerated its input lock.
+
+### Verification
+
+- TypeScript compilation and generated-file copy, package typecheck and lint, the RDF
+  pipeline, agent-layer guard, and schema export check passed.
+- The trace-preservation guard passed. The reference trace generator exited 0 and wrote
+  five traces. The trace directory and manifest were restored with the requested Git
+  commands using a temporary Git index.
+- Each of the four temporary barrier mutations failed its targeted regression and was
+  reverted. Removing the crossing marker requirement admitted the legacy withdrawal.
+  Installing the scoped key in the general resolver verified the record anchor.
+  Consuming the decision early dropped the rejected hold. Requiring the provisioning
+  field refused the undated Turtle file at load.
+- After restoring the mutations, 84 tests passed across ten reference files. Coverage
+  included offer withdrawal, key rotation, trust and state RDF, principal stop,
+  agreements and agreement credentials, conformance, store vocabulary, and codegen drift.
+- The full `apps/agent-chat/test/host-persist.test.ts` file passed all 107 tests,
+  including the pre-principal-marker Errand checkpoint regression. Vitest used
+  one file at a time, one worker, and a 2 GB heap throughout.

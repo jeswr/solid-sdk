@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -83,13 +84,15 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   offeror, with a different digest, or naming a superseded offer. The offer deadline
   governs new acceptances. The offeror refuses an acceptance of a withdrawn offer with
   `conversation-closed`. A withdrawal crosses an acceptance if the offeree has already
-  sent its acceptance and has received no acknowledgement from the offeror. The offeree
-  MUST admit a valid crossing withdrawal even after the offer deadline, provided the
-  withdrawal’s signed envelope is valid at receipt. The offeree MUST void the agreement,
-  remove its duties and pending plans, and stop performance. Its `agreement-voided` record
-  MUST account for effects it already attempted or completed. Both sides record the
-  withdrawal. The offeree MUST refuse a withdrawal after an acknowledgement or a
-  withdrawal of an expired offer it never accepted with `protocol-violation`.
+  sent its acceptance and has received no acknowledgement from the offeror. When the
+  offeree sends an acceptance under this rule, it MUST persist `crossingEligible` on the
+  agreement. After the offer deadline, the offeree MUST admit a crossing withdrawal only
+  if that marker is present and the signed envelope is valid at receipt. The offeree MUST
+  void the agreement, remove its duties and pending plans, and stop performance. Its
+  `agreement-voided` record MUST account for effects it already attempted or completed.
+  Both sides record the withdrawal. The offeree MUST refuse a withdrawal after an acknowledgement with
+  `protocol-violation`. The same reason applies after the deadline when the offer was
+  never accepted or the agreement predates the marker.
 - A change after agreement is a new `propose` that names the agreement it replaces, and
   takes effect only on a new `accept`.
 - Every later message under the agreement names it by digest.

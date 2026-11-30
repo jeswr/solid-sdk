@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6
 /**
@@ -487,15 +488,26 @@ function hasTrustFile(path: string): boolean {
 /** Read the authoritative trust file. A present Turtle file always wins, including on error. */
 export async function readTrustFile(dir: string): Promise<TrustStoreData> {
   const turtle = join(dir, "trust.ttl");
-  if (!hasTrustFile(turtle))
-    return JSON.parse(readLocalStoreFile(join(dir, "trust.json"), "text/turtle"));
-  try {
-    return trustFromRdf(
-      readLocalStoreRdf(readLocalStoreFile(turtle, "text/turtle"), "text/turtle"),
-    );
-  } catch (cause) {
-    throw new Error("trust store Turtle is malformed", { cause });
+  let data: TrustStoreData;
+  if (hasTrustFile(turtle)) {
+    try {
+      data = trustFromRdf(
+        readLocalStoreRdf(readLocalStoreFile(turtle, "text/turtle"), "text/turtle"),
+      );
+    } catch (cause) {
+      throw new Error("trust store Turtle is malformed", { cause });
+    }
+  } else {
+    data = JSON.parse(readLocalStoreFile(join(dir, "trust.json"), "text/turtle"));
   }
+  if (
+    Array.isArray(data?.recordKeys) &&
+    data.recordKeys.some((record) => record?.provisionedAt === undefined)
+  )
+    console.warn(
+      "Trust store contains undated record-key delegations. Their signers are checked at load time.",
+    );
+  return data;
 }
 
 /** Atomically replace the selected trust file. New stores use Turtle. */

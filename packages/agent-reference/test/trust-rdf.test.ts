@@ -1,9 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { parseRdfSync } from "@jeswr/fetch-rdf";
+import { serialize } from "@jeswr/rdf-serialize";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -13,7 +15,8 @@ import { digestOf } from "../src/core/canonical.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
-import { trustDataset, trustFromRdf } from "../src/model/store/trust.js";
+import { trustDataset, trustFromRdf, trustTurtleGraph } from "../src/model/store/trust.js";
+import { AWP } from "../src/profile/vocabulary.js";
 import { readTrustFile, writeTrustFile } from "../src/setup.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
@@ -98,6 +101,58 @@ it("round-trips an ordered trust graph and passes it to the original trust verif
   expect(
     checked.recordKeyAllowed(input.recordKeys![0]!.key.kid, "test", "2026-05-01T00:00:00Z"),
   ).toBe(true);
+});
+
+it.each([
+  "turtle",
+  "json",
+] as const)("loads legacy %s trust with an undated delegation", async (format) => {
+  root = mkdtempSync(join(tmpdir(), "awp-trust-test-"));
+  const original = await trust();
+  const record = original.recordKeys?.[0];
+  if (!record) throw new Error("Missing key delegation fixture");
+  const { provisionedAt: _fixtureTime, ...delegation } = record;
+  const retirement = "2026-11-13T00:00:00Z";
+  const input = {
+    ...original,
+    keys: original.keys.map((key) =>
+      key.role === "party" ? { ...key, validUntil: retirement } : key,
+    ),
+    recordKeys: [delegation],
+  };
+  const path = join(root, format === "turtle" ? "trust.ttl" : "trust.json");
+  const dated = trustTurtleGraph({ ...input, recordKeys: [record] });
+  const legacy =
+    format === "turtle"
+      ? await serialize(
+          [...dated].filter((quad) => quad.predicate.value !== `${AWP}at`),
+          {
+            format: "text/turtle",
+          },
+        )
+      : JSON.stringify(input);
+  writeFileSync(path, legacy);
+
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const stored = await readTrustFile(root);
+    expect(stored).toEqual(input);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "Trust store contains undated record-key delegations. Their signers are checked at load time.",
+    );
+    for (const [at, admitted] of [
+      ["2026-11-12T00:00:00Z", true],
+      [retirement, false],
+    ] as const) {
+      const loaded = await TrustStore.load(stored, at);
+      expect(loaded.resolver("issuer", undefined, at)(record.key.kid) !== undefined).toBe(admitted);
+    }
+    await writeTrustFile(root, stored);
+    expect((await readTrustFile(root)).recordKeys?.[0]?.provisionedAt).toBeDefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it.each([

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
@@ -121,6 +122,7 @@ import { readImplementationRecord } from "../mechanisms/implementation-record.js
 import { jointPayloadSchema } from "../mechanisms/joint.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
 import {
+  checkPinnedRecord,
   generateSigningKey,
   type KeyAlg,
   type SigningKey,
@@ -627,6 +629,11 @@ export class AgentRuntime {
   private readonly paymentOffers = new Map<string, PaymentOfferNode>();
   /** The admission of the inbound message being processed now (serial executor). */
   private admission: Admission | undefined;
+  private trustRetry?: {
+    requestId: string;
+    approvalId: Iri;
+    pin: RuntimeState["trustPins"][number];
+  };
   /** Set while an approved action resumes, so the core is not shown proposing it twice. */
   private settlementIngress: Promise<void> = Promise.resolve();
   private resuming = false;
@@ -1070,21 +1077,17 @@ export class AgentRuntime {
         this.trust.keysFor(actor, "actor", this.now()).some((key) => !party || key.party === party),
       ...(gate.trust
         ? {
-            recipientPinned: (party: string, purpose: string | undefined, actor?: string) => {
+            recipientPinned: (party, purpose, recipient) => {
               const email = this.verifiedEmailPins.get(party);
               if (
-                !actor &&
+                !recipient?.actor &&
                 email &&
                 purpose &&
                 email.purposes.includes(purpose) &&
                 Date.parse(email.validUntil) > Date.parse(this.now())
               )
                 return true;
-              return actor
-                ? this.trust
-                    .keysFor(actor, "actor", this.now())
-                    .some((key) => this.hasTrustPin(party, purpose, key.kid))
-                : this.hasTrustPin(party, purpose);
+              return this.hasTrustPin(party, purpose, recipient ?? {});
             },
           }
         : {}),
@@ -1336,8 +1339,6 @@ export class AgentRuntime {
       : options.trust;
     const rt = new AgentRuntime({ ...options, conformance, trust });
     await rt.claimPrincipal();
-    for (const pin of rt.state.trustPins)
-      if (pin.verifiedKey?.kid === pin.kid) await rt.trust.pinApprovedActor(pin.verifiedKey);
     rt.state.domain.derivedRequests ??= {};
     rt.state.domain.fixedJointSessions ??= {};
     // Use first load as the last-seen time for undated legacy entries.
@@ -2519,7 +2520,9 @@ export class AgentRuntime {
   }
 
   agreements(): readonly Agreement[] {
-    return Object.values(this.state.agreements);
+    return Object.values(this.state.agreements).map(
+      ({ crossingEligible: _eligible, ...agreement }) => agreement,
+    );
   }
 
   effectStates(): readonly EffectState[] {
@@ -3373,17 +3376,34 @@ export class AgentRuntime {
     return { conclusion: "completed", observed: { duty: duty.id } };
   }
 
-  private hasTrustPin(party: string, purpose: string | undefined, kid?: string): boolean {
+  private hasTrustPin(
+    party: string,
+    purpose: string | undefined,
+    identity: { actor?: Iri; party?: Iri; kid?: string },
+  ): boolean {
     const at = this.now();
-    const resolve = this.trust.resolver("actor", undefined, at);
-    return [...(this.options.gates?.pins ?? []), ...this.state.trustPins].some(
-      (pin) =>
-        pin.party === party &&
-        pin.purpose === purpose &&
-        (!kid || pin.kid === kid) &&
-        resolve(pin.kid) !== undefined &&
-        instantBefore(at, pin.expiresAt),
-    );
+    const pins: readonly RuntimeState["trustPins"][number][] = [
+      ...(this.options.gates?.pins ?? []),
+      ...this.state.trustPins,
+      ...(this.trustRetry ? [this.trustRetry.pin] : []),
+    ];
+    return pins.some((pin) => {
+      if (
+        pin.party !== party ||
+        pin.purpose !== purpose ||
+        (identity.kid !== undefined && pin.kid !== identity.kid) ||
+        !instantBefore(at, pin.expiresAt)
+      )
+        return false;
+      const key = this.trust.actorResolver(at, () => pin.verifiedKey)(pin.kid);
+      return (
+        key?.role === "actor" &&
+        (identity.actor === undefined || key.subject === identity.actor) &&
+        (identity.actor === undefined ||
+          identity.party === undefined ||
+          key.party === identity.party)
+      );
+    });
   }
 
   private acceptRegisteredSender(
@@ -3461,9 +3481,9 @@ export class AgentRuntime {
         Date.parse(hold.expiresAt) <= Date.parse(this.now())
       )
         return this.result("rejected", { reason: "approval-denied", outbound: [] });
-      this.state.usedApprovals[approval.approval.id] = true;
-      delete this.state.trustHolds[requestId];
       if (approval.approval.decision === "deny") {
+        this.state.usedApprovals[approval.approval.id] = true;
+        delete this.state.trustHolds[requestId];
         this.state.trustRefusals[digestOf(hold.message)] = true;
         this.inbound.verdictEvent("source", "fail", "The principal refused this trust decision.", {
           reason: "source-unknown",
@@ -3474,25 +3494,39 @@ export class AgentRuntime {
       }
       if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
         return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
-      if (hold.verifiedKey) await this.trust.pinApprovedActor(hold.verifiedKey);
-      this.state.trustPins.push({
+      const key = hold.verifiedKey;
+      if (
+        key &&
+        (key.role !== "actor" ||
+          key.kid !== hold.kid ||
+          key.subject !== hold.message.from.actor ||
+          !(await checkPinnedRecord(key)))
+      )
+        return this.result("rejected", { reason: "unknown-key", outbound: [] });
+      const pin = {
         kid: hold.kid,
         party: hold.party,
         purpose: hold.purpose,
-        expiresAt: hold.expiresAt,
-        ...(hold.verifiedKey ? { verifiedKey: hold.verifiedKey } : {}),
-      });
-      this.record({
-        type: "trust-pinned",
-        requestId,
-        kid: hold.kid,
-        party: hold.party,
-        purpose: hold.purpose,
-        expiresAt: hold.expiresAt,
-        at: this.now(),
-      });
-      this.persist();
-      return this.receiveGuarded(hold.wire, { binding: hold.binding });
+        expiresAt: instantBefore(hold.expiresAt, approval.approval.validUntil)
+          ? hold.expiresAt
+          : approval.approval.validUntil,
+        ...(key ? { verifiedKey: key } : {}),
+      };
+      const meta = { binding: hold.binding };
+      this.trustRetry = { requestId, approvalId: approval.approval.id, pin };
+      try {
+        return await this.receiveGuarded(hold.wire, meta, () =>
+          this.inbound.verifyIntegrity(
+            hold.wire,
+            meta,
+            (id) => Boolean(this.state.outbox[id]),
+            undefined,
+            instantBefore(this.now(), pin.expiresAt) ? key : undefined,
+          ),
+        );
+      } finally {
+        this.trustRetry = undefined;
+      }
     });
   }
 
@@ -6315,11 +6349,10 @@ export class AgentRuntime {
         (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
         this.purposeOf(msg.conversation);
       const scoped =
-        this.hasTrustPin(
-          party,
-          typeof purpose === "string" ? purpose : undefined,
-          checked.signedBy.kid,
-        ) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
+        this.hasTrustPin(party, typeof purpose === "string" ? purpose : undefined, {
+          actor: checked.signedBy.subject,
+          kid: checked.signedBy.kid,
+        }) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
       if (!scoped) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(
@@ -6510,6 +6543,23 @@ export class AgentRuntime {
       disposition: outbound.disposition,
       responses: [...new Set([...recorded, ...outbound.outbound.map((o) => o.id)])],
     };
+    const retry = this.trustRetry;
+    // Checkpoint the trust decision with the accepted replay result.
+    if (retry && admission.admitted && (admitted || outbound.disposition === "pending-approval")) {
+      const { kid, party, purpose, expiresAt } = retry.pin;
+      this.state.usedApprovals[retry.approvalId] = true;
+      delete this.state.trustHolds[retry.requestId];
+      this.state.trustPins.push(retry.pin);
+      this.record({
+        type: "trust-pinned",
+        requestId: retry.requestId,
+        kid,
+        party,
+        purpose,
+        expiresAt,
+        at,
+      });
+    }
     this.persist();
     if (admitted) rememberCredentials?.();
     return this.result(outbound.disposition, {
@@ -7127,14 +7177,15 @@ export class AgentRuntime {
     const conversation = conv;
     const acknowledged =
       withdrawal &&
-      sentAccept &&
+      conv.agreement &&
       (conv.peerAcknowledgedAgreement === conv.agreement ||
-        conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
-          const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
-          return (
-            reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
-          );
-        }));
+        (sentAccept &&
+          conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
+            const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
+            return (
+              reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
+            );
+          })));
     if (acknowledged)
       this.reject("protocol-violation", "the offeror already acknowledged the acceptance", {
         conversation: conv.id,
@@ -7155,9 +7206,13 @@ export class AgentRuntime {
         : undefined);
     if (
       withdrawal &&
-      (withdrawalAgreement?.offer !== msg.body.ref ||
-        withdrawalAgreement.termsDigest !== msg.body.termsDigest) &&
-      this.offerLapsed(msg.body.ref)
+      this.offerLapsed(
+        msg.body.ref,
+        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
+      ) &&
+      (crossing?.crossingEligible !== true ||
+        crossing.offer !== msg.body.ref ||
+        crossing.termsDigest !== msg.body.termsDigest)
     )
       this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
         conversation: conv.id,
@@ -8115,7 +8170,7 @@ export class AgentRuntime {
           acceptor: this.selfRef(),
           formedAt: this.now(),
         };
-        this.state.agreements[agreement.id] = agreement;
+        this.state.agreements[agreement.id] = { ...agreement, crossingEligible: true };
         this.record(agreement);
         this.installAgreementDuties(agreement);
         const rest = handler.onAgreement
@@ -8357,8 +8412,10 @@ export class AgentRuntime {
   }
 
   /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
-  private offerLapsed(offer: Iri): boolean {
-    const terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined;
+  private offerLapsed(
+    offer: Iri,
+    terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined,
+  ): boolean {
     const until = terms?.validUntil;
     return until !== undefined && !instantBefore(this.now(), until);
   }

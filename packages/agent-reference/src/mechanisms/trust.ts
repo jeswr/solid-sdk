@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
@@ -5,9 +6,7 @@
 /**
  * The local trust store: PINNED verification material plus SCOPED source-authority rules.
  *
- * Local keys come from reviewed setup or from a principal's signed approval of
- * independently resolved actor material. An inbound message alone cannot add or
- * replace an entry. Each key has exactly ONE role (actor, party, issuer);
+ * Local keys come from reviewed setup. Each key has exactly ONE role (actor, party, issuer);
  * a party key cannot sign messages as an actor and an actor key cannot sign a mandate.
  *
  * Source authority (A7) is a separate question from key attribution: a rule accepts a
@@ -185,7 +184,6 @@ export function timestampRecordKeyDelegations(data: TrustStoreData, at: string):
 
 export class TrustStore {
   private readonly byKid = new Map<string, PinnedKey>();
-  private readonly approvedActors = new Map<string, PinnedKey>();
   private readonly recordScopes = new Map<string, z.infer<typeof recordDelegation>>();
   private readonly blockedKids: ReadonlySet<string>;
   private readonly windowed: boolean;
@@ -253,7 +251,6 @@ export class TrustStore {
   withReceipts(receivedAt: (digest: string) => string | undefined): TrustStore {
     const view = new TrustStore(this.data);
     for (const [kid, key] of this.byKid) view.byKid.set(kid, key);
-    for (const [kid, key] of this.approvedActors) view.approvedActors.set(kid, key);
     for (const [kid, scope] of this.recordScopes) view.recordScopes.set(kid, scope);
     view.receivedAt = receivedAt;
     return view;
@@ -261,20 +258,8 @@ export class TrustStore {
 
   private receivedAt?: (digest: string) => string | undefined;
 
-  /** Add a human-approved discovery key to this runtime's private trust view. */
-  async pinApprovedActor(value: PinnedKey): Promise<void> {
-    if (this.byKid.has(value.kid) || this.keyBlocked(value.kid)) return;
-    const key = pinnedKeySchema.parse(value);
-    if (key.role !== "actor" || key.validFrom === undefined || !(await checkPinnedRecord(key)))
-      throw new Error("Invalid approved actor key");
-    this.byKid.set(key.kid, key);
-    this.approvedActors.set(key.kid, key);
-  }
-
   receiptTime(digest: string, now: string): string {
-    return (
-      (this.windowed || this.approvedActors.size ? this.receivedAt?.(digest) : undefined) ?? now
-    );
+    return (this.windowed ? this.receivedAt?.(digest) : undefined) ?? now;
   }
 
   allowsKeyAt(kid: string, at: string): boolean {
@@ -355,9 +340,7 @@ export class TrustStore {
 
   keysFor(subject: Iri, role: KeyRole, at = new Date().toISOString()): PinnedKey[] {
     const resolve = this.resolver(role, undefined, at);
-    return [...this.data.keys, ...this.approvedActors.values()].filter(
-      (key) => key.subject === subject && resolve(key.kid),
-    );
+    return this.data.keys.filter((key) => key.subject === subject && resolve(key.kid));
   }
 
   actorEndpoints(actor: Iri, at = new Date().toISOString()): readonly string[] {

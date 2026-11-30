@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
@@ -480,6 +481,7 @@ export class InboundGate {
       verified: (key: PinnedKey) => void;
       charge: (message: AnyMessage, kid?: string) => boolean;
     },
+    approvedKey?: PinnedKey,
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
@@ -497,6 +499,9 @@ export class InboundGate {
     const selectsDiscovery = (configuration: unknown) =>
       typeof configuration === "string" &&
       (configuration === CONFIG_WEBID || configuration === directory?.configuration);
+    const resolveApproved = approvedKey && this.deps.trust.actorResolver(at, () => approvedKey);
+    const retryKey = (kid: string) =>
+      kid === approvedKey?.kid ? resolveApproved?.(kid) : undefined;
 
     let graphMessage: AnyMessage | undefined;
     let webId: Awaited<ReturnType<NonNullable<GateContext["webId"]>["resolve"]>>;
@@ -512,35 +517,41 @@ export class InboundGate {
         config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
           ? "data-integrity"
           : "jws";
-      // Brief 26b resolver seam, on the document path: the declared kid is a routing hint
-      // only; the fetched WebID key must still verify the exact signed document below.
-      const hint = declared.signed && suite === "jws" ? declaredJwsKid(wire) : undefined;
-      if (hint && directory?.resolveDeclared) {
-        if (selectsDiscovery(declared.configuration) && rate?.allowDiscovery?.() === false)
-          return INBOUND_RATE_REFUSAL;
-        webId = await directory.resolveDeclared(declared.configuration, hint);
-      }
-      if (webId && !webId.ok)
-        return {
-          ok: false,
-          reason: webId.reason,
-          detail:
-            "The resolved identity document does not match the independently signed key commitment.",
-          extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
+      const verify = (resolve: (id: string) => PinnedKey | undefined) =>
+        verifyMessagePacket(wire, {
+          suite,
+          resolve,
+          unsigned: !declared.signed,
+          limits: nativeDocumentLimits(limits),
+        });
+      let resolve = (id: string) => retryKey(id.replace(/^urn:awp:key:/, ""));
+      let fetched: PinnedKey | undefined;
+      let checked = approvedKey && declared.signed ? await verify(resolve) : undefined;
+      if (!checked?.ok) {
+        // The declared kid is a discovery hint. The resolved key must verify the exact document.
+        const hint = declared.signed && suite === "jws" ? declaredJwsKid(wire) : undefined;
+        if (hint && directory?.resolveDeclared) {
+          if (selectsDiscovery(declared.configuration) && rate?.allowDiscovery?.() === false)
+            return INBOUND_RATE_REFUSAL;
+          webId = await directory.resolveDeclared(declared.configuration, hint);
+        }
+        if (webId && !webId.ok)
+          return {
+            ok: false,
+            reason: webId.reason,
+            detail:
+              "The resolved identity document does not match the independently signed key commitment.",
+            extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
+          };
+        fetched = webId?.key;
+        const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), at);
+        const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
+        resolve = (id) => {
+          const kid = id.replace(/^urn:awp:key:/, "");
+          return !fetched || kid === fetched.kid ? actorKey(kid) : undefined;
         };
-      const fetched = webId?.ok ? webId.key : undefined;
-      const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), at);
-      const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
-      const resolve = (id: string) => {
-        const kid = id.replace(/^urn:awp:key:/, "");
-        return !fetched || kid === fetched.kid ? actorKey(kid) : undefined;
-      };
-      const checked = await verifyMessagePacket(wire, {
-        suite,
-        resolve,
-        unsigned: !declared.signed,
-        limits: nativeDocumentLimits(limits),
-      });
+        checked = await verify(resolve);
+      }
       if (!checked.ok) {
         if (
           declared.signed &&
@@ -594,35 +605,35 @@ export class InboundGate {
         ],
       };
     } else if (w.format === "awp-jws-compact/0.1" && typeof w.jws === "string") {
-      // Brief 26b resolver seam: selected WebID exchanges verify with fetched profile material.
-      if (directory && rate?.allowDiscovery?.() === false) {
-        // A local proof can only establish possession. Selected identity discovery still
-        // needs a current register and profile, so refuse before contacting the directory.
-        if (Buffer.byteLength(w.jws) > limits.maxEnvelopeBytes) return INBOUND_RATE_REFUSAL;
-        try {
-          if (selectsDiscovery(decodeJwt(w.jws).configuration)) return INBOUND_RATE_REFUSAL;
-        } catch {
-          return INBOUND_RATE_REFUSAL;
+      const jws = w.jws;
+      const verify = (resolve: (kid: string) => PinnedKey | undefined) =>
+        verifyCompact(jws, { resolve, typ: TYP.message, allowedAlgs: ["EdDSA", "ES256"], limits });
+      let fetched: PinnedKey | undefined;
+      let v = approvedKey ? await verify(retryKey) : undefined;
+      if (v?.outcome !== "valid") {
+        if (directory && rate?.allowDiscovery?.() === false) {
+          // Selected discovery needs a current register and profile even with a known local key.
+          if (Buffer.byteLength(jws) > limits.maxEnvelopeBytes) return INBOUND_RATE_REFUSAL;
+          try {
+            if (selectsDiscovery(decodeJwt(jws).configuration)) return INBOUND_RATE_REFUSAL;
+          } catch {
+            return INBOUND_RATE_REFUSAL;
+          }
         }
+        webId = await directory?.resolve(jws);
+        if (webId && !webId.ok)
+          return {
+            ok: false,
+            reason: webId.reason,
+            detail:
+              "The resolved identity document does not match the independently signed key commitment.",
+            extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
+          };
+        fetched = webId?.key;
+        const keyAt = this.deps.trust.receiptTime(digestBytes(jws), at);
+        const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
+        v = await verify((kid) => (!fetched || kid === fetched.kid ? actorKey(kid) : undefined));
       }
-      webId = await directory?.resolve(w.jws);
-      if (webId && !webId.ok)
-        return {
-          ok: false,
-          reason: webId.reason,
-          detail:
-            "The resolved identity document does not match the independently signed key commitment.",
-          extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
-        };
-      const webIdKey = webId?.ok ? webId.key : undefined;
-      const keyAt = this.deps.trust.receiptTime(digestBytes(w.jws), at);
-      const actorKey = this.deps.trust.actorResolver(keyAt, () => webIdKey);
-      const v = await verifyCompact(w.jws, {
-        resolve: (kid) => (!webIdKey || kid === webIdKey.kid ? actorKey(kid) : undefined),
-        typ: TYP.message,
-        allowedAlgs: ["EdDSA", "ES256"],
-        limits,
-      });
       verification = {
         type: "verification",
         protectedObject: v.digest,
@@ -652,7 +663,7 @@ export class InboundGate {
         };
       }
       rate?.verified(v.pinned);
-      if (v.pinned === webIdKey) fetchedKey = v.pinned;
+      if (v.pinned === fetched) fetchedKey = v.pinned;
       payload = v.payload;
       signedBy = { subject: v.pinned.subject, party: v.pinned.party, alg: v.alg, kid: v.kid };
     } else if (w.format === "awp-unsigned-json/0.1" && typeof w.payload === "string") {

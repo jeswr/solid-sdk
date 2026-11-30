@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
@@ -261,7 +262,7 @@ export interface RuntimeState {
       releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
     }
   >;
-  agreements: Record<Iri, Agreement>;
+  agreements: Record<Iri, Agreement & { readonly crossingEligible?: boolean }>;
   /** Operation-scoped state; owned entries wrap their JSON as { owner, value }. Legacy/shared entries stay unowned. */
   domain: Record<string, Json>;
   /** Owner revocations of mandates (by id + version, and digest). Never dropped. */
