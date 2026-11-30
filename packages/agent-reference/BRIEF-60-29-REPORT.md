@@ -1027,3 +1027,243 @@ after each run.
 
 The full workspace gate invokes the trace-generating package build and was skipped
 under the brief's build restriction.
+
+## Input records (60-29g)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g) -->
+
+The holder now records which input records each population rule read. It groups records
+that occur together in every recorded population evaluation and counts distinct people
+with unknown, non-excluded records. Rule IDs, datasets and unrelated metadata leave
+record identity unchanged. Dependencies share the same input records as their callers.
+Sum, count, min, max and scaling decompose over record groups and share one check.
+
+A subject release records the subject's inputs as known. A relied-on co-consent can cover
+current records of kinds the candidate reads. A single countable co-consenter can make
+their records in that group known. A joint disclosure excludes the co-consenters and
+keeps those records unknown. The holder applies those exclusions to its other groups
+before release. It charges each relied-on co-consent once. The registry upgrade retains
+legacy releases and excludes people from older subject entries. Both grant kinds are
+refused when older population history cannot identify the individual records.
+
+The signed probes check the refusal that prevents disclosure in each sequence. The
+first subject period after a two-period total can pass while the second is refused.
+The three-person probe at minimum two likewise permits the first subject answer.
+The metadata-only population repeat passes. In the joint co-consent probe, one
+co-consent is insufficient, both permit the subject answer, and the later two-person
+population answer is refused.
+
+The independent oracle solves sum combinations by exact rational rank and enumerates
+all assignments on a six-value domain for max in mixed sum and max histories. The
+random histories use distinct actual values and include subject answers. A separate
+test shows that an allowed maximum at a known domain floor can fix individual input
+values. A sum and maximum over two equal values can also reveal both values.
+DA-16 describes these limits. The check records sets. If a dataset contains multiple
+physical copies of one logical record, the evaluator can count those copies and the
+history cannot distinguish a change in their multiplicity.
+
+### Earlier dataset-query expectations revised
+
+| Earlier test | Updated expectation |
+|---|---|
+| `requires both other consents to release one member of a three-person group at minimum three` | Both co-consents still permit the subject release. The two co-consenters are excluded and their records remain unknown. A later two-person total is refused. |
+| `checks individual rule contributors in a compound answer (allowed = false)` | A primary input read from three people and a separate input kind read from two both meet minimum two. The prior check grouped people by which input kinds they supplied. A one-person input kind still fails. |
+| `checks individual rule contributors in a compound answer (allowed = true)` and `requires the digests of the root and every dependency rule in a co-consent` | The stored-history assertions now check input record keys. Authorization and rule-digest verification are unchanged. |
+
+### Previous DA-16
+
+> - **DA-16. Mixing the two.** A *contribution* is one person's input records for one
+>   rule. It is identified by the person, the digest of the rule and a digest of the
+>   exact records that contributed to the calculation, including inputs to any rules it
+>   depends on. For each reader, across all its datasets, the holder MUST durably record
+>   the contributions that each rule counted in a population answer and its minimum.
+>   For a subject-scoped answer it MUST record the subject's contribution to every rule
+>   it evaluated. A contribution is *known* to that reader when the holder records it as
+>   released by a subject-scoped answer or as covered by a co-consent it relied on.
+>   A different rule or different input records are a different contribution.
+>
+>   A *group* is a largest set of contributions such that each recorded population rule
+>   evaluation counted all of them or counted none of them, and at least one counted
+>   them. Its minimum is the largest minimum of the evaluations that counted it. A
+>   contribution is countable if it is neither known nor from a person excluded on
+>   upgrade. The holder MUST refuse either kind of answer with `rule-not-accepted` if
+>   recording it would leave any group with an unknown contribution and fewer countable
+>   contributions than its minimum. This includes groups with no countable contributions.
+>   A group consisting entirely of known contributions satisfies the check.
+>
+>   For a population answer that combines several inputs, the holder MUST also check
+>   groups of people across the direct source inputs in that answer. A group consists of
+>   people counted by exactly the same inputs after removing known contributions. Each
+>   such group MUST contain at least the grant minimum of people who are not excluded.
+>   Before releasing a source sum, the holder MUST also compare it with each earlier sum
+>   to that reader of the same input kind and field under a different rule. If the input
+>   records differ, the holder MUST refuse with `rule-not-accepted` unless the number of
+>   non-excluded people with different input records reaches the larger of the two
+>   minima. This also applies to sums evaluated in a compound population answer.
+>
+>   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+>   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+>   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+>   it names the same holder, reader and purpose and includes the digest of every rule
+>   the answer evaluates. It MUST refuse if any of these checks fails. If the group check
+>   would otherwise refuse the answer, the holder MAY rely on co-consents to cover the
+>   remaining unknown contributions in the failing groups. A co-consent can cover only
+>   that person's contribution for a rule it names, using the records that currently
+>   contribute to that rule. The holder MUST refuse if any relied-on co-consent's terms
+>   differ from the subject consent's terms. On release, the holder MUST record as known
+>   only the co-consented contributions it relied on and spend one answer from each
+>   relied-on co-consent's cap, in the same atomic step as the release check and record.
+>   The holder MUST recheck withdrawals, expiry and caps in that step.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST likewise exclude people from a reader's minimum if the reader's legacy
+>   subject release entries identify people alone. Exclusion establishes no known
+>   contribution. The holder MUST refuse subject-scoped answers to a reader until it has
+>   population release history for that reader if the old registry lacked release
+>   history. If any earlier population release to a reader may be missing or lacks its
+>   exact contributions, the holder MUST refuse both population and subject-scoped answers
+>   to that reader.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses exact isolation of small
+>   groups. A large maximum or a total close to zero can still narrow the range of possible
+>   values. A refusal after an earlier answer can signal a small change in membership, and
+>   whether a subject query is refused can reveal that the subject belongs to a cohort
+>   close to its minimum. A refused subject-scoped request costs the reader nothing, so
+>   the reader can try different subsets of co-consents and infer which people share the
+>   group. A refusal carries no value. The holder accepts these disclosures. A family of
+>   threshold rules can map a distribution even when the contributions stay the same.
+>   The holder controls this through the rules it approves. Split registries and
+>   undetected loss of release history defeat the history check.
+>
+>   Because release history persists, a small change in who contributes or in their
+>   input records can keep a cohort unanswerable for that reader until the change reaches
+>   the minimum.
+
+### Revised DA-16
+
+> - **DA-16. Mixing the two.** An *input record* is one record of one person that a
+>   rule reads, including records read through its dependencies. For the same person
+>   and input kind, two records are the same when the fields the calculation uses
+>   are equal, including the value, unit, period or as-of instant, and validity.
+>   Rule names and unrelated record metadata do not affect identity. For each reader,
+>   across all its datasets, the holder MUST durably record the set of input records
+>   read by each rule evaluated in a population answer, with the answer's minimum.
+>   When releasing a subject-scoped answer, it MUST record the input records read
+>   by every rule in that answer as *known* to that reader.
+>
+>   A *group* is a largest set of input records such that every recorded population
+>   rule evaluation read all of them or read none of them, and at least one read them.
+>   A group's people are the distinct people among its records. Its minimum is the
+>   largest minimum of the evaluations that read it. A person is countable in a
+>   group if they have at least one record in that group that the reader does not
+>   know and the holder has not excluded that person for the reader. After recording
+>   a candidate, every group MUST have all its records known or at least its minimum
+>   of countable people. The holder MUST refuse with `rule-not-accepted` when a group
+>   fails this check, subject to the co-consent procedure below. Sum, count, min, max
+>   and scaling decompose over the record groups and use this same check.
+>
+>   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+>   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+>   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+>   it names the same holder, reader and purpose and includes the digest of every rule
+>   the answer evaluates. It MUST refuse if any of these checks fails. If the group check
+>   would otherwise refuse the answer, the holder MAY rely on co-consents that cover
+>   every unknown record in each failing group. A co-consent covers the person's current
+>   records of the input kinds read by the candidate's rules. The holder MUST refuse
+>   if any relied-on co-consent's terms differ from the subject consent's terms.
+>
+>   When the unknown records in a failing group belong to a single countable
+>   co-consenter, the holder MUST record those records as known. If the release
+>   exposes a joint value, the holder MUST exclude the relied-on co-consenters from
+>   the reader's countable people for later releases, leaving those records unknown.
+>   The holder MUST apply these exclusions when checking the other groups for this
+>   release as well. It MUST spend one answer from each relied-on co-consent's cap in
+>   the same atomic step as the release check and record. The holder MUST recheck
+>   withdrawals, expiry and caps in that step.
+>
+>   The holder MUST make this check and the record of the release in one atomic step. It
+>   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+>   consent is withdrawn.
+>
+>   A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+>   not overlap, and SHOULD change their membership only at stated times.
+>
+>   The holder MUST keep one registry for all its datasets, including issued subject
+>   grants, caps, withdrawals and release records. All services for a holder party
+>   in one process MUST use the same registry. Separate processes serving the same
+>   holder MUST share one state file under the holder's file lock. The holder MUST
+>   record each subject-scoped grant before issuing it and accept queries only under
+>   grants it has recorded. It may prune expired grants when no release record depends
+>   on them. It may bound population release history by refusing further population
+>   releases when the bound is reached, while retaining the existing records.
+>
+>   On upgrade from a registry without release history, the holder MUST exclude every
+>   person named in a recorded subject grant from every reader's population minimum.
+>   It MUST likewise exclude people from a reader's minimum if the reader's legacy
+>   subject release entries cannot identify individual input records. Exclusion establishes
+>   no known record. The holder MUST refuse subject-scoped answers to a reader until it has
+>   population release history for that reader if the old registry lacked release
+>   history. If any earlier population release to a reader may be missing or lacks its
+>   individual input records, the holder MUST refuse both population and subject-scoped answers
+>   to that reader.
+>
+>   Two readers who pool their answers can difference them. A value the reader learns
+>   elsewhere is outside the history. The group rule addresses isolation through differences
+>   in which records the answers read. Aggregate values can still constrain individual values.
+>   A sum and maximum can reveal that two values are equal and what that value is. A
+>   maximum at a known domain's minimum fixes every value read by that rule. A refusal after
+>   an earlier answer can signal a small change in membership. A subject query refusal can
+>   reveal that the subject belongs to a cohort close to its minimum. A refused subject-scoped request costs the reader nothing, so
+>   the reader can try different subsets of co-consents and infer which people share the
+>   group. A co-consent refusal can signal that the co-consenter's records changed. A refusal
+>   carries no value. The holder accepts these disclosures. A family of threshold rules can map
+>   a distribution even when the input records stay the same.
+>   The holder controls this through the rules it approves. Split registries and
+>   undetected loss of release history defeat the history check.
+>
+>   Because release history persists, a small change in who contributes or in their
+>   input records can keep a cohort unanswerable for that reader until the change reaches
+>   the minimum.
+
+### Barrier mutations
+
+Each mutation ran the signed dataset-query test file once. The source was restored
+after each run.
+
+| Mutated behavior | Example regression that failed | Failures |
+|---|---|---|
+| Key records by rule | Both orders of the renamed-rule probe | 12 |
+| Include ignored metadata in the digest | Metadata-only differences between datasets | 2 |
+| Mark joint co-consenters known | The three-person co-consent and later two-person total | 2 |
+| Allow zero-countable groups regardless of knowledge | The group containing only an excluded legacy subject | 2 |
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Package compile with `tsc -p tsconfig.build.json` and `copy-generated.mjs`, plus package typecheck and lint | Passed. The RDF pipeline reported zero failures and 215 allowlisted findings. |
+| Agent layer guard, schema export check and `git diff --check` | Passed. |
+| No-trace-change replay | Passed. Both runs preserved traces, outlines and manifest rows. Each reported 298 runs, zero disagreements and five blocked paths. |
+| Trace generation | Exited zero. The worktree's Git index was read-only, so the requested path-scoped checkout used a temporary index copy. The generated changes were restored and the published trace paths are clean. |
+| Vitest | 379 tests passed across 13 files, run one file at a time with one worker and a 2 GB heap. This included 119 signed dataset-query tests, three record-oracle tests, and the mortgage, conformance, label, JSON-LD, derivation, branch-comparison, origin-proof, catalogue, embedded-asset and browser-platform suites. |
+
+The full Turbo gate invokes the package build that regenerates traces and was skipped
+under the brief's build restriction.

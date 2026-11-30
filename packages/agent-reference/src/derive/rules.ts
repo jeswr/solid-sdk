@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
@@ -205,7 +206,7 @@ function inRulePeriod(row: unknown, period: { start: string; end: string }): boo
   return when >= periodTime(period.start) && when <= periodTime(period.end, true);
 }
 
-function inputRows(statement: Readonly<Record<string, unknown>>): unknown[] {
+export function ruleInputRows(statement: Readonly<Record<string, unknown>>): unknown[] {
   return Array.isArray(statement.monthly) ? statement.monthly : [statement];
 }
 
@@ -223,7 +224,7 @@ export function ruleInputRecords(
 ) {
   const p = rule.params;
   if (!("field" in p)) return [statement];
-  const rows = inputRows(statement);
+  const rows = ruleInputRows(statement);
   return "months" in p ? rows : rows.filter((row) => inRulePeriod(row, p.period));
 }
 
@@ -361,7 +362,7 @@ export function evaluateRule(options: {
         value = { lt: a < b, lte: a <= b, eq: a === b, gte: a >= b, gt: a > b }[p.operator];
     } else {
       const statements = get(p.input);
-      const allRows = statements?.flatMap(inputRows);
+      const allRows = statements?.flatMap(ruleInputRows);
       const rows =
         "months" in p
           ? allRows

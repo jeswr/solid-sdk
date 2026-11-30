@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
@@ -14,6 +15,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
+import type { DerivationRule } from "../src/derive/rules.js";
 import { loadCase, loadScenario, readCaseGraph } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
@@ -897,12 +899,14 @@ async function sumFixture(
     expires,
     secondInput = [],
     extraRecord,
+    extraRecords = extraRecord ? [extraRecord] : [],
     date = "2026-11-01",
   }: {
     store?: StateStore;
     expires?: number;
     secondInput?: number[];
     extraRecord?: { person: number; value: number; date?: string; validUntil?: string };
+    extraRecords?: { person: number; value: number; date?: string; validUntil?: string }[];
     date?: string;
   } = {},
 ) {
@@ -916,9 +920,8 @@ async function sumFixture(
     const claims = secondInput.includes(i)
       ? [claim, { ...claim, claimType: "research.second" }]
       : [claim];
-    if (extraRecord?.person === i) {
-      const { person: _, ...record } = extraRecord;
-      claims.push({ ...claim, ...record });
+    for (const { person, ...record } of extraRecords) {
+      if (person === i) claims.push({ ...claim, ...record });
     }
     return {
       person: person(i),
@@ -931,13 +934,18 @@ async function sumFixture(
   if (!base || !("completeness" in base.params)) throw new Error("missing aggregate rule");
   const sum = { ...base, params: base.params, template: "sum" as const };
   const subjectProtocol = { rules: [sum], rule: sum.id };
-  const populationProtocol = (cohort: number, rule = sum) => ({
+  const populationProtocol = (cohort: number, rule: DerivationRule = sum) => ({
     rules: [rule],
     rule: rule.id,
     cohort: { field: `cohort-${cohort}`, equals: true },
   });
   let nextGrant = 0;
-  async function population(cohort: number, minimumPeople = 2, service = f.service, rule = sum) {
+  async function population(
+    cohort: number,
+    minimumPeople = 2,
+    service = f.service,
+    rule: DerivationRule = sum,
+  ) {
     const protocol = populationProtocol(cohort, rule);
     const grant = await f.grant({
       id: `urn:sum-grant:${++nextGrant}`,
@@ -953,7 +961,12 @@ async function sumFixture(
       required(f.subjects[signer]),
     );
   }
-  async function subject(i: number, coConsents?: string[], service = f.service, rule = sum) {
+  async function subject(
+    i: number,
+    coConsents?: string[],
+    service = f.service,
+    rule: DerivationRule = sum,
+  ) {
     const protocol = rule === sum ? subjectProtocol : { rules: [rule], rule: rule.id };
     const grant = await service.issueSubjectGrant(
       await f.declaration({
@@ -980,7 +993,7 @@ function consentSpend(service: LocalDatasetHolder, jws: string) {
   ];
 }
 
-it("releases Sam with Alex's co-consent and durably records both contributions and caps", async () => {
+it("releases Sam with Alex's co-consent and durably records both people’s known records and caps", async () => {
   const dir = mkdtempSync(join(tmpdir(), "query-co-consent-"));
   const path = join(dir, "state.nq");
   const store = new FileStateStore(path);
@@ -1005,6 +1018,7 @@ it("releases Sam with Alex's co-consent and durably records both contributions a
       expect(consentSpend(service, alex)).toEqual({ count: 1 });
     };
     expectCommitted(f.service);
+    expectSum(await f.population(0), 30);
     expect(await f.population(1)).toEqual(ruleNotAccepted);
     store.close();
     const reopened = new FileStateStore(path);
@@ -1014,6 +1028,7 @@ it("releases Sam with Alex's co-consent and durably records both contributions a
         holderState: freshHolderState(reopened),
       });
       expectCommitted(resumed);
+      expectSum(await f.population(0, 2, resumed), 30);
       expect(await f.subject(1, undefined, resumed)).toEqual(ruleNotAccepted);
       expect(await f.population(1, 2, resumed)).toEqual(ruleNotAccepted);
     } finally {
@@ -1117,19 +1132,47 @@ it("refuses withdrawn or capped co-consents even when they are unneeded", async 
   expect(consentSpend(f.service, capped)).toEqual({ count: 1 });
 });
 
-it("requires both other consents to release one member of a three-person group at minimum three", async () => {
-  const f = await sumFixture([[0, 1, 2]]);
+it("uses both co-consents for a three-person group and refuses to split their joint value", async () => {
+  const f = await sumFixture([
+    [0, 1, 2],
+    [0, 1],
+  ]);
   expectSum(await f.population(0, 3), 60);
   const alex = await f.sumConsent(1);
   const kim = await f.sumConsent(2);
   expect(await f.subject(0, [alex])).toEqual(ruleNotAccepted);
   expect(consentSpend(f.service, alex)).toBeUndefined();
   expectSum(await f.subject(0, [alex, kim]), 10);
-  expect(
-    f.options.holderState.load().readers["urn:reader"]?.known.map(({ person }) => person),
-  ).toEqual([person(0), person(1), person(2)]);
+  expect(f.options.holderState.load().readers["urn:reader"]).toMatchObject({
+    known: [expect.objectContaining({ person: person(0) })],
+    excludedPeople: [person(1), person(2)],
+  });
   expect(consentSpend(f.service, alex)).toEqual({ count: 1 });
   expect(consentSpend(f.service, kim)).toEqual({ count: 1 });
+  expect(await f.population(1)).toEqual(ruleNotAccepted);
+});
+
+it("checks other groups before committing joint co-consenter exclusions", async () => {
+  const f = await sumFixture(
+    [
+      [0, 1, 2],
+      [1, 2, 3],
+    ],
+    { secondInput: [1, 2, 3] },
+  );
+  const secondary = {
+    ...f.sum,
+    id: "urn:secondary-sum",
+    params: { ...f.sum.params, input: "research.second" },
+  };
+  expectSum(await f.population(0, 3), 60);
+  expectSum(await f.population(1, 2, f.service, secondary), 90);
+  const alex = await f.sumConsent(1);
+  const kim = await f.sumConsent(2);
+  expect(await f.subject(0, [alex, kim])).toEqual(ruleNotAccepted);
+  expect(consentSpend(f.service, alex)).toBeUndefined();
+  expect(consentSpend(f.service, kim)).toBeUndefined();
+  expect(f.options.holderState.load().readers["urn:reader"]).toMatchObject({ known: [] });
 });
 
 it("refuses a subject release if Alex withdraws their co-consent during signing", async () => {
@@ -1193,7 +1236,7 @@ it("leaves a co-consent unspent if another release makes it unnecessary during s
 it("requires the digests of the root and every dependency rule in a co-consent", async () => {
   const f = await sumFixture([[0, 1]]);
   expectSum(await f.population(0), 30);
-  const sum = required(f.populationProtocol(0).rules[0]);
+  const sum = f.sum;
   const ratio = {
     id: "urn:co-consent-ratio",
     output: "research.ratio",
@@ -1217,11 +1260,11 @@ it("requires the digests of the root and every dependency rule in a co-consent",
     f.options.holderState
       .load()
       .readers["urn:reader"]?.known.filter(({ person: contributor }) => contributor === person(1))
-      .map(({ rule }) => rule),
-  ).toEqual([digestOf(sum)]);
+      .map(({ kind }) => kind),
+  ).toEqual([sum.params.input]);
 });
 
-it("records and spends only the co-consenter whose contribution clears a failing group", async () => {
+it("records and spends only the co-consenter whose records clear a failing group", async () => {
   const f = await sumFixture([
     [0, 1],
     [2, 3],
@@ -1406,15 +1449,16 @@ it("allows a below-minimum group entirely covered by subject answers", async () 
 });
 
 it.each([
-  { secondInput: [0, 1], allowed: false },
-  { secondInput: [0, 1, 2], allowed: true },
-])("checks individual rule contributors in a compound answer (allowed = $allowed)", async ({
+  { secondInput: [0], value: undefined },
+  { secondInput: [0, 1], value: 2 },
+  { secondInput: [0, 1, 2], value: 1 },
+])("checks each rule's input records in a compound answer (value = $value)", async ({
   secondInput,
-  allowed,
+  value,
 }) => {
   const f = await sumFixture([[0, 1, 2]], { secondInput });
   const primary = f.populationProtocol(0);
-  const sum = required(primary.rules[0]);
+  const sum = f.sum;
   const second = {
     ...sum,
     id: "urn:second-sum",
@@ -1439,26 +1483,25 @@ it.each([
   };
   const grant = await f.grant({ id: "urn:compound-grant", protocol: [protocol], minimumPeople: 2 });
   const answer = await f.service.query(await f.request({ grant, protocol }));
-  if (allowed) {
-    expectSum(answer, 1);
+  if (value !== undefined) {
+    expectSum(answer, value);
     const releases = required(f.options.holderState.load().readers["urn:reader"]);
     expect(releases.populations).toHaveLength(1);
     const recorded = required(releases.populations[0]);
     expect(recorded.minimumPeople).toBe(2);
-    expect(
-      recorded.rules.map(({ contributions }) =>
-        contributions.map(({ person, rule }) => ({ person, rule })),
-      ),
-    ).toEqual(
-      [protocol.rules[2], sum, second].map((rule) =>
-        [0, 1, 2].map((i) => ({ person: person(i), rule: digestOf(rule) })),
-      ),
-    );
-    expect(
-      recorded.rules
-        .flatMap(({ contributions }) => contributions)
-        .every(({ records }) => /^sha-256:[a-f0-9]{64}$/.test(records)),
-    ).toBe(true);
+    const [root, first, other] = recorded.rules.map(({ records }) => records);
+    const primaryInputs = [0, 1, 2].map((i) => ({
+      person: person(i),
+      kind: sum.params.input,
+      digest: expect.stringMatching(/^sha-256:[a-f0-9]{64}$/),
+    }));
+    const secondInputs = secondInput.map((i) => ({
+      ...required(primaryInputs[i]),
+      kind: second.params.input,
+    }));
+    expect(first).toEqual(primaryInputs);
+    expect(other).toEqual(secondInputs);
+    expect(root).toEqual([...required(first), ...required(other)]);
   } else {
     expect(answer).toEqual(ruleNotAccepted);
     expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
@@ -1494,6 +1537,190 @@ it("refuses January–February after January when only A added a record", async 
   expectSum(await f.population(0, 2, control, throughFebruary), 37);
 });
 
+function periodRule(
+  base: Awaited<ReturnType<typeof sumFixture>>["sum"],
+  start: string,
+  end: string,
+  template: "sum" | "count" | "max" = "sum",
+): Extract<DerivationRule, { params: { completeness: string } }> {
+  return {
+    ...base,
+    id: `urn:${template}:${start}:${end}`,
+    template,
+    params: { ...base.params, period: { start, end } },
+  };
+}
+
+it.each([
+  "population-first",
+  "subject-first",
+] as const)("shares input records across a renamed rule (%s)", async (order) => {
+  const f = await sumFixture([[0, 1]]);
+  const renamed = { ...f.sum, id: "urn:renamed-sum", output: "research.renamed" };
+  if (order === "population-first") {
+    expectSum(await f.population(0), 30);
+    expect(await f.subject(0, undefined, f.service, renamed)).toEqual(ruleNotAccepted);
+    expect(await f.subject(0)).toEqual(ruleNotAccepted);
+  } else {
+    expectSum(await f.subject(0, undefined, f.service, renamed), 10);
+    expect(await f.population(0)).toEqual(ruleNotAccepted);
+  }
+});
+
+it.each([
+  2, 3,
+])("protects a three-person total against renamed subject rules at minimum %i", async (minimum) => {
+  const f = await sumFixture([[0, 1, 2]]);
+  const renamed = { ...f.sum, id: "urn:renamed-sum" };
+  expectSum(await f.population(0, minimum), 60);
+  const first = await f.subject(2, undefined, f.service, renamed);
+  if (minimum === 2) expectSum(first, 30);
+  else expect(first).toEqual(ruleNotAccepted);
+  expect(await f.subject(1, undefined, f.service, renamed)).toEqual(ruleNotAccepted);
+});
+
+it("refuses the second subject period after a January–February population total", async () => {
+  const f = await sumFixture([[0, 1]], {
+    date: "2026-01-01",
+    extraRecords: [
+      { person: 0, date: "2026-02-01", value: 5 },
+      { person: 1, date: "2026-02-01", value: 6 },
+    ],
+  });
+  const { service } = f;
+  const january = periodRule(f.sum, "2026-01", "2026-01");
+  const february = periodRule(f.sum, "2026-02", "2026-02");
+  const both = periodRule(f.sum, "2026-01", "2026-02");
+  expectSum(await f.population(0, 2, service, both), 41);
+  expectSum(await f.subject(0, undefined, service, january), 10);
+  expect(await f.subject(0, undefined, service, february)).toEqual(ruleNotAccepted);
+});
+
+it.each([
+  false,
+  true,
+])("refuses the third-period sum (direct February comparison = %s)", async (direct) => {
+  const f = await sumFixture([[0, 1]], {
+    date: "2026-01-01",
+    extraRecords: [
+      { person: 0, date: "2026-02-01", value: 5 },
+      { person: 1, date: "2026-02-01", value: 6 },
+      { person: 0, date: "2026-03-01", value: 7 },
+    ],
+  });
+  const { service } = f;
+  const january = periodRule(f.sum, "2026-01", "2026-01");
+  const february = periodRule(f.sum, "2026-02", "2026-02");
+  const janFeb = periodRule(f.sum, "2026-01", "2026-02");
+  const febMar = periodRule(f.sum, "2026-02", "2026-03");
+  if (direct) expectSum(await f.population(0, 2, service, february), 11);
+  else {
+    expectSum(await f.population(0, 2, service, january), 30);
+    expectSum(await f.population(0, 2, service, janFeb), 41);
+  }
+  expect(await f.population(0, 2, service, febMar)).toEqual(ruleNotAccepted);
+  const control = new LocalDatasetHolder({
+    ...service.options,
+    holderState: freshHolderState(new MemoryStateStore()),
+  });
+  expectSum(await f.population(0, 2, control, febMar), 18);
+});
+
+it.each([
+  "count",
+  "max",
+] as const)("applies record grouping to a two-period %s", async (template) => {
+  const f = await sumFixture([[0, 1]], {
+    date: "2026-01-01",
+    extraRecord: { person: 0, value: 50, date: "2026-02-01" },
+  });
+  const january = periodRule(f.sum, "2026-01", "2026-01", template);
+  const both = periodRule(f.sum, "2026-01", "2026-02", template);
+  const candidate =
+    template === "count"
+      ? {
+          ...both,
+          params: { ...f.sum.params, period: { start: "2026-01", end: "2026-02" }, field: "note" },
+        }
+      : both;
+  expectSum(await f.population(0, 2, f.service, january), template === "count" ? 2 : 20);
+  expect(await f.population(0, 2, f.service, candidate)).toEqual(ruleNotAccepted);
+});
+
+it("matches input records across datasets despite metadata changes", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const rows = structuredClone(f.options.rows) as DatasetRow[];
+  const claims = required(rows[0]).claims;
+  claims[0] = { ...required(claims[0]), id: "urn:reimported", note: "re-imported" };
+  const other = new LocalDatasetHolder({ ...f.options, rows, dataset: "urn:other-dataset" });
+  expectSum(await f.population(0), 30);
+  expect(await f.subject(0)).toEqual(ruleNotAccepted);
+  expect(await f.subject(0, undefined, other)).toEqual(ruleNotAccepted);
+  expectSum(await f.population(0, 2, other), 30);
+});
+
+it("matches monthly input records across overlapping rules and claim packaging", async () => {
+  const f = await sumFixture([[0, 1]], { date: "2026-01-01" });
+  const rows = f.options.rows.map(({ person, labels }, index) => ({
+    person,
+    labels,
+    claims: [
+      {
+        claimType: f.sum.params.input,
+        monthly: [
+          { month: "2026-01", value: 10 * (index + 1), note: "first import" },
+          { month: "2026-02", value: 5 + index, note: "second import" },
+        ],
+      },
+    ],
+  }));
+  const january = periodRule(f.sum, "2026-01", "2026-01");
+  const february = periodRule(f.sum, "2026-02", "2026-02");
+  const both = periodRule(f.sum, "2026-01", "2026-02");
+  const service = new LocalDatasetHolder({ ...f.options, rows });
+  const other = new LocalDatasetHolder({
+    ...f.options,
+    dataset: "urn:unpacked",
+    rows: rows.map(({ person, labels, claims }) => ({
+      person,
+      labels,
+      claims: claims.flatMap(({ claimType, monthly }) =>
+        monthly.map(({ month, value }) => ({ claimType, month, value })),
+      ),
+    })),
+  });
+  expectSum(await f.population(0, 2, service, both), 41);
+  expectSum(await f.subject(0, undefined, other, january), 10);
+  expect(await f.subject(0, undefined, other, february)).toEqual(ruleNotAccepted);
+});
+
+it("refuses a release when one person adds a record and only another person's metadata changes", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const rows = structuredClone(f.options.rows) as DatasetRow[];
+  const first = required(rows[0]).claims;
+  const second = required(rows[1]).claims;
+  first.push({ ...required(first[0]), date: "2026-11-02", value: 7 });
+  second[0] = { ...required(second[0]), note: "re-imported" };
+  const other = new LocalDatasetHolder({ ...f.options, rows, dataset: "urn:other-dataset" });
+  expectSum(await f.population(0), 30);
+  expect(await f.population(0, 2, other)).toEqual(ruleNotAccepted);
+});
+
+it("uses the current records of a co-consenter for the input kind named by the candidate rule", async () => {
+  const f = await sumFixture([[0, 1]], {
+    date: "2026-01-01",
+    extraRecord: { person: 1, value: 6, date: "2026-02-01" },
+  });
+  const january = periodRule(f.sum, "2026-01", "2026-01");
+  const both = periodRule(f.sum, "2026-01", "2026-02");
+  expectSum(await f.population(0, 2, f.service, both), 36);
+  const alex = await f.sumConsent(1, { rules: [digestOf(january)] });
+  expectSum(await f.subject(0, [alex], f.service, january), 10);
+  expect(f.options.holderState.load().readers["urn:reader"]?.known).toHaveLength(3);
+  expect(consentSpend(f.service, alex)).toEqual({ count: 1 });
+  expectSum(await f.population(0, 2, f.service, both), 36);
+});
+
 it("refuses a 37-to-30 repeat when C loses a record and both people still contribute", async () => {
   const f = await sumFixture([[0, 1]], {
     extraRecord: { person: 1, value: 7, validUntil: "2026-11-14T00:00:00Z" },
@@ -1508,7 +1735,7 @@ it("refuses a 37-to-30 repeat when C loses a record and both people still contri
   expectSum(await f.population(0, 2, control), 30);
 });
 
-it("keeps a subject contribution known under X and protects the same person's Y records", async () => {
+it("keeps X input records known and protects the same person's Y records", async () => {
   const f = await sumFixture(
     [
       [0, 1, 2],
@@ -1534,7 +1761,7 @@ it("allows a population group known under X and protects Y after an X co-consent
   expect(await f.subject(0, undefined, f.service, y)).toEqual(ruleNotAccepted);
 });
 
-it("refuses a co-consent when the person's current inputs differ from their recorded atom", async () => {
+it("refuses a co-consent when the person's current inputs differ from their recorded inputs", async () => {
   const f = await sumFixture(
     [
       [0, 1, 2],
@@ -1567,7 +1794,7 @@ it("excludes C from the minimum and refuses a nested group with only that legacy
   expect(await f.population(1)).toEqual(ruleNotAccepted);
 });
 
-it("preserves old population releases and refuses queries with their incomplete contribution history", async () => {
+it("preserves old population releases and refuses queries with their incomplete record history", async () => {
   const f = await sumFixture([[0, 1]]);
   const store = f.options.holderState.store;
   const state = store.load();
@@ -1585,6 +1812,41 @@ it("preserves old population releases and refuses queries with their incomplete 
     known: [],
     legacySubjects: [person(0)],
     legacyPopulations: old,
+  });
+});
+
+it("preserves rule-era history and refuses both grants when it cannot recover individual records", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const consent = await f.sumConsent(0);
+  const grant = await f.service.issueSubjectGrant(
+    await f.declaration({ protocol: [{ rules: [f.sum], rule: f.sum.id }], consent }),
+  );
+  const store = f.options.holderState.store;
+  const state = store.load();
+  const registry = f.options.holderState.load(state);
+  const legacy = { person: person(0), rule: digestOf(f.sum), records: digestOf([10]) };
+  const old = [{ minimumPeople: 2, rules: [{ contributions: [legacy] }] }];
+  state.domain["dataset-holder:urn:holder"] = {
+    ...registry,
+    version: 3,
+    readers: { "urn:reader": { known: [legacy], populations: old } },
+  };
+  store.save(state);
+  expect(await f.population(0)).toEqual(ruleNotAccepted);
+  expect(await f.query({ grant, protocol: { rules: [f.sum], rule: f.sum.id } })).toEqual(
+    ruleNotAccepted,
+  );
+  expect(f.options.holderState.load()).toMatchObject({
+    version: 4,
+    grants: registry.grants,
+    readers: {
+      "urn:reader": {
+        known: [],
+        legacySubjects: [person(0)],
+        legacyPopulations: old,
+        legacyKnown: [legacy],
+      },
+    },
   });
 });
 

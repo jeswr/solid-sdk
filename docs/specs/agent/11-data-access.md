@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b) -->
@@ -101,7 +102,7 @@ request-admission failures for either kind.
   whose records contribute to the calculation after applying the rule's input-kind,
   period and validity checks. A population grant MUST NOT name a subject, and its
   minimum MUST NOT be set below two by any party. The holder MUST also apply the
-  contribution checks in DA-16 and recheck the grant's expiry immediately before
+  input-record checks in DA-16 and recheck the grant's expiry immediately before
   recording a release.
 - **DA-12. Subject-scoped grant.** A subject-scoped grant lets a named reader ask a
   source about one named subject whom the source holds records about. It names the
@@ -140,48 +141,45 @@ request-admission failures for either kind.
   stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
   outside the consent's own purpose or sharing beyond the reader. The source's signature
   covers the terms (DER-22).
-- **DA-16. Mixing the two.** A *contribution* is one person's input records for one
-  rule. It is identified by the person, the digest of the rule and a digest of the
-  exact records that contributed to the calculation, including inputs to any rules it
-  depends on. For each reader, across all its datasets, the holder MUST durably record
-  the contributions that each rule counted in a population answer and its minimum.
-  For a subject-scoped answer it MUST record the subject's contribution to every rule
-  it evaluated. A contribution is *known* to that reader when the holder records it as
-  released by a subject-scoped answer or as covered by a co-consent it relied on.
-  A different rule or different input records are a different contribution.
+- **DA-16. Mixing the two.** An *input record* is one record of one person that a
+  rule reads, including records read through its dependencies. For the same person
+  and input kind, two records are the same when the fields the calculation uses
+  are equal, including the value, unit, period or as-of instant, and validity.
+  Rule names and unrelated record metadata do not affect identity. For each reader,
+  across all its datasets, the holder MUST durably record the set of input records
+  read by each rule evaluated in a population answer, with the answer's minimum.
+  When releasing a subject-scoped answer, it MUST record the input records read
+  by every rule in that answer as *known* to that reader.
 
-  A *group* is a largest set of contributions such that each recorded population rule
-  evaluation counted all of them or counted none of them, and at least one counted
-  them. Its minimum is the largest minimum of the evaluations that counted it. A
-  contribution is countable if it is neither known nor from a person excluded on
-  upgrade. The holder MUST refuse either kind of answer with `rule-not-accepted` if
-  recording it would leave any group with an unknown contribution and fewer countable
-  contributions than its minimum. This includes groups with no countable contributions.
-  A group consisting entirely of known contributions satisfies the check.
-
-  For a population answer that combines several inputs, the holder MUST also check
-  groups of people across the direct source inputs in that answer. A group consists of
-  people counted by exactly the same inputs after removing known contributions. Each
-  such group MUST contain at least the grant minimum of people who are not excluded.
-  Before releasing a source sum, the holder MUST also compare it with each earlier sum
-  to that reader of the same input kind and field under a different rule. If the input
-  records differ, the holder MUST refuse with `rule-not-accepted` unless the number of
-  non-excluded people with different input records reaches the larger of the two
-  minima. This also applies to sums evaluated in a compound population answer.
+  A *group* is a largest set of input records such that every recorded population
+  rule evaluation read all of them or read none of them, and at least one read them.
+  A group's people are the distinct people among its records. Its minimum is the
+  largest minimum of the evaluations that read it. A person is countable in a
+  group if they have at least one record in that group that the reader does not
+  know and the holder has not excluded that person for the reader. After recording
+  a candidate, every group MUST have all its records known or at least its minimum
+  of countable people. The holder MUST refuse with `rule-not-accepted` when a group
+  fails this check, subject to the co-consent procedure below. Sum, count, min, max
+  and scaling decompose over the record groups and use this same check.
 
   A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
   the query's subject. Each co-consent is a consent statement as in DA-14 and requires
   no separate grant. The holder MUST verify every co-consent as in DA-14, including that
   it names the same holder, reader and purpose and includes the digest of every rule
   the answer evaluates. It MUST refuse if any of these checks fails. If the group check
-  would otherwise refuse the answer, the holder MAY rely on co-consents to cover the
-  remaining unknown contributions in the failing groups. A co-consent can cover only
-  that person's contribution for a rule it names, using the records that currently
-  contribute to that rule. The holder MUST refuse if any relied-on co-consent's terms
-  differ from the subject consent's terms. On release, the holder MUST record as known
-  only the co-consented contributions it relied on and spend one answer from each
-  relied-on co-consent's cap, in the same atomic step as the release check and record.
-  The holder MUST recheck withdrawals, expiry and caps in that step.
+  would otherwise refuse the answer, the holder MAY rely on co-consents that cover
+  every unknown record in each failing group. A co-consent covers the person's current
+  records of the input kinds read by the candidate's rules. The holder MUST refuse
+  if any relied-on co-consent's terms differ from the subject consent's terms.
+
+  When the unknown records in a failing group belong to a single countable
+  co-consenter, the holder MUST record those records as known. If the release
+  exposes a joint value, the holder MUST exclude the relied-on co-consenters from
+  the reader's countable people for later releases, leaving those records unknown.
+  The holder MUST apply these exclusions when checking the other groups for this
+  release as well. It MUST spend one answer from each relied-on co-consent's cap in
+  the same atomic step as the release check and record. The holder MUST recheck
+  withdrawals, expiry and caps in that step.
 
   The holder MUST make this check and the record of the release in one atomic step. It
   MUST NOT remove a release record, including after a grant expires, a cap is spent or a
@@ -202,22 +200,24 @@ request-admission failures for either kind.
   On upgrade from a registry without release history, the holder MUST exclude every
   person named in a recorded subject grant from every reader's population minimum.
   It MUST likewise exclude people from a reader's minimum if the reader's legacy
-  subject release entries identify people alone. Exclusion establishes no known
-  contribution. The holder MUST refuse subject-scoped answers to a reader until it has
+  subject release entries cannot identify individual input records. Exclusion establishes
+  no known record. The holder MUST refuse subject-scoped answers to a reader until it has
   population release history for that reader if the old registry lacked release
   history. If any earlier population release to a reader may be missing or lacks its
-  exact contributions, the holder MUST refuse both population and subject-scoped answers
+  individual input records, the holder MUST refuse both population and subject-scoped answers
   to that reader.
 
   Two readers who pool their answers can difference them. A value the reader learns
-  elsewhere is outside the history. The group rule addresses exact isolation of small
-  groups. A large maximum or a total close to zero can still narrow the range of possible
-  values. A refusal after an earlier answer can signal a small change in membership, and
-  whether a subject query is refused can reveal that the subject belongs to a cohort
-  close to its minimum. A refused subject-scoped request costs the reader nothing, so
+  elsewhere is outside the history. The group rule addresses isolation through differences
+  in which records the answers read. Aggregate values can still constrain individual values.
+  A sum and maximum can reveal that two values are equal and what that value is. A
+  maximum at a known domain's minimum fixes every value read by that rule. A refusal after
+  an earlier answer can signal a small change in membership. A subject query refusal can
+  reveal that the subject belongs to a cohort close to its minimum. A refused subject-scoped request costs the reader nothing, so
   the reader can try different subsets of co-consents and infer which people share the
-  group. A refusal carries no value. The holder accepts these disclosures. A family of
-  threshold rules can map a distribution even when the contributions stay the same.
+  group. A co-consent refusal can signal that the co-consenter's records changed. A refusal
+  carries no value. The holder accepts these disclosures. A family of threshold rules can map
+  a distribution even when the input records stay the same.
   The holder controls this through the rules it approves. Split registries and
   undetected loss of release history defeat the history check.
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d)
 import { expect, it } from "vitest";
@@ -6,59 +7,66 @@ import { releaseAllowed } from "../src/mechanisms/dataset-query.js";
 
 type History = Parameters<typeof releaseAllowed>[0];
 type Candidate = Parameters<typeof releaseAllowed>[1];
-type Contribution = History["known"][number];
-type Atom = { contribution: Contribution };
-const keyOf = (entry: Contribution) => digestOf([entry.person, entry.rule, entry.records]);
+type InputRecord = History["known"][number];
+type RecordValue = { person: string; kind: string; period: number; value: number };
+type Evaluation = { aggregate: "sum" | "max"; reads: number[]; minimum: number };
+type Observation = { known: number[] } | { evaluations: Evaluation[] };
 
-function atom(person: string, rule: string, value: number): Atom {
-  return { contribution: { person, rule: digestOf(rule), records: digestOf([{ value }]) } };
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Missing record or fixture value");
+  return value;
 }
 
-function population(sets: Atom[][], minimumPeople: number) {
-  return {
-    rules: sets.map((set) => ({ contributions: set.map(({ contribution }) => contribution) })),
-    minimumPeople,
-  };
+function holderRecord({ person, kind, period, value }: RecordValue): InputRecord {
+  return { person, kind, digest: digestOf({ period, value }) };
 }
 
-// Eliminate using exact integers. Scaling by a nonzero pivot preserves rank over Q.
+function candidateFor(universe: RecordValue[], observation: Observation): Candidate {
+  const records = (reads: number[]) =>
+    reads.map((index) => holderRecord(required(universe[index])));
+  return "known" in observation
+    ? { known: records(observation.known) }
+    : {
+        minimumPeople: required(observation.evaluations[0]).minimum,
+        rules: observation.evaluations.map(({ reads }) => ({ records: records(reads) })),
+      };
+}
+
+// Integer elimination preserves rank over the rationals without roundoff.
 function rationalRank(matrix: bigint[][]): number {
   let rank = 0;
   const width = matrix[0]?.length ?? 0;
   for (let col = 0; col < width && rank < matrix.length; col++) {
     const pivotIndex = matrix.findIndex((row, index) => index >= rank && row[col] !== 0n);
     if (pivotIndex === -1) continue;
-    const pivot = matrix[pivotIndex]!;
-    matrix[pivotIndex] = matrix[rank]!;
+    const pivot = required(matrix[pivotIndex]);
+    matrix[pivotIndex] = required(matrix[rank]);
     matrix[rank] = pivot;
     for (const row of matrix.slice(rank + 1)) {
-      const factor = row[col]!;
+      const factor = required(row[col]);
       if (factor === 0n) continue;
-      for (let j = col; j < width; j++) row[j] = pivot[col]! * row[j]! - factor * pivot[j]!;
+      for (let j = col; j < width; j++)
+        row[j] = required(pivot[col]) * required(row[j]) - factor * required(pivot[j]);
     }
     rank++;
   }
   return rank;
 }
 
-function isolatesSmallSupport(history: History, atoms: Atom[]): boolean {
-  const known = new Set(history.known.map(keyOf));
-  const sums = history.populations.flatMap(({ rules, minimumPeople }) =>
-    rules.map(({ contributions }) => ({
-      members: new Set(contributions.map(keyOf)),
-      minimumPeople,
-    })),
+function sumIsolates(
+  universe: RecordValue[],
+  evaluations: Evaluation[],
+  known: Set<number>,
+): boolean {
+  const sums = evaluations.filter(({ aggregate }) => aggregate === "sum");
+  const unknown = universe
+    .map((_, index) => index)
+    .filter((index) => !known.has(index) && sums.some(({ reads }) => reads.includes(index)));
+  const columns = unknown.map((index) =>
+    sums.map(({ reads }) => (reads.includes(index) ? 1n : 0n)),
   );
-  const unknown = atoms
-    .map(({ contribution }) => ({ key: keyOf(contribution), person: contribution.person }))
-    .filter(({ key }) => !known.has(key) && sums.some(({ members }) => members.has(key)));
-  // Each unknown atom has its own column, even when another atom belongs to the same person.
-  const columns = unknown.map(({ key }) => sums.map(({ members }) => (members.has(key) ? 1n : 0n)));
-  const minimums = unknown.map(({ key }) =>
-    Math.max(
-      0,
-      ...sums.filter(({ members }) => members.has(key)).map(({ minimumPeople }) => minimumPeople),
-    ),
+  const minimums = unknown.map((index) =>
+    Math.max(...sums.filter(({ reads }) => reads.includes(index)).map(({ minimum }) => minimum)),
   );
   const full = (1 << unknown.length) - 1;
   const ranks = new Map<number, number>();
@@ -72,101 +80,215 @@ function isolatesSmallSupport(history: History, atoms: Atom[]): boolean {
     return result;
   };
   for (let support = 1; support <= full; support++) {
-    const size = new Set(unknown.filter((_, i) => support & (1 << i)).map(({ person }) => person))
-      .size;
+    const people = new Set(
+      unknown.filter((_, i) => support & (1 << i)).map((index) => required(universe[index]).person),
+    );
     const outside = full ^ support;
     for (const [i, minimum] of minimums.entries()) {
       const target = 1 << i;
-      // The target lies outside the span of the off-support columns exactly when
-      // some rational combination cancels all of them and keeps this target nonzero.
-      if (support & target && size < minimum && rank(outside | target) > rank(outside)) return true;
+      // The target is independent of the off-support columns exactly when some
+      // rational combination cancels every off-support value and retains the target.
+      if (support & target && people.size < minimum && rank(outside | target) > rank(outside))
+        return true;
     }
   }
   return false;
 }
 
-it("detects isolation by rational coefficients in the sum oracle", () => {
-  const a = atom("A", "X", 10);
-  const b = atom("B", "X", 20);
-  const c = atom("C", "X", 30);
+function evaluate({ aggregate, reads }: Evaluation, values: number[]): number {
+  return aggregate === "sum"
+    ? reads.reduce((sum, index) => sum + required(values[index]), 0)
+    : Math.max(...reads.map((index) => required(values[index])));
+}
+
+function assignments(size: number, domain: number[]): number[][] {
+  if (size === 0) return [[]];
+  return assignments(size - 1, domain).flatMap((values) =>
+    domain.map((value) => [...values, value]),
+  );
+}
+
+function fixedMaxTargets(
+  universe: RecordValue[],
+  evaluations: Evaluation[],
+  known: Set<number>,
+  consistent: number[][],
+): Evaluation[] {
+  const targets: Evaluation[] = [];
+  const visible = new Set(evaluations.flatMap(({ reads }) => reads));
+  for (const index of visible) {
+    if (!known.has(index)) targets.push({ aggregate: "max", reads: [index], minimum: 2 });
+  }
+  for (const { reads, minimum } of evaluations) {
+    const unknown = reads.filter((index) => !known.has(index));
+    for (let mask = 1; mask < 1 << unknown.length; mask++) {
+      const subset = unknown.filter((_, i) => mask & (1 << i));
+      if (new Set(subset.map((index) => required(universe[index]).person)).size >= minimum)
+        continue;
+      targets.push({ aggregate: "max", reads: subset, minimum });
+    }
+  }
+  const actual = universe.map(({ value }) => value);
+  return targets.filter((target) => {
+    const observed = evaluate(target, actual);
+    return consistent.every((values) => evaluate(target, values) === observed);
+  });
+}
+
+it("detects isolation by rational coefficients over overlapping records", () => {
+  const universe = [1, 2, 3].map((value) => ({
+    person: String(value),
+    kind: "X",
+    period: 1,
+    value,
+  }));
   const sums = [
-    [a, b],
-    [b, c],
-    [a, c],
+    [0, 1],
+    [1, 2],
+    [0, 2],
+  ].map((reads): Evaluation => ({ aggregate: "sum", reads, minimum: 2 }));
+  expect(sumIsolates(universe, sums.slice(0, 2), new Set())).toBe(false);
+  expect(sumIsolates(universe, sums, new Set())).toBe(true);
+  expect(sumIsolates(universe, sums.slice(0, 1), new Set([0]))).toBe(true);
+});
+
+it("detects when max fixes an unknown record and distinguishes a value-dependent limit", () => {
+  const universe = [
+    { person: "A", kind: "X", period: 1, value: 1 },
+    { person: "B", kind: "X", period: 1, value: 2 },
+    { person: "A", kind: "X", period: 2, value: 3 },
   ];
-  expect(isolatesSmallSupport({ known: [], populations: [population(sums, 2)] }, [a, b, c])).toBe(
+  const maxes: Evaluation[] = [
+    { aggregate: "max", reads: [0, 1], minimum: 2 },
+    { aggregate: "max", reads: [0, 1, 2], minimum: 2 },
+  ];
+  const domain = assignments(3, [1, 2, 3]);
+  const actual = universe.map(({ value }) => value);
+  const consistent = domain.filter((values) =>
+    maxes.every((rule) => evaluate(rule, values) === evaluate(rule, actual)),
+  );
+  expect(fixedMaxTargets(universe, maxes, new Set(), consistent)).toContainEqual({
+    aggregate: "max",
+    reads: [2],
+    minimum: 2,
+  });
+
+  // Grouping addresses isolation by overlap. Even a single max at the domain floor
+  // fixes the values of all its members when the reader knows the domain.
+  const floor = universe.slice(0, 2).map((record) => ({ ...record, value: 1 }));
+  const observation = { evaluations: maxes.slice(0, 1) };
+  expect(releaseAllowed({ known: [], populations: [] }, candidateFor(floor, observation))).toBe(
     true,
   );
+  const floorAssignments = assignments(2, [1, 2, 3]).filter(
+    (values) => evaluate(required(observation.evaluations[0]), values) === 1,
+  );
   expect(
-    isolatesSmallSupport({ known: [], populations: [population(sums.slice(0, 2), 2)] }, [a, b, c]),
-  ).toBe(false);
+    fixedMaxTargets(floor, observation.evaluations, new Set(), floorAssignments),
+  ).toContainEqual({
+    aggregate: "max",
+    reads: [1],
+    minimum: 2,
+  });
 });
 
-it("detects an isolated changed value and treats known contributions as rule-specific", () => {
-  const a = atom("A", "X", 10);
-  const nextA = atom("A", "X", 17);
-  const b = atom("B", "X", 20);
-  const knownA = atom("A", "Y", 10);
-  const base = population([[a, b]], 2);
-  const changed = population([[nextA, b]], 2);
-  const history = { known: [knownA.contribution], populations: [base] };
-  expect(releaseAllowed(history, changed)).toBe(false);
-  expect(releaseAllowed(history, { known: [a.contribution] })).toBe(false);
-  expect(
-    isolatesSmallSupport({ ...history, populations: [base, changed] }, [a, nextA, b, knownA]),
-  ).toBe(true);
-});
-
-it("allows no rational combination isolating a below-minimum support across atom histories", () => {
-  let seed = 0x6029f;
+it("allows no below-minimum isolation across generated histories with distinct record values", () => {
+  let seed = 0x6029a;
   const random = (limit: number) => {
     seed ^= seed << 13;
     seed ^= seed >>> 17;
     seed ^= seed << 5;
     return (seed >>> 0) % limit;
   };
-  let allowed = 0;
+  const domain = [1, 2, 3, 4, 5, 6];
+  const allAssignments = assignments(6, domain);
+  let releasedSums = 0;
+  let releasedMaxes = 0;
+  let releasedSubjects = 0;
   let refused = 0;
-  for (let size = 2; size <= 6; size++) {
-    const people = Array.from({ length: size }, (_, i) => String.fromCharCode(65 + i));
-    for (let trial = 0; trial < 16; trial++) {
-      const primary = people.map((person, i) => atom(person, "X", 10 * (i + 1)));
-      const changed = atom("A", "X", 17);
-      const secondary = people.slice(0, 3).map((person, i) => atom(person, "Y", 13 * (i + 1)));
-      const atoms = [...primary, changed, ...secondary];
-      const candidates: Candidate[] = [];
-      for (let mask = 1; mask < 1 << size; mask++) {
-        const cohort = primary.filter((_, i) => mask & (1 << i));
-        const version = cohort.map((entry) =>
-          entry === primary[0] && random(2) === 1 ? changed : entry,
+  for (let trial = 0; trial < 72; trial++) {
+    const people = trial % 2 ? ["A", "B", "C"] : ["A", "B"];
+    const records = people.flatMap((person) =>
+      ["X", "Y"].flatMap((kind) => [1, 2].map((period) => ({ person, kind, period }))),
+    );
+    const values = domain.slice();
+    const universe = Array.from(
+      { length: domain.length },
+      (): RecordValue => ({
+        ...required(records.splice(random(records.length), 1)[0]),
+        value: required(values.splice(random(values.length), 1)[0]),
+      }),
+    );
+    const actual = universe.map(({ value }) => value);
+    const reads = (people: string[], kind: string, periods: number[]) =>
+      universe.flatMap((record, i) =>
+        people.includes(record.person) && record.kind === kind && periods.includes(record.period)
+          ? [i]
+          : [],
+      );
+
+    const observations: Observation[] = [];
+    for (let i = 0; i < 20; i++) {
+      const subject = required(people[random(people.length)]);
+      const kind = random(2) ? "X" : "Y";
+      const periods = required([[1], [2], [1, 2]][random(3)]);
+      if (random(4) === 0) {
+        const known = reads([subject], kind, periods);
+        if (known.length) observations.push({ known });
+      } else {
+        const cohort = people.filter(() => random(5) !== 0);
+        const minimum = 2 + random(people.length - 1);
+        const evaluations = [kind, random(2) ? "X" : "Y"]
+          .slice(0, random(4) === 0 ? 2 : 1)
+          .map(
+            (inputKind): Evaluation => ({
+              aggregate: random(2) ? "sum" : "max",
+              reads: reads(cohort, inputKind, periods),
+              minimum,
+            }),
+          )
+          .filter(({ reads }) => reads.length > 0);
+        if (evaluations.length) observations.push({ evaluations });
+      }
+    }
+
+    const history: History = { known: [], populations: [] };
+    const known = new Set<number>();
+    const evaluations: Evaluation[] = [];
+    let consistent = allAssignments;
+    for (const observation of observations) {
+      const candidate = candidateFor(universe, observation);
+      if (!releaseAllowed(history, candidate)) {
+        refused++;
+        continue;
+      }
+      if ("known" in observation && "known" in candidate) {
+        releasedSubjects++;
+        history.known.push(...candidate.known);
+        for (const index of observation.known) known.add(index);
+        consistent = consistent.filter((values) =>
+          observation.known.every((i) => values[i] === actual[i]),
         );
-        const otherRule = secondary.filter((_, i) => mask & (1 << i));
-        const sets = otherRule.length && random(3) === 0 ? [version, otherRule] : [version];
-        candidates.push(population(sets, 2 + random(3)));
-      }
-      candidates.push(population([secondary], 2));
-      candidates.push(...atoms.map(({ contribution }) => ({ known: [contribution] })));
-      for (let i = candidates.length - 1; i > 0; i--) {
-        const j = random(i + 1);
-        [candidates[i], candidates[j]] = [candidates[j]!, candidates[i]!];
-      }
-      const history: History = { known: [], populations: [] };
-      for (const candidate of candidates) {
-        if (!releaseAllowed(history, candidate)) {
-          refused++;
-          continue;
+      } else if ("evaluations" in observation && "rules" in candidate) {
+        history.populations.push(candidate);
+        evaluations.push(...observation.evaluations);
+        for (const rule of observation.evaluations) {
+          if (rule.aggregate === "sum") releasedSums++;
+          else releasedMaxes++;
+          const observed = evaluate(rule, actual);
+          consistent = consistent.filter((values) => evaluate(rule, values) === observed);
         }
-        allowed++;
-        if ("known" in candidate) history.known.push(...candidate.known);
-        else history.populations.push(candidate);
-        if (isolatesSmallSupport(history, atoms)) {
-          throw new Error(
-            `isolating combination for size ${size}, trial ${trial}: ${JSON.stringify(history)}`,
-          );
-        }
+      }
+      const context = `trial ${trial}, history ${JSON.stringify({ evaluations, known: [...known] })}`;
+      expect(sumIsolates(universe, evaluations, known), context).toBe(false);
+      if (evaluations.some(({ aggregate }) => aggregate === "max")) {
+        expect(consistent.length, context).toBeGreaterThan(0);
+        expect(fixedMaxTargets(universe, evaluations, known, consistent), context).toEqual([]);
       }
     }
   }
-  expect(allowed).toBeGreaterThan(0);
+  expect(releasedSums).toBeGreaterThan(0);
+  expect(releasedMaxes).toBeGreaterThan(0);
+  expect(releasedSubjects).toBeGreaterThan(0);
   expect(refused).toBeGreaterThan(0);
 });
