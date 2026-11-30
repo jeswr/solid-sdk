@@ -41,6 +41,7 @@ it("loads every declared case and preserves every catalogue branch, without clai
   let runs = 0;
   let blocked = 0;
   let recorded = 0;
+  let missingPackage = 0;
   const manifest = JSON.parse(readFileSync(join(root, "scenario-runs.json"), "utf8"));
   const registry = await availableAdapters();
   const expectedPackageBlocks = new Map<string, string>();
@@ -72,7 +73,10 @@ it("loads every declared case and preserves every catalogue branch, without clai
           expect(result.trace).toBeUndefined();
           continue;
         }
-        blocked++;
+        // A path that needs a package this install lacks keeps its manifest row; the map
+        // check above pins exactly which paths those are.
+        if (result.blocked.endsWith(" package, which is not installed")) missingPackage++;
+        else blocked++;
         expect(result.trace).toBeUndefined();
       } else {
         runs++;
@@ -103,7 +107,7 @@ it("loads every declared case and preserves every catalogue branch, without clai
     }
   }
   expect(packageBlocks).toEqual(expectedPackageBlocks);
-  expect(runs + recorded).toBe(
+  expect(runs + recorded + missingPackage).toBe(
     manifest.paths.filter(
       (p: { status: string; configuration?: string }) => !p.configuration && p.status !== "blocked",
     ).length,
