@@ -3,6 +3,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 
 import {
   accessRequests,
@@ -572,9 +574,34 @@ export class OutboundGate {
       const { session, rule, method } = contributionSession;
       const roster = session.roster as JsonObject[];
       const slot = roster.find(({ party }) => party === this.deps.identity.party);
+      const subjectMatches =
+        slot?.computeOnly === true ||
+        input.inputs.every(
+          (id) =>
+            this.deps.memory.facts.get(id)?.statement?.subject ===
+            contributionSession.question.subject,
+        );
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        subjectMatches ? "pass" : "fail",
+        "Each input is a statement about the subject fixed in the question.",
+        {
+          reason: subjectMatches ? "terms-allow" : "prohibited",
+          rule: { id: "DA-8", text: "Only commit inputs about the subject fixed in the question." },
+        },
+      );
+      if (!subjectMatches) {
+        this.decide("stop", "The contribution stays with its holder.", "prohibited");
+        return false;
+      }
       const minimum = this.deps.gate.acceptedJoint?.find(
         (entry) =>
-          entry.rule === rule && entry.method === method && entry.purposes.includes(input.purpose),
+          entry.rule === rule &&
+          entry.method === method &&
+          entry.purposes.includes(input.purpose) &&
+          entry.item === contributionSession.question.item,
       )?.minimumContributors;
       const belowMinimum =
         minimum === undefined
@@ -4009,6 +4036,7 @@ export class OutboundGate {
             name: this.name,
             vocabulary: opts.vocabulary ?? this.deps.gate.vocabulary,
             known: opts.known,
+            jointPolicy: this.deps.gate,
           }),
           ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
           caption: `${this.name(envelope.participant.actor)} sends ${article(envelope.messageKind)} ${envelope.messageKind} message to ${this.name(envelope.to?.actor)}.`,

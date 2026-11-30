@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
+// AUTHORED-BY Claude Opus 5.5 (smoke fix)
 import { readFile } from "node:fs/promises";
+import { readTraceText } from "@jeswr/agent-reference/host";
 import { expect, test } from "@playwright/test";
 import { holdUntil, send, virtualPasskey } from "./browser.ts";
 import { productionPaths } from "./production-server.ts";
@@ -84,7 +86,9 @@ test("worker, passkey approval, reload, cross-tab Stop and trace export", async 
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("errand-session.json");
   const json = await readFile(await download.path(), "utf8");
-  const trace = JSON.parse(json);
+  // Errand exports the compact format. The reference reader verifies its records and expands it.
+  expect(JSON.parse(json).schema).toBe("agent-trace/0.2");
+  const trace = readTraceText(json);
   expect(trace.schema).toBe("agent-trace/0.1");
   expect(trace.events).toContainEqual(
     expect.objectContaining({ chat: { who: "principal", text: purchase } }),

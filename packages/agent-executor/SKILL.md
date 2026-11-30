@@ -44,7 +44,9 @@ requests already issued. The host must call
 onApprovalChange for every detected approval-store change to invalidate in-flight snapshots
 and re-evaluate queued items. Only verified owner
 approvals and controls enter their adapter seams. Exact wire and all action terms are
-approval-bound; a normal approval cannot override a prohibition or hard limit.
+approval-bound; a normal approval cannot override a prohibition or hard limit. A signed
+payload with model-written free text (`authorship` or `content`), or one that cannot be
+decoded, always needs a verified owner approval, even under an autonomous permission.
 
 Accounting and claims share a store-wide lock; attempting/uncertain committed amounts
 count as spent over the union of outbox and ledger. Require a signed currency for spend
