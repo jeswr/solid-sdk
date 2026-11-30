@@ -213,3 +213,23 @@ acceptance (it passes on round 1 as well).
 Commands: `tsc` (src and tests) pass; `biome check apps/agent-daemon` clean (53 files);
 `test/trust-registers.test.ts` 52 passed (10 failed and 42 passed with the round 1 sources
 swapped in); full daemon suite (`--maxWorkers=2`) 21 files, 407 tests passed.
+
+## Review round 3
+
+Review: `reviews/60-80c-gpt-review-3.md` (FAIL). Coordinator items 1 to 4, each fixed the
+simplest fail-closed way:
+
+| Item | Status | Change | Test (fails first on round 2) |
+| --- | --- | --- | --- |
+| 1 [high] Signed-document block bypass via an intervening credential verification | Fixed, fail-closed | The key seam notes the digest of every compact message it sees in a receive. The envelope's verification is the single `verification` record over exactly those bytes; a credential's never stands in. While any block is configured, a signed admission without that single envelope verification is refused `source-not-authoritative`, recorded as `blocked` by the own list (or by the matching block on a claimed identity). That includes every signed document, because its seam sees only a kid. Added to the bead "agent-reference: pass the declared sender and party of a signed document to the gate key seam (resolveDeclared)": also carry the document envelope's verified attribution to the host so the daemon can lift this refusal | "applies a declared-party block past an intervening credential verification"; "refuses a signed admission whose envelope attribution is ambiguous while blocks exist"; "refuses every signed document while a block is configured, but not a compact message" |
+| 2 Basis keyed by protocol IDs; pruned basis survives a warm index | Fixed | The basis is recorded under the receive's admission receipt (a fresh UUID the saved verdict carries), not the message identifiers. Reuse reads the retained ledger every time; a verdict without a receipt, or whose basis was pruned, refuses `unknown-key` | "reuses a saved admission only while its own receipt's basis is retained" (a later delivery reusing the IDs, then the first basis pruned); the declared-party test now asserts the written basis and a reused retry before the block, so it fails if no basis is written |
+| 3 [medium] Quota masking by an impostor key | Fixed | A failed fetch is cached per party and key, and a current chain for the message's key is checked first. A fetch for a key the runtime has not verified for the party is unauthenticated and counts against the window's total only; refreshes for a verified key are charged to the party | "keeps a genuine cached key working after an impostor key's lookup times out"; "charges unverified keys to the window, verified refreshes to the party, never a cached sender" |
+| 4 Deadline test allowed a fresh allowance per call | Fixed (test) | Two registers each answer after 100 ms against a 150 ms deadline: each call fits on its own, both do not. The test expects `lookup-failed` with the second register unreachable | "ends a slow lookup at one deadline across all register calls" (passes on round 2, which already shared one deadline; fails with a per-call allowance, checked by mutation) |
+
+The ledger is read again on each saved-verdict reuse, so a gate start with many saved verdicts
+reads it once per verdict.
+
+
+Commands: `tsc` (src and tests) pass; `biome check apps/agent-daemon` clean (53 files);
+`test/trust-registers.test.ts` 57 passed (7 failed and 50 passed with the round 2 sources
+swapped in); full daemon suite (`--maxWorkers=2`) 21 files, 412 tests passed.

@@ -215,18 +215,24 @@ scope; no acceptance outlives it.
 - **Blocks** apply to the identities bound to the signing key (a pinned key's subject and
   the party it represents) and to the declared actor and party. On compact JWS the key seam
   refuses a block `source-not-authoritative` before any lookup. After every admitting
-  receive, the gate checks the runtime's verified sender and declared party (its
-  `verification` and `message-in` records) against the own list again; this is what covers
-  signed documents, whose key seam sees only a kid. A block found there refuses the
-  delivery `source-not-authoritative` before the daemon imports it or counts its facts,
-  though the reference runtime has already processed the message internally.
+  receive, the gate checks the envelope's verified sender and declared party against the own
+  list again. The envelope's verification is the one runtime `verification` record over
+  exactly the compact message the key seam saw; a credential verified inside the message
+  never stands in for it. A signed document's key seam sees only a kid, so its envelope
+  cannot be tied to one record that way: **while any block is configured, every signed
+  document is refused `source-not-authoritative`** (recorded as `blocked` by the own list),
+  and so is any signed admission with no single envelope verification. Refusals here come
+  before the daemon imports the delivery or counts its facts, though the reference runtime
+  has already processed the message internally.
 - **Saved admissions:** after each admission the gate records its basis (`trust-admission`,
-  digests only): the key thumbprint, the verified actor, the declared party and the pinned
-  party, or the register's IRI plus a fingerprint of its scope and root key thumbprints. A
-  retried delivery reuses its saved verdict only while that basis still holds: nothing in it
-  blocked, and the same pin or the same register scope and root keys in effect. A missing
-  basis (unsigned, pruned or older admissions) or a changed one refuses `unknown-key`; the
-  sender must send fresh evidence.
+  digests only) under that receive's admission receipt, which the saved verdict carries: the
+  key thumbprint, the verified actor, the declared party and the pinned party, or the
+  register's IRI plus a fingerprint of its scope and root key thumbprints. A later delivery
+  that reuses the same message identifiers has its own receipt and never stands in. A retried
+  delivery reuses its saved verdict only while its own basis is still retained in the ledger
+  (read again on every reuse) and still holds: nothing in it blocked, and the same pin or the
+  same register scope and root keys in effect. A verdict without a receipt, a missing or
+  pruned basis, or a changed one refuses `unknown-key`; the sender must send fresh evidence.
 - **Register lookups** run only for a compact-JWS message signed by an unpinned key whose
   declared actor is not pinned, not the gate and acts for itself (`onBehalfOf` absent or
   equal to the actor): a register vouches for one party, so the party must sign as itself.
@@ -247,11 +253,15 @@ scope; no acceptance outlives it.
 - **Caching and budget:** a chain is kept per register, party, purpose and key, verified
   again for every message, and reused until the earlier of the register's
   `maxAnswerSeconds` and the chain's signed expiry. A cached chain that no longer verifies
-  gets one fresh fetch. "No entry" and unreachable answers are kept per party for one
-  minute. Only fetches are budgeted, after the cache: per window (default 60 a minute) and
-  per declared party (default 6, `registerLimits`). Over budget, nothing is fetched or
-  recorded and the message refuses `lookup-failed`; a sender whose current chain is cached
-  goes on to the runtime's signature check whatever other traffic claims its identity.
+  gets one fresh fetch. A "no entry" answer is kept per party, and a failed fetch per party
+  and key, for one minute; a current chain for the message's key is consulted first, so
+  another key's miss or failed fetch never hides it. Only fetches are budgeted, after the
+  cache. A fetch for a key the runtime has not yet verified for the party is
+  unauthenticated and counts against the window's total only (default 60 a minute); a
+  refresh for a key it has verified is also charged to that party (default 6,
+  `registerLimits`). Over budget, nothing is fetched or recorded and the message refuses
+  `lookup-failed`; a sender whose current chain is cached goes on to the runtime's
+  signature check whatever other traffic claims its identity.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
   the gate decision it supports, content-free as described for `awp gate status`. An
   accepted lookup is recorded only when the runtime verified the message with that key;

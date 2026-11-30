@@ -96,11 +96,16 @@ falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); c
 statements, not decisions; budget lookups before any fetch. Record lookups content-free:
 digests for declared identities, configured block and register IRIs only, and accepted
 lookups only when the runtime verified with that key. After each admitting receive, check the
-runtime's verified sender and declared party against the own list and record the admission
-basis (`trust-admission`); reuse a saved admission only while that basis (pin thumbprint and
-identities, or register IRI, scope and root keys) still holds, never without one. Register
-answers authenticate senders only; never grant source authority from them, because the
-effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits. All lookup state stays in ES private
+envelope's verified sender (the one verification over the compact bytes the seam saw, never a
+credential's) and declared party against the own list; while any block exists, refuse a signed
+admission without that single envelope verification, which includes every signed document.
+Record the admission basis (`trust-admission`) under the receive's admission receipt; reuse a
+saved admission only while the basis for its own receipt is retained in the ledger and still
+holds (pin thumbprint and identities, or register IRI, scope and root keys), never without one.
+Register answers authenticate senders only; never grant source authority from them, because the
+effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits: a key
+the runtime never verified for the party spends the window's total only, and a failed fetch
+belongs to the key that missed. All lookup state stays in ES private
 fields: the reference runtime walks the gate context for known identifiers.
 
 Maintain 30-second authority reconciliation independent of ingest and 60-second
