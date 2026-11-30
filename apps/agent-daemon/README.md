@@ -160,6 +160,9 @@ Set `DaemonOptions.proposerImplementation` to the Proposer's trusted `id`,
 `version`, and `kind` (`model` or `program`). With `composeDaemon`, return the
 declaration from `prepare`. The reference gate signs that declaration as its
 core. When the host supplies no declaration, the gate signs `{ kind: "undeclared" }`.
+Only a gate the daemon opens (one with `open`, such as `createInboundGate`) can
+sign it. `createDaemon` refuses a declaration with a pre-opened gate; pass `core`
+to `openGate` instead.
 
 For CLI composition, give `createCliHost` a `gate` object with `stateDirectory`,
 `agentWebId` and `ownerWebId`. The gate verifies that its stored actor and party
@@ -177,7 +180,11 @@ match the configured WebIDs when the daemon starts.
   its `awp-mandate+jws` proof against the pinned owner key and checking the actor,
   validity and revocation. Stop the daemon first so the command can acquire its
   process lease. The owner signs the file independently with the separately held
-  owner key. The command only verifies and installs that signed file.
+  owner key. The command only verifies and installs that signed file. Installing
+  the mandate that is already active opens no runtime and records nothing. The
+  command first checks that file as startup would (owner proof, actor, the saved
+  version floor, revocation and validity window), then prints `Gate mandate already
+  active`; a file that no longer passes those checks is refused with its reason.
 - `awp gate root <root.json>` accepts a trust root (`{ id, keys: [{ kid, alg:
   "EdDSA", publicJwk }] }`) after showing its thumbprints for out-of-band comparison.
   `awp gate register <register.json>` accepts a register under an accepted root
@@ -193,18 +200,60 @@ match the configured WebIDs when the daemon starts.
   if the change still produces the review the operator confirmed. Nothing a peer or a
   model sends can add a root, a register or a block.
 - `awp gate status` displays pinned subjects and thumbprints, ledger integrity,
-  verdict counts and interrupted digests, the configured roots, registers and blocks,
-  and the last register lookups (`trustLookups`): a digest of the declared party (the
-  party itself only when a verified answer named it), the matching configured block or
-  accepted register, key thumbprint, each source asked and what it said, when it was
-  checked and when it expires, and the decision it supported. No message content,
-  unverified sender text, statements or key material appear. Ask the sender for a new message
-  when a check for that digest was interrupted. Identical raw-byte retries
-  reuse their finalized verdicts when the verdict, commit record and post-sync
-  confirmation match and the preparation marker is gone. A confirmation sync
-  failure retains the marker even if the proof files survive cleanup. These
-  verdicts appear as interrupted digests. The reference runtime checks replays
-  across carriers.
+  verdict counts, interrupted digests, and the configured roots, registers and blocks.
+  It reads the last register lookups (`trustLookups`) from the checkpointed gate ledger.
+  Each lookup reports a digest of the declared party (the party itself only when a
+  verified answer named it), the matching configured block or accepted register, key
+  thumbprint, each source asked and what it said, when it was checked and when it
+  expires, and the decision it supported. No message content, unverified sender text,
+  statements or key material appear.
+  Ask the sender for a new message when a check for that digest was interrupted.
+  Identical raw-byte retries reuse their finalized verdicts when the verdict, commit
+  record and post-sync confirmation match and the preparation marker is gone. A
+  verdict or release receipt is reported only after its files are synced and a
+  `suite-gate-authorized` record for it is in the gate ledger. On restart, the gate
+  finalizes an interrupted operation as admitted or released only from that
+  authorization and complete proof files. Every other interrupted operation is
+  recorded as `indeterminate`, and its proof is withdrawn on disk first (the
+  verdict's confirmation is deleted and synced, a release receipt is rewritten to
+  `checking`), so the refusal survives ledger pruning. A confirmation sync failure
+  retains the marker even if the proof files survive cleanup and returns
+  `indeterminate`. A failed sync after the marker's removal, or a failed
+  authorization write, returns no verdict: the gate stops answering until a restart
+  recovers the check as `indeterminate`. These verdicts appear as interrupted
+  digests. When startup stops on a mismatched decision (below), status reports it
+  as `decisionMismatch`, counts the result's verdict as interrupted rather than
+  admitted, and exits 1. A malformed attempt (one that is not an indeterminate refusal
+  or stop) is reported as `malformedAttempt` with exit 1; restore the gate directory
+  from backup. A ledger that fails verification, is rolled back or cannot be parsed is
+  reported as `ledger: { ok: false, problem }` with exit 1 and no verdict counts. After
+  any gate-ledger write fails, the gate writes nothing more until a restart. A crash
+  that tears the last record block of an RDF segment is recovered at startup: the gate
+  cuts the segment at raw block boundaries, verifies the retained chain across every
+  archived segment against the saved sequence and hash, and only then replaces the
+  segment with exactly the rows through the saved head (an empty segment when the
+  saved head is genesis). If that verification fails, the original bytes are left
+  untouched and startup stops with "restore the gate directory from backup". A torn
+  legacy JSONL segment is never repaired automatically: startup stops with the same
+  instruction. The
+  reference runtime checks replays across carriers.
+- `awp gate resolve-mismatch` is the operator recovery for a gate that refuses to
+  start with `Gate decision does not match its attempt`. The serialized gate never
+  writes a result and an attempt from different transactions, so treat it as a
+  damaged or altered ledger: stop the daemon and keep a copy of the gate directory
+  for investigation first. The command prints the attempt and every unfinished result
+  (transaction, binding, direction, outcome, reason, message digest, proof type) from
+  the checkpointed ledger and asks for confirmation. Before opening the runtime, and
+  again under the process lease after recovering any legacy decision journal as startup
+  does, it checks that the records are exactly the ones shown, that the attempt is an
+  `indeterminate` refusal (inbound) or stop (outbound), that an outbound attempt has a
+  replay key, and that every result names the same direction, binding, replay key and,
+  for inbound, message digest. Anything else is refused without writing (restore the
+  gate directory from backup). Otherwise it withdraws every result's proof on disk,
+  records the attempt as the final decision and prints the outcome recorded, for
+  example `Gate decision recorded: in refuse indeterminate (<transaction>)`. A retry
+  of that message or proposal then returns `result-uncertain`. The command exits 1
+  when there is nothing to resolve.
 
 ### Trust registers
 
@@ -310,6 +359,66 @@ ignore the draft's preview and terms digest. A missing mapping or the deny-all
 reference mandate prevents new releases. The gate holds `ask-principal` actions
 without granting approval.
 
+### Free-text replies
+
+Free-text replies are **off by default**. The operation exists only when the host
+composition supplies `outbound.reply`; no shipped composition does. Leave it off until
+the reference engine can treat an answer to the peer's own request as clear
+(sst-ans.293) and the suite message schema and send bindings carry content parts
+(sst-ans.294): until both land, no prose reply completes end to end (see Limits).
+
+`outbound.reply(proposal)` is the explicit free-text reply operation (UNS-13a). It
+returns `{ inReplyTo, text, action, recipient? }` for a draft that answers one peer
+request in the draft's conversation, or `undefined`. Only a draft that `plan` does not
+map can become a prose reply; a draft both return is refused with
+`unsupported-operation`. The host never supplies the content part, its digest, the
+deliver body or the intent. The gate builds them:
+
+- the recipient is the conversation's peer party, and that peer's actor must still be
+  pinned in the gate's trust store. A `recipient` from the host must match it.
+  Otherwise the release is refused with `not-authorised`.
+- the digest is the one the gate recorded when it admitted `inReplyTo` in the same
+  conversation. A message the gate never admitted there is refused with
+  `protocol-violation`. On restart, the gate restores the digest from a confirmed
+  verdict whose retained trust basis still holds. Admitted verdicts written before
+  this change carry no digest, so they cannot be answered in prose.
+- empty text is `malformed`, and text over 32,768 UTF-8 bytes is `bounds-exceeded`,
+  before the reference runtime is called. The answered operation's content profile
+  must set `proseReply`; its `maxBytes` is enforced by the runtime.
+- the approval preview carries the text up to three times (gate summary, signed
+  payload, human text). Before anything is signed, the gate refuses as `malformed` any
+  raw text, checked before JSON escaping, that the strictest human-text carriage would
+  reject (control characters such as NUL or CR, line separators, invisible or layout
+  characters, any preview heading such as `What the recipient sees:`; executor
+  `assertPreviewableText`), and text whose worst-case preview would exceed the proposal record's
+  16,384-character limit, with 4,096 characters kept for everything else, as
+  `bounds-exceeded`. A refused draft leaves the request answerable by a corrected one.
+- the intent names the draft's operation, target and purpose, the host's reference
+  action, and `{ inReplyTo, contentDigest }`, so the reference action digest covers
+  the exact text.
+
+The release then follows the same receipt, ledger and recovery path as any other
+effect. The signed payload carries one `text/plain` part, `authorship:
+model-output` and `inReplyTo`; the gate checks that shape on render and in
+`verifyOwn`, and refuses any other content or authorship. `verifyOwn` also rechecks
+the signed audience against the conversation's currently pinned peer, so a sealed
+reply cannot be dispatched after the operator unpins that peer. The gate summary adds
+`inReplyTo` and the exact signed `text`. The executor requires a verified owner
+approval for any payload that carries model-written free text (`authorship` or
+`content`), even when the mandate grants the send autonomously, and that approval
+binds the preview and the compact JWS, so it covers the exact text. A changed draft
+for the same proposal is refused with `proposal-conflict`; a second reply to an
+answered request is refused by the runtime.
+
+Limits. The reference gate refuses a prose reply whose mandate decision needs an
+action-level approval (`approval-required`). It stops or asks (`context-not-clear`)
+whenever a task-context item lacks terms that permit distributing it to the
+recipient; the peer's own request always enters the context with default terms, so
+in practice every prose reply stops until the engine treats an answer to that request
+as clear. The shipped send bindings validate payloads with the suite message
+schema, which has no content parts, so they refuse a prose payload. See
+`BRIEF-60-80f-REPORT.md`.
+
 Pass `gate.verifyOwn` as the `verify` option of **every** send half. It checks the
 actor signature and requires the exact compact JWS in the gate's durable record
 and reference outbox for the expected proposal and conversation under the active
@@ -349,9 +458,18 @@ with `summarizeGateDecision`. The approval text starts with the gate's one-line
 summary under `What the gate decided:`, followed by the channel's exact wire preview.
 The summary shows the message kind and available operation, recipient actor, purpose,
 and content digests from the signed payload. A different claimed party appears as
-`onBehalfOf`. `approvalRule`, when present, is unsigned host metadata bound by the
+`onBehalfOf`. Every summary field comes from the compact JWS payload, never from the
+unsigned message copy. If the gate cannot summarize the signed release, the release
+records a `malformed` refusal and nothing is offered for approval. `approvalRule`,
+when present, is unsigned host metadata bound by the
 approval digest. Full terms appear in the signed-message portion of channels that
 carry it. Footer-only channels such as Mastodon still show the gate's summary.
+The daemon refuses with `preview-mismatch` any projection, including one from a
+host's own projector, whose preview is not exactly the text the executor will
+require: it re-renders the released envelope with `DaemonOptions.bindings[intent.binding]`,
+checks that the entry's wire matches, and compares the preview byte for byte with
+`approvalPreview(release.preview, binding, wire, renderable)`. Pass the same `bindings`
+to `createDaemon` (or return them from `prepare`) as to the projector and executor.
 The approval digest binds the entire preview, account, wire and
 intent. The daemon verifies that digest before publishing the pending proposal. A
 typed refusal is cached and audited with the
@@ -360,7 +478,9 @@ for that refusal. Confirmed gate releases reuse their original wire while the
 same mandate is active. A changed mandate preserves the sealed receipt and
 refuses retry with `mandate-invalid`. Queued envelopes released under a different
 mandate fail verification. An interrupted release without a completed receipt
-requires a new proposal.
+requires a new proposal. The gate checkpoints the release attempt before signing,
+so a crash between signing and the authorized receipt leaves an `indeterminate` stop
+in the gate ledger and a `checking` receipt on disk.
 
 Older entries with a wire-only preview or an outdated gate summary are refused with
 `preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
@@ -373,7 +493,11 @@ The reference mandate controls release and sealing. The executor independently
 checks the VC mandate, HALT, approval and limits before delivery. **Known
 deviation** for outbound check 5. The executor decides approval and limits after
 the gate seals the message and records those verdicts in agent-audit. The
-`gate-decision` links the gate outcome to its reference ledger head.
+`gate-decision` links the gate outcome to its reference ledger head. The gate
+ledger holds no per-release record of the approval and limits verdicts. It covers
+them only through the record anchor receipts that witness the suite audit head at
+heartbeat and shutdown, and only when the host routes the executor's audit into
+that same ledger.
 
 ### Verify the linked audit ledgers
 
@@ -382,9 +506,12 @@ ledger. The daemon checkpoints the raw delivery or proposal digest before callin
 the reference runtime. It records the outcome and its digest in the gate ledger
 before publishing the verdict or release receipt. The digest covers the raw
 delivery for inbound decisions, the compact JWS for releases, and the proposal
-for stops and approval holds. On restart, the gate replays completed results
-from those records and their local completion proofs. An interrupted reference
-call without a completed result is recorded as indeterminate.
+for stops and approval holds. Every check or release that can publish a verdict
+or receipt writes its attempt record first, including channel failures, plain
+observations and parity refusals. On restart, the gate replays a result that
+publishes no proof, or one whose proof is complete and authorized. An interrupted
+call without such a result is recorded as indeterminate, after its proof is
+withdrawn.
 Startup verifies the suite's retained decision links and pruning checkpoints
 against the recovered gate ledger. Startup and account processing reconcile
 missing suite decisions from that verified progress before new model calls or
@@ -451,6 +578,62 @@ Owner recall verifies the stored, unexpired owner-signed approval against the
 exact TriG bytes and destination and validates the resource against the promotion
 SHACL shapes. It skips resources that fail either check. Owner memory results
 carry the four permitted graphs as RDF/JS quads and nanopublication metadata.
+
+### Owner-approved memory writes
+
+`createRememberApprovals({ directory, ownerWebId, approvals, memory })` connects staged
+`remember` proposals to signed owner approvals. Pass its `queueApproval` to
+`createAgentMemory`, and pass `{ settle }` as `DaemonOptions.remember`.
+`directory` is a private local directory (for example
+`<stateDirectory>/memory-approvals`); each queued proposal is kept there, by ID, with
+its target and terms digest, so pending proposals survive a restart. A requeue under
+different terms is refused.
+
+`approvals` is the executor's verifying approval store, extended to return each
+approval's signed `document`. It must verify owner WebID assertionMethod proofs with
+`verifyApproval`; parsing alone grants nothing. `settle` asks it for approvals of
+each pending proposal's exact terms digest and also checks the returned proposal,
+digest and expiry itself. Then it calls `approveRemember`, which verifies the signed
+document again against the staged bytes and destination before it writes. Outcomes:
+
+- `approved`: the fact was written to its target.
+- `denied`: a verified denial is final. Nothing is written, and the proposal leaves
+  the queue.
+- `pending`: no verified approval for those terms exists yet.
+- `failed`: `approval-unavailable` (the store failed), `approval-refused` (memory
+  refused the document, which is never offered for that proposal again),
+  `approval-replayed` (only approvals already consumed were found),
+  `approval-history-full` (the record has consumed 64 approvals and accepts no
+  replacement),
+  `memory-write-failed` (the write failed or was interrupted), `stopped` (the stop
+  fence refused the write), `state-write-failed` (a local record could not be
+  written) or `unexpected-target` (memory reported another target).
+- `invalid`: a local record that is unreadable or stored under another proposal's
+  name. It is quarantined: never offered to memory, not listed as pending, and
+  reported on every pass. The other records still settle.
+
+A verified denial of a proposal's exact terms wins in every state, including after an
+earlier attempt consumed an approval; the denial and every consumed approval are kept
+in the record. Settlement looks for a denial again after recording the consumed
+approval, right before the stop fence and the memory write. A denial this process has
+seen is latched: the record is never promoted, and writing `denied` is retried first,
+even if that write failed and the denial has since disappeared. The latch lives in the
+process; across a restart only a durable `denied` record or a still-visible denial
+holds. The consumed-approval history is never truncated. An approval is consumed before memory is written, so it can never
+settle a second proposal. An interrupted promotion retries the approval it consumed
+while that approval is still verified; `approveRemember` is idempotent, so a target
+already created or promoted is completed (evidence written, pending copy removed)
+rather than written twice. Once that approval has expired or gone, only a fresh,
+unconsumed approval of the same terms can complete it. The daemon settles on every
+maintenance pass (startup and every 30 seconds) under the process lease, skips while
+the agent is stopped, and passes `proceed`, which re-reads the executor status right
+before each memory write. Two windows remain: `approveRemember` reads, validates and
+writes the fact with no hook for a fence between its read and its first pod write, and
+`executor.status()` reads the mandate after it checks controls, so a Halt or a denial
+that lands inside either call is not seen until the next record. A promotion that
+finished on the pod after its approval expired, and whose local `approved` record was
+not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
+quarantined records are logged as a count, without record content.
 
 ## Stop and resume
 

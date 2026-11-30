@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (smoke fix)
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -31,11 +32,17 @@ async function buildCommit(): Promise<string> {
 function inlineArtifact(): Plugin {
   return {
     name: "errand-inline-artifact",
-    enforce: "pre",
-    transformIndexHtml: {
+    // Inline the chunks only after Vite has finished them. Vite rewrites each dynamic import's
+    // __VITE_PRELOAD__ marker in its own generateBundle hook, which runs after the HTML
+    // transforms. Code inlined from a transformIndexHtml hook kept the raw marker, so a dynamic
+    // import that ran in the artifact threw a ReferenceError.
+    generateBundle: {
       order: "post",
-      handler(html, { bundle }) {
-        if (!bundle) return html;
+      handler(_options, bundle) {
+        const page = bundle["index.html"];
+        if (page?.type !== "asset") this.error("The artifact build emitted no index.html.");
+        const html =
+          typeof page.source === "string" ? page.source : new TextDecoder().decode(page.source);
         const local = (url: string) => url.replace(/^\.\//, "");
         const hashes = { script: [] as string[], style: [] as string[] };
         const inline = (tag: keyof typeof hashes, code: string) => {
@@ -74,7 +81,9 @@ function inlineArtifact(): Plugin {
               return inline("style", css.replace(/<\/style/gi, "<\\/style"));
             },
           );
-        return inlined.replace(policyMeta, (_meta, source: string) => {
+        if (inlined.includes("__VITE_PRELOAD__"))
+          this.error("The artifact inlined a chunk before Vite rewrote its preload markers.");
+        page.source = inlined.replace(policyMeta, (_meta, source: string) => {
           let policy = source.replace("worker-src 'self'", "worker-src 'self' blob:");
           for (const tag of ["script", "style"] as const) {
             const directive = `${tag}-src 'self'`;

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import {
   aggregateTaskStats,
   type EvidenceLedger,
@@ -20,10 +21,12 @@ import { constants, existsSync } from "fs";
 import { open } from "fs/promises";
 import { join } from "path";
 import {
+  inspectGateDecisionMismatch,
   installGateMandate,
   readGate,
   readGateStatus,
   readSavedGateEvidence,
+  resolveGateDecisionMismatch,
   validAnchorSignature,
 } from "./gate.js";
 import {
@@ -135,7 +138,7 @@ const usage =
   "Usage: awp run | once | halt | resume | status | accounts | login <profile> | stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv] | audit <artifact> [--at <instant>] | audit --ledger <events.jsonl> | install-launchd | gate";
 const statsUsage = "Usage: awp stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv]";
 const gateUsage =
-  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | root <root.json> | register <register.json> | block <party-iri> | unblock <party-iri> | unroot <root-iri> | unregister <register-iri> | mandate <mandate.jws> | status";
+  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | root <root.json> | register <register.json> | block <party-iri> | unblock <party-iri> | unroot <root-iri> | unregister <register-iri> | mandate <mandate.jws> | status | resolve-mismatch";
 const compositionRequired = "awp requires a trusted composition module (Node --import)";
 
 async function readJsonFile(path: string): Promise<unknown> {
@@ -163,7 +166,11 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
       if (operation === "status" && args.length === 1) {
         const status = await readGateStatus(directory);
         io.print(JSON.stringify(status));
-        return status.ledger.ok ? 0 : 1;
+        return status.ledger.ok &&
+          !("decisionMismatch" in status) &&
+          !("malformedAttempt" in status)
+          ? 0
+          : 1;
       }
       if (operation === "init" && value === "--owner-dir" && ownerDir && args.length === 3) {
         const created = await initGate({ ...options, directory, ownerDir, confirm });
@@ -220,12 +227,40 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
       }
       if (operation === "mandate" && value && args.length === 2) {
         release = await createProcessLease(options.stateDirectory).acquire();
-        await installGateMandate({
+        const installed = await installGateMandate({
           directory,
           path: value,
           identity: { actor: options.agentWebId, party: options.ownerWebId },
         });
-        io.print("Gate mandate installed");
+        io.print(
+          installed === "installed" ? "Gate mandate installed" : "Gate mandate already active",
+        );
+        return 0;
+      }
+      if (operation === "resolve-mismatch" && args.length === 1) {
+        const mismatch = await inspectGateDecisionMismatch(directory);
+        if (!mismatch) {
+          io.print("No mismatched gate decision to resolve");
+          return 1;
+        }
+        io.print(JSON.stringify(mismatch));
+        const prompt =
+          "Record the attempt above as the final decision and withdraw the proof of every result shown?";
+        if (!(await confirm(prompt))) {
+          io.print("cancelled");
+          return 0;
+        }
+        const recorded = await resolveGateDecisionMismatch({
+          directory,
+          expected: {
+            attempt: mismatch.attempt.transaction,
+            results: mismatch.results.map(({ transaction }) => transaction),
+            rows: mismatch.rows,
+          },
+        });
+        io.print(
+          `Gate decision recorded: ${recorded.direction} ${recorded.outcome} ${recorded.reason} (${recorded.transaction})`,
+        );
         return 0;
       }
       io.print(gateUsage);
