@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -15,6 +16,7 @@ import {
 } from "../engine/engine.js";
 import { Icon } from "./art.js";
 import { FactRow } from "./chat.js";
+import { captureFocus, useDialog } from "./dialog.js";
 import { forgetPasskey, verifySigningChallenge } from "./passkey.js";
 
 export function HoldToConfirm({
@@ -77,15 +79,28 @@ function VerifyPrompt({
   simulated,
   onConfirm,
   onCancel,
+  returnFocus,
 }: {
   simulated: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  returnFocus: () => HTMLElement | null;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), []);
+  const dialog = useDialog<HTMLDivElement>({
+    onEscape: onCancel,
+    initialFocus: cancel,
+    returnFocus,
+  });
   return (
-    <div className="device" role="dialog" aria-modal="true" aria-label="Confirm it is you">
+    <div
+      ref={dialog}
+      tabIndex={-1}
+      className="device"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Confirm it is you"
+    >
       <div className="panel">
         <div className="print signing">
           <Icon name="face" size={40} />
@@ -115,6 +130,7 @@ export function useSigning(simulated: boolean) {
   const [error, setError] = useState<string>();
   const current = useRef<AbortController | undefined>(undefined);
   const simulation = useRef<((verified: boolean) => void) | undefined>(undefined);
+  const returnFocus = useRef<() => HTMLElement | null>(() => null);
   useEffect(
     () => () => {
       current.current?.abort();
@@ -125,6 +141,7 @@ export function useSigning(simulated: boolean) {
 
   async function sign(operation: (authorize: Authorize) => Promise<void>) {
     if (current.current) return;
+    returnFocus.current = captureFocus();
     const controller = new AbortController();
     current.current = controller;
     setLocked(true);
@@ -134,23 +151,18 @@ export function useSigning(simulated: boolean) {
         if (controller.signal.aborted) return { status: "cancelled" };
         if (!simulated) {
           setPrompt(true);
-          try {
-            return await verifySigningChallenge(
-              challenge,
-              PRINCIPAL.name,
-              undefined,
-              controller.signal,
-            );
-          } finally {
-            setPrompt(false);
-          }
+          return await verifySigningChallenge(
+            challenge,
+            PRINCIPAL.name,
+            undefined,
+            controller.signal,
+          );
         }
         setPrompt(true);
         const verified = await new Promise<boolean>((resolve) => {
           simulation.current = resolve;
         });
         simulation.current = undefined;
-        setPrompt(false);
         return verified && !controller.signal.aborted
           ? { status: "verified", challenge }
           : { status: "cancelled" };
@@ -165,6 +177,7 @@ export function useSigning(simulated: boolean) {
       );
     } finally {
       current.current = undefined;
+      setPrompt(false);
       setLocked(false);
     }
   }
@@ -172,6 +185,7 @@ export function useSigning(simulated: boolean) {
   const dialog = prompt && (
     <VerifyPrompt
       simulated={simulated}
+      returnFocus={() => returnFocus.current()}
       onConfirm={() => simulation.current?.(true)}
       onCancel={() => {
         current.current?.abort();
@@ -216,7 +230,7 @@ export function MandateRules({ rules }: { rules: readonly MandateRuleView[] }) {
   );
 }
 
-export function SetupSheet({ engine }: { engine: Engine }) {
+export function SetupSheet({ engine, demoHref }: { engine: Engine; demoHref?: string }) {
   const [draft, setDraft] = useState<Awaited<ReturnType<Engine["draftSetup"]>>>();
   const [draftError, setDraftError] = useState<string>();
   useEffect(() => {
@@ -234,10 +248,20 @@ export function SetupSheet({ engine }: { engine: Engine }) {
     };
   }, [engine]);
   const signing = useSigning(engine.demoMode);
+  const dialog = useDialog<HTMLElement>({
+    fallbackFocus: () => document.getElementById("composer"),
+  });
   return (
     <div className="sheet-wrap">
       <div className="scrim" />
-      <section className="sheet" role="dialog" aria-label="Set up Errand">
+      <section
+        ref={dialog}
+        tabIndex={-1}
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Set up Errand"
+      >
         <div className="sheet-body">
           <h2>Set up Errand</h2>
           <p>Review the rules and the operations Errand can represent you for.</p>
@@ -262,6 +286,7 @@ export function SetupSheet({ engine }: { engine: Engine }) {
             <p role="status">{draftError ?? "Preparing the mandate…"}</p>
           )}
           <SigningError error={signing.error} />
+          {demoHref && <a href={demoHref}>Try with simulated Face ID</a>}
         </div>
         {signing.dialog}
       </section>
@@ -378,6 +403,12 @@ export function ApprovalSheet({
   const [editing, setEditing] = useState(false);
   const [removed, setRemoved] = useState<string[]>([]);
   const signing = useSigning(engine.demoMode);
+  const dialog = useDialog<HTMLElement>({
+    fallbackFocus: () => document.getElementById("composer"),
+    onEscape: () => {
+      if (!signing.locked) onClose();
+    },
+  });
   const respond = (response: ApprovalResponse) =>
     void signing.sign((authorize) => engine.respond(request.id, response, authorize));
   const disclosure = request.disclosure;
@@ -392,7 +423,14 @@ export function ApprovalSheet({
   return (
     <div className="sheet-wrap">
       <div className="scrim" />
-      <section className="sheet" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+      <section
+        ref={dialog}
+        tabIndex={-1}
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ask-title"
+      >
         <header>
           <h2 id="ask-title">{request.title}</h2>
           <button

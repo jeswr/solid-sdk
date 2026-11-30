@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -13,7 +14,7 @@ import type {
   SpendingLimit,
   SpendingMeter,
 } from "./host/tools.js";
-import { compactTrace, traceChecks } from "./host/trace.js";
+import { traceChecks } from "./host/trace-checks.js";
 import { type EngineStorage, indexedDbEngineStorage, type SavedChat } from "./storage.js";
 import type {
   ActivityChecks,
@@ -413,7 +414,12 @@ export class Engine {
         } else {
           const result = await host.answerApproval(ask, "approve", authorize);
           if (result.signedDecision === "approve")
-            this.#resolve(chatId, requestId, "approved-once");
+            this.#resolve(
+              chatId,
+              requestId,
+              "approved-once",
+              result.purchase?.status === "blocked" || result.mortgage?.status === "blocked",
+            );
           if (result.purchase) this.#purchase(chatId, result.purchase);
           if (result.mortgage) this.#mortgage(chatId, result.mortgage, ask.actionDigest);
         }
@@ -444,7 +450,7 @@ export class Engine {
         const installed = host.meters().some(({ store }) => store === response.limit.store);
         const draft = await host.mandateDraft(response.limit, ask);
         const progress = await host.setMandate(draft, authorize);
-        this.#resolve(chatId, requestId, "standing-set");
+        this.#resolve(chatId, requestId, "standing-set", progress?.status === "blocked");
         this.#ruleChange(chatId, response.limit.store, installed ? "raised" : "created");
         if (progress) this.#purchase(chatId, progress);
         break;
@@ -459,13 +465,29 @@ export class Engine {
     chatId: string,
     id: string,
     state: "approved-once" | "denied" | "standing-set" | "cancelled" | "expired",
+    blocked = false,
   ) {
     const at = this.#now();
+    const next =
+      this.#current?.chatId === chatId && this.#current.ask.actionDigest !== id
+        ? this.#current.ask.actionDigest
+        : undefined;
+    const progressState = next
+      ? "asked"
+      : !blocked && (state === "approved-once" || state === "standing-set")
+        ? "done"
+        : "stopped";
     this.#messages(chatId, (chat) =>
       chat.messages.map((message) =>
         message.type === "approval" && message.requestId === id && message.state === "pending"
           ? { ...message, state, resolvedAt: at }
-          : message,
+          : message.type === "progress" && message.requestId === id
+            ? {
+                ...message,
+                requestId: next,
+                steps: message.steps.map((step) => ({ ...step, state: progressState })),
+              }
+            : message,
       ),
     );
   }
@@ -581,9 +603,7 @@ export class Engine {
     if (!this.#canExportTrace()) return;
     const kid = this.#sessionKid;
     const host = this.#getHost();
-    const trace = await ("compactTrace" in host
-      ? host.compactTrace()
-      : compactTrace(await host.trace()));
+    const trace = await host.compactTrace();
     if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
     return trace;
   }
@@ -829,6 +849,7 @@ export class Engine {
     const show = (state: "running" | "done" | "asked" | "stopped") => ({
       type: "progress" as const,
       title,
+      requestId: state === "asked" ? this.#current?.ask.actionDigest : undefined,
       steps: [{ id, label: title, state }],
     });
     this.push(chatId, { ...show("running"), id });
