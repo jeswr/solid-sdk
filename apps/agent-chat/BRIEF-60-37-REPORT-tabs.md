@@ -447,3 +447,68 @@ Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
 - `git diff --check` passed.
 
 Playwright remains for the lead.
+
+## Review round 5
+
+### sst-ans.66
+
+- **Composer draft lost during handover.** Open at `src/engine/engine.ts:710` and
+  `src/ui/chat.tsx:556` on the starting checkout. The chat flush froze new turns,
+  but the composer cleared as soon as it submitted. It now clears the submitted
+  draft only after the session appends the prompt. The composer test submits after
+  the flush acknowledgment, checks that the draft stays and the chat is empty,
+  then cancels the handover and submits again. Before the fix the first attempt
+  emptied the draft. [Composer](src/ui/chat.tsx#L555) ·
+  [Session](src/engine/session.ts#L59) · [Regression](test/tab-handover-ui.test.ts#L75)
+- **Stalled live sample holds a hidden owner's lock.** Open at
+  `src/engine/engine.ts:170` on the starting checkout. Confirmation rejected any
+  active live turn even after its writes had drained. A hidden tab can now confirm
+  while sampling. Losing ownership cancels the local turn, and the existing flush
+  fence prevents a late reply from being applied after release. The worker test
+  holds the sample unresolved, verifies that the requester restores the saved
+  prompt, and checks that the outgoing turn aborts and drops the late reply. Before
+  the fix the requester stayed read-only. The sampling API exposes no cancellation
+  signal, so the host capability can still finish sampling independently.
+  [Confirmation](src/engine/engine.ts#L169) · [Regression](test/tab-takeover.test.ts#L729)
+- **Refocus before release is lost.** Open at `src/engine/host/host.ts:478` on the
+  starting checkout. The host discarded the focus request while it still held the
+  lock. Tab coordination now retains the request, starts its existing broadcast
+  when the tab reenters the queue, and cancels it on blur or lock acquisition.
+  The worker test sends focus before confirmation reaches the old owner and blurs
+  the requester after it takes the lock. Before the fix the focused tab stayed
+  read-only. [Host](src/engine/host/host.ts#L475) ·
+  [Tab channel](src/engine/storage.ts#L97) · [Regression](test/tab-takeover.test.ts#L779)
+
+### sst-ans.67
+
+- **A failed reader refresh latches a halt.** Open at `src/engine/host/host.ts:1521`
+  and `:1544` on the starting checkout. A passive control read called the same
+  halt path as an owner storage failure. The waiting tab now keeps its last
+  observed state and can recheck on the next peer event or restore on a lock grant.
+  The test fails one control read while the owner stops, resumes the owner, and
+  transfers the lock. It checks the original key, mandate and signed records, then
+  confirms that the new owner can save a Stop. Before the fix the new owner was
+  halted and could not restore. [Refresh](src/engine/host/host.ts#L1519) ·
+  [Regression](test/stop-write-retry.test.ts#L298)
+
+### Cross-lane edits
+
+- `src/engine/host/host.ts` forwards focus intent and keeps passive read failures
+  recoverable. `src/engine/engine.ts` changes confirmation and reports whether a
+  prompt entered chat. `src/engine/session.ts` and `src/ui/chat.tsx` use that result
+  to clear the composer after acceptance.
+
+### Round 5 verification
+
+Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` exited 0. Biome checked 64 files with zero errors and seven
+  existing warnings, six in `src/styles.css` and one in `test/trace.test.ts`.
+  Biome at error level passed on all eight changed TypeScript files.
+- `pnpm run typecheck` exited 0 with zero diagnostics.
+- The focused Vitest run passed all 34 tests in three files in 44.55 seconds.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` exited 0.
+  All 292 tests in 17 files passed in 824.92 seconds. V8 reported 92.44% statements
+  (2912/3150), 87.19% branches (2064/2367), 96.69% functions (760/786) and
+  95.91% lines (2632/2744). All configured thresholds passed.
+- `git diff --check` passed.

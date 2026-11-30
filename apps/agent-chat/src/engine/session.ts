@@ -56,7 +56,7 @@ export class Session {
     return run;
   }
 
-  async send(input: string): Promise<void> {
+  async send(input: string, onAccepted?: () => void): Promise<void> {
     const text = input.trim();
     if (!text) return;
     const { engine } = this;
@@ -89,9 +89,10 @@ export class Session {
           )
           .slice(-12);
         if (live) await engine.markLiveUsed();
-        if (signal.aborted) return;
-        engine.push(activeChat, { type: "text", role: "user", text });
+        if (signal.aborted || !engine.push(activeChat, { type: "text", role: "user", text }))
+          return;
         engine.rename(activeChat, text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text);
+        onAccepted?.();
         const plan = live ?? scriptedCore;
         await plan(
           {

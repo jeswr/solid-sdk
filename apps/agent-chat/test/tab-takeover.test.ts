@@ -726,6 +726,84 @@ it("hands over a hidden owner's live reply that arrives just after the chat flus
   }
 });
 
+it("hands over a hidden owner's saved prompt while its live sample is stalled", async () => {
+  const f = fixture();
+  const sampling = deferred();
+  const reply = deferred();
+  const prompt = "Check the catalogue while I switch tabs";
+  const answer = "This reply arrived after the handover.";
+  const owner = f.session();
+  let follower: Session | undefined;
+  let turn: Promise<void> | undefined;
+  try {
+    await owner.engine.ready;
+    await owner.engine.setup(await owner.engine.draftSetup(), authorize);
+    owner.enableLive(async () => {
+      sampling.resolve();
+      await reply.promise;
+      return { text: answer };
+    });
+    owner.engine.setCore("live");
+    const signal = owner.engine.signal;
+    turn = owner.send(prompt);
+    await sampling.promise;
+    await owner.engine.flushPersistence();
+
+    owner.engine.updateTab(true, true);
+    follower = f.session();
+    await follower.engine.ready;
+    follower.engine.updateTab(false, false, true);
+    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await turn;
+    expect(signal.aborted).toBe(true);
+    expect(owner.engine.getState()).toMatchObject({ readOnly: true, working: false });
+    expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
+      expect.objectContaining({ type: "text", role: "user", text: prompt }),
+    );
+
+    reply.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await owner.engine.flushPersistence();
+    expect(owner.engine.getState().chats[0]?.messages).not.toContainEqual(
+      expect.objectContaining({ type: "text", role: "agent", text: answer }),
+    );
+  } finally {
+    reply.resolve();
+    await turn;
+    await follower?.engine.close();
+    await owner.engine.close();
+    await f.close();
+  }
+});
+
+it("re-requests the lock when the outgoing owner focuses before release", async () => {
+  const f = fixture();
+  let refocused = false;
+  try {
+    const owner = await f.open(true, undefined, (message) => {
+      if (message.type === "chat-confirmed" && message.status === "ready" && !refocused) {
+        refocused = true;
+        // Queue the focus before the confirmation reaches the still-owning worker.
+        presence(owner, false, false, true);
+      }
+    });
+    presence(owner, true);
+    const requester = await f.open();
+    presence(requester, false, true, true);
+    await vi.waitFor(() => expect(requester.readOnly).toBe(false));
+    expect(refocused).toBe(true);
+    expect(f.released).toHaveBeenCalledTimes(1);
+    expect(owner.readOnly).toBe(true);
+
+    presence(requester, true);
+    await vi.waitFor(() => expect(owner.readOnly).toBe(false));
+    expect(requester.readOnly).toBe(true);
+    expect(f.released).toHaveBeenCalledTimes(2);
+  } finally {
+    await f.close();
+  }
+});
+
 it("keeps the lock when a requester closes before the visible owner can yield", async () => {
   const f = fixture();
   try {

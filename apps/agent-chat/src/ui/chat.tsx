@@ -550,11 +550,21 @@ export function Composer({
   starting: boolean;
 }) {
   const [text, setText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const disabled = starting || state.stopped || state.readOnly || state.needsSetup;
-  const send = () => {
-    if (!text.trim() || disabled) return;
-    void session.send(text);
-    setText("");
+  const send = async () => {
+    if (!text.trim() || disabled || submitting) return;
+    setSubmitting(true);
+    let accepted = false;
+    try {
+      await session.send(text, () => {
+        accepted = true;
+        setText((draft) => (draft === text ? "" : draft));
+        setSubmitting(false);
+      });
+    } finally {
+      if (!accepted) setSubmitting(false);
+    }
   };
   return (
     <div className="composer-wrap">
@@ -562,7 +572,7 @@ export function Composer({
         className="composer"
         onSubmit={(e) => {
           e.preventDefault();
-          send();
+          void send();
         }}
       >
         <label className="sr-only" htmlFor="composer">
@@ -586,7 +596,7 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              send();
+              void send();
             }
           }}
         />
@@ -594,7 +604,7 @@ export function Composer({
           type="submit"
           className="send"
           aria-label="Send"
-          disabled={!text.trim() || disabled}
+          disabled={!text.trim() || disabled || submitting}
         >
           <Icon name="send" />
         </button>

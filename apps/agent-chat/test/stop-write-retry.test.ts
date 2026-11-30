@@ -295,6 +295,47 @@ it("applies a Stop from the read-only tab once a retry can write it", async () =
   }
 });
 
+it("restores a resumed session after the waiting tab misses a Stop control read", async () => {
+  const f = fixture();
+  const owner = await EngineHost.open(f.options(true));
+  const loadControl = vi.fn(() => f.storage.loadControl());
+  let reader: EngineHost | undefined;
+  try {
+    await owner.setMandate(owner.mandateDraft(), authorize);
+    reader = await EngineHost.open({ ...f.options(false), storage: { ...f.storage, loadControl } });
+    expect(reader.readOnly).toBe(true);
+    loadControl.mockClear();
+    loadControl.mockRejectedValueOnce(new DOMException("Control read failed", "UnknownError"));
+
+    await owner.stop();
+    expect(owner.stopped).toBe(true);
+    await reader.exportRecords();
+    expect(loadControl).toHaveBeenCalledOnce();
+
+    await owner.resume(authorize);
+    expect(owner.stopped).toBe(false);
+    const records = await owner.exportRecords();
+    expect(records?.records).toHaveLength(4);
+    const { deviceKid } = owner;
+    await owner.close();
+    f.grantLock();
+    await vi.waitFor(() => expect(reader?.readOnly).toBe(false));
+    expect(reader.deviceKid).toBe(deviceKid);
+    expect(reader.halted).toBe(false);
+    expect(reader.stopped).toBe(false);
+    expect(reader.hasMandate).toBe(true);
+    expect(await reader.exportRecords()).toEqual(records);
+
+    await reader.stop();
+    expect(reader.stopped).toBe(true);
+    expect(reader.halted).toBe(false);
+    expect((await f.storage.loadControl()).stopped).toBe(true);
+  } finally {
+    await reader?.close();
+    await owner.close();
+  }
+});
+
 it("rejects both forms of session deletion when called directly on a read-only host", async () => {
   const f = fixture();
   const owner = await EngineHost.open(f.options(true));

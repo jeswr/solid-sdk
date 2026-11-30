@@ -84,6 +84,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
   const tab = crypto.randomUUID();
   let waiting = false;
   let release: (() => void) | undefined;
+  let takeoverRequested = false;
   let retry: ReturnType<typeof setInterval> | undefined;
   let latest: { tab: string; expires: number } | undefined;
   let channel: BroadcastChannel | undefined;
@@ -93,6 +94,12 @@ export function browserPeers(demoMode: boolean): SessionPeers {
     // Generation checks still protect writes when the browser cannot broadcast.
   }
   const ask = () => channel?.postMessage({ demoMode, event: "takeover", tab });
+  const askWhileWaiting = () => {
+    if (!takeoverRequested || !waiting || !channel || retry !== undefined) return;
+    retry = setInterval(ask, TAKEOVER_RETRY_MS);
+    retry.unref?.();
+    ask();
+  };
   const cancel = () => {
     if (retry === undefined) return;
     clearInterval(retry);
@@ -109,6 +116,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
         }
         const hold = () =>
           new Promise<void>((done) => {
+            takeoverRequested = false;
             cancel();
             release = done;
           });
@@ -127,6 +135,7 @@ export function browserPeers(demoMode: boolean): SessionPeers {
               waiting = false;
               cancel();
             });
+          askWhileWaiting();
         };
         channel?.addEventListener("message", ({ data }) => {
           const current = release;
@@ -161,12 +170,10 @@ export function browserPeers(demoMode: boolean): SessionPeers {
           .catch(() => resolve(false));
       }),
     requestTakeover: (request) => {
-      if (!request) cancel();
-      else if (waiting && channel && retry === undefined) {
-        retry = setInterval(ask, TAKEOVER_RETRY_MS);
-        retry.unref?.();
-        ask();
-      }
+      // A focus received just before release becomes a request once this tab is queued.
+      takeoverRequested = request;
+      if (request) askWhileWaiting();
+      else cancel();
     },
     withOtherModeLock: (clear) =>
       navigator.locks.request(

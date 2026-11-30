@@ -475,7 +475,7 @@ export class EngineHost {
   updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
     this.#tabHidden = hidden;
     this.#verificationOpen = verificationOpen;
-    if (takeOver !== undefined) this.#peers?.requestTakeover?.(takeOver && !this.#writer);
+    if (takeOver !== undefined) this.#peers?.requestTakeover?.(takeOver);
     this.reconsiderTabHandover();
   }
 
@@ -1518,6 +1518,8 @@ export class EngineHost {
         }
       } catch (error) {
         if (grant === "queued") throw error;
+        // The waiting tab can recheck control on the next event or restore on grant.
+        if (!this.#writer) return;
         await this.#halt();
         return;
       }

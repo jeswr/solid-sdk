@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
+import { webcrypto } from "node:crypto";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { Session } from "../src/engine/session.js";
+import type { EngineHost } from "../src/engine/host/host.js";
+import { Session } from "../src/engine/session.js";
 import type { EngineState } from "../src/engine/types.js";
 import { App } from "../src/ui/App.js";
+import { sessionStorage } from "./helpers/session-storage.js";
 
 it("keeps a reopened approval sheet closed while the tab is confirming its handover", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -64,6 +67,78 @@ it("keeps a reopened approval sheet closed while the tab is confirming its hando
   } finally {
     act(() => root.unmount());
     container.remove();
+    window.HTMLElement.prototype.scrollTo = scrollTo;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a draft submitted after the chat flush acknowledgment", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("crypto", webcrypto);
+  const scrollTo = window.HTMLElement.prototype.scrollTo;
+  window.HTMLElement.prototype.scrollTo = vi.fn();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const beforeTabHandover = vi.fn<EngineHost["beforeTabHandover"]>();
+  const host = {
+    readOnly: false,
+    hasMandate: true,
+    stopped: false,
+    notices: [],
+    pending: () => [],
+    meters: () => [],
+    mandateRules: () => [],
+    receipts: () => [],
+    subscribe: () => () => {},
+    updateTab: vi.fn(),
+    close: async () => {},
+    recordInstruction: async () => {},
+    beforeTabHandover,
+  } as unknown as EngineHost;
+  const session = new Session({
+    storage: sessionStorage(),
+    openHost: async () => host,
+  });
+  const send = vi.spyOn(session, "send");
+  const text = "What can I ask Errand to do?";
+  const handover = new AbortController();
+  try {
+    await session.engine.ready;
+    await act(async () => root.render(createElement(App, { session })));
+    const input = container.querySelector<HTMLTextAreaElement>("#composer");
+    const button = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
+    const flush = beforeTabHandover.mock.lastCall?.[0];
+    if (!input || !button || !flush) throw new Error("Expected a ready composer and handover hook");
+
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        input,
+        text,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(button.disabled).toBe(false);
+    await act(async () => expect(await flush(handover.signal)).toBe(true));
+    await act(async () => {
+      button.click();
+      await send.mock.results.at(-1)?.value;
+    });
+    expect(input.value).toBe(text);
+    expect(session.engine.getState().chats[0]?.messages).toEqual([]);
+
+    act(() => handover.abort());
+    await act(async () => {
+      button.click();
+      await send.mock.results.at(-1)?.value;
+    });
+    expect(input.value).toBe("");
+    expect(session.engine.getState().chats[0]?.messages[0]).toMatchObject({ role: "user", text });
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    handover.abort();
+    await session.engine.close();
     window.HTMLElement.prototype.scrollTo = scrollTo;
     vi.unstubAllGlobals();
   }

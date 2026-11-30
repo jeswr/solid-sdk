@@ -105,6 +105,7 @@ export class Engine {
   #current?: { ask: PrincipalAsk; chatId: string };
   #questionChat?: string;
   #writes: Promise<void> = Promise.resolve();
+  #tabHidden = false;
   #chatHandover = false;
   #handoverDecision?: Promise<void>;
   #liveTurn = false;
@@ -166,9 +167,9 @@ export class Engine {
         );
       };
       const confirmChat = (signal: AbortSignal) => {
-        // A live model can still produce text without sending anything to the worker.
-        if (this.#liveTurn || flushedWrites !== this.#writes) return false;
+        if (flushedWrites !== this.#writes || (this.#liveTurn && !this.#tabHidden)) return false;
         signal.throwIfAborted();
+        // Hold any late reply until the outcome. Losing ownership cancels the turn.
         this.#handoverDecision = new Promise<void>((resolve) => {
           signal.addEventListener(
             "abort",
@@ -363,6 +364,7 @@ export class Engine {
   }
 
   updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
+    this.#tabHidden = hidden;
     this.#host?.updateTab(hidden, verificationOpen, takeOver);
   }
 
@@ -761,9 +763,10 @@ export class Engine {
   }
 
   #editChat(patch: Partial<SavedChat>) {
-    if (this.#chatHandover) return;
+    if (this.#chatHandover) return false;
     this.#saveChat();
     this.#update(patch);
+    return true;
   }
 
   #now() {
@@ -779,14 +782,14 @@ export class Engine {
   push(chatId: string, message: NewMessage) {
     if (message.type === "text" && message.role === "user") {
       const line = this.#stamp(message);
-      this.#editChat({
+      return this.#editChat({
         chats: this.#state.chats.map((chat) =>
           chat.id === chatId ? { ...chat, messages: [...chat.messages, line] } : chat,
         ),
       });
-      return;
     }
     this.#appendMessage(chatId, message);
+    return true;
   }
 
   #stamp(message: NewMessage): ChatMessage {
