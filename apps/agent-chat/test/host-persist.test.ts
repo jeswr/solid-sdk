@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 import {
   AgentRuntime,
   BALANCE_OP,
@@ -363,6 +364,8 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
         host = await f.open(true);
         expect(host.receipts()).toHaveLength(1);
       }
+      // Distinguish the publication timestamps while preserving identical page bytes.
+      f.advance(1_000);
       await checkout();
       expect(host.receipts()).toHaveLength(2);
     } finally {

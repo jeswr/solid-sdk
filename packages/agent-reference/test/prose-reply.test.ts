@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
@@ -754,7 +755,7 @@ it("keeps the statement binding requirement for invocation content", async () =>
   refused(result, "evidence-invalid");
 });
 
-it("binds invocation content to the attached admitted statement when several cover the same bytes", async () => {
+it("refuses invocation content whose attached statement is not the admitted binding", async () => {
   const f = await fixture();
   f.cast.rule(principal.name, {
     id: "urn:test:catalogue-source",
@@ -818,7 +819,6 @@ it("binds invocation content to the attached admitted statement when several cov
       },
     });
   const first = await statement("urn:test:catalogue:first");
-  const second = await statement("urn:test:catalogue:second");
   const unrelated = await statement("urn:test:catalogue:unrelated", digestContent("Other text"));
   const unadmitted = await statement("urn:test:catalogue:unadmitted");
   const publish = (value: string, partId: string, bytes = text) =>
@@ -840,15 +840,10 @@ it("binds invocation content to the attached admitted statement when several cov
     disposition: "local",
     outbound: [{ kind: "invoke" }],
   });
-  expect(await admit(second)).toEqual({ admitted: 1, refused: 0 });
-  expect(await publish(second, "urn:part:second")).toMatchObject({
-    disposition: "local",
-    outbound: [{ kind: "invoke" }],
-  });
   expect(await admit(unrelated)).toEqual({ admitted: 1, refused: 0 });
   refused(await publish(unrelated, "urn:part:unrelated"), "evidence-invalid");
   refused(await publish(unadmitted, "urn:part:unadmitted"), "evidence-invalid");
-  refused(await publish(second, "urn:part:changed", "Changed text"), "evidence-invalid");
+  refused(await publish(first, "urn:part:changed", "Changed text"), "evidence-invalid");
 });
 
 it("refuses invalid reply evidence and a reply over the task budget", async () => {

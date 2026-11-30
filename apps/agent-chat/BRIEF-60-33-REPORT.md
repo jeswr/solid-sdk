@@ -1,58 +1,75 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b) -->
 # Brief 60-33 · Repeat Roadrunner Lite checkouts
 
 ## Root cause
 
-The Stride publisher already signs and admits a fresh claim for every publication and
-attaches that claim to the invocation.
-[`world.ts:1107`](src/engine/host/world.ts#L1107) and
-[`world.ts:1481`](src/engine/host/world.ts#L1481)
-
-Both checkouts carry identical page bytes, so their content digests match. Their signed
-claims have different IDs and therefore different claim digests. The outbound release check
-selected the first admitted statement with that content digest and checked the message's
-attachment against only that statement. The first publication's statement was still in
-memory, including after reopening the saved profile, so the second publication's newly
-admitted claim failed the binding check with `evidence-invalid`.
-[`agent.ts:11396`](../../packages/agent-reference/src/runtime/agent.ts#L11396),
-[`common.ts:204`](../../packages/agent-reference/src/gates/common.ts#L204)
+The fictional Stride publisher minted a new claim ID on every publication of the same page.
+The page bytes had the same digest, while the two claims had different digests. The outbound
+gate selected the first admitted statement binding those bytes. That statement remained in
+gate memory, including after reload, so the second invocation's evidence failed to match it
+and release stopped with `evidence-invalid`.
+[Outbound binding](../../packages/agent-reference/src/runtime/agent.ts#L11393) · [Gate-memory restore](../../packages/agent-reference/src/gates/common.ts#L204)
 
 ## Fix
 
-The release check now looks for an attached claim whose digest matches an admitted
-statement that binds the part's content digest. It still verifies the part bytes and each
-outgoing credential under the existing checks. The fictional publisher continues to issue
-a fresh claim on every publication.
-[`agent.ts:11291`](../../packages/agent-reference/src/runtime/agent.ts#L11291) and
-[`agent.ts:11393`](../../packages/agent-reference/src/runtime/agent.ts#L11393)
-
-The timing script's seed change (back to a Roadrunner Lite checkout) lands after the PR that adds
-the script (#730) merges; the lead applies it then. (Lead note: the lane had copied that
-script and its helpers from an older local commit; those copies were dropped.)
+The publisher gives each product page one stable statement ID. It signs and admits a fresh
+claim with that ID on every publication, so admission replaces the current fact for the
+page. This models the page as one authoritative statement and lets the publisher refresh its
+issue time and content digest through normal admission. For older Roadrunner profiles, the
+publisher carries forward the original admitted ID and adds the product as the statement
+subject, so subsequent publications can identify that same statement. Each invocation still
+carries its own content part and the freshly admitted credential.
+[Publisher](src/engine/host/world.ts#L1108) · [Fact insertion](../../packages/agent-reference/src/gates/inbound.ts#L2420)
 
 ## Regression coverage
 
-- Both persisted host cases failed before the fix on the second checkout with the
-  publisher's `evidence` check reporting `evidence-invalid`. They assert that both store
-  pages are delivered, Errand stops both proposed upsells with `not-authorised`, and both
-  purchases settle. One case reopens the persisted profile between checkouts.
-  [`host-persist.test.ts:319`](test/host-persist.test.ts#L319)
-- The engine regression failed before the fix on the second publication with two admitted
-  statements for the same bytes. It also checks that an unrelated attachment, a signed but
-  unadmitted attachment, and changed bytes are refused.
-  [`prose-reply.test.ts:757`](../../packages/agent-reference/test/prose-reply.test.ts#L757)
+- Both host cases failed on the second checkout with the restored engine and original
+  publisher. They exercise repeat checkout in the same host and after reopening the
+  persisted profile. They advance the clock between publications so the second claim has
+  a new digest, then assert page delivery, upsell refusal with `not-authorised` and settlement
+  of both purchases. [Host regressions](test/host-persist.test.ts#L320)
+- The outbound engine negative cases pass on the restored check. They cover an unrelated
+  admitted attachment, a signed but unadmitted attachment and changed bytes with matching
+  evidence (lead: the changed-bytes case now uses the first admitted statement, since the
+  second admission was removed with the widened expectation). Each exercises a refusal with an admitted binding already in memory.
+  [Engine regressions](../../packages/agent-reference/test/prose-reply.test.ts#L758)
+
+## Review fix (60-33b)
+
+The runtime file matches the PR base (`b4a8296fd`) byte for byte. This revision removes
+the engine test's expectation that a second statement ID can bind the same bytes. The two
+pre-existing runtime findings are follow-ups for the lead to file in beads.
+
+- **High — Credential verification and release policy.** The content-binding loop can
+  match an attachment's decoded payload to a retained fact even when the attachment falls
+  outside the recognised credential filter. In that case, the attachment skips signature
+  and signer checks and the claim's outbound release-policy checks, including its
+  distribution terms. The message still requires its own release authority.
+  [Credential classification](../../packages/agent-reference/src/mechanisms/selective.ts#L169) · [Outbound terms](../../packages/agent-reference/src/gates/outbound.ts#L3244)
+- **Medium — Current eligibility and admission scope.** A retained fact, including one
+  restored from a checkpoint, can satisfy binding after expiry, withdrawal or loss of source
+  authority. The release path omits admission's `validUntil` and age checks. When outbound
+  assessment returns a claim, the caller ignores negative source or organisation-status
+  results. The binding ignores the original admission purpose, task, conversation, intent
+  and recipient when evaluating the current release.
+  [Outbound assessment](../../packages/agent-reference/src/runtime/agent.ts#L11291) · [Fitness rules](../../packages/agent-reference/src/gates/quality.ts#L72)
 
 ## Verification
 
 - Agent Reference compiled with `npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs`.
-  Engine typecheck passed, along with 54 prose and label tests and five data contract tests.
+  All 49 prose reply tests, five label tests and five data contract tests passed.
 - `node scripts/check-no-trace-change.mjs` passed for both scenarios and preserved the
   committed traces, outlines and manifest rows.
-- App lint and typecheck passed. Biome reported zero errors on the changed source and config files.
+- App lint and typecheck passed. Biome reported zero errors on the changed TypeScript files.
+  App lint reported seven existing warnings in `styles.css` and `trace.test.ts`.
 - The full app suite passed all 256 tests across 14 files with one worker, including both
   new persisted host cases. All coverage thresholds passed.
+- A temporary integration check started from a checkpoint with two older random claim IDs.
+  The publisher reused the first admitted ID for fresh publications across two reloads.
 
-## Pending browser verification
+## Lead handoff
 
-The lead will run the Playwright scripts. App lint also reports seven existing warnings in
-`styles.css` and `trace.test.ts`, which are outside this change.
+The lead will run the Playwright scripts and switch the timing script's seed back to a
+Roadrunner Lite checkout after #730 merges. This lane previously dropped its copies of the
+script and helpers from an older local commit.
