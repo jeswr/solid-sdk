@@ -358,3 +358,62 @@ Explorer import refreshed exactly those traces, linked tables and the manifest c
   scenario-runs (18 and 1 expected fail), trace-linked (7), oracle (2), oracle-snapshot (1)
   and traces (16) passed.
 - Explorer tests passed (96); its ignored bundle data was removed afterwards.
+
+## GPT re-review fix (60-28d)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d) -->
+
+- The old digest stub came from the trace projection's `partial` field check. Brief
+  60-28b removed `partial` from signed joint result statements, so 60-28c exposed the
+  full statement when it re-recorded the branch. The packet projection now looks up
+  the fixed session and its completeness policy and emits the digest stub if the
+  required holder references are missing. The computation agent applies the same
+  projection to its joint derivation log entry. The test checks both packet
+  directions in the published trace and in the live run with the aggregate adapter.
+- Holders and receivers compare observation floors and earliest expiries at
+  nanosecond precision across UTC offsets. The holder chooses the newest locally
+  qualifying completeness reference by exact observation time.
+- Before core admission, the receiver passes the sender bound to the verified
+  message key to the attestation verifier and records its `partyAtFault` on failure.
+  The record identifies the authenticated party when the key binds one and otherwise
+  identifies the authenticated actor. DA-10 retains its sender attribution rule.
+
+### Recordings
+
+Re-recorded the three `mortgage-deposit` baseline paths and the
+`mortgage-deposit-missing-attestation` baseline with the installed aggregate adapter
+using `--record-outlines --rerecord-joint`. All four recordings preserve their
+event counts, outline entries, verdicts and reasons. Fresh sessions change protocol
+and packet bytes, linked views and trace hashes. Both packet directions in the
+missing-completeness trace carry the digest stub for the second evidence entry.
+Restored content-equivalent scenario, outline and trace-index rewrites from the
+runner. The runner's existing authorship stamp remains on the generated recordings.
+
+Explorer imported all 297 traces. The import refreshed the four named traces, their
+two linked tables and the manifest copy. The imported missing-completeness packet
+views carry the same digest stubs as the package trace. Removed the ignored bundle data.
+
+### Mutation checks
+
+Each mutation ran once against its targeted test and was reverted.
+
+| Mutation | Failure observed |
+| --- | --- |
+| Disable the completeness-based redaction | A live packet exposed the full statement where the test expected the digest stub. |
+| Round the expiry minimum to a millisecond clock tick | The holder attested the later of two expiries in the same tick. |
+| Compare the holder floor with `Date.parse` | The holder returned a reference observed just below the floor. |
+| Compare the receiver floor with `Date.parse` | The receiver admitted a reference observed just below the floor. |
+| Keep the first qualifying reference | The holder selected the older observation. |
+| Omit the authenticated sender from the outcome check | The intake audit record lacked attribution for the dropped attestation. |
+
+### Verification
+
+- TypeScript compilation and generated asset copy, package typecheck and lint,
+  and the agent layer guard passed. The RDF pipeline guard reported zero failures.
+- The unchanged trace guard reproduced `mortgage-core` and `pay-an-invoice` with
+  297 runs, zero disagreements and five blocked paths.
+- Vitest ran each file individually with `--maxWorkers=1` and a 2 GB heap.
+  Joint (56), joint-attestation (46), mortgage-suite-scenarios (12), recorded-joint
+  (4), trace-linked (7), traces (16), labels (5), conformance-matrix (16),
+  minimum-contributors (5) and sparq-aggregate (10) passed.
+- Explorer passed all 96 tests.

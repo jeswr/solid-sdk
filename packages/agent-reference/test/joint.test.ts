@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -10,11 +11,13 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Json, JsonObject } from "../src/core/types.js";
 import { type FixedJointSession, verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { GateContext } from "../src/gates/common.js";
+import { InboundGate } from "../src/gates/inbound.js";
 import { JointParty, jointPayloadSchema } from "../src/mechanisms/joint.js";
 import {
   buildAttestation,
@@ -27,7 +30,7 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
-import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
 import type { TraceEventInput } from "../src/trace/types.js";
@@ -776,7 +779,7 @@ async function jointSender(options: { legacy?: boolean; requireCompleteness?: bo
       configuration: CONFIG_ED25519,
     });
   };
-  return { ...f, runtime, send };
+  return { ...f, runtime, send, sender };
 }
 
 it("sends a verified outcome only to the receiver fixed in the question", async () => {
@@ -789,6 +792,70 @@ it("sends a verified outcome only to the receiver fixed in the question", async 
   expect(await f.send(f.fixed.question.receiver)).toMatchObject({
     disposition: "local",
     outbound: [expect.any(Object)],
+  });
+});
+
+it("records the authenticated sender of an outcome missing a holder's attestation at intake", async () => {
+  const f = await jointSender();
+  const receiver = f.fixed.question.receiver;
+  const sent = required((await f.send(receiver)).outbound[0]);
+  const { actorKey, identity, ownerKey } = f.sender;
+  const badOutcome = await f.runtime.protocolStatement(
+    "joint.message",
+    { ...f.outcomeMessage, attestations: f.attestations.slice(1) },
+    f.fixed.purpose,
+  );
+  const message = {
+    ...sent.message,
+    evidence: [
+      ...(sent.message.evidence ?? []).filter(({ role }) => role !== "credential"),
+      { role: "credential" as const, format: "derivation+jws", value: badOutcome.jws },
+    ],
+  };
+  const wire = await craftSigned(f.sender, message);
+  const record = vi.fn();
+  const inbound = new InboundGate({
+    identity: { actor: `${receiver}:agent`, party: receiver },
+    trust: await TrustStore.load({
+      ...f.trust.data,
+      keys: [
+        ...f.trust.data.keys,
+        {
+          role: "actor",
+          subject: identity.actor,
+          party: identity.party,
+          kid: actorKey.kid,
+          alg: actorKey.alg,
+          publicJwk: actorKey.publicJwk,
+        },
+        {
+          role: "issuer",
+          subject: identity.party,
+          kid: ownerKey.kid,
+          alg: ownerKey.alg,
+          publicJwk: ownerKey.publicJwk,
+        },
+      ],
+    }),
+    gate: f.gate,
+    memory: f.memory,
+    limits: DEFAULT_LIMITS,
+    now: () => now,
+    record,
+    agreementTerms: () => undefined,
+  });
+  const integrity = await inbound.verifyIntegrity(wire, {}, () => false);
+  if (!integrity.ok) throw new Error(integrity.detail);
+  const admission = inbound.arrive(wire, undefined, integrity.message);
+  admission.passIntegrity(integrity);
+  await admission.source(integrity.message);
+  expect(f.fixed.outcomeConsumed).not.toBe(true);
+  expect(record).toHaveBeenCalledWith({
+    type: "joint-message",
+    operation: "urn:op:joint:outcome",
+    session: f.fixed.session.sessionId,
+    reason: "derivation-not-verified",
+    partyAtFault: identity.party,
   });
 });
 
@@ -1079,6 +1146,22 @@ const completeStatement = (id: string, extra: JsonObject = {}) => ({
   forClaim: item,
   value: { complete: true, forClaim: item },
   ...extra,
+});
+
+it("picks the freshest qualifying completeness statement by exact observation time", async () => {
+  const h = await holderRuntime(now);
+  const observations = [
+    ["urn:complete:older", "2026-11-12T09:00:00.000100Z"],
+    ["urn:complete:newer", "2026-11-12T08:00:00.000200-01:00"],
+  ] as const;
+  for (const [id, asOf] of observations)
+    expect((await h.admit(completeStatement(id, { asOf }))).admitted).toBe(1);
+  expect(h.runtime.jointCompleteness(h.fixed(), completeness)).toMatchObject({
+    id: "urn:complete:newer",
+  });
+  expect(
+    h.runtime.jointCompleteness(h.fixed("2026-11-12T09:00:00.000300Z"), completeness),
+  ).toBeUndefined();
 });
 
 it("references only a completeness statement fit under the profile, the question's floor and its expiry", async () => {

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 
 import {
   accessRequests,
@@ -3975,6 +3976,7 @@ export class OutboundGate {
             name: this.name,
             vocabulary: opts.vocabulary ?? this.deps.gate.vocabulary,
             known: opts.known,
+            jointPolicy: this.deps.gate,
           }),
           ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
           caption: `${this.name(envelope.participant.actor)} sends ${article(envelope.messageKind)} ${envelope.messageKind} message to ${this.name(envelope.to?.actor)}.`,

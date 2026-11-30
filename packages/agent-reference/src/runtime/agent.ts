@@ -19,6 +19,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -60,7 +61,7 @@ import {
   resolveLimits,
   withinWindow,
 } from "../core/limits.js";
-import { instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
+import { instantBefore, instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   Agreement,
@@ -3479,15 +3480,16 @@ export class AgentRuntime {
     return jointInputFailure(facts, question, this.now());
   }
   /**
-   * The holder's own completeness statement for the item, only when it is fit now: within the
+   * The holder's freshest completeness statement for the item, only when it is fit now: within the
    * question's floor and expiry, and fit under this agent's reliance profile for its kind, so
    * its age and method are judged as any input's would be (60-28c M1). Without a reliance rule
    * for the kind nothing is fit, and the holder attests no reference.
    */
   jointCompleteness(fixed: FixedJointSession, kind: string) {
     const at = this.now();
-    return this.admittedStatements().find(
-      (fact) =>
+    let freshest: JsonObject | undefined;
+    for (const fact of this.admittedStatements()) {
+      if (
         fact.issuer === this.identity.party &&
         fact.subject === fixed.question.subject &&
         fact.claimType === kind &&
@@ -3498,8 +3500,12 @@ export class AgentRuntime {
           StatementQualityNode.from(fact as unknown as import("../gates/quality.js").QualityClaim),
           this.options.gates?.reliance,
           at,
-        ).verdict === "pass",
-    );
+        ).verdict === "pass" &&
+        (!freshest || instantBefore(freshest.asOf, fact.asOf))
+      )
+        freshest = fact;
+    }
+    return freshest;
   }
   async signJointInputAttestation(statement: UnsignedJointAttestation) {
     const key = this.options.sourceKey;
@@ -3627,7 +3633,13 @@ export class AgentRuntime {
     };
     if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
-    this.record({ type: "joint-derivation", statement });
+    this.record({
+      type: "joint-derivation",
+      statement: jointLogView(statement, {
+        acceptedJoint: this.options.gates?.acceptedJoint,
+        fixedJointSessions: { [String(session.sessionId)]: fixed },
+      }),
+    });
     this.persist();
     return { ok: true as const, statement, jws };
   }

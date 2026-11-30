@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -198,6 +199,7 @@ it.each(deposits)("%s matches its outline on two verified reads and any live run
       expect(live.disagrees).toBe(false);
       if (!live.trace) throw new Error(`Missing live aggregate trace: ${id}/${live.path}`);
       compareOutline(saved.trace, live.trace);
+      if (live.path === "missing-completeness") expectPrivateDepositTotal(live.trace);
     }
     console.info(
       `${id}: checked ${runs.length} live sparq-aggregate/1 paths against authenticated recordings`,
@@ -373,9 +375,37 @@ it("records both banks refusing the wrong subject before anyone commits", () => 
   );
 });
 
-it("records the lender refusing a total with no Lantern completeness attestation", () => {
+function expectPrivateDepositTotal(trace: TraceFile) {
+  const outcomePackets = trace.events.filter((event) =>
+    protocolEvidence(event).some(({ value }) => (value as JsonObject)?.outcome !== undefined),
+  );
+  expect(outcomePackets.map(({ kind }) => kind)).toEqual(["message-out", "message-in"]);
+  for (const event of outcomePackets) {
+    const evidence = (event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? [];
+    const [outcome, total, ...rest] = evidence;
+    expect(outcome).toMatchObject({
+      claimType: "joint.message",
+      value: { outcome: { sum: 56610 } },
+    });
+    expect(total).toEqual({
+      privateJointMessage: true,
+      digest: expect.stringMatching(/^sha-256:[0-9a-f]{64}$/),
+    });
+    expect(rest).toEqual([]);
+  }
+  expect(
+    trace.events.some((event) =>
+      ((event.packet?.layers.evidence.raw as JsonObject[] | undefined) ?? []).some(
+        ({ claimType }) => claimType === "deposit.total",
+      ),
+    ),
+  ).toBe(false);
+}
+
+it("records the lender refusing a redacted total with no Lantern completeness attestation", () => {
   const trace = readJson<TraceFile>("traces/mortgage-deposit--missing-completeness--baseline.json");
   compareOutline("mortgage-deposit--missing-completeness--baseline.json", trace);
+  expectPrivateDepositTotal(trace);
   expect(checkRefusal(trace, "completeness-not-established").agent).toBe("north-agent");
   expect(trace.events).toContainEqual(
     expect.objectContaining({

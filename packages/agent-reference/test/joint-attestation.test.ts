@@ -1,12 +1,17 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { JOINT_ATTESTATION_MAX_BYTES } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
 import { verifyJointMessageOutcome } from "../src/derive/verification.js";
 import { JointParty } from "../src/mechanisms/joint.js";
-import { attestedQuality, jointInputFailure } from "../src/mechanisms/joint-attestation.js";
+import {
+  attestedQuality,
+  buildAttestation,
+  jointInputFailure,
+} from "../src/mechanisms/joint-attestation.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
@@ -434,6 +439,18 @@ it.each([
     "2026-11-01T00:00:00.000Z",
     "stale-data",
   ],
+  [
+    "a fit reference a fraction of a millisecond below the floor",
+    "2026-11-05T08:00:00.000100-01:00",
+    "2026-11-05T09:00:00.000200Z",
+    "stale-data",
+  ],
+  [
+    "a fit reference exactly on the floor with a different offset",
+    "2026-11-05T08:00:00.000200-01:00",
+    "2026-11-05T09:00:00.000200Z",
+    undefined,
+  ],
   ["a fresh reference", "2026-11-05T09:00:00.000Z", "2026-11-01T00:00:00.000Z", undefined],
   ["a fresh reference without a floor", "2026-10-25T09:00:00.000Z", undefined, undefined],
 ])("checks the completeness reference like any input: %s", async (_name, completenessAsOf, notBefore, refused) => {
@@ -516,4 +533,25 @@ it("refuses a total whose earliest attested input has expired", async () => {
   expect(f.statement.validUntil).toBe("2026-11-13T08:00:00.000Z");
   expect((await f.admit()).admitted).toBe(0);
   expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("stale-data");
+});
+
+it("uses the exact earliest expiry across holder inputs and completeness references", async () => {
+  const earlier = "2026-11-20T09:00:00.000100Z";
+  const later = "2026-11-20T08:00:00.000200-01:00";
+  const f = await gateFixture({ secondValidUntil: later, attestCompleteness: true });
+  const first = required(f.claims[0]);
+  const facts = jointFacts(first.issuer).map((fact, i) => ({
+    ...fact,
+    validUntil: i === 0 ? later : earlier,
+  }));
+  expect(
+    buildAttestation(facts, f.fixed, required(f.contributions[0]), undefined, f.methods),
+  ).toMatchObject({ validUntil: earlier });
+  first.value.completeness = { ...required(first.value.completeness), validUntil: earlier };
+  expect(attestedQuality(f.claims, f.methods)?.validUntil).toBe(earlier);
+  f.attestations[0] = await signClaim(required(f.holderKeys[0]), first);
+  const derivation = f.statement.derivation as JsonObject;
+  derivation.completeness = required(attestedQuality(f.claims, f.methods)).completeness;
+  expect((await f.admit()).admitted).toBe(0);
+  expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("derivation-not-verified");
 });

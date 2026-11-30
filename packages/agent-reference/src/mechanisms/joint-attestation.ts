@@ -1,14 +1,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 import { z } from "zod";
 import { digestOf, isIri } from "../core/canonical.js";
-import { instantClockTick } from "../core/schema.js";
+import { iso as instant, instantAtOrBefore, instantBefore, isIsoInstant } from "../core/schema.js";
 import type { FixedJointSession, JointProtocol } from "../derive/verifiers.js";
 import type { GateContext, RelianceProfile } from "../gates/common.js";
 
 const iri = z.string().refine(isIri);
 const name = z.string().min(1);
-const instant = z.iso.datetime({ offset: true });
 const digest = z.string().regex(/^sha-256:[0-9a-f]{64}$/);
 const terms = z.record(z.string(), z.json());
 const observationSchema = z.object({
@@ -112,11 +112,11 @@ function weakest(methods: readonly string[], order: readonly string[], strict = 
 function earliest(times: readonly (string | null | undefined)[]) {
   return times
     .filter((time): time is string => typeof time === "string")
-    .sort((a, b) => instantClockTick(a) - instantClockTick(b) || a.localeCompare(b))[0];
-}
-
-function oldest(times: readonly string[]) {
-  return [...times].sort((a, b) => Date.parse(a) - Date.parse(b) || a.localeCompare(b))[0];
+    .sort((a, b) => {
+      if (instantBefore(a, b)) return -1;
+      if (instantBefore(b, a)) return 1;
+      return a.localeCompare(b);
+    })[0];
 }
 
 function inheritedTerms(
@@ -136,13 +136,11 @@ function inheritedTerms(
 export function jointInputFailure(facts: readonly unknown[], question: JointQuestion, at?: string) {
   const observations = facts.map((fact) => observationSchema.safeParse(fact).data);
   if (observations.some((fact) => fact?.subject !== question.subject)) return "subject";
-  const floor = question.notBefore ? Date.parse(question.notBefore) : -Infinity;
   if (
     observations.some(
       (fact) =>
-        typeof fact?.asOf !== "string" ||
-        !instant.safeParse(fact.asOf).success ||
-        Date.parse(fact.asOf) < floor,
+        !isIsoInstant(fact?.asOf) ||
+        (question.notBefore !== undefined && !instantAtOrBefore(question.notBefore, fact?.asOf)),
     )
   )
     return "notBefore";
@@ -151,8 +149,8 @@ export function jointInputFailure(facts: readonly unknown[], question: JointQues
       (fact) =>
         fact?.validUntil !== undefined &&
         fact.validUntil !== null &&
-        (!Number.isFinite(instantClockTick(fact.validUntil)) ||
-          (at !== undefined && instantClockTick(fact.validUntil) <= Date.parse(at))),
+        (!isIsoInstant(fact.validUntil) ||
+          (at !== undefined && instantAtOrBefore(fact.validUntil, at))),
     )
   )
     return "validUntil";
@@ -168,7 +166,7 @@ export function buildAttestation(
 ): UnsignedJointAttestation | undefined {
   const inputs = z.array(inputMetadataSchema).safeParse(facts).data;
   if (!inputs) return undefined;
-  const asOf = oldest(inputs.map((fact) => fact.asOf));
+  const asOf = earliest(inputs.map((fact) => fact.asOf));
   const method = weakest(
     inputs.map((fact) => fact.method),
     methodOrder,
@@ -243,7 +241,7 @@ export function attestedQuality(
   attestations: readonly Attestation[],
   methodOrder: readonly string[],
 ) {
-  const asOf = oldest(attestations.map((a) => a.asOf));
+  const asOf = earliest(attestations.map((a) => a.asOf));
   const basis = weakest(
     attestations.map((a) => a.method),
     methodOrder,

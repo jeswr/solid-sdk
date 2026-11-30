@@ -2,8 +2,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
+import { instantAtOrBefore } from "../core/schema.js";
 import type { JsonObject } from "../core/types.js";
 import type { GateContext } from "../gates/common.js";
 import { fitnessOf } from "../gates/quality.js";
@@ -54,7 +56,7 @@ export async function verifyJointMessageOutcome(
   purpose?: string,
   at?: string,
   event?: (step: DerivationStep) => void,
-): Promise<{ ok: boolean; reason?: string; detail?: string }> {
+): Promise<{ ok: boolean; reason?: string; detail?: string; partyAtFault?: string }> {
   const value = jointOutcomePayloadSchema.safeParse(payload).data;
   if (!value) return { ok: false, reason: "derivation-not-verified" };
   const fixed = gate.fixedJointSessions?.[value.sessionId];
@@ -79,7 +81,12 @@ export async function verifyJointMessageOutcome(
       };
     const attestations = await verifyAttestations(fixed, value.contributions, value.attestations);
     if (!attestations.ok)
-      return { ok: false, reason: "derivation-not-verified", detail: attestations.detail };
+      return {
+        ok: false,
+        reason: "derivation-not-verified",
+        detail: attestations.detail,
+        partyAtFault: attestations.partyAtFault,
+      };
     if (!["below-minimum-group", "too-few-contributors"].includes(value.outcome.type)) {
       if (contributorUpperBound(fixed, checked.contributors) < accepted.minimumContributors)
         return {
@@ -187,11 +194,13 @@ function checkedJointQuality(
     if (!completeSources) return fail("completeness-not-established");
     // The reference is checked like any input: the question's floor, then age, method and
     // expiry under the receiver's profile for its kind. No time to judge by fails closed.
-    const floor = fixed.question.notBefore ? Date.parse(fixed.question.notBefore) : -Infinity;
+    const floor = fixed.question.notBefore;
     for (const { issuer, value } of attestations) {
       const reference = value.completeness;
       const fitness =
-        reference && at !== undefined && Date.parse(reference.asOf) >= floor
+        reference &&
+        at !== undefined &&
+        (floor === undefined || instantAtOrBefore(floor, reference.asOf))
           ? fitnessOf(
               StatementQualityNode.from({
                 claimType: reference.claimType,

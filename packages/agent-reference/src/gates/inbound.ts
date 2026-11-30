@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 
 import {
   type AccessPointer,
@@ -351,6 +352,7 @@ export class InboundGate {
           name: this.name,
           vocabulary: this.deps.gate.vocabulary,
           inbound: true,
+          jointPolicy: this.deps.gate,
         }),
         ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,
@@ -1914,6 +1916,7 @@ export class InboundGate {
       task: string;
       taskId?: string;
       carriedBy?: string;
+      authenticatedSender?: string;
       jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
@@ -2033,7 +2036,13 @@ export class InboundGate {
                 ? await verifyJointMessageOutcome(
                     this.deps.gate,
                     value,
-                    this.checkInputAttestations.bind(this),
+                    (fixed, contributions, tokens) =>
+                      this.checkInputAttestations(
+                        fixed,
+                        contributions,
+                        tokens,
+                        need.authenticatedSender,
+                      ),
                     (issuer, kind, subject) => this.acceptsDerivationSource(issuer, kind, subject),
                     need.purpose ?? "",
                     this.deps.now(),
@@ -2063,6 +2072,16 @@ export class InboundGate {
               },
             );
             if (!checked.ok) {
+              if (checked.partyAtFault) {
+                const entry = {
+                  type: "joint-message",
+                  operation: "urn:op:joint:outcome",
+                  session: value.sessionId,
+                  reason: checked.reason,
+                  partyAtFault: checked.partyAtFault,
+                };
+                this.deps.record(entry);
+              }
               cache.set(item.value, { ...r, verdict: "fail", reason: checked.reason });
               this.failedClaim(
                 c,
@@ -3246,6 +3265,7 @@ export class Admission {
           task: "",
           taskId: msg.conversation,
           carriedBy: msg.from.onBehalfOf,
+          authenticatedSender: this.signedBy?.party ?? this.signedBy?.subject,
           jointOperation,
           messageEvidence: msg.evidence,
           purpose:

@@ -17327,7 +17327,7 @@
    },
    "consequences": [],
    "trace": "mortgage-deposit--baseline.json",
-   "traceSha256": "cc9267c6013c1cbcd46e391f40d3215c26faf8669d47fb75615979f61aecc160",
+   "traceSha256": "66d2da236a73b392a18b5c8c83b79089a598d47c6fc8e5ed2666d2dbbc28c4cd",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -17353,7 +17353,7 @@
    },
    "consequences": [],
    "trace": "mortgage-deposit-missing-attestation--baseline.json",
-   "traceSha256": "f2dd7e997a2d2117e78d319396e94d49e83e4630b017b625f565e20d396e21f9",
+   "traceSha256": "fd455f1d0b8ac240776c3e90f10cfbc3ec99c01d89bb3ba42d23e1c27479f9ef",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -17402,7 +17402,7 @@
     }
    ],
    "trace": "mortgage-deposit--wrong-subject--baseline.json",
-   "traceSha256": "98b2baa66804a57258d99b5778dc15fac22e033e2aaad0fef062b5fc81b0c8eb",
+   "traceSha256": "be9e90ebd6cfbab102f34d6db105523804cbaa978c5f1d276f8cc8688a6db084",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -17562,7 +17562,7 @@
     }
    ],
    "trace": "mortgage-deposit--missing-completeness--baseline.json",
-   "traceSha256": "3e77f73b8225f5944470249946a5049b5954d5cb65b21bcd2e0054019652ab5d",
+   "traceSha256": "f1841d00c2fe70a56c07a08748343d25958af8d9380d8105a754634b676c5a72",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
