@@ -1105,6 +1105,9 @@ awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
 <https://w3id.org/jeswr/awp#item-kind/content> a owl:NamedIndividual; rdfs:label "content";
     rdfs:comment "An item admitted under the content memory kind." .
 
+<https://w3id.org/jeswr/awp#item-kind/precedence-hold> a owl:NamedIndividual; rdfs:label "precedence hold";
+    rdfs:comment "A statement revision held by precedence before it entered core context." .
+
 awp:RememberedConfiguration a owl:Class;
     rdfs:label "Remembered configuration";
     rdfs:comment "The strongest configuration recorded for one verified sender." .

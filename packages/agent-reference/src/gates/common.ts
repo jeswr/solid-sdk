@@ -173,9 +173,9 @@ export const CURABLE_CLAIM_FAILURES = new Set([
   "representation-out-of-scope",
 ]);
 
-/** Every item actually shown to the core, with labels retained across restarts. */
+/** Core context or gate-only precedence history, retained across restarts. */
 export interface ContextItem extends AdmittedFact {
-  readonly kind: "statement" | "memory" | "message" | "reading" | "content";
+  readonly kind: "statement" | "memory" | "message" | "reading" | "content" | "precedence-hold";
   readonly accepted?: boolean;
   readonly digest: string;
   /** Admission sequence, independent of where a revision first appears in the context. */
@@ -208,19 +208,21 @@ export class GateMemory {
     for (const item of Object.values(this.contexts).flat()) {
       const { id, kind, accepted, admissionOrder } = item;
       this.admissionOrder = Math.max(this.admissionOrder, admissionOrder ?? 0);
-      const statement =
-        kind === "statement" &&
-        (accepted !== false ||
-          (admissionOrder !== undefined && (item.supersededBy || item.disputedWith?.length)));
-      if (!statement && !(kind === "reading" && accepted === true)) continue;
+      const statement = kind === "statement" && accepted !== false;
+      const held =
+        (kind === "statement" || kind === "precedence-hold") &&
+        admissionOrder !== undefined &&
+        item.statement &&
+        (item.supersededBy || item.disputedWith?.length);
+      if (!statement && !held && !(kind === "reading" && accepted === true)) continue;
       const priorOrder = revisions.get(id)?.admissionOrder;
       if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
         continue;
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }
-    for (const { admissionOrder: _order, kind: _kind, accepted, ...fact } of revisions.values()) {
-      if (accepted !== false) this.facts.set(fact.id, fact);
+    for (const { admissionOrder: _order, kind, accepted, ...fact } of revisions.values()) {
+      if (accepted !== false && kind !== "precedence-hold") this.facts.set(fact.id, fact);
     }
   }
   holdForPrecedence(
@@ -239,7 +241,10 @@ export class GateMemory {
     for (const [scope, items] of Object.entries(this.contexts)) {
       this.contexts[scope] = items.map((item) => {
         if (
-          (item.kind !== "statement" && item.kind !== "reading") ||
+          (item.kind !== "statement" &&
+            item.kind !== "reading" &&
+            item.kind !== "precedence-hold") ||
+          !item.statement ||
           item.id !== id ||
           item.digest !== digest ||
           item.admittingDelivery?.receipt !== admittingDelivery?.receipt ||
@@ -261,7 +266,7 @@ export class GateMemory {
       this.contexts[holdTask].push({
         ...held,
         digest,
-        kind: "statement",
+        kind: "precedence-hold",
         accepted: false,
         admissionOrder: order ?? ++this.admissionOrder,
       });
@@ -284,6 +289,9 @@ export class GateMemory {
     return known;
   }
   context(task: string): readonly ContextItem[] {
+    return this.history(task).filter((item) => item.kind !== "precedence-hold");
+  }
+  history(task: string): readonly ContextItem[] {
     return [...(this.contexts["*"] ?? []), ...(this.contexts[task] ?? [])];
   }
   enter(task: string, item: ContextItem): void {

@@ -4269,7 +4269,6 @@ export class AgentRuntime {
   } = {}): readonly AdmittedFact[] {
     if (isAdmittedReceipt) return this.confirmedFacts(isAdmittedReceipt, includeSuperseded);
     const task = this.options.gates?.taskId ?? "*";
-    const context = this.gateMemory.context(task);
     const facts = new Map<string, AdmittedFact>();
     const ordered = [...this.admittedStatementItems()].sort(
       (a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0),
@@ -4278,12 +4277,13 @@ export class AgentRuntime {
       facts.set(fact.id, fact);
     }
     if (includeSuperseded) {
+      const history = this.gateMemory.history(task);
       for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
         if (
           fact.supersededBy &&
           !this.gateMemory.facts.has(fact.id) &&
           (fact.admittingDelivery?.task === task ||
-            context.some(
+            history.some(
               (item) => item.id === fact.id && item.digest === fact.digest && item.supersededBy,
             ))
         )
@@ -4298,31 +4298,33 @@ export class AgentRuntime {
     includeSuperseded: boolean,
   ): readonly AdmittedFact[] {
     const task = this.options.gates?.taskId ?? "*";
-    const context = this.gateMemory.context(task);
+    const history = this.gateMemory.history(task);
     const confirmed = (fact: AdmittedFact) =>
       fact.admittingDelivery !== undefined &&
       isAdmittedReceipt(fact.admittingDelivery.receipt) === true;
     const isAdmission = (item: ContextItem) =>
-      (item.kind === "statement" || item.kind === "reading") &&
       !!item.statement &&
-      (item.accepted === true ||
-        (item.kind === "statement" &&
+      (((item.kind === "statement" || item.kind === "reading") && item.accepted === true) ||
+        ((item.kind === "statement" || item.kind === "precedence-hold") &&
           item.admissionOrder !== undefined &&
           (item.supersededBy || item.disputedWith?.length)));
-    const history = new Map<string, ContextItem[]>();
-    for (const item of context) {
-      // Keep erased revisions as evidence of ambiguity for legacy holds.
-      if (item.kind !== "statement" && item.kind !== "reading" && item.admissionOrder === undefined)
-        continue;
-      const revisions = history.get(item.id);
+    const isTombstone = (item: ContextItem) =>
+      (item.kind === "memory" || item.kind === "precedence-hold") &&
+      item.admissionOrder !== undefined &&
+      !item.statement;
+    const confirmedHistory = new Map<string, ContextItem[]>();
+    const items: ContextItem[] = [];
+    for (const item of history) {
+      const admission = isAdmission(item);
+      if ((!admission && !isTombstone(item)) || !confirmed(item)) continue;
+      if (admission) items.push(item);
+      const revisions = confirmedHistory.get(item.id);
       if (revisions) revisions.push(item);
-      else history.set(item.id, [item]);
+      else confirmedHistory.set(item.id, [item]);
     }
     // Receipt verdicts select the history for recall. The gate's current facts can include a
     // newer unconfirmed revision or omit a revision provisionally held by precedence.
-    const items = context
-      .filter((item) => isAdmission(item) && confirmed(item))
-      .sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    items.sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
     const facts = new Map<string, AdmittedFact>();
     for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of items) {
       facts.set(fact.id, fact);
@@ -4341,36 +4343,21 @@ export class AgentRuntime {
     const recalled: AdmittedFact[] = [];
     for (const held of facts.values()) {
       const { supersededBy, supersedingRevision, disputedWith: _dispute, ...fact } = held;
-      let superseded = false;
-      if (supersededBy) {
-        const successors = history.get(supersededBy) ?? [];
-        const period = digestOf(fact.statement?.period ?? null);
-        const sameScope = (item: ContextItem) =>
-          isAdmission(item) &&
-          item.admittingDelivery?.task === fact.admittingDelivery?.task &&
-          item.admittedPurpose === fact.admittedPurpose &&
-          item.claimType === fact.claimType &&
-          item.subject === fact.subject &&
-          digestOf(item.statement?.period ?? null) === period;
-        if (supersedingRevision) {
-          const { digest, receipt } = supersedingRevision;
-          superseded =
-            (receipt !== undefined && isAdmittedReceipt(receipt) === true) ||
-            successors.some((item) => item.digest === digest && sameScope(item) && confirmed(item));
-        } else {
-          // Release a legacy hold only when the retained history identifies one compatible
-          // successor revision and every recorded delivery of that revision is unconfirmed.
-          superseded =
-            successors.length === 0 ||
-            !successors.every(
+      // An ID-only hold cannot establish the winning revision. An exact winning digest
+      // also identifies a confirmed retry after erasure removes its statement payload.
+      const superseded =
+        supersededBy &&
+        (supersedingRevision === undefined ||
+          (supersedingRevision.receipt !== undefined &&
+            isAdmittedReceipt(supersedingRevision.receipt) === true) ||
+          confirmedHistory
+            .get(supersededBy)
+            ?.some(
               (item) =>
-                item.digest === successors[0]?.digest &&
-                sameScope(item) &&
-                item.admittingDelivery !== undefined &&
-                isAdmittedReceipt(item.admittingDelivery.receipt) === false,
-            );
-        }
-      }
+                item.digest === supersedingRevision.digest &&
+                item.admittingDelivery?.task === fact.admittingDelivery?.task &&
+                item.admittedPurpose === fact.admittedPurpose,
+            ));
       if (superseded) {
         if (includeSuperseded) recalled.push(copyData({ ...fact, supersededBy }));
       } else {
@@ -8645,7 +8632,7 @@ export class AgentRuntime {
         return {
           ...tombstone,
           accepted: false,
-          kind: "memory" as const,
+          kind: item.kind === "precedence-hold" ? item.kind : ("memory" as const),
           label: `Discarded input: ${item.label}`,
         };
       });
@@ -8693,7 +8680,7 @@ export class AgentRuntime {
         return {
           ...tombstone,
           accepted: false,
-          kind: "memory",
+          kind: fact.kind === "precedence-hold" ? fact.kind : "memory",
           label: `Discarded input: ${fact.label}`,
         };
       });

@@ -73,3 +73,52 @@ entry cannot be reconstructed from the old hold alone.
   metadata, and the generator selected only those five rows for the index.
   I restored the six files with `git checkout --` using a temporary copy of the
   worktree index, then verified both `traces/` and `scenario-runs.json` against HEAD.
+
+## Review fixes (round 3)
+
+All three findings reproduced on `6c55bb274` with signed fictional deliveries and
+file-backed state and ledger. The new tests use the signed erasure operation, a
+`describe` request with no core hook, and a pinned mailbox with exact-send
+approval. [Regression tests](test/admitted-precedence.test.ts)
+
+| Sequence | Failure before the fix | Result after the fix |
+| --- | --- | --- |
+| Admit A, refuse stronger B, admit an identical retry of B, then erase B | A reappeared without a supersession marker, live and after reopen. | B's tombstone and confirmed receipt preserve the exact revision's win. Default recall is empty. `includeSuperseded` returns A with its marker. Erasing a retry confirmed for a different purpose leaves A available. |
+| Refuse B1, admit stronger A, then admit stronger B2 via `describe` and reopen an ID-only snapshot | The only retained B context entry was B1. Its refusal wrongly released A. | The runtime keeps the hold on A when the snapshot lacks the exact winning revision. |
+| Admit A and stronger B together without receipts, then approve an independent email containing A's distribution-banned phrase | The gate stopped the approved email live and after reopen because its context included A. | The email is sent in both cases. If A entered core context before losing, the same text and approval still stop at the distribution prohibition. |
+
+Recall uses the confirmed winner's statement ID, digest, task and purpose to match
+an erased retry. The digest also binds the original claim period. Erased rows
+provide precedence evidence, while recallable facts still require a payload.
+[Runtime recall](src/runtime/agent.ts)
+
+The round-two test for a single retained refused legacy successor still checks
+that recall returns A while the explicit winning revision link is available. Its
+ID-only assertion now requires A to remain held. One retained entry cannot show
+that no other revision won, even when the retained entries have admission order.
+Recovering a specific winner from an ID-only snapshot requires further durable
+evidence linking the decision to that revision.
+
+Gate memory persists a revision held before core exposure as a precedence hold
+with its admission order. Restoration and receipt-filtered recall read this
+history. Outbound context checks use core context, including revisions that were
+exposed before being held. Older snapshots without a record of this distinction
+retain their context checks. Snapshots with the new hold kind require a runtime
+that recognizes it. [Gate memory](src/gates/common.ts),
+[store model](src/model/store/memory.ts)
+
+### Round 3 verification
+
+- The final Vitest batch passed all 233 tests across 16 files. It covered the
+  changed precedence tests, `engine.test.ts`, both oracle files, the conformance
+  and configuration matrices, the conformance claim suite, and the related
+  email, erasure, state RDF, vocabulary and codegen tests.
+- The prescribed engine build, package typecheck, Biome error-level check and
+  RDF pipeline passed.
+- `check-no-trace-change.mjs` reported 295 runs, zero disagreements and five
+  blocked paths for each scenario run. `generate-traces.mjs` rewrote five
+  mortgage traces and selected their five rows for the index. All event content
+  and generated index rows matched HEAD. The trace files changed only the
+  generating commit and authorship metadata. I restored those six files with
+  `git checkout --` using a temporary copy of the worktree index and verified
+  `traces/` and `scenario-runs.json` against HEAD.

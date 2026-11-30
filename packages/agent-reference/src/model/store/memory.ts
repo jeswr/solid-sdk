@@ -61,6 +61,7 @@ storeModel("MemoryItem", {
     "message",
     "reading",
     "content",
+    "precedence-hold",
   ]),
   accepted: field("boolean", "accepted", true),
   admissionOrder: field("integer", "admissionOrder", true),

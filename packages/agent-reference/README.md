@@ -402,12 +402,17 @@ Hosts that track final delivery verdicts can pass a local `admissionReceipt` to
 `receive` and the corresponding `isAdmittedReceipt` predicate to `admittedFacts`.
 Recall selects the latest confirmed revision per statement ID in the configured
 task. Supersession takes effect when the original winning delivery or a delivery
-of the same winning revision for the same task and purpose is confirmed. A refused
-delivery or a refused tie preserves earlier confirmed facts for recall. With
-`includeSuperseded`, callers also get confirmed facts held by precedence, marked
-with `supersededBy`. A legacy ID-only hold is lifted when the retained task history
-identifies a single compatible successor revision and every delivery of that
-revision is unconfirmed. Missing or ambiguous successor history preserves the hold.
+of the same winning revision for the same task and purpose is confirmed. Erasure
+removes the winning payload and retains the revision digest and receipt as evidence
+of supersession. A refused delivery or a refused tie preserves earlier confirmed
+facts for recall. With `includeSuperseded`, callers also get confirmed facts held by
+precedence, marked with `supersededBy`. Legacy ID-only holds stay in force because
+the winning revision can be absent from the retained task history.
+
+The gate records revisions held before core exposure in its precedence history.
+Outbound context checks use the items that entered core context, including
+previously exposed revisions that were later held by precedence. Older snapshots
+without that distinction keep their existing context checks.
 
 After a step finishes, check that the head in `state.snapshot()` matches
 `ledger.head()` before writing the checkpoint. Save the snapshot, the new

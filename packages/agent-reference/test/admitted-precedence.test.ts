@@ -7,24 +7,36 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, onTestFinished } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
+import { signStatement } from "../src/mechanisms/statements.js";
+import { CONFIG_ED25519, CONFIG_EMAIL, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
-import { craftSigned, signClaim } from "../src/scenarios/common.js";
+import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { reissue } from "../src/setup.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore, type RuntimeState } from "../src/store/state.js";
-import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const issuer = "urn:test:fictional-assessor";
 const purpose = "urn:test:assessment-purpose";
 const task = "urn:test:assessment-task";
 const weaker = "urn:test:weaker-assessment";
 const stronger = "urn:test:stronger-assessment";
+const erasure = { id: "urn:op:erasure-request", version: "0.1" };
+const mailbox = "mailto:clinic@fictional.example";
+const appointment = "Appointment confirmed.";
 
 function statement(id: string, day: number, value: string) {
   return {
     id,
     claimType: "assessment",
     issuer,
-    subject: "urn:test:assessment-subject",
+    subject: sender.party,
     asOf: `2026-11-${day}T09:00:00.000Z`,
     method: "recorded-by-authority",
     value,
@@ -39,6 +51,24 @@ async function fixture() {
     rmSync(directory, { recursive: true, force: true });
   });
   const f = await controlsFixture();
+  const receiver = await reissue(f.receiver, {
+    now: f.now(),
+    mandate: mandateOf(
+      "assessment",
+      [operation.id, erasure.id].map((target) => ({ type: "permission", action: "use", target })),
+      [permit("distribute", "urn:op:email", [purpose], [mailbox])],
+    ),
+    representationOperations: [operation.id, erasure.id],
+    validityDays: 60,
+  });
+  const pin = await signStatement(receiver.ownerKey, "awp-email-endpoint-pin+jws", {
+    type: "EmailEndpointPin",
+    issuer: principal.party,
+    endpoint: mailbox,
+    purposes: [purpose],
+    validUntil: "2026-12-01T00:00:00.000Z",
+  });
+  const sent: JsonObject[] = [];
   const key = await testKey("awp-admitted-precedence:issuer");
   f.cast.pinIssuer(principal.name, issuer, key);
   f.cast.rule(principal.name, {
@@ -51,6 +81,9 @@ async function fixture() {
   const open = async () => {
     const ledger = new FileLedger(join(directory, "ledger"));
     const runtime = await f.make({
+      mandateJws: receiver.mandateJws,
+      representationJws: receiver.representationJws,
+      accepted: [CONFIG_ED25519, CONFIG_PUBLIC, CONFIG_EMAIL],
       store: new FileStateStore(join(directory, "state")),
       ledger,
       handlers: [
@@ -59,9 +92,27 @@ async function fixture() {
           onInvoke: (_context, { input }) =>
             input.refuse ? { type: "refuse", reason: "not-authorised" } : { type: "none" },
         },
+        { ...f.handler, description: { ...f.handler.description, ...erasure } },
+      ],
+      effects: [
+        {
+          id: "urn:test:mail-adapter",
+          plainTextEmail: true,
+          execute: async (_key, params) => {
+            sent.push(params);
+            return { conclusion: "completed", observed: {} };
+          },
+          reconcile: async () => ({ conclusion: "uncertain", reason: "not checked" }),
+        },
       ],
       gates: {
         taskId: task,
+        sink: f.trace.sink(principal.name),
+        email: {
+          pins: [pin],
+          from: "mailto:agent@fictional.example",
+          structuredReply: "https://fictional.example/form",
+        },
         reliance: {
           id: "urn:test:assessment-reliance",
           rules: [
@@ -88,10 +139,16 @@ async function fixture() {
     async deliver(
       claim: JsonObject | JsonObject[],
       {
+        describe = false,
         refusal,
         withReceipt = true,
         usePurpose = purpose,
-      }: { refusal?: "not-authorised" | "tie"; withReceipt?: boolean; usePurpose?: string } = {},
+      }: {
+        describe?: boolean;
+        refusal?: "not-authorised" | "tie";
+        withReceipt?: boolean;
+        usePurpose?: string | null;
+      } = {},
     ) {
       const message = f.message(++sequence);
       const receipt = `urn:test:assessment-receipt:${sequence}`;
@@ -105,11 +162,15 @@ async function fixture() {
       const wire = await craftSigned(f.peer, {
         ...message,
         from: { actor: f.peer.identity.actor },
-        body: {
-          ...message.body,
-          purpose: usePurpose,
-          input: { refuse: refusal === "not-authorised" },
-        },
+        ...(describe
+          ? { kind: "describe", body: {} }
+          : {
+              body: {
+                ...message.body,
+                ...(usePurpose && { purpose: usePurpose }),
+                input: { refuse: refusal === "not-authorised" },
+              },
+            }),
         evidence,
       });
       const result = await runtime.receive(wire, withReceipt ? { admissionReceipt: receipt } : {});
@@ -129,6 +190,37 @@ async function fixture() {
         if (withReceipt) admittedReceipts.add(receipt);
       }
     },
+    async erase(id: string) {
+      const message = f.message(++sequence);
+      const wire = await craftSigned(f.peer, {
+        ...message,
+        body: {
+          ...message.body,
+          operation: erasure,
+          input: { subject: sender.party, items: [id] },
+        },
+      });
+      await runtime.receive(wire);
+      expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({ type: "items-deleted", items: [id] }),
+      );
+    },
+    async sendEmail(text: string) {
+      await runtime.sendEmail({
+        taskId: "urn:test:appointment-email",
+        adapter: "urn:test:mail-adapter",
+        to: mailbox,
+        text,
+        purpose,
+      });
+      const approval = required(runtime.pendingApprovals()[0]);
+      expect(approval.intent.parameters.text).toEqual(expect.stringContaining(text));
+      return runtime.submitApproval(
+        await f.cast.approval(principal.name, approval.actionDigest, approval.conversation),
+      );
+    },
+    sent,
+    emailDecision: () => f.trace.events().findLast((event) => event.kind === "decision"),
     recall(includeSuperseded = false) {
       return runtime
         .admittedFacts({ includeSuperseded, isAdmittedReceipt: (id) => admittedReceipts.has(id) })
@@ -289,22 +381,17 @@ function legacySnapshot(state: RuntimeState) {
 it.each([
   { verdict: "refused", refusal: "not-authorised" as const },
   { verdict: "confirmed" },
-])("restores a legacy hold with a single $verdict successor", async ({ refusal }) => {
+])("preserves a legacy hold with a single retained $verdict successor", async ({ refusal }) => {
   const f = await fixture();
   const loser = statement(weaker, 11, "original assessment");
   const winner = statement(stronger, 12, "winning assessment");
   await f.deliver(loser);
   await f.deliver(winner, refusal ? { refusal } : {});
-  await f.restart(legacySnapshot);
   expect(f.recall()).toEqual([{ statement: refusal ? loser : winner }]);
-  expect(f.recall(true)).toEqual(
-    refusal
-      ? [{ statement: loser }]
-      : expect.arrayContaining([
-          { statement: loser, supersededBy: stronger },
-          { statement: winner },
-        ]),
-  );
+  await f.restart(legacySnapshot);
+  expect(f.recall()).toEqual(refusal ? [] : [{ statement: winner }]);
+  const held = { statement: loser, supersededBy: stronger };
+  expect(f.recall(true)).toEqual(refusal ? [held] : [held, { statement: winner }]);
 });
 
 it("does not confirm a winning retry admitted for a different purpose", async () => {
@@ -343,4 +430,75 @@ it("persists a new precedence hold on a restored fact", async () => {
   await f.deliver(winner);
   await f.restart();
   expect(f.recall()).toEqual([{ statement: winner }]);
+});
+
+it.each([
+  { variant: "confirmed winning", usePurpose: purpose },
+  { variant: "different-purpose", usePurpose: "urn:test:other-assessment-purpose" },
+])("preserves the precedence verdict after erasing a $variant retry", async ({ usePurpose }) => {
+  const f = await fixture();
+  const period = { start: "2026-11-01", end: "2026-11-09" };
+  const original = { ...statement(weaker, 11, "original assessment"), period };
+  const winner = { ...statement(stronger, 12, "winning assessment"), period };
+  await f.deliver(original);
+  await f.deliver(winner, { refusal: "not-authorised" });
+  await f.deliver(winner, { usePurpose });
+  const superseded = usePurpose === purpose;
+  const available = superseded ? [] : [{ statement: original }];
+  const retained = [{ statement: original, ...(superseded && { supersededBy: stronger }) }];
+  expect(f.recall()).toEqual([...available, { statement: winner }]);
+  await f.erase(winner.id);
+  expect.soft(f.recall()).toEqual(available);
+  expect.soft(f.recall(true)).toEqual(retained);
+  await f.restart();
+  expect(f.recall()).toEqual(available);
+  expect(f.recall(true)).toEqual(retained);
+});
+
+it("keeps a legacy loser held when a newer winning revision never entered core context", async () => {
+  const f = await fixture();
+  const refused = statement(stronger, 10, "refused revision");
+  const loser = statement(weaker, 11, "original assessment");
+  const winner = statement(stronger, 12, "winning assessment");
+  await f.deliver(refused, { refusal: "not-authorised", usePurpose: null });
+  await f.deliver(loser, { usePurpose: null });
+  await f.deliver(winner, { describe: true });
+  expect(f.coreFacts()).toEqual([]);
+  expect(f.recall()).toEqual([]);
+  await f.restart(legacySnapshot);
+  expect.soft(f.recall()).toEqual([]);
+  expect(f.recall(true)).toEqual([{ statement: loser, supersededBy: stronger }]);
+});
+
+it.each([
+  { variant: "unseen, live", shown: false, reopen: false },
+  { variant: "unseen, reopened", shown: false, reopen: true },
+  { variant: "seen, reopened", shown: true, reopen: true },
+])("checks approved email against a precedence loser according to its context exposure ($variant)", async ({
+  shown,
+  reopen,
+}) => {
+  const f = await fixture();
+  const loser = {
+    ...statement(weaker, 11, appointment),
+    terms: {
+      policy: {
+        id: "urn:test:no-appointment-distribution",
+        permissions: [{ type: "permission", action: "use" }],
+        prohibitions: [{ type: "prohibition", action: "distribute" }],
+      },
+    },
+  };
+  const winner = statement(stronger, 12, "Updated assessment");
+  if (shown) await f.deliver(loser, { withReceipt: false });
+  await f.deliver(shown ? winner : [loser, winner], { withReceipt: false });
+  if (reopen) await f.restart();
+  expect(f.coreFacts()).toEqual([winner]);
+  await f.sendEmail(appointment);
+  expect
+    .soft(f.emailDecision())
+    .toMatchObject(shown ? { outcome: "stop", reason: "prohibited" } : { outcome: "go" });
+  expect(f.sent).toEqual(
+    shown ? [] : [expect.objectContaining({ text: expect.stringContaining(appointment) })],
+  );
 });
