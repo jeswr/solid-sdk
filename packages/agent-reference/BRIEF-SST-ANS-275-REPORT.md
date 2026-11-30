@@ -75,3 +75,50 @@ Set `CORE-K-3` to `met`, cite `src/trust/resolver.ts` and
 > The resolver returns blocked and records the principal’s own list as the
 > decision path. Unit tests cover direct and admitted register entries and
 > own-list-only mode.
+
+## Round 2
+
+All six review findings were reproduced before the corresponding fix. The tests
+use local keys, signed synthetic records, and in-process fixtures.
+
+| Finding | Pre-fix result and regression test | Fix |
+| --- | --- | --- |
+| 1. Federation overrides | Both lookups accepted a blocked lender with a valid chain in `test/trust-federation-proofs.test.ts`. | Both overrides consult the shared block check before accepting the chain. Inbound also checks for a block when the lender presents its chain as sender. |
+| 2. Opaque attester | A signed proof passed the source phase through the rule-and-purpose allowlist in `test/trust-source-block-opaque.test.ts`. | The verifier rejects the blocked signer before calling the proof verifier and records the attester decision separately from input authority. The refusal leaves the request nonce unconsumed. |
+| 3. Blocked root and register | Source and recipient lookups accepted authority through a blocked root, fixture register, or admitted-answer register in `test/trust-source-block.test.ts`. | Both lookups exclude a blocked root or register before using its entries or reading its answers. The lookup path identifies the principal’s exclusion and an independent unblocked register remains eligible. |
+| 4. Recipient entry order | An earlier allow hid the block in both ordinary and registered-role lookup in `test/trust-source-block.test.ts`. | The resolver searches for a party-wide block before selecting a scoped allow or consulting a register. |
+| 5. Direct trust-store lookups | The underwriting handler accepted the proposal in `test/mortgage-data.test.ts` against `origin/main`. A valid index receipt and a signed mapping table still established authority in `test/trust-index-proofs.test.ts` and `test/code-mapping.test.ts`. | The runtime’s handler context and inbound index and mapping checks use the source resolver. They preserve the typed authority assessment and record the block path on the source check. The registry meaning, origin register, quality certificate, income corroboration, and reputation checks also use the resolver where the agent has one. |
+| 6. Dropped source resolution | The signed pod pointer had a generic evidence refusal in `test/solid-by-reference.test.ts`. The opaque proof rejected a blocked input issuer without its decision path in `test/trust-source-block-opaque.test.ts`. | The pointer refusal and the proof input source event carry the full block resolution. The pointer refusal reports `source-not-authoritative`. |
+
+The block rule is centralized in `TrustResolver.resolveBlock`. It records the
+principal’s own-list entry, including linked trace evidence when enabled. The
+standalone trust-store assessment stays available for callers that have no
+principal resolver.
+
+### Trace verification
+
+`node scripts/check-no-trace-change.mjs` passed. Both runs retained 295 manifest
+entries, zero disagreements, and five blocked runs. The generator rewrote the
+index and five reference traces. All six files matched an independently compiled
+`origin/main` run at `d82bca7de` byte for byte with the same commit metadata.
+The prescribed restore used a temporary index because the worktree index is
+read-only. The trace, outline, and manifest paths are clean.
+
+### Test results
+
+- The serial 54-file reference suite passed 603 tests, including the block
+  regressions, conformance matrix, scenario runs, and record corpus. It retained
+  the existing expected warm-cache trace failure. The engine data-contract
+  selection passed all seven tests.
+- The package run had 48 existing conditional skips. The checksum-verified
+  offline aggregate bundle let the aggregate and minimum-contributor files run
+  separately, and all 14 tests passed. The remaining 34 real query and result
+  proof cases require unavailable pinned bundles. The available result archive
+  failed the repository checksum check.
+- The downstream gate-adapter setup test passed. The daemon cloud suite
+  collected 38 tests. Its one test that runs without a listener passed.
+  The other 37 stopped at fixture setup because the sandbox returned
+  `listen EPERM` on `127.0.0.1`.
+- The TypeScript build and generated-file copy, package `pnpm run typecheck`,
+  Biome at error level on the changed TypeScript files, and the RDF pipeline
+  guard passed. All Vitest commands used one worker and a 2048 MiB Node heap.

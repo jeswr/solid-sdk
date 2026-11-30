@@ -4,9 +4,17 @@ import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import { openConversation } from "../src/core/conversation.js";
+import { UnderwriterHandler, underwritingTermsFor } from "../src/domains/mortgage.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore } from "../src/store/state.js";
 import { outlineOf } from "../src/trace/types.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const root = join(import.meta.dirname, "..");
 const awp = "https://w3id.org/jeswr/awp#",
@@ -215,5 +223,89 @@ it("the store refuses marketing, relabelled staff access, unauthorized onward sc
       });
     }
     await expect(runScenario(profile, scenario, { compare: false })).resolves.toBeDefined();
+  }
+});
+
+it("refuses underwriting attestations from a blocked lender with local authority rules", async () => {
+  const lender = "https://northbank.example/#org";
+  const at = "2026-11-13T09:00:00.000Z";
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: uw,
+    keys: [],
+    sourceAuthority: [
+      {
+        id: "urn:source:lender-attestations",
+        version: "1",
+        source: lender,
+        claimTypes: ["mortgage.consent-basis", "mortgage.application.derived"],
+        subjects: "any",
+      },
+    ],
+  });
+  expect(
+    trust.assessSource({
+      evaluator: uwActor,
+      source: lender,
+      claimType: "mortgage.consent-basis",
+      at,
+    }).outcome,
+  ).toBe("accepted");
+  const handler = new UnderwriterHandler();
+  const ledger = new MemoryLedger();
+  const runtime = await AgentRuntime.create({
+    identity: { actor: uwActor, party: uw },
+    trust,
+    accepted: [],
+    handlers: [handler],
+    ledger,
+    store: new MemoryStateStore(),
+    now: () => new Date(at),
+    gates: {
+      resolver: new TrustResolver({
+        principal: "Underwriter",
+        trust,
+        ownList: [{ party: lender, tasks: [], block: true }],
+        name: String,
+      }),
+    },
+  });
+  const conversation = openConversation({
+    id: "urn:test:underwriting",
+    role: "responder",
+    peer: { party: lender },
+    at,
+  });
+  const terms = underwritingTermsFor({
+    applicationRef: "urn:test:application",
+    annualGrossIncome: 120_000,
+    derivedFrom: [income],
+    depositBalance: 80_000,
+    loanAmount: 360_000,
+    propertyPrice: 420_000,
+    consumerAgreement: "urn:test:agreement",
+    onwardRule: "urn:test:onward-rule",
+    lender,
+  });
+  try {
+    // Exercise the runtime's real handler context independently of recipient admission.
+    const reply = handler.onProposal(runtime["context"](conversation), {
+      operation: { id: op, version: "0.1" },
+      round: 1,
+      terms,
+      termsDigest: digestOf(terms),
+    });
+    expect(reply).toMatchObject({ type: "refuse", reason: "source-not-authoritative" });
+    expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "source-authority",
+        source: lender,
+        claimType: "mortgage.consent-basis",
+        outcome: "not-accepted",
+        reason: "The principal blocked this source.",
+      }),
+    );
+  } finally {
+    runtime.close();
   }
 });

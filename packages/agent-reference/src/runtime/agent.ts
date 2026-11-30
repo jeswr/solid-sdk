@@ -232,6 +232,7 @@ import type {
 import { domainValue } from "../store/state.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
+import { assessSourceAuthority } from "../trust/resolver.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import { snapshotApprovalRelease } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
@@ -12410,14 +12411,14 @@ export class AgentRuntime {
         return check;
       },
       assessSource: (input) => {
-        const a = this.trust.assessSource({
-          evaluator: this.identity.actor,
-          at: this.now(),
-          ...input,
-        });
-        this.record(a);
-        this.admission?.sourceAssessed(a);
-        return a;
+        const { assessment, resolution } = assessSourceAuthority(
+          { evaluator: this.identity.actor, at: this.now(), ...input },
+          this.trust,
+          this.options.gates?.resolver,
+        );
+        this.record(assessment);
+        this.admission?.sourceAssessed(assessment, resolution);
+        return assessment;
       },
     };
   }

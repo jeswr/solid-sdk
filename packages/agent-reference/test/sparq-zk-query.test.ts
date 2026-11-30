@@ -120,10 +120,13 @@ it("checks absence against the complete pinned dataset without requiring a medic
         ],
       },
       purpose,
-      acceptsSource: (source, kind) =>
-        (source === issuer && inputs.includes(kind)) ||
-        (source === medicationIssuer &&
-          (kind === medicationKind || (positiveSupplier && kind === inputs[0]))),
+      at: "2026-11-13T09:00:00.000Z",
+      assessSource: (source, kind) => ({
+        accepted:
+          (source === issuer && inputs.includes(kind)) ||
+          (source === medicationIssuer &&
+            (kind === medicationKind || (positiveSupplier && kind === inputs[0]))),
+      }),
       event: () => {},
     });
   };

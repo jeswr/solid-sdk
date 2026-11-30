@@ -5,6 +5,7 @@ import { digestOf } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
 import type { GateContext } from "../gates/common.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
+import type { Resolution } from "../trust/resolver.js";
 import { queryPolicyOptions, SPARQ_ZK_QUERY } from "./adapters/sparq-zk-query.js";
 import {
   resultPublicKey,
@@ -94,6 +95,7 @@ export interface DerivationStep {
   ok: boolean;
   reason: string;
   text: string;
+  resolution?: Resolution;
 }
 export function opaqueDerivation(statement: JsonObject): boolean {
   const d = statement.derivation as JsonObject | undefined;
@@ -163,7 +165,14 @@ export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
   gate: GateContext;
   purpose: string;
-  acceptsSource: (issuer: string, kind: string) => boolean;
+  at: string;
+  assessSource: (
+    issuer: string,
+    kind: string,
+  ) => {
+    accepted: boolean;
+    resolution?: Resolution;
+  };
   event: (step: DerivationStep) => void;
 }): Promise<
   | { ok: true; statement: JsonObject; reportedBySubject?: boolean; verifiedCondition?: false }
@@ -192,6 +201,22 @@ export async function verifyOpaqueDerivation(input: {
   const proof = d.proof as JsonObject | undefined,
     joint = d.joint as JsonObject | undefined;
   const method = String(proof?.method ?? joint?.method ?? "");
+  const blockedAttester = gate.resolver?.resolveBlock(
+    String(s.issuer),
+    input.at,
+    `May the receiver rely on ${gate.name?.(String(s.issuer)) ?? s.issuer} to sign this derived statement?`,
+    { says: "The principal blocked this source." },
+  );
+  if (blockedAttester) {
+    event({
+      clause: "DER-13a",
+      ok: false,
+      reason: "source-not-authoritative",
+      text: "The receiver cannot rely on the blocked deriver's signature.",
+      resolution: blockedAttester,
+    });
+    return fail("source-not-authoritative");
+  }
   const holder = gate.attestedDerivers?.some(
     (a) => a.deriver === d.deriver && a.rule === rule.id && a.purposes.includes(purpose),
   );
@@ -447,13 +472,29 @@ export async function verifyOpaqueDerivation(input: {
     const negativeOnlyKinds = kinds.filter((kind) => !positiveKinds.includes(kind));
     // Completeness can establish absence without a row from an issuer whose authority is
     // limited to a negative-only input. Keep the coverage requirement for positive suppliers.
+    const recordedBlocks = new Set<string>();
+    const acceptsSource = (issuer: string, kind: string) => {
+      const { accepted, resolution } = input.assessSource(issuer, kind);
+      const key = JSON.stringify([issuer, kind]);
+      if (resolution?.outcome === "blocked" && !recordedBlocks.has(key)) {
+        recordedBlocks.add(key);
+        event({
+          clause: "DER-18",
+          ok: false,
+          reason: "source-not-authoritative",
+          text: "The receiver cannot rely on this proof input's source.",
+          resolution,
+        });
+      }
+      return accepted;
+    };
     const sourcesOk = dataset
       ? sources.every(
           (issuer) =>
             dataset.coverage.some((source) => source.issuer === issuer) ||
             (checked.binds.includes("complete") &&
-              negativeOnlyKinds.some((kind) => input.acceptsSource(issuer, kind)) &&
-              !positiveKinds.some((kind) => input.acceptsSource(issuer, kind))),
+              negativeOnlyKinds.some((kind) => acceptsSource(issuer, kind)) &&
+              !positiveKinds.some((kind) => acceptsSource(issuer, kind))),
         ) &&
         positiveKinds.every((kind) =>
           dataset.coverage.some((source) => source.claimTypes.includes(kind)),
@@ -471,7 +512,7 @@ export async function verifyOpaqueDerivation(input: {
             ) &&
             source.claimTypes.length > 0 &&
             source.claimTypes.every(
-              (kind) => kinds.includes(kind) && input.acceptsSource(source.issuer, kind),
+              (kind) => kinds.includes(kind) && acceptsSource(source.issuer, kind),
             )
           );
         }) &&
@@ -486,7 +527,7 @@ export async function verifyOpaqueDerivation(input: {
             kinds.every(
               (kind) =>
                 pinned.claimTypes.includes(kind) &&
-                input.acceptsSource(pinned.issuer, kind) &&
+                acceptsSource(pinned.issuer, kind) &&
                 sources.includes(pinned.issuer),
             )
           );

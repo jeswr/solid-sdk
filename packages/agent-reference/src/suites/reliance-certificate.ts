@@ -6,6 +6,7 @@ import type { DocumentResolver } from "../mechanisms/organizations.js";
 import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 
 export const qualityCertificatePolicySchema = z.strictObject({
   references: z.record(z.string(), z.string().url()),
@@ -41,6 +42,7 @@ async function checkCertifiedQuality(
     reference: string;
     resolver: DocumentResolver;
     trust: TrustStore;
+    assessSource?: SourceAssessor;
     at: string;
     verifier: string;
     evaluatorParty?: string;
@@ -101,7 +103,8 @@ async function checkCertifiedQuality(
     });
     return false;
   }
-  const authority = options.trust.assessSource({
+  const assessSource = options.assessSource ?? ((input) => options.trust.assessSource(input));
+  const authority = assessSource({
     evaluator: options.verifier,
     source: certificate.string("issuer")!,
     claimType: "dataset.quality",

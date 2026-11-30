@@ -5,6 +5,7 @@ import type { RelianceProfile } from "../gates/common.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 
 const roots = z.array(z.string().url()).min(1).max(32);
 export const incomeProvenanceSchema = z.strictObject({ rootRecords: roots });
@@ -31,6 +32,7 @@ export function corroborateIncome(
   options: {
     settings: CorroborationSettings;
     trust: TrustStore;
+    assessSource?: SourceAssessor;
     reliance?: RelianceProfile;
     at: string;
     verifier: string;
@@ -75,7 +77,8 @@ export function corroborateIncome(
         )
           continue;
         if (fitnessOf(bank.quality, options.reliance, options.at).verdict !== "pass") continue;
-        const authority = options.trust.assessSource({
+        const assessSource = options.assessSource ?? ((input) => options.trust.assessSource(input));
+        const authority = assessSource({
           evaluator: options.verifier,
           source: options.settings.bank,
           claimType: "income.salary-credits",

@@ -6,6 +6,7 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import { id, iso } from "../core/schema.js";
 import type { JsonObject, ReasonCode, VerificationResult } from "../core/types.js";
 import { copyData } from "../model/copy.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 import { currentStatus } from "./current-status.js";
 import type { DocumentResolver } from "./organizations.js";
 import { verifyStatement } from "./statements.js";
@@ -44,6 +45,7 @@ export async function mapCodeClaim(
   options: {
     policy: MappingPolicy;
     trust: TrustStore;
+    assessSource?: SourceAssessor;
     resolver: DocumentResolver;
     at: string;
     verifier: string;
@@ -97,7 +99,8 @@ export async function mapCodeClaim(
     Date.parse(table.validUntil) <= Date.parse(options.at)
   )
     return fail("expired");
-  const authority = options.trust.assessSource({
+  const assessSource = options.assessSource ?? ((input) => options.trust.assessSource(input));
+  const authority = assessSource({
     evaluator: options.verifier,
     source: route.registry,
     claimType: "code-mapping",
@@ -268,18 +271,16 @@ export async function issueMappingAttestation(
     original = await verifyStatement(originalJws, { ...args, role: "party" });
   options.record(original.verification);
   const c = original.payload;
-  if (
-    !c ||
-    original.signer?.subject !== c.issuer ||
-    options.trust.assessSource({
-      evaluator: options.identity,
-      source: c.issuer,
-      claimType: c.claimType,
-      subject: c.subject,
-      at: options.at,
-    }).outcome !== "accepted"
-  )
-    return undefined;
+  if (!c || original.signer?.subject !== c.issuer) return undefined;
+  const assessSource = options.assessSource ?? ((input) => options.trust.assessSource(input));
+  const authority = assessSource({
+    evaluator: options.identity,
+    source: c.issuer,
+    claimType: c.claimType,
+    subject: c.subject,
+    at: options.at,
+  });
+  if (authority.outcome !== "accepted") return undefined;
   const mapped = await mapCodeClaim(c as JsonObject, {
     ...options,
     policy: { ...options.policy, assurance: "recomputed", approximate: "admit-lowered" },

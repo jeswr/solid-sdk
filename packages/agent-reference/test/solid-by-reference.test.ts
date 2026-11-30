@@ -1057,3 +1057,25 @@ solidTest(
     );
   },
 );
+
+solidTest("records the principal's source block when refusing a signed pod pointer", async () => {
+  const path = await run(() => {}, {
+    stopAfter: "evidence-arrives",
+    change(scenario) {
+      scenario.trust.ownLists["north-agent"] ??= [];
+      scenario.trust.ownLists["north-agent"].push({
+        party: "https://harbourbank.example/#org",
+        tasks: [],
+        block: true,
+      });
+    },
+  });
+  const { checks, decision } = readDecision(path.trace!, "source-not-authoritative");
+  expect(decision.outcome).toBe("refuse");
+  expect(checks.find((e) => e.check === "source" && e.verdict === "fail")).toMatchObject({
+    reason: "source-not-authoritative",
+    resolution: {
+      path: [{ kind: "own-list", says: "The principal blocked this source." }],
+    },
+  });
+});

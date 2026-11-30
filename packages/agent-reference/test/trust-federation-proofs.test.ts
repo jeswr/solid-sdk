@@ -132,3 +132,61 @@ it("expires a previously presented chain before another source or recipient deci
     }).outcome,
   ).toBe("unresolved");
 });
+
+it.each([
+  "source",
+  "recipient",
+])("blocks a federation lender with a valid chain as %s", async (path) => {
+  const { PresentedFederationResolver } = await import("../src/suites/trust-federation.js");
+  const { TrustStore } = await import("../src/mechanisms/trust.js");
+  const [root, superior, lender, actor] = await Promise.all(
+    ["root", "superior", "lender", "actor"].map((x) => testKey(`federation/block/${x}`)),
+  );
+  const at = "2026-11-13T09:00:00.000Z";
+  const input = {
+    anchor: { id: "https://federation.example/authority", key: root! },
+    superior: { id: "https://federation.example/superior", key: superior! },
+    subject: { id: "https://lender.example/", key: lender!, actorKey: actor! },
+    purpose: "urn:purpose:residential",
+    claimTypes: ["mortgage.product"],
+    at,
+  };
+  const block = { party: input.subject.id, tasks: [], block: true };
+  const resolver = new PresentedFederationResolver(
+    {
+      principal: "Sam",
+      trust: TrustStore.empty("urn:sam"),
+      name: () => "The fictional lender",
+      ownList: [block],
+      traceLinked: true,
+    },
+    {
+      anchor: input.anchor.id,
+      keys: [root!],
+      subject: input.subject.id,
+      purpose: input.purpose,
+      claimTypes: input.claimTypes,
+      expectedSubjectKey: lender!.kid,
+    },
+  );
+  expect((await resolver.present(await presentFederation(input), at)).ok).toBe(true);
+  const resolution =
+    path === "source"
+      ? resolver.resolveSource({
+          evaluator: "urn:sam-agent",
+          source: block.party,
+          claimType: "mortgage.product",
+          at,
+        })
+      : resolver.resolveRecipient({
+          party: block.party,
+          task: "urn:mortgage",
+          taskLabel: "a mortgage",
+          at,
+        });
+  expect(resolution.outcome).toBe("blocked");
+  expect(resolution.path).toEqual([
+    { at: "Sam's own list", kind: "own-list", says: expect.stringContaining("blocked") },
+  ]);
+  expect(resolver.traceBasis(resolution)).toEqual({ owner: "urn:sam", entry: block });
+});

@@ -99,3 +99,79 @@ it("keeps own-list-only decisions with a register configured", () => {
   expect(unknown.outcome).toBe("no-route");
   expect(unknown.path.map(({ kind }) => kind)).toEqual(["own-list"]);
 });
+
+it.each([
+  "root",
+  "fixture register",
+  "answered register",
+])("excludes a blocked %s from source and recipient authority", (blockedRoute) => {
+  const task = "urn:test:loan";
+  const registered = { ...entry, authorizedFor: [task] };
+  const root = {
+    ...options.root,
+    delegates: [{ ...register, entries: [registered] }],
+  };
+  const entryBlock = {
+    party: blockedRoute === "root" ? root.id : register.id,
+    tasks: [],
+    block: true,
+  };
+  const resolver = new TrustResolver({
+    ...options,
+    root,
+    ownList: [entryBlock],
+    answeredRegisters: blockedRoute === "answered register" ? [register.id] : [],
+  });
+  const readAnswers = vi.fn(() => [
+    { register: register.id, entry: registered, signedAt: lookup.at },
+  ]);
+  resolver.bindAnswers(readAnswers);
+
+  for (const resolution of [
+    resolver.resolveSource(lookup),
+    resolver.resolveRecipient({
+      party: source,
+      task,
+      taskLabel: "the loan",
+      at: lookup.at,
+      registeredRole: true,
+    }),
+  ]) {
+    expect(resolution.outcome).toBe("blocked");
+    expect(resolution.path).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          at: "Sam's own list",
+          kind: "own-list",
+          says: expect.stringContaining(blockedRoute === "root" ? root.name : register.name),
+        }),
+      ]),
+    );
+    expect(resolver.traceBasis(resolution)).toEqual({ owner, entry: entryBlock });
+  }
+  expect(readAnswers).not.toHaveBeenCalled();
+});
+
+it.each([
+  false,
+  true,
+])("prioritizes a later recipient block (registered role: %s)", (registeredRole) => {
+  const task = block.tasks[0]!;
+  const resolver = new TrustResolver({
+    ...options,
+    root: {
+      ...options.root,
+      delegates: [{ ...register, entries: [{ ...entry, authorizedFor: [task] }] }],
+    },
+    ownList: [{ party: source, tasks: [task] }, block],
+  });
+  const resolution = resolver.resolveRecipient({
+    party: source,
+    task,
+    taskLabel: "the loan",
+    at: lookup.at,
+    registeredRole,
+  });
+  expect(resolution.outcome).toBe("blocked");
+  expect(resolver.traceBasis(resolution)).toEqual({ owner, entry: block });
+});

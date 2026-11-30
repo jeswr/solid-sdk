@@ -110,6 +110,18 @@ export class PresentedFederationResolver extends TrustResolver {
     this.checked = await verifyFederationChain(evidence, this.policy, at);
     return this.checked;
   }
+  resolvePresentedBlock(at: string, question: string): Resolution | undefined {
+    const subject = this.resolveBlock(this.policy.subject, at, question, {
+      says: "The principal blocked the presented lender.",
+    });
+    if (subject) return subject;
+    for (const party of new Set(this.checked?.path)) {
+      const blocked = this.resolveBlock(party, at, question);
+      if (blocked) return blocked;
+    }
+    return undefined;
+  }
+
   private result(question: string, at: string, scope: boolean): Resolution {
     const ok =
       this.checked?.ok === true && scope && Date.parse(at) < (this.checked.expires ?? 0) * 1000;
@@ -146,21 +158,17 @@ export class PresentedFederationResolver extends TrustResolver {
     };
   }
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
-    return input.source === this.policy.subject
-      ? this.result(
-          "Is the presented lender authoritative for this statement?",
-          input.at,
-          this.policy.claimTypes.includes(input.claimType),
-        )
-      : super.resolveSource(input);
+    if (input.source !== this.policy.subject) return super.resolveSource(input);
+    const question = "Is the presented lender authoritative for this statement?";
+    return (
+      this.resolvePresentedBlock(input.at, question) ??
+      this.result(question, input.at, this.policy.claimTypes.includes(input.claimType))
+    );
   }
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {
-    return input.party === this.policy.subject && !input.registeredRole
-      ? this.result(
-          "Does the presented lender’s federation policy cover this application?",
-          input.at,
-          true,
-        )
-      : super.resolveRecipient(input);
+    if (input.party !== this.policy.subject || input.registeredRole)
+      return super.resolveRecipient(input);
+    const question = "Does the presented lender’s federation policy cover this application?";
+    return this.resolvePresentedBlock(input.at, question) ?? this.result(question, input.at, true);
   }
 }

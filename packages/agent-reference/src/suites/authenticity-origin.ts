@@ -8,6 +8,7 @@ import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
 import type { TraceSink } from "../trace/recorder.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 import { originLocator, unsignedOriginRecord } from "../wire/origin-hosted.js";
 
 const addressSchema = z.strictObject({
@@ -39,6 +40,7 @@ export class OriginHostedVerifier {
     at: string,
     verifier: string,
     record: <T extends { type: string }>(entry: T) => void,
+    assessSource: SourceAssessor = (input) => trust.assessSource(input),
   ): Promise<SuiteValuesNode | undefined> {
     try {
       const locator = originLocator(item.value),
@@ -73,7 +75,7 @@ export class OriginHostedVerifier {
         Date.parse(anchor.string("validUntil")!) <= Date.parse(at)
       )
         return undefined;
-      const authority = trust.assessSource({
+      const authority = assessSource({
         evaluator: verifier,
         source: this.register,
         claimType: "source.address",

@@ -64,7 +64,7 @@ export class ReputationResolver extends TrustResolver {
       const score = SuiteValuesNode.fromSignedPayload(checked.payload),
         subject = score.string("subject")!;
       const target = this.policy.targets.find((t) => t.party === subject);
-      const authority = this.trust.assessSource({
+      const authority = super.resolveSource({
         evaluator: this.verifier,
         source: this.policy.service,
         claimType: "agent.reputation",
@@ -97,7 +97,10 @@ export class ReputationResolver extends TrustResolver {
     }
   }
   private tighten(result: Resolution, party: string, at: string): Resolution {
-    if (!this.policy.targets.some((t) => t.party === party)) return result;
+    if (result.outcome === "blocked" || !this.policy.targets.some((t) => t.party === party))
+      return result;
+    const blocked = this.resolveBlock(this.policy.service, at, result.question);
+    if (blocked) return blocked;
     if (result.outcome !== "accepted")
       return {
         ...result,

@@ -273,7 +273,8 @@ it("claims the receiver nonce before any verifier await", async () => {
       statement,
       gate,
       purpose,
-      acceptsSource: () => true,
+      at,
+      assessSource: () => ({ accepted: true }),
       event: () => {},
     });
   const first = check();

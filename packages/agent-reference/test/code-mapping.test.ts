@@ -28,6 +28,14 @@ async function run(attack = "none", lowered = false) {
   if (attack === "poor-original") medicine.method = "self-reported";
   if (attack === "wrong-registry")
     required(profile.codeMappings.routes[0]).registry = "urn:wrong-registry";
+  if (attack === "blocked-registry") {
+    scenario.trust.ownLists["clinic-agent"] ??= [];
+    scenario.trust.ownLists["clinic-agent"].push({
+      party: required(profile.codeMappings.routes[0]).registry,
+      tasks: [],
+      block: true,
+    });
+  }
   if (lowered) profile.codeMappings.approximate = "admit-lowered";
   const paths = await runScenario(profile, scenario, { compare: false });
   return required(paths[0]);
@@ -231,4 +239,21 @@ it("keeps the issuer-signed original beside a new mapped object, with its id, di
   expect(checked.payload).toEqual(saved.statement);
   expect(digestOf(checked.payload)).toBe(saved.digest);
   expect(memory.context("*")[0]?.original?.evidence.value).toBe(jws);
+});
+
+it("refuses a blocked mapping publisher with a signed table and a local authority rule", async () => {
+  const result = await run("blocked-registry");
+  expect(result.actual).toMatchObject({ outcome: "refuse", reason: "source-not-authoritative" });
+  expect(required(result.trace).events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      resolution: expect.objectContaining({
+        path: [
+          expect.objectContaining({ kind: "own-list", says: "The principal blocked this source." }),
+        ],
+      }),
+    }),
+  );
 });

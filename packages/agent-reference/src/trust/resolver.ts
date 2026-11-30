@@ -11,8 +11,36 @@
  * For sources, the principal's blocks take precedence over the local trust store's
  * source-authority rules. Roots and registers here are synthetic in-memory fixtures.
  */
-import type { Iri } from "../core/types.js";
+import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
 import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
+
+export type SourceLookup = Parameters<TrustStore["assessSource"]>[0];
+export type SourceAssessor = (input: SourceLookup) => SourceAuthorityAssessment;
+
+/** Keep the typed assessment used by the core alongside the resolver's decision path. */
+export function assessSourceAuthority(
+  input: SourceLookup,
+  trust: TrustStore,
+  resolver?: TrustResolver,
+): { assessment: SourceAuthorityAssessment; resolution?: Resolution } {
+  const resolution = resolver?.resolveSource(input);
+  if (!resolution) return { assessment: trust.assessSource(input) };
+  const { outcome, rule, path, answer } = resolution;
+  return {
+    assessment: {
+      type: "source-authority",
+      evaluator: input.evaluator,
+      source: input.source,
+      claimType: input.claimType,
+      ...(input.subject ? { subject: input.subject } : {}),
+      at: input.at,
+      outcome: outcome === "blocked" || outcome === "no-route" ? "not-accepted" : outcome,
+      ...(rule?.version !== undefined ? { rule: { id: rule.id, version: rule.version } } : {}),
+      ...(outcome === "accepted" ? {} : { reason: path.length === 1 ? path[0]!.says : answer }),
+    },
+    resolution,
+  };
+}
 
 export type PathKind = "own-list" | "root" | "register" | "federation" | "international";
 
@@ -129,12 +157,12 @@ export class TrustResolver {
   }
 
   /** The root as this agent sees it: answered registers hold only admitted entries. */
-  private delegates(root: TrustRoot, at: string): readonly Register[] {
+  private delegates(registers: readonly Register[], at: string): readonly Register[] {
     const answered = this.opts.answeredRegisters ?? [];
-    if (!answered.length) return root.delegates;
+    if (!registers.some((register) => answered.includes(register.id))) return registers;
     const entries = this.answers();
     const now = Date.parse(at);
-    return root.delegates.map((register) => {
+    return registers.map((register) => {
       if (!answered.includes(register.id)) return register;
       const latest = new Map<string, AnsweredEntry[]>();
       for (const answer of entries) {
@@ -182,35 +210,87 @@ export class TrustResolver {
     return `${this.opts.principal}'s own list`;
   }
 
+  /** A party-wide block takes precedence over any route to acceptance. */
+  resolveBlock(
+    party: Iri,
+    at: string,
+    question: string,
+    detail: { says?: string; answer?: string } = {},
+  ): Resolution | undefined {
+    const entry = this.opts.ownList?.find(
+      (candidate) => candidate.party === party && candidate.block,
+    );
+    if (!entry) return undefined;
+    return this.traced(
+      {
+        question,
+        path: [
+          {
+            at: this.ownListName,
+            kind: "own-list",
+            says: detail.says ?? `${this.opts.name(party)} is blocked.`,
+          },
+        ],
+        answer: detail.answer ?? "Blocked.",
+        outcome: "blocked",
+        checkedAt: at,
+      },
+      entry,
+    );
+  }
+
+  private findRegistration(
+    root: TrustRoot,
+    at: string,
+    question: string,
+    path: PathStep[],
+    matches: (entry: RegisterEntry) => boolean,
+  ): { register: Register; entry: RegisterEntry } | Resolution | undefined {
+    const rootBlock = this.resolveBlock(root.id, at, question, {
+      says: `The principal blocked ${root.name} as a trust root.`,
+    });
+    let excluded = rootBlock;
+    if (rootBlock) path.push(...rootBlock.path);
+    else {
+      const registers = root.delegates.filter((register) => {
+        const block = this.resolveBlock(register.id, at, question, {
+          says: `The principal blocked ${register.name} as a register.`,
+        });
+        if (!block) return true;
+        path.push(...block.path);
+        excluded ??= block;
+        return false;
+      });
+      for (const register of this.delegates(registers, at)) {
+        const entry = register.entries.find(matches);
+        if (entry) return { register, entry };
+      }
+    }
+    return excluded
+      ? this.traced({ ...excluded, path }, this.traceEntries?.get(excluded))
+      : undefined;
+  }
+
   /**
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
    */
-  resolveSource(input: {
-    evaluator: Iri;
-    source: Iri;
-    claimType: string;
-    subject?: Iri;
-    at: string;
-  }): Resolution {
+  resolveSource(input: SourceLookup): Resolution {
     const { name } = this.opts;
     const question = `Is ${name(input.source)} an authority for ${input.claimType} claims${
       input.subject ? ` about ${name(input.subject)}` : ""
     }?`;
-    const blocked = this.opts.ownList?.find((e) => e.party === input.source && e.block);
-    const a = blocked
-      ? {
-          outcome: "not-accepted" as const,
-          reason: "The principal blocked this source.",
-          rule: undefined,
-        }
-      : this.opts.trust.assessSource(input);
+    const blocked = this.resolveBlock(input.source, input.at, question, {
+      says: "The principal blocked this source.",
+      answer: `Not accepted for ${input.claimType}.`,
+    });
+    if (blocked) return blocked;
+    const a = this.opts.trust.assessSource(input);
     if (
       a.outcome === "accepted" ||
       a.outcome === "unresolved" ||
       !this.opts.root ||
-      this.pinnedOnly ||
-      blocked
+      this.pinnedOnly
     ) {
       const resolution: Resolution = {
         question,
@@ -230,11 +310,10 @@ export class TrustResolver {
             : a.outcome === "unresolved"
               ? "Cannot tell."
               : `Not accepted for ${input.claimType}.`,
-        outcome: blocked
-          ? "blocked"
-          : this.pinnedOnly &&
-              a.outcome === "not-accepted" &&
-              !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
+        outcome:
+          this.pinnedOnly &&
+          a.outcome === "not-accepted" &&
+          !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
             ? "no-route"
             : a.outcome,
         checkedAt: input.at,
@@ -250,7 +329,7 @@ export class TrustResolver {
             candidate.version === rule.version &&
             candidate.source === input.source,
         );
-      return this.traced(resolution, blocked ?? entry);
+      return this.traced(resolution, entry);
     }
     const path: PathStep[] = [
       {
@@ -264,11 +343,15 @@ export class TrustResolver {
       (types ?? []).some((t) =>
         t.endsWith(".*") ? input.claimType.startsWith(t.slice(0, -1)) : t === input.claimType,
       );
-    const register = this.delegates(root, input.at).find((r) =>
-      r.entries.some((e) => e.party === input.source),
+    const registration = this.findRegistration(
+      root,
+      input.at,
+      question,
+      path,
+      (entry) => entry.party === input.source,
     );
-    const entry = register?.entries.find((e) => e.party === input.source);
-    if (!register || !entry) {
+    if (registration && "outcome" in registration) return registration;
+    if (!registration) {
       path.push({
         at: root.name,
         kind: "root",
@@ -282,6 +365,7 @@ export class TrustResolver {
         checkedAt: input.at,
       };
     }
+    const { register, entry } = registration;
     path.push({
       at: root.name,
       kind: "root",
@@ -326,23 +410,18 @@ export class TrustResolver {
       ? `Is ${name(input.party)} allowed to send me a message for ${input.taskLabel}?`
       : `Is ${name(input.party)} a party I can send ${input.taskLabel} to?`;
     const path: PathStep[] = [];
-    const own = (this.opts.ownList ?? []).find((e) => e.party === input.party);
-    if (own?.block) {
-      path.push({
-        at: this.ownListName,
-        kind: "own-list",
-        says: `${name(input.party)} is blocked.`,
-      });
-      return this.traced(
-        { question, path, answer: "Blocked.", outcome: "blocked", checkedAt: input.at },
-        own,
-      );
-    }
-    if (
+    const blocked = this.resolveBlock(input.party, input.at, question);
+    if (blocked) return blocked;
+    const own = this.opts.ownList?.find((e) => e.party === input.party);
+    const allow =
       !input.registeredRole &&
-      own?.tasks.includes(input.task) &&
-      (!this.pinnedOnly || !own.expiresAt || Date.parse(input.at) < Date.parse(own.expiresAt))
-    ) {
+      this.opts.ownList?.find(
+        (e) =>
+          e.party === input.party &&
+          e.tasks.includes(input.task) &&
+          (!this.pinnedOnly || !e.expiresAt || Date.parse(input.at) < Date.parse(e.expiresAt)),
+      );
+    if (allow) {
       path.push({
         at: this.ownListName,
         kind: "own-list",
@@ -356,7 +435,7 @@ export class TrustResolver {
           outcome: "accepted",
           checkedAt: input.at,
         },
-        own,
+        allow,
       );
     }
     path.push({
@@ -412,9 +491,9 @@ export class TrustResolver {
     const matches = (entry: RegisterEntry) =>
       entry.party === input.party &&
       (!input.registeredRole || entry.authorizedFor.includes(input.task));
-    const register = this.delegates(root, input.at).find((r) => r.entries.some(matches));
-    const entry = register?.entries.find(matches);
-    if (!register || !entry) {
+    const registration = this.findRegistration(root, input.at, question, path, matches);
+    if (registration && "outcome" in registration) return registration;
+    if (!registration) {
       path.push({
         at: root.name,
         kind: "root",
@@ -428,6 +507,7 @@ export class TrustResolver {
         checkedAt: input.at,
       };
     }
+    const { register, entry } = registration;
     path.push({
       at: root.name,
       kind: "root",
