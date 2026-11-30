@@ -34,6 +34,11 @@ import { testRecordPort } from "../test/record-port.js";
 import { d2Rule, runD2AuditCli } from "./d2-audit.js";
 import { startD2Css } from "./test/css.js";
 
+// The executor decodes the signed payload (free text needs an owner approval), so the
+// synthetic carrier is a decodable JWS of the message; nothing here checks its signature.
+const syntheticJws = (payload: unknown) =>
+  `${Buffer.from('{"alg":"EdDSA"}').toString("base64url")}.${Buffer.from(canonicalJson(payload)).toString("base64url")}.c3ludGhldGlj`;
+
 const AT = "2026-11-01T12:00:00.000Z";
 const UNTIL = "2026-11-01T23:00:00.000Z";
 const fixture = (name: string) => readFile(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -268,9 +273,8 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
         },
       } satisfies Pick<ChannelBinding, "id" | "ingest">,
     }));
-    const render = (proposal: OutboxEntry["proposal"]): OutboxEntry["renderable"] => ({
-      compactJws: "synthetic.fixture.carrier",
-      message: {
+    const render = (proposal: OutboxEntry["proposal"]): OutboxEntry["renderable"] => {
+      const message: OutboxEntry["renderable"]["message"] = {
         profile: "urn:d2:profile",
         configuration: "urn:d2:config",
         id: proposal.id,
@@ -284,8 +288,9 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
           input: { intent: wireIntent(proposal.intent), account: account.id },
           basis: { kind: "public" },
         },
-      },
-    });
+      };
+      return { compactJws: syntheticJws(message), message };
+    };
     const daemon = createDaemon({
       gate: {
         ...testRecordPort(agent, owner),
