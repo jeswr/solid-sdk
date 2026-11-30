@@ -28,7 +28,10 @@ preview. The heading is reserved and the composed text must fit 16,384 character
 that publishes entries can call it to rebuild the expected preview before showing it.
 Both the projector and executor check that a channel carrying the signed envelope
 shows the released JWS payload. The gate summary must also pass the channel previews'
-character validation. `approvalRule`, when present, is unsigned host metadata bound
+character validation. `assertPreviewableText(text)` lets a host check free text, raw and
+before JSON escaping, against the strictest human-text carriage (control, invisible or
+layout characters and every preview heading) before the text is signed.
+`approvalRule`, when present, is unsigned host metadata bound
 by the approval digest. Verified mandates and approvals establish authority.
 
 The executor reconstructs the entire preview byte for byte using the summary callback

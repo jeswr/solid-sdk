@@ -3,7 +3,7 @@
 
 import { type Approval, issueApproval, verifyApproval } from "@jeswr/agent-mandate";
 import type { RememberProposal } from "@jeswr/agent-memory";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -483,4 +483,89 @@ it.each(
     fresh,
   ]);
   expect(await later.settle()).toEqual([]);
+});
+
+it("never promotes after a verified denial, even when recording it failed and it disappears", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  await f.sign(proposal);
+  const denial = await f.sign(proposal, { decision: "deny" });
+  const [name] = await readdir(directory);
+  if (!name) throw new Error("Missing pending record");
+  const path = join(directory, name);
+  const saved = await readFile(path, "utf8");
+  const lookup = f.store.findVerified;
+  vi.mocked(lookup).mockImplementationOnce(async (context) => {
+    const found = await vi.mocked(lookup).getMockImplementation()?.(context);
+    // The local `denied` write will fail: a non-empty directory now holds the record's name.
+    await rm(path);
+    await mkdir(path, { mode: 0o700 });
+    await writeFile(join(path, "block"), "", { mode: 0o600 });
+    return found ?? [];
+  });
+  expect(await f.approvals.settle()).toEqual([
+    { proposal: proposal.id, status: "failed", reason: "state-write-failed" },
+  ]);
+  // The record comes back as it was, and the owner's denial is no longer visible.
+  await rm(path, { recursive: true });
+  await writeFile(path, saved, { mode: 0o600 });
+  f.documents.delete(denial);
+  expect(await f.approvals.settle()).toEqual([
+    { proposal: proposal.id, status: "denied", approval: denial },
+  ]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect(await f.stored()).toEqual([]);
+  expect((await f.record()).state).toBe("denied");
+});
+
+it("re-checks for a denial immediately before writing memory", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  const approval = await f.sign(proposal);
+  const lookup = f.store.findVerified;
+  let denial: string | undefined;
+  const store: RememberApprovalStore = {
+    findVerified: async (context) => {
+      const found = await lookup(context);
+      // The owner denies while the first lookup is still being verified.
+      denial ??= await f.sign(proposal, { decision: "deny" });
+      return found;
+    },
+  };
+  const proceed = vi.fn(() => true);
+  const outcomes = await f.open({ approvals: store }).settle({ proceed });
+  expect(outcomes).toEqual([{ proposal: proposal.id, status: "denied", approval: denial }]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect(proceed).not.toHaveBeenCalled();
+  expect(await f.stored()).toEqual([]);
+  const record = await f.record();
+  expect(record.consumed.map(({ approval: id }: { approval: string }) => id)).toEqual([
+    approval,
+    denial,
+  ]);
+});
+
+it("accepts no replacement approval once a record's approval history is full", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  const record = await f.record();
+  const consumed = Array.from({ length: 64 }, (_, i) => ({
+    approval: `${ROOT}approvals/old-${i}.trig`,
+    document: `sha-256:${i.toString(16).padStart(64, "0")}`,
+  }));
+  const [name] = await readdir(directory);
+  if (!name) throw new Error("Missing pending record");
+  await writeFile(join(directory, name), JSON.stringify({ ...record, consumed }), { mode: 0o600 });
+  await f.sign(proposal);
+  expect(await f.approvals.settle()).toEqual([
+    { proposal: proposal.id, status: "failed", reason: "approval-history-full" },
+  ]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect(await f.stored()).toEqual([]);
+  // A denial is still recorded after the last approval.
+  const denial = await f.sign(proposal, { decision: "deny" });
+  expect(await f.approvals.settle()).toEqual([
+    { proposal: proposal.id, status: "denied", approval: denial },
+  ]);
+  expect((await f.record()).consumed).toHaveLength(65);
 });

@@ -62,6 +62,7 @@ export type RememberOutcome =
         | "approval-unavailable"
         | "approval-refused"
         | "approval-replayed"
+        | "approval-history-full"
         | "memory-write-failed"
         | "state-write-failed"
         | "stopped"
@@ -73,14 +74,19 @@ export type RememberOutcome =
 const digest = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
 const iri = z.string().max(4096).refine(isIri);
 const use = z.strictObject({ approval: iri, document: digest });
+/** Approvals one proposal may consume. A denial may still be recorded after the last one. */
+const MAX_HISTORY = 64;
 const base = {
   proposal: iri,
   target: iri,
   termsDigest: digest,
   // Every approval this proposal ever consumed. None of them can settle another proposal.
-  consumed: z.array(use).max(64).optional(),
+  consumed: z
+    .array(use)
+    .max(MAX_HISTORY + 1)
+    .optional(),
   // Documents memory refused for this proposal; they are never offered to it again.
-  refused: z.array(digest).max(64).optional(),
+  refused: z.array(digest).max(MAX_HISTORY).optional(),
 };
 const decided = { ...base, approval: iri, document: digest };
 const recordSchema = z.discriminatedUnion("state", [
@@ -106,14 +112,13 @@ function uses(record: RememberRecord): Use[] {
 }
 function unique(list: readonly Use[]): Use[] {
   const seen = new Set<string>();
-  return list
-    .filter(({ approval, document }) => {
-      const key = `${approval} ${document}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(-64);
+  // Never truncated: a forgotten consumption could later look fresh.
+  return list.filter(({ approval, document }) => {
+    const key = `${approval} ${document}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**
@@ -152,6 +157,9 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
     writePrivate(directory, fileName(record.proposal), JSON.stringify(recordSchema.parse(record)));
 
   let tail: Promise<unknown> = Promise.resolve();
+  // Verified denials this process has seen, by proposal. A latched record is never promoted,
+  // even if writing `denied` failed and the denial later disappears; the write is retried.
+  const denials = new Map<string, Use>();
   function serial<T>(work: () => Promise<T>): Promise<T> {
     const next = tail.then(work);
     tail = next.catch(() => undefined);
@@ -165,6 +173,19 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
   ): Promise<RememberOutcome> {
     const { proposal, target, termsDigest } = record;
     const terms = { proposal, target, termsDigest };
+    let history = uses(record);
+    async function deny(decision: Use): Promise<RememberOutcome> {
+      denials.set(proposal, decision);
+      await write({
+        state: "denied",
+        ...terms,
+        ...decision,
+        consumed: unique([...history, decision]),
+      });
+      return { proposal, status: "denied", approval: decision.approval };
+    }
+    const latched = denials.get(proposal);
+    if (latched) return deny(latched);
     const at = now();
     let found: Awaited<ReturnType<RememberApprovalStore["findVerified"]>>;
     try {
@@ -181,20 +202,10 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
         Date.parse(approval.expires) > at.getTime() &&
         typeof approval.document === "string",
     );
-    const history = uses(record);
     // A verified denial of these terms wins in every state, before anything is written,
     // including over an approval this proposal already consumed.
     const denial = verified.find(({ decision }) => decision === "deny");
-    if (denial) {
-      const decision = { approval: denial.id, document: digestBytes(denial.document) };
-      await write({
-        state: "denied",
-        ...terms,
-        ...decision,
-        consumed: unique([...history, decision]),
-      });
-      return { proposal, status: "denied", approval: denial.id };
-    }
+    if (denial) return deny({ approval: denial.id, document: digestBytes(denial.document) });
     const approvals_ = verified.filter(({ decision }) => decision === "approve");
     // Recovery retries the approval it consumed while that approval is still verified: the
     // promotion is idempotent, so a partial write completes under the same authority.
@@ -216,9 +227,13 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
         return fresh.length > 0
           ? { proposal, status: "failed", reason: "approval-replayed" }
           : { proposal, status: "pending" };
+      // The history is full: no replacement approval is accepted, so none is ever forgotten.
+      if (history.length >= MAX_HISTORY)
+        return { proposal, status: "failed", reason: "approval-history-full" };
     }
     const decision = { approval: chosen.id, document: digestBytes(chosen.document) };
     const history2 = unique([...history, decision]);
+    history = history2;
     consumed.ids.add(decision.approval);
     consumed.documents.add(decision.document);
     await write({
@@ -228,6 +243,22 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
       consumed: history2,
       ...(record.refused ? { refused: record.refused } : {}),
     });
+    // Look again for a denial that arrived during the lookup or the local write.
+    let latest: Awaited<ReturnType<RememberApprovalStore["findVerified"]>>;
+    try {
+      latest = await approvals.findVerified({ proposal, termsDigest, ownerWebId, now: now() });
+    } catch {
+      return { proposal, status: "failed", reason: "approval-unavailable" };
+    }
+    const late = latest.find(
+      (approval) =>
+        approval.decision === "deny" &&
+        approval.approves === proposal &&
+        approval.termsDigest === termsDigest &&
+        Date.parse(approval.expires) > now().getTime() &&
+        typeof approval.document === "string",
+    );
+    if (late) return deny({ approval: late.id, document: digestBytes(late.document) });
     // The authority fence, immediately before the only external write.
     let allowed: boolean;
     try {
@@ -250,7 +281,7 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
           state: "pending",
           ...terms,
           consumed: history2,
-          refused: [...new Set([...(record.refused ?? []), decision.document])].slice(-64),
+          refused: [...new Set([...(record.refused ?? []), decision.document])],
         });
         return { proposal, status: "failed", reason: "approval-refused" };
       }
