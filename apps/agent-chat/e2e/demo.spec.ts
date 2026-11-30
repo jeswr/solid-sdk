@@ -2,25 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { readFile } from "node:fs/promises";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { compactVerify, decodeJwt, importJWK } from "jose";
-
-async function holdUntil(page: Page, name: RegExp, ready: Locator) {
-  const button = page.getByRole("button", { name }).last();
-  await button.focus();
-  await page.keyboard.down("Space");
-  try {
-    await expect(ready).toBeVisible();
-  } finally {
-    await page.keyboard.up("Space");
-  }
-}
-
-async function confirmDemo(page: Page) {
-  const verification = page.getByRole("dialog", { name: "Confirm it is you" });
-  await expect(verification.getByText("Demo: Face ID simulated")).toBeVisible();
-  await verification.getByRole("button", { name: "Confirm simulated Face ID" }).click();
-}
+import { confirmDemo, holdUntil, send, virtualPasskey } from "./browser.ts";
 
 async function openDemo(page: Page) {
   await page.goto("/?demo=1");
@@ -46,12 +30,6 @@ function mortgageDecision(page: Page) {
     .locator(".card")
     .filter({ has: page.getByText("Decision in principle", { exact: true }) })
     .getByText("up to $272,000", { exact: true });
-}
-
-async function send(page: Page, text: string) {
-  const box = page.getByRole("textbox").first();
-  await box.fill(text);
-  await box.press("Enter");
 }
 
 test("shopping: blocked upsell, set a limit, buy inside it, ask when over it", async ({ page }) => {
@@ -234,22 +212,6 @@ test("stop cancels a pending approval", async ({ page }) => {
   await page.locator(".topbar").getByRole("button", { name: /^Stop/ }).click();
   await expect(page.getByText(/Cancelled by stop/)).toBeVisible();
 });
-
-async function virtualPasskey(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  return { cdp, authenticatorId };
-}
 
 test("platform WebAuthn registers and asserts before signing the selected terms", async ({
   page,

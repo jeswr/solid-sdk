@@ -1,0 +1,49 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-30)
+name: Errand production smoke
+
+on:
+  pull_request:
+    paths:
+      - "apps/agent-chat/**"
+      - "packages/agent-reference/**"
+      - ".github/workflows/errand-smoke.yml"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: errand-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build Errand's workspace dependencies
+        run: |
+          pnpm --filter-prod '@jeswr/app-agent-chat^...' --filter-prod '!@jeswr/agent-reference' run build
+      - name: Compile the reference engine without regenerating traces
+        working-directory: packages/agent-reference
+        run: npx tsc -p tsconfig.build.json && node scripts/copy-generated.mjs
+      - name: Install Playwright Chromium
+        working-directory: apps/agent-chat
+        run: |
+          timeout 600 pnpm exec playwright install --with-deps chromium \
+            || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
+      - name: Smoke-test the Pages and standalone builds
+        working-directory: apps/agent-chat
+        run: pnpm run test:smoke
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: errand-smoke-results
+          path: apps/agent-chat/e2e/results/production/
