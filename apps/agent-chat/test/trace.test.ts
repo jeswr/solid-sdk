@@ -1,16 +1,21 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 
-import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { CORE_REASON_CODES } from "@jeswr/agent-reference";
-import { AgentRuntime, type TraceEvent } from "@jeswr/agent-reference/host";
+import {
+  AgentRuntime,
+  expandTrace,
+  readTrace,
+  readTraceText,
+  type TraceEvent,
+} from "@jeswr/agent-reference/host";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
 import { EngineHost } from "../src/engine/host/host.js";
+import * as hostTrace from "../src/engine/host/trace.js";
 import { Session } from "../src/engine/session.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { STORE_KEY, verifySigningChallenge } from "../src/ui/passkey.js";
@@ -26,18 +31,8 @@ const simulated: Authorize = async (_bytes, _kind, challenge) => ({
   challenge,
 });
 
-async function explorer() {
-  const path = "apps/agent-explorer/js/util.js";
-  const root = new URL("../../../", import.meta.url);
-  let script = readFileSync(new URL(path, root), "utf8");
-  // The Errand branch predates the explorer's merge. Prefer the integrated source once present.
-  if (!script.includes("AX.takeTraceSession"))
-    script = (
-      await promisify(execFile)("git", ["show", `ff5c6baf9:${path}`], {
-        cwd: root,
-        encoding: "utf8",
-      })
-    ).stdout;
+function explorer() {
+  const scripts = new URL("../../agent-explorer/js/", import.meta.url);
   const values = new Map<string, string>();
   const window = {
     sessionStorage: {
@@ -45,12 +40,14 @@ async function explorer() {
       removeItem: (key: string) => values.delete(key),
     },
     AX: {
-      takeTraceSession: (): { events: readonly unknown[] } => {
+      takeTraceSession: async (): Promise<{ events: readonly Record<string, unknown>[] }> => {
         throw new Error("The explorer parser did not load");
       },
     },
   };
-  runInNewContext(script, { window, TextEncoder, location: { hash: "#/explore" } });
+  const context = { window, TextEncoder, crypto, structuredClone, location: { hash: "#/explore" } };
+  for (const file of ["trace-data.js", "util.js", "linked.js"])
+    runInNewContext(readFileSync(new URL(file, scripts), "utf8"), context);
   return { values, take: window.AX.takeTraceSession };
 }
 
@@ -72,7 +69,7 @@ it("exports a no-reload session's text instruction without changing the archived
     const exported = await app.engine.sessionTrace();
     if (!archived || !exported) throw new Error("Expected saved and exported traces");
     validateTrace(exported);
-    expect(exported.events).toEqual(archived.events);
+    expect(readTrace(exported)).toEqual(archived);
     expect(exported.events.map(({ kind }) => kind)).toEqual(["principal-instruction"]);
     expect(exported.events[0]).toMatchObject({ seq: 1, chat: { text: "hello" } });
     expect(exported.scenario.steps).toEqual(archived.scenario.steps);
@@ -82,7 +79,7 @@ it("exports a no-reload session's text instruction without changing the archived
 });
 
 it("exports all five flows within budget and displays the engine's payment gate checks", async () => {
-  const { values, take } = await explorer();
+  const { values, take } = explorer();
   const storage = memoryStorage();
   const credentialBytes = new TextEncoder().encode("webauthn-test-credential-Pnf7Cp80");
   const credentialId = b64url(credentialBytes);
@@ -118,6 +115,14 @@ it("exports all five flows within budget and displays the engine's payment gate 
       ),
   });
   const { engine } = app;
+  const compactOnHost = hostTrace.compactTrace;
+  const workerTimings: number[] = [];
+  const workerExport = vi.spyOn(hostTrace, "compactTrace").mockImplementation(async (trace) => {
+    const start = performance.now();
+    const compact = await compactOnHost(trace);
+    workerTimings.push(Math.round(performance.now() - start));
+    return compact;
+  });
   try {
     await engine.ready;
     await engine.setup(await engine.draftSetup(), verified);
@@ -126,11 +131,24 @@ it("exports all five flows within budget and displays the engine's payment gate 
       if (!request) throw new Error("Expected an approval request");
       return request.id;
     };
-    const checkpoints: { flow: string; bytes: number }[] = [];
+    const checkpoints: {
+      flow: string;
+      inlineBytes: number;
+      compactBytes: number;
+      exportMs: number;
+      workerCompactionMs: number;
+    }[] = [];
     const check = async (flow: string) => {
+      const start = performance.now();
       const trace = await engine.sessionTrace();
-      if (!trace) throw new Error("Expected an exported trace");
+      const exportMs = Math.round(performance.now() - start);
+      const workerCompactionMs = workerTimings.pop();
+      if (!trace || !host) throw new Error("Expected an exported trace and its host");
+      if (workerCompactionMs === undefined) throw new Error("Expected compaction on the worker");
       validateTrace(trace);
+      const raw = await host.trace();
+      const expanded = expandTrace(trace);
+      expect(expanded).toEqual(raw);
       for (const event of trace.events.filter(({ kind }) => kind === "check")) {
         expect(event).toMatchObject({
           check: expect.any(String),
@@ -142,12 +160,24 @@ it("exports all five flows within budget and displays the engine's payment gate 
       }
       const json = JSON.stringify(trace);
       const bytes = Buffer.byteLength(json);
-      checkpoints.push({ flow, bytes });
+      checkpoints.push({
+        flow,
+        inlineBytes: Buffer.byteLength(JSON.stringify(raw)),
+        compactBytes: bytes,
+        exportMs,
+        workerCompactionMs,
+      });
       expect(bytes).toBeLessThanOrEqual(budget);
       values.set("agent-explorer:local-trace", json);
-      expect(take().events).toHaveLength(trace.events.length);
+      const opened = await take();
+      // Compare the file's events after removing the explorer's display annotations.
+      const { events } = readTraceText(json);
+      expect(events).toEqual(JSON.parse(JSON.stringify(expanded)).events);
+      expect(opened.events.map(({ _i, outcomeKey, pFrom, pTo, leg, ...event }) => event)).toEqual(
+        events,
+      );
       expect(values.size).toBe(0);
-      return trace;
+      return { trace, events: expanded.events };
     };
 
     await app.send(typed);
@@ -299,58 +329,17 @@ it("exports all five flows within budget and displays the engine's payment gate 
     expect(environment.calls.filter((call) => call === "get")).toHaveLength(6);
     expect(proofs).toHaveLength(18);
     expect(proofs.every(({ byteLength }) => byteLength > 0)).toBe(true);
-    const trace = await check("Mortgage, with income only");
-    if (!host) throw new Error("Expected the reference host");
-    const raw = await host.trace();
-    const withoutPayloads = ({
-      settlement: _settlement,
-      packet,
-      ...event
-    }: (typeof raw.events)[number]) => {
-      if (!packet) return event;
-      const {
-        jsonld: _jsonld,
-        rdf: _rdf,
-        context: _context,
-        attachments: _attachments,
-        ...metadata
-      } = packet;
-      // RDF invocation payloads can also repeat in the raw content layer.
-      const { raw: _raw, ...content } = metadata.layers.content;
-      return { ...event, packet: { ...metadata, layers: { ...metadata.layers, content } } };
-    };
-    expect(trace.events.map(withoutPayloads)).toEqual(raw.events.map(withoutPayloads));
-    expect(trace.events.filter(({ settlement }) => !!settlement).length).toBeLessThan(
-      raw.events.filter(({ settlement }) => !!settlement).length,
-    );
-    expect(trace.events.filter(({ packet }) => packet?.rdf).length).toBeLessThan(
-      raw.events.filter(({ packet }) => packet?.rdf).length,
-    );
-    const seenInvocations = new Map<string, string>();
-    for (const [index, event] of raw.events.entries()) {
-      const packet = event.packet;
-      if (!packet) continue;
-      const content = packet.layers.content.raw;
-      const json = JSON.stringify(content);
-      if (!json?.includes('"format":"awp-rdf-packet/0.1"')) {
-        expect(trace.events[index]?.packet?.layers.content.raw).toEqual(content);
-        continue;
-      }
-      const first = seenInvocations.get(packet.id) !== json;
-      expect(trace.events[index]?.packet?.layers.content.raw).toEqual(first ? content : undefined);
-      seenInvocations.set(packet.id, json);
-    }
-    expect(seenInvocations.size).toBeGreaterThan(0);
+    const { trace } = await check("Mortgage, with income only");
     console.table(checkpoints);
 
     expect(trace).toMatchObject({
-      schema: "agent-trace/0.1",
+      schema: "agent-trace/0.2",
       scenario: { id: "errand-session", steps: expect.any(Object) },
       configuration: { layers: expect.any(Object) },
       generated: {
         commit: "trace-test",
         core: "scripted",
-        notice: expect.stringContaining("first"),
+        notice: expect.any(String),
       },
       standIns: expect.arrayContaining([
         expect.objectContaining({ replacedBy: expect.stringMatching(/simulated passkey/i) }),
@@ -373,6 +362,7 @@ it("exports all five flows within budget and displays the engine's payment gate 
       JSON.stringify(trace, (key, value) => (key === "chat" ? undefined : value)),
     ).not.toContain(typed);
   } finally {
+    workerExport.mockRestore();
     await engine.close();
   }
 });
@@ -591,7 +581,7 @@ it("uses the admitted payment facts when the receipt's store-written ref points 
 
 it("shares precisely the download only from the explorer origin and within the budget", async () => {
   const origin = "https://answerableagents.org";
-  const text = '{"schema":"agent-trace/0.1","events":[]}';
+  const text = '{"schema":"agent-trace/0.2","events":[]}';
   const stored = new Map<string, string>();
   const storage = { setItem: (key: string, value: string) => stored.set(key, value) };
   for (const href of ["https://elsewhere.example/app/", `${origin}/agent-chat/`]) {
@@ -614,19 +604,6 @@ it("shares precisely the download only from the explorer origin and within the b
   expect(controls).not.toContain("Open in the explorer");
   expect(controls).toContain("too large");
   expect(controls).toContain("Download this session as a trace");
-});
-
-it("explains how to locate a compacted settlement in the export", async () => {
-  const { engine } = new Session({ demoMode: true });
-  try {
-    await engine.ready;
-    const trace = await engine.sessionTrace();
-    expect(trace?.generated.notice).toMatch(/actionDigest.*packet\.id.*messageId/);
-    expect(trace?.generated.notice).toMatch(/preceding message-in.*step, agent and gateRun/);
-    expect(trace?.generated.notice).toMatch(/one payment action.*settlement\.facts/);
-  } finally {
-    await engine.close();
-  }
 });
 
 it("withholds the trace and its controls in live mode", async () => {

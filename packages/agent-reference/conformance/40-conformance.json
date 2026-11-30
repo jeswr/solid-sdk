@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -160,6 +160,56 @@
       "traces": ["mortgage-main--transport-email.json"],
       "reasons": [],
       "note": "Signed descriptions can carry host-supplied claims, but no conforming claim is tied to the signed statement of what runs."
+    },
+    {
+      "id": "CF-13",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader recognises settlementRef, documentRef and rawRef only in their three places and treats the same names elsewhere as data; every reference must name a key of records."
+    },
+    {
+      "id": "CF-14",
+      "status": "met",
+      "code": [
+        "src/trace/compact.ts",
+        "src/trace/records.ts",
+        "src/trace/schema.ts",
+        "src/wire/strict-json.ts"
+      ],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader checks every key against its record's digest, refuses missing, unused and mixed references and invalid record shapes before using any event, and readTraceText rejects duplicate member names. The linked-table schema also verifies compact records."
+    },
+    {
+      "id": "CF-15",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts", "src/trace/schema.ts"],
+      "tests": ["test/trace-compact.test.ts", "test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The readers check linked view references and the materialised size before expansion. Every committed trace round-trips byte for byte."
+    },
+    {
+      "id": "CF-16",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The writer replaces eligible values of 256 bytes or more in the three places, within the default reader budgets. It writes records in key order, keeps byte-different occurrences and separated document groups inline, and applies the settlement record predicate only to settlements it would intern."
+    },
+    {
+      "id": "CF-17",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts", "src/wire/strict-json.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The text reader counts encoded values before parsing the full document. Before copying any record, the reader charges all resolved values against the byte and node budgets and checks each record's nesting at its destination."
     },
     {
       "id": "CF-12",

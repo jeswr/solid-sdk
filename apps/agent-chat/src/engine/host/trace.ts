@@ -44,94 +44,9 @@ export function stepsForExport(
   );
 }
 
-export function compactTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
-  return {
-    ...trace,
-    generated: {
-      ...trace.generated,
-      notice: [
-        trace.generated.notice,
-        "For a removed settlement, look for the first byte-identical copy in the retained events for the same actionDigest or packet identified by packet.id or messageId.",
-        "A packet takes the actionDigest of its message-out when available.",
-        "An inbound event without a packet ID uses the preceding message-in with the same step, agent and gateRun.",
-        "A remaining unlinked copy uses the action digest when exactly one payment action has matching settlement.facts.",
-        "Look at that action's earlier events for the kept copy. Distinct settlement values are kept separately.",
-        "Repeated packet RDF serialisations and RDF invocation payloads keep their first byte-for-byte occurrence for the same packet.",
-      ].join(" "),
-    },
-    events: compactTraceEvents(trace.events),
-  };
-}
-
-/** Keep distinct versions and retain the first copy in the retained event window. */
-function compactTraceEvents(events: readonly TraceEvent[]): TraceEvent[] {
-  const payActions = new Map<string, string | null>();
-  const packetActions = new Map<string, string>();
-  for (const event of events) {
-    if (event.actionScope?.action === "pay" && event.actionDigest && event.settlement) {
-      const key = JSON.stringify(event.settlement.facts);
-      const previous = payActions.get(key);
-      // The same wire document can appear on a core proposal without an action digest.
-      payActions.set(
-        key,
-        previous === undefined || previous === event.actionDigest ? event.actionDigest : null,
-      );
-    }
-    if (event.kind === "message-out" && event.packet && event.actionDigest)
-      packetActions.set(event.packet.id, event.actionDigest);
-  }
-
-  const seen = new Set<string>();
-  const repeated = (field: string, scope: string | undefined, value: unknown) => {
-    if (!scope || value === undefined) return false;
-    const key = JSON.stringify([field, scope, value]);
-    if (seen.has(key)) return true;
-    seen.add(key);
-    return false;
-  };
-  const inboundPackets = new Map<string, string>();
-  return events.map((event) => {
-    const { packet, settlement } = event;
-    const run = JSON.stringify([event.step, event.agent, event.gateRun]);
-    if (event.kind === "message-in" && packet && event.gateRun !== undefined)
-      inboundPackets.set(run, packet.id);
-    const message =
-      packet?.id ??
-      event.messageId ??
-      (event.part === "inbound-gate" ? inboundPackets.get(run) : undefined);
-    const action =
-      event.actionDigest ??
-      (message && packetActions.get(message)) ??
-      (settlement && payActions.get(JSON.stringify(settlement.facts)));
-    let copy = event;
-    if (
-      settlement &&
-      repeated(
-        "settlement",
-        action ? `action:${action}` : message && `packet:${message}`,
-        settlement,
-      )
-    ) {
-      const { settlement: _duplicate, ...rest } = copy;
-      copy = rest;
-    }
-    if (!packet) return copy;
-    const { jsonld, rdf, context, attachments, ...metadata } = packet;
-    // The schema admits the RDF representation as a group, or the packet metadata alone.
-    let document =
-      rdf !== undefined && repeated("rdf", packet.id, { jsonld, rdf, context, attachments })
-        ? metadata
-        : packet;
-    const { raw, ...content } = packet.layers.content;
-    const body = property(raw, "body") ?? raw;
-    if (
-      property(property(body, "input"), "format") === "awp-rdf-packet/0.1" &&
-      repeated("rdf invocation", packet.id, raw)
-    ) {
-      document = { ...document, layers: { ...document.layers, content } };
-    }
-    return { ...copy, packet: document };
-  });
+export async function compactTrace(trace: Awaited<ReturnType<EngineHost["trace"]>>) {
+  const { compactTrace: compactTraceFile } = await import("@jeswr/agent-reference/host");
+  return { ...compactTraceFile(trace), droppedEvents: trace.droppedEvents };
 }
 
 function property(value: unknown, key: string): unknown {

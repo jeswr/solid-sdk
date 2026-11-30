@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
@@ -117,7 +119,9 @@ function openText(setup, input) {
 test("opens the committed engine trace locally with its own configuration and provenance", async () => {
   const setup = await browser();
   assert.match(setup.node("#view").innerHTML, /Open a trace file/);
-  await openText(setup, engine);
+  const { linkedTable, ...local } = JSON.parse(engine);
+  local.linked = JSON.parse(read(`../../../packages/agent-reference/traces/${linkedTable}`));
+  await openText(setup, JSON.stringify(local));
   const { AX, node, requests } = setup;
   const trace = AX.explore.state.trace;
   assert.equal(trace.scenario.id, "mortgage-core");
@@ -150,6 +154,119 @@ test("opens an Errand fixture, showing recorded chat and plain unknown suite IDs
   AX.explore.move(1);
   assert.match(node("#phone-host").innerHTML, /Yes, the Lantern branch, please/);
   assert.doesNotMatch(node("#phone-host").innerHTML, /Signed on this phone|Approved|Illustrative/);
+});
+
+function compactPayment(settlement = { facts: { note: "Payment facts" }, suite: "rdf-order" }) {
+  // These fixtures use sorted keys, so their plain JSON is also their canonical JSON.
+  const key = `sha-256:${createHash("sha256").update(JSON.stringify(settlement)).digest("hex")}`;
+  const trace = JSON.parse(errand);
+  trace.schema = "agent-trace/0.2";
+  trace.events = trace.events.slice(0, 2).map((event) => ({ ...event, settlementRef: key }));
+  trace.records = { [key]: settlement };
+  return { trace, key };
+}
+
+test("opens a compact file and handed-over session with payment evidence on each event", async () => {
+  const { trace, key } = compactPayment();
+  const input = JSON.stringify(trace);
+  const setup = await browser();
+  await openText(setup, input);
+  assert.match(setup.node("#inspector").innerHTML, /Payment: rdf-order/);
+  setup.AX.explore.move(1);
+  assert.match(setup.node("#inspector").innerHTML, /Payment: rdf-order/);
+  const session = await browser("#/explore?local=session", { stored: input });
+  assert.match(session.node("#inspector").innerHTML, /Payment: rdf-order/);
+  assert.equal(session.storageCalls.length, 2);
+  assert.equal(session.AX.explore.state.trace.schema, "agent-trace/0.1");
+
+  trace.records[key].facts.note = "Payment factS";
+  const refused = await browser();
+  await openText(refused, JSON.stringify(trace));
+  assert.ok(refused.node("#trace-status").textContent.includes(`records["${key}"]`));
+  assert.match(refused.node("#trace-status").textContent, /digest mismatch/);
+  assert.equal(refused.AX.explore.state.trace, null);
+});
+
+test("refuses a small compact file before expanding repeated large records", async () => {
+  const { trace } = compactPayment({ facts: { note: "z".repeat(1_000_000) }, suite: "rdf-order" });
+  trace.events = Array.from({ length: 50 }, (_, i) => ({ ...trace.events[0], seq: i + 1 }));
+  const input = JSON.stringify(trace);
+  assert.ok(Buffer.byteLength(input) < 12_000_000);
+  const setup = await browser();
+  await openText(setup, input);
+  assert.match(setup.node("#trace-status").textContent, /Expanded trace exceeds the byte limit/);
+  assert.equal(setup.AX.explore.state.trace, null);
+});
+
+test("rejects duplicate schema, record and reference members in both local entry points", async (t) => {
+  const { trace } = compactPayment();
+  const input = JSON.stringify(trace);
+  const setup = await browser();
+  const digest = t.mock.method(crypto.subtle, "digest");
+  for (const [member, duplicate] of [
+    ["schema", input.replace('"schema":', '"schema":"agent-trace/0.1","schema":')],
+    ["suite", input.replace('"suite":"rdf-order"', '"su\\u0069te":"other","suite":"rdf-order"')],
+    [
+      "settlementRef",
+      input.replace('"settlementRef":', '"settlementRef":"other","settlementRef":'),
+    ],
+  ]) {
+    assert.notEqual(duplicate, input);
+    await openText(setup, duplicate);
+    const session = await browser("#/explore?local=session", { stored: duplicate });
+    for (const { AX, node } of [setup, session]) {
+      assert.match(
+        node("#trace-status").textContent,
+        new RegExp(`Duplicate JSON member.*${member}`),
+      );
+      assert.equal(AX.explore.state.trace, null);
+    }
+  }
+  assert.equal(digest.mock.callCount(), 0);
+});
+
+test("shows a depth message for JSON-LD inside a verified packet document record", async () => {
+  const trace = JSON.parse(errand);
+  trace.schema = "agent-trace/0.2";
+  const event = trace.events[0];
+  const setup = await browser();
+  async function openDocument(jsonld) {
+    const document = { attachments: [], context: "urn:test", jsonld, rdf: "# Recorded RDF" };
+    const key = `sha-256:${createHash("sha256").update(JSON.stringify(document)).digest("hex")}`;
+    trace.records = { [key]: document };
+    trace.events = [
+      {
+        ...event,
+        kind: "message-out",
+        packet: {
+          id: "packet",
+          from: trace.agents[0].id,
+          to: trace.agents[0].id,
+          kind: "test",
+          carriage: { suite: "test", summary: "Test packet" },
+          documentRef: key,
+        },
+      },
+    ];
+    await openText(setup, JSON.stringify(trace));
+  }
+  await openDocument(`${"[".repeat(12_000)}0${"]".repeat(12_000)}`);
+  assert.match(setup.node("#inspector").innerHTML, /JSON-LD is too deeply nested/);
+  assert.match(setup.node("#inspector").innerHTML, /Recorded RDF/);
+  await openDocument(JSON.stringify({ title: `Quoted braces "${"{".repeat(120)}` }));
+  assert.match(setup.node("#inspector").innerHTML, /Quoted braces/);
+  assert.doesNotMatch(setup.node("#inspector").innerHTML, /too deeply nested/);
+});
+
+test("renders markup from a verified settlement record as escaped text", async () => {
+  const markup = '<script>alert("fictional")</script>';
+  const { trace } = compactPayment({ facts: { note: markup }, suite: markup });
+  const setup = await browser();
+  await openText(setup, JSON.stringify(trace));
+  const html = setup.node("#inspector").innerHTML;
+  assert.match(html, /Payment: &lt;script&gt;/);
+  assert.match(html, /&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<\/?script\b/);
 });
 
 test("rejects wrong schema, invalid JSON, missing fields and too many events with plain messages", async () => {
@@ -217,8 +334,7 @@ test("uses inline RDF and ignores the table URL in a local file", async () => {
   trace.linkedTable = "https://example.invalid/send-my-trace.json";
   trace.traceUrl = "https://example.invalid/another-trace.json";
   await openText(setup, JSON.stringify(trace));
-  assert.doesNotMatch(setup.node("#inspector").innerHTML, /linked RDF views could not be loaded/);
-  assert.equal(setup.node("#phone-host").innerHTML, "");
+  assert.match(setup.node("#trace-status").textContent, /invalid inline RDF table/);
   trace.linked = {
     [key]: {
       what: "policy",
@@ -232,6 +348,24 @@ test("uses inline RDF and ignores the table URL in a local file", async () => {
   assert.match(setup.node("#inspector").innerHTML, /&lt;script&gt;/);
   assert.match(setup.node("#inspector").innerHTML, /Fictional inline policy/);
   assert.deepEqual(setup.requests, []);
+});
+
+test("refuses missing linked views in local files and sessions without a linked table", async () => {
+  const trace = JSON.parse(errand);
+  delete trace.linked;
+  delete trace.linkedTable;
+  trace.events[0].linked = [`sha-256:${"a".repeat(64)}`];
+  for (const schema of ["agent-trace/0.1", "agent-trace/0.2"]) {
+    const stored = JSON.stringify({ ...trace, schema });
+    const file = await browser();
+    await openText(file, stored);
+    const session = await browser("#/explore?local=session", { stored });
+    for (const setup of [file, session]) {
+      assert.match(setup.node("#trace-status").textContent, /invalid inline RDF table/);
+      assert.equal(setup.AX.explore.state.trace, null);
+      assert.deepEqual(setup.requests, []);
+    }
+  }
 });
 
 test("consumes the session key once, opens the trace and converts the hash", async () => {

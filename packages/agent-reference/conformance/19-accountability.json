@@ -111,6 +111,69 @@
       "traces": ["mortgage-stopped--baseline.json"],
       "reasons": ["stopped-by-principal"],
       "note": "The principal stop is signed, recorded, and enforced on release. Operator and authority stops have no equivalent evidence."
+    },
+    {
+      "id": "AC-10",
+      "status": "partly",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The forum does not yet refuse to find fault on a respondent for a missing range whose end point only the claimant's own receipt attests (sst-ans.160)."
+    },
+    {
+      "id": "AC-11",
+      "status": "partly",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The reference forum verifies both receipts and the chain from anchor to terminal and attributes each entry to the statement in force; no committed trace shows a witnessed range."
+    },
+    {
+      "id": "AC-12",
+      "status": "document-only",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Limits what a verifier may conclude from a witnessed range. The forum's result does not yet report the statements in force, so a reader of a decision cannot apply AC-13 from it (sst-ans.161)."
+    },
+    {
+      "id": "AC-13",
+      "status": "partly",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The forum starts a range with no statement in force when the anchor receipt carries no digest and fails an entry that names a statement before the first activation; no committed trace."
+    },
+    {
+      "id": "AC-14",
+      "status": "partly",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The forum verifies every disclosed activation entry against an actor key pinned for the subject's actor and party; no committed trace."
+    },
+    {
+      "id": "AC-15",
+      "status": "partly",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Range verification attributes each entry from the anchor receipt and each disclosed activation in turn, so only shown activations change the statement in force; the subject's duty to show every activation is not checked separately, and no committed trace."
+    },
+    {
+      "id": "AC-16",
+      "status": "partly",
+      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
+      "tests": ["test/forum-range.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The forum refuses a range whose terminal receipt digest differs from the statement the last entry names; no committed trace."
     }
   ]
 }

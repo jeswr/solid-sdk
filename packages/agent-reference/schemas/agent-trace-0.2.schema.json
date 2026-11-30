@@ -1,0 +1,1232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "agent-trace/0.2"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "packet": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "carriage": {
+                    "type": "object",
+                    "properties": {
+                      "suite": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "suite",
+                      "summary"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "layers": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "authority": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "content": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "evidence": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "terms": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "provenance": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "authority",
+                      "content",
+                      "evidence",
+                      "terms",
+                      "provenance"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "jsonld": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "context": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  },
+                  "rdf": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "attachments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha-256:[a-f0-9]{64}$"
+                        },
+                        "mediaType": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "byteLength": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "digest",
+                        "mediaType",
+                        "byteLength"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "from",
+                  "to",
+                  "kind",
+                  "carriage",
+                  "layers",
+                  "jsonld",
+                  "context",
+                  "rdf",
+                  "attachments"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "carriage": {
+                    "type": "object",
+                    "properties": {
+                      "suite": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "suite",
+                      "summary"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "layers": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "authority": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "content": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "evidence": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "terms": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "provenance": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "authority",
+                      "content",
+                      "evidence",
+                      "terms",
+                      "provenance"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "from",
+                  "to",
+                  "kind",
+                  "carriage",
+                  "layers"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "carriage": {
+                    "type": "object",
+                    "properties": {
+                      "suite": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "suite",
+                      "summary"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "layers": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "authority": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "content": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "evidence": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "terms": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      },
+                      "provenance": {
+                        "type": "object",
+                        "properties": {
+                          "present": {
+                            "type": "boolean"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "raw": {},
+                          "digest": {
+                            "type": "string"
+                          },
+                          "untrusted": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "rawRef": {
+                            "type": "string",
+                            "pattern": "^sha-256:[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "present",
+                          "summary"
+                        ],
+                        "additionalProperties": false,
+                        "not": {
+                          "required": [
+                            "raw",
+                            "rawRef"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "authority",
+                      "content",
+                      "evidence",
+                      "terms",
+                      "provenance"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "documentRef": {
+                    "type": "string",
+                    "pattern": "^sha-256:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "from",
+                  "to",
+                  "kind",
+                  "carriage",
+                  "layers",
+                  "documentRef"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "linked": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^sha-256:[a-f0-9]{64}$"
+            }
+          },
+          "settlementRef": {
+            "type": "string",
+            "pattern": "^sha-256:[a-f0-9]{64}$"
+          },
+          "fault": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        "additionalProperties": {},
+        "not": {
+          "required": [
+            "settlement",
+            "settlementRef"
+          ]
+        }
+      }
+    },
+    "linked": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^sha-256:[a-f0-9]{64}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string",
+            "enum": [
+              "memory-item",
+              "record-entry",
+              "policy",
+              "trust-entry"
+            ]
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            ]
+          },
+          "jsonld": {
+            "type": "string",
+            "minLength": 1
+          },
+          "turtle": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "what",
+          "context",
+          "jsonld",
+          "turtle"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "linkedTable": {
+      "type": "string",
+      "pattern": "^linked\\/[a-z0-9][a-z0-9-]*\\.json$"
+    },
+    "records": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^sha-256:[a-f0-9]{64}$"
+      },
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "schema",
+    "events"
+  ],
+  "additionalProperties": {},
+  "description": "Compact agent trace. JSON Schema cannot verify record digests, resolve references or reject unused records. A reader must also perform those checks.",
+  "not": {
+    "required": [
+      "linked",
+      "linkedTable"
+    ]
+  },
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)",
+  "$id": "urn:agent-reference:schema:agent-trace-0.2:0.2"
+}

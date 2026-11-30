@@ -432,7 +432,7 @@ export interface GateContext {
   };
   readonly sink?: TraceSink;
   readonly configuration?: Configuration;
-  /** Hard cap on memory evictions in one replay window. */
+  /** Hard cap on memory evictions in one replay window, strictly below maxSeenMessages. */
   readonly maxConfigurationEvictionsPerReplayWindow?: number;
   /** Number of evictions in one replay window that triggers a ledger alert. */
   readonly configurationEvictionAlertThreshold?: number;

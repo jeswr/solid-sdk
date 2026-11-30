@@ -317,6 +317,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         },
       },
       workspace,
+      bindings: { direct: binding },
       accounts: [{ id: "fixture", binding: direct, category: "chat", enabled: true }],
       notifications: {
         subscribe: async () => {

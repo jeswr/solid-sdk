@@ -375,6 +375,7 @@ it.each([
       { ...question, rule: "urn:wrong-rule" },
       { ...question, receiver: "urn:wrong-receiver" },
       "malformed question",
+      [question],
     ])
       expect(
         await holder.receive(ctx, "urn:op:joint:open", { ...open, question: altered }),
