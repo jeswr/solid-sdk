@@ -6197,13 +6197,22 @@ export class AgentRuntime {
         .filter((e): e is OutboxEntry => Boolean(e))
         .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
+      // Each cached response is a new handoff and must pass the current recipient block check.
+      this.admission = undefined;
+      for (const response of responses) {
+        const blocked = this.recipientBlocked(response.message);
+        if (!blocked) continue;
+        const detail = blocked.path[0]?.says ?? blocked.answer;
+        this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
+        this.persist();
+        return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
+      }
       // An entry still `processing`/`interrupted` means a crash cut dispatch short after a
       // write-ahead snapshot. The message is NOT re-dispatched (its partial effects are
       // durable); recover() completes the recorded work, and the responses recorded so far
       // are returned here.
       const interrupted = seen.disposition === "processing" || seen.disposition === "interrupted";
       // A redelivery is answered from the record, not admitted again.
-      this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted, at });
       this.persist();
       return this.result("duplicate", {

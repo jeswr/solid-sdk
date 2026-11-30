@@ -312,3 +312,31 @@ Test changes and runs:
   handoff. The duty loop skips a blocked stored message without marking the duty.
 - The handler adapter applies only the block. Otherwise it still reads the trust store's source
   rules, not the register (unchanged behaviour, so no trace changes).
+
+## Review round 3
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+- Duplicate receipt now rechecks every cached reply that would be handed off using the same
+  `recipientBlocked` helper as transmission. If any address is blocked or ambiguous under the
+  current own list, receipt returns `rejected` with `not-authorised` and an empty `outbound`.
+  The cached reply can be returned on a later retry if the block is lifted.
+- The release gate passes the full envelope address to `recipient()` in both branches that
+  call it. A reply addressed to an unblocked named party can be released even if that party's
+  IRI is also the subject of an actor key for a different, blocked party.
+- Both regressions failed on `cadd97da9`. The duplicate returned the cached description after
+  `checkTransmission` refused it, and the named-party reply received a recipient `fail`.
+  The tests exercise signed `describe` requests and their `description` replies, including
+  a named-party reply with no saved intent.
+
+The final Vitest run passed all 148 tests across 10 files. It included both own-list block
+suites, the full engine suite, both oracle suites, conformance matrix and claims, inbound
+closing, principal stop, and transport bindings.
+
+The engine build, typecheck and `check-no-trace-change.mjs` passed. Under Node 24,
+`generate-traces.mjs` rewrote the five baseline mortgage traces' commit metadata and omitted
+their authorship markers. It also replaced the 295-row catalogue index with its five generated
+rows. The same generator run on the original branch produced byte-identical main traces and
+index, and all regenerated linked views matched. No trace events changed because the scenarios
+exercise no own-list blocks. The six modified files were restored with `git checkout --` on
+those paths. The committed traces and `scenario-runs.json` are clean.

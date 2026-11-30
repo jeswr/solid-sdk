@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6 (Brief 60-80g, review round 3)
 /**
  * CORE-K-3 at the boundaries that do not go through `resolveRecipient` or `resolveSource`:
  * the runtime's inbound sender admission (gate pins and register-accepted senders), the
@@ -8,7 +9,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import type { ActionIntent, AnyMessage, SourceAuthorityAssessment } from "../src/core/types.js";
+import type {
+  ActionIntent,
+  AnyMessage,
+  Message,
+  SourceAuthorityAssessment,
+} from "../src/core/types.js";
 import { scenarioAcceptsRecipient } from "../src/engine/compare.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
@@ -425,24 +431,28 @@ describe("outbound release boundary", () => {
   });
 });
 
-describe("round 2: a shared actor, decision time, exact expiry and queued traffic", () => {
+describe("recipient addresses, decision time, exact expiry and queued traffic", () => {
   const other = "urn:party:fictional-other";
   const otherBlock: OwnListEntry = { party: other, tasks: [], block: true };
 
-  /** The receiver's trust store, plus a second key for the sender's actor bound to `other`. */
-  async function sharedActorTrust(f: Awaited<ReturnType<typeof controlsFixture>>) {
+  /** The receiver's trust store plus an actor key bound to `other`. */
+  async function trustWithOtherBinding(
+    f: Awaited<ReturnType<typeof controlsFixture>>,
+    actor = sender.actor,
+  ) {
     const data = required(f.cast.trust.get(principal.name));
     const second = await testKey("round2/shared-actor");
     return TrustStore.load({
       ...data,
       keys: [
-        ...data.keys,
+        // A named party can have an actor binding without its own party key pinned.
+        ...data.keys.filter((key) => key.role !== "party" || key.subject !== actor),
         {
           kid: second.kid,
           alg: second.alg,
           publicJwk: second.publicJwk,
           role: "actor",
-          subject: sender.actor,
+          subject: actor,
           party: other,
         },
       ],
@@ -451,7 +461,7 @@ describe("round 2: a shared actor, decision time, exact expiry and queued traffi
 
   it("blocks only the selected binding of a shared actor, and refuses an ambiguous actor-only address", async () => {
     const f = await controlsFixture();
-    const trust = await sharedActorTrust(f);
+    const trust = await trustWithOtherBinding(f);
     const resolver = resolverFor(trust, [otherBlock]);
     const at = f.now().toISOString();
     expect(resolver.resolveBlock({ party: sender.party, at })).toBeUndefined();
@@ -478,7 +488,7 @@ describe("round 2: a shared actor, decision time, exact expiry and queued traffi
 
   it("admits a sender whose verified key is bound to an unblocked party of a shared actor", async () => {
     const f = await controlsFixture();
-    const trust = await sharedActorTrust(f);
+    const trust = await trustWithOtherBinding(f);
     const runtime = await f.make({
       trust,
       gates: { sink: f.trace.sink("receiver"), resolver: resolverFor(trust, [otherBlock]) },
@@ -491,7 +501,7 @@ describe("round 2: a shared actor, decision time, exact expiry and queued traffi
   it("releases to the named party of a shared actor and refuses the ambiguous actor-only address", async () => {
     const run = async (actorOnly: boolean) => {
       const f = await controlsFixture();
-      const trust = await sharedActorTrust(f);
+      const trust = await trustWithOtherBinding(f);
       const recorder = new TraceRecorder();
       const at = f.now().toISOString();
       const conversation = "urn:fictional:shared-actor-conversation";
@@ -670,6 +680,67 @@ describe("round 2: a shared actor, decision time, exact expiry and queued traffi
       reason: "not-authorised",
       outbound: [],
     });
+  });
+
+  it("refuses a cached actor-only reply when another party bound to the actor is blocked", async () => {
+    const f = await controlsFixture();
+    const trust = await trustWithOtherBinding(f);
+    const ownList: OwnListEntry[] = [];
+    const runtime = await f.make({ trust, gates: { resolver: resolverFor(trust, ownList) } });
+    const opening: Message<"describe"> = {
+      ...f.message(13),
+      kind: "describe",
+      from: { actor: sender.actor },
+      body: {},
+    };
+    const wire = await craftSigned(f.peer, opening);
+    const first = await runtime.receive(wire);
+    expect(first.disposition).toBe("accepted");
+    expect(first.outbound).toHaveLength(1);
+    const reply = required(first.outbound[0]);
+    expect(reply.kind).toBe("description");
+    expect(reply.message.to).toEqual({ actor: sender.actor });
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: reply.id, wire: reply.wire }],
+    });
+
+    ownList.push(otherBlock);
+    expect(
+      await runtime.checkTransmission({
+        messageId: reply.id,
+        binding: "fictional-binding",
+        externalId: "fictional-external-id",
+        wireDigest: wireDigest(reply.wire),
+      }),
+    ).toMatchObject({ status: "refused", reason: "not-authorised" });
+    const refused = await runtime.receive(wire);
+    expect(refused.disposition).toBe("rejected");
+    expect(refused.reason).toBe("not-authorised");
+    expect(refused.outbound).toHaveLength(0);
+    ownList.pop();
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: reply.id, wire: reply.wire }],
+    });
+  });
+
+  it("releases a protocol reply to a named party whose IRI is also an actor for a blocked party", async () => {
+    const f = await controlsFixture();
+    const trust = await trustWithOtherBinding(f, sender.party);
+    const runtime = await f.make({
+      trust,
+      gates: { sink: f.trace.sink("receiver"), resolver: resolverFor(trust, [otherBlock]) },
+    });
+    const opening: Message<"describe"> = { ...f.message(14), kind: "describe", body: {} };
+    const result = await runtime.receive(await craftSigned(f.peer, opening));
+    expect(f.trace.events().find((e) => e.check === "recipient")?.verdict).toBe("pass");
+    expect(result.disposition).toBe("accepted");
+    expect(result.outbound).toHaveLength(1);
+    const reply = required(result.outbound[0]);
+    expect(reply.kind).toBe("description");
+    expect(reply.message.to).toEqual({ actor: sender.actor, party: sender.party });
+    expect(required(f.store.load().outbox[reply.id]).intent).toBeUndefined();
   });
 
   it("checks the verified binding of a discovered key, not only the local store", async () => {

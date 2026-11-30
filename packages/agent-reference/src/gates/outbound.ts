@@ -55,6 +55,7 @@ import { canonicalJson, digestOf } from "../core/canonical.js";
 import type {
   ActionIntent,
   AnyMessage,
+  AudienceRef,
   AuthorisationDecision,
   EvidenceItem,
   Iri,
@@ -1765,7 +1766,7 @@ export class OutboundGate {
       !this.recipient(
         verdicts,
         subject,
-        scope.recipient,
+        { party: scope.recipient },
         scope.operation,
         scope.conversation,
         scope.purpose,
@@ -2213,9 +2214,10 @@ export class OutboundGate {
    * them blocked, is refused as ambiguous (see `TrustResolver.resolveAddressBlock`).
    */
   private recipientBlock(
-    party: Iri | undefined,
-    actor?: Iri,
+    address: Partial<AudienceRef> | undefined,
   ): { party: Iri; resolution: Resolution } | undefined {
+    const party = address?.party;
+    const actor = address?.actor;
     const resolver = this.deps.gate.resolver;
     const label = party ?? actor;
     if (!resolver || !label) return undefined;
@@ -2231,16 +2233,17 @@ export class OutboundGate {
   private recipient(
     verdicts: CheckVerdict[],
     subject: string,
-    party: Iri | undefined,
+    address: Partial<AudienceRef> | undefined,
     task: Iri | undefined,
     conversation?: Iri,
     purpose?: Iri,
   ): boolean {
     const gate = this.deps.gate;
     const resolver = gate.resolver;
+    const party = address?.party ?? address?.actor;
     // CORE-K-3: the principal's block is read first, also when no task is known and the
     // recipient would otherwise pass on its introduced key alone.
-    const block = this.recipientBlock(party);
+    const block = this.recipientBlock(address);
     if (party && block) {
       this.verdict(
         verdicts,
@@ -3135,7 +3138,7 @@ export class OutboundGate {
     // CORE-K-3: the release boundary reads the principal's block before the registration
     // check and before the shortcut that skips the recipient check for a matching intent. An
     // address that names only the actor is checked against the party its key is bound to.
-    const releaseBlock = this.recipientBlock(envelope.to?.party, envelope.to?.actor);
+    const releaseBlock = this.recipientBlock(envelope.to);
     if (releaseBlock) {
       this.verdict(
         verdicts,
@@ -3272,7 +3275,7 @@ export class OutboundGate {
         !this.recipient(
           verdicts,
           digest,
-          intent.recipient,
+          envelope.to,
           opts.operation,
           envelope.conversationId,
           purpose,
@@ -3288,7 +3291,8 @@ export class OutboundGate {
       !this.recipient(
         verdicts,
         digest,
-        intent.recipient,
+        // The intent's authorised party, with the envelope's actor for the block check.
+        { party: intent.recipient, actor: envelope.to?.actor },
         opts.operation,
         envelope.conversationId,
         purpose,
