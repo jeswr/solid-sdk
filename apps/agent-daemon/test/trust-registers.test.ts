@@ -15,8 +15,10 @@ import {
   TrustStore,
 } from "@jeswr/agent-reference";
 import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
+import { MessageNode } from "@jeswr/agent-reference/model/message-nodes";
 import { craftSigned } from "@jeswr/agent-reference/scenarios/common";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
+import { writeMessagePacket } from "@jeswr/agent-reference/wire/message-packet";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -152,10 +154,11 @@ async function answer(
     entrySigner?: SigningKey;
     partyKeys?: SigningKey[];
     iat?: number;
+    exp?: number;
   } = {},
 ): Promise<string[]> {
   const iat = o.iat ?? Math.floor(now().getTime() / 1000) - 60;
-  const exp = iat + 86_400;
+  const exp = o.exp ?? iat + 86_400;
   const register = o.register ?? { id: REGISTER, key: keys.register };
   const partyKeys = o.partyKeys ?? [peer.actorKey];
   const party = peer.identity.actor;
@@ -267,24 +270,24 @@ type Shape = {
   /** The invocation asks for an answer, so the gate replies to the sender. */
   reply?: boolean;
 };
-async function signedJws(o: ReturnType<typeof options>, shape: Shape = {}) {
+function messageOf(o: ReturnType<typeof options>, shape: Shape = {}) {
   messageCounter++;
   const suffix = String(messageCounter).padStart(12, "0");
   const signer = shape.signer ?? peer;
   const purpose = shape.purpose === undefined ? PURPOSE : shape.purpose;
-  const { jws } = await craftSigned(signer, {
+  return {
     profile: PILOT_PROFILE,
     configuration: CONFIG_ED25519,
     id: `urn:uuid:00000000-0000-4000-8000-${suffix}`,
     conversation: `urn:uuid:00000000-0000-4000-9000-${suffix}`,
     ...(purpose === null
-      ? { kind: "describe", body: {} }
+      ? { kind: "describe" as const, body: {} }
       : {
-          kind: "invoke",
+          kind: "invoke" as const,
           body: {
             operation: { id: OPERATION, version: "1" },
             input: shape.reply ? { refuse: true } : {},
-            basis: { kind: "public" },
+            basis: { kind: "public" as const },
             purpose,
           },
         }),
@@ -295,7 +298,10 @@ async function signedJws(o: ReturnType<typeof options>, shape: Shape = {}) {
     to: { actor: o.agentWebId },
     createdAt: now().toISOString(),
     expiresAt: new Date(now().getTime() + 3_600_000).toISOString(),
-  });
+  };
+}
+async function signedJws(o: ReturnType<typeof options>, shape: Shape = {}) {
+  const { jws } = await craftSigned(shape.signer ?? peer, messageOf(o, shape));
   return jws;
 }
 async function signedInput(o: ReturnType<typeof options>, shape: Shape = {}) {
@@ -1017,40 +1023,244 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
-  it("budgets lookups per window and per party before any fetch or record", async () => {
+  it("budgets register fetches per window and per party, never a cached sender", async () => {
     const o = options();
     await configure(o);
     const fixture = await createTestGate();
     await fixture.gate.close();
-    const registerFetch = vi.fn<RegisterFetch>(async () => null);
+    const registerFetch = vi.fn<RegisterFetch>(async ({ party }) =>
+      party === peer.identity.actor ? answer() : null,
+    );
     const gate = await daemon.openGate({
       ...o,
       registerFetch,
-      registerLimits: { windowMs: 60_000, perWindow: 3, perParty: 2 },
+      registerLimits: { windowMs: 60_000, perWindow: 4, perParty: 2 },
     });
-    const from = (n: number) => ({
-      signer: fixture.peer,
-      actor: `https://party-${n}.example/agent#id`,
+    const impostor = async () => ({
+      ...peer,
+      actorKey: (await generateSigningKey()).key as SigningKey,
+    });
+    const reason = async (shape: Shape) =>
+      (await gate.check((await signedInput(o, shape)).input)).reason;
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      // Traffic that claims the listed party with its own keys spends that party's fetches.
+      const claims = [];
+      for (let n = 0; n < 3; n++) claims.push(await reason({ signer: await impostor() }));
+      expect(claims).toEqual(["lookup-failed", "lookup-failed", "lookup-failed"]);
+      expect(registerFetch).toHaveBeenCalledTimes(2);
+      // A forged message naming the cached key gets the key, fails the signature, and leaves no
+      // accepted record.
+      const forger = { ...peer, actorKey: { ...keys.attacker, kid: peer.actorKey.kid } };
+      expect(await reason({ signer: forger })).toBe("bad-signature");
+      // The genuine sender's current cached evidence still goes through.
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      expect(registerFetch).toHaveBeenCalledTimes(2);
+      // The window's budget across parties.
+      const from = (n: number) => ({
+        signer: fixture.peer,
+        actor: `https://party-${n}.example/agent#id`,
+      });
+      expect([await reason(from(1)), await reason(from(2)), await reason(from(3))]).toEqual([
+        "source-unknown",
+        "source-unknown",
+        "lookup-failed",
+      ]);
+      expect(registerFetch).toHaveBeenCalledTimes(4);
+      expect((await gate.status()).trustLookups.map(({ outcome }) => outcome)).toEqual([
+        "accepted",
+        "unresolved",
+        "accepted",
+        "no-route",
+        "no-route",
+      ]);
+      clock = new Date(START.getTime() + 61_000);
+      expect(await reason(from(3))).toBe("source-unknown");
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("ends a slow lookup at one deadline across all register calls", async () => {
+    const o = options();
+    await configure(o, [REGISTER, OTHER_REGISTER]);
+    const registerFetch = vi.fn<RegisterFetch>(async ({ register, signal }) => {
+      if (register === REGISTER) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return null;
+      }
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      );
+    });
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch,
+      registerTimeoutMs: 5_000,
+      registerDeadlineMs: 150,
     });
     try {
-      const outcomes = [];
-      for (const shape of [{}, {}, {}, from(1), from(2)])
-        outcomes.push((await gate.check((await signedInput(o, shape)).input)).reason);
-      expect(outcomes).toEqual([
-        "source-unknown",
-        "source-unknown",
-        "lookup-failed",
-        "source-unknown",
-        "lookup-failed",
+      const started = Date.now();
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject({
+        outcome: "refused",
+        reason: "lookup-failed",
+      });
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(registerFetch.mock.calls.map(([q]) => q.register)).toEqual([REGISTER, OTHER_REGISTER]);
+      expect((await gate.status()).trustLookups.at(-1)?.path).toEqual([
+        { at: "urn:awp:own-list", kind: "own-list", says: "no-entry" },
+        { at: REGISTER, kind: "register", says: "no-entry" },
+        { at: OTHER_REGISTER, kind: "register", says: "unreachable" },
       ]);
-      // A cached "no entry" is not fetched again; over-budget checks fetch and record nothing.
-      expect(registerFetch.mock.calls.map(([q]) => q.party)).toEqual([
-        peer.identity.actor,
-        "https://party-1.example/agent#id",
-      ]);
-      expect((await gate.status()).trustLookups).toHaveLength(3);
-      clock = new Date(START.getTime() + 61_000);
-      expect((await gate.check((await signedInput(o)).input)).reason).toBe("source-unknown");
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("asks again once a cached chain's signed expiry passes, before the operator's cap", async () => {
+    const o = options();
+    await configure(o);
+    const registerFetch = vi.fn<RegisterFetch>(async () =>
+      answer({ exp: Math.floor(now().getTime() / 1000) + 120 }),
+    );
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      expect((await gate.status()).trustLookups.at(-1)?.expires).toBe(
+        new Date(START.getTime() + 120_000).toISOString(),
+      );
+      clock = new Date(START.getTime() + 130_000);
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      expect(registerFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("asks again for a rotated key without a restart", async () => {
+    const o = options();
+    await configure(o);
+    const rotated = (await generateSigningKey()).key as SigningKey;
+    let partyKeys = [peer.actorKey];
+    const registerFetch = vi.fn<RegisterFetch>(async () => answer({ partyKeys }));
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      partyKeys = [peer.actorKey, rotated];
+      await expectAdmission(
+        o,
+        async () =>
+          gate.check((await signedInput(o, { signer: { ...peer, actorKey: rotated } })).input),
+        { kid: rotated.kid },
+      );
+      expect(registerFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it.each([
+    "same IRI, new key",
+    "new IRI",
+  ] as const)("does not revive an admission when a withdrawn register returns under a root with a %s", async (reroot) => {
+    const o = options();
+    await configure(o);
+    const registerFetch = fetcher({ [REGISTER]: () => answer() });
+    const { input } = await signedInput(o);
+    let gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, () => gate.check(input));
+    } finally {
+      await gate.close();
+    }
+    const directory = o.directory;
+    await daemon.removeTrustRegister({ directory, register: REGISTER, confirm: approve });
+    await daemon.removeTrustRoot({ directory, root: ROOT, confirm: approve });
+    const root = {
+      id: reroot === "new IRI" ? "https://other-root.example/" : ROOT,
+      keys: [{ kid: keys.other.kid, alg: "EdDSA", publicJwk: keys.other.publicJwk }],
+    };
+    await daemon.addTrustRoot({ directory, root, confirm: approve });
+    await daemon.addTrustRegister({
+      directory,
+      register: { ...registerConfig(), root: root.id },
+      confirm: approve,
+    });
+    gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      expect(await gate.check(input)).toMatchObject({
+        outcome: "refused",
+        reason: "unknown-key",
+      });
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("refuses a saved and a fresh delivery once their declared party is blocked", async () => {
+    const o = options();
+    await configure(o);
+    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    const declared = "https://declared.example/owner#id";
+    expect(declared).not.toBe(peer.identity.party);
+    const { input } = await signedInput(o, { onBehalfOf: declared });
+    let gate = await daemon.openGate(o);
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+    } finally {
+      await gate.close();
+    }
+    await daemon.blockParty({ directory: o.directory, party: declared, confirm: approve });
+    gate = await daemon.openGate(o);
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "refused", reason: "unknown-key" });
+      expect(
+        await gate.check((await signedInput(o, { onBehalfOf: declared })).input),
+      ).toMatchObject({ outcome: "refused", reason: "source-not-authoritative" });
+    } finally {
+      await gate.close();
+    }
+    // The offline status counts verdicts as the live gate would reuse them.
+    expect((await readGateStatus(o.directory)).verdicts).toMatchObject({ admitted: 0 });
+  });
+
+  it("refuses a signed document whose declared party is blocked", async () => {
+    const o = options();
+    await configure(o);
+    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    const declared = "https://declared.example/owner#id";
+    const document = async () => {
+      const message = messageOf(o, { onBehalfOf: declared });
+      const packet = await writeMessagePacket(MessageNode.toNode(message as never), {
+        suite: "jws",
+        key: peer.actorKey,
+        verificationMethod: `urn:awp:key:${peer.actorKey.kid}`,
+        created: message.createdAt,
+      });
+      return { binding: "direct-http" as const, delivery: carriageBytes(packet) };
+    };
+    let gate = await daemon.openGate(o);
+    try {
+      expect(await gate.receiveCarriage(await document(), signal())).toMatchObject({
+        outcome: "admitted",
+      });
+    } finally {
+      await gate.close();
+    }
+    await daemon.blockParty({ directory: o.directory, party: declared, confirm: approve });
+    gate = await daemon.openGate(o);
+    try {
+      expect(await gate.receiveCarriage(await document(), signal())).toMatchObject({
+        outcome: "refused",
+        reason: "source-not-authoritative",
+      });
+      expect((await gate.status()).trustLookups.at(-1)).toMatchObject({
+        outcome: "blocked",
+        block: declared,
+        kid: peer.actorKey.kid,
+        decision: { outcome: "refuse", reason: "source-not-authoritative" },
+      });
+      expect(gate.facts()).toEqual([]);
     } finally {
       await gate.close();
     }
@@ -1307,6 +1517,35 @@ describe("operator commands for roots, registers and blocks", () => {
     ]);
   });
 
+  it("refuses a register confirmed against a root key that changed meanwhile", async () => {
+    const o = options();
+    await daemon.initGate(o);
+    await daemon.addTrustRoot({ directory: o.directory, root: rootConfig(), confirm: approve });
+    const output: string[] = [];
+    const rekey = async () => {
+      await daemon.removeTrustRoot({ directory: o.directory, root: ROOT, confirm: approve });
+      await daemon.addTrustRoot({
+        directory: o.directory,
+        root: {
+          id: ROOT,
+          keys: [{ kid: keys.other.kid, alg: "EdDSA", publicJwk: keys.other.publicJwk }],
+        },
+        confirm: approve,
+      });
+      return true;
+    };
+    await expect(
+      daemon.addTrustRegister({
+        directory: o.directory,
+        register: registerConfig(),
+        confirm: rekey,
+        print: (line) => output.push(line),
+      }),
+    ).rejects.toThrow("changed during confirmation");
+    expect(output.join("\n")).toContain(`Root thumbprint: ${keys.root.kid}`);
+    expect((await readGateStatus(o.directory)).trust?.registers).toEqual([]);
+  });
+
   it("withdraws roots, registers and blocks with confirmation", async () => {
     const o = options();
     await configure(o, [REGISTER, OTHER_REGISTER]);
@@ -1474,18 +1713,17 @@ describe("the gate's trust resolver", () => {
       registeredRole: role,
     }).outcome;
 
-  it("answers source questions only inside the receive whose lookup accepted the sender", async () => {
+  it("serves a register key only inside its receive and never grants source authority", async () => {
     const lookups = await resolverFixture();
     const o = options();
     const jws = await signedJws(o);
-    expect(source(lookups, peer.identity.actor)).not.toBe("accepted");
     const { result, scope } = await lookups.receive(async () => {
       const key = await lookups.keySeam.resolve(jws);
       return {
         key,
-        accepted: source(lookups, peer.identity.actor),
-        // CORE-IN-5: acceptance for one claim kind does not carry over to another.
-        otherKind: source(lookups, peer.identity.actor, "income.amount"),
+        // The engine relies on claims for an effective purpose this query does not carry, so a
+        // register answer authenticates the sender only.
+        source: source(lookups, peer.identity.actor),
         blocked: source(lookups, blocked),
       };
     });
@@ -1499,59 +1737,58 @@ describe("the gate's trust resolver", () => {
           role: "actor",
         }),
       },
-      accepted: "accepted",
-      otherKind: expect.not.stringMatching(/^accepted$/),
+      source: expect.not.stringMatching(/^accepted$/),
       blocked: "blocked",
     });
     expect(scope.records).toEqual([expect.objectContaining({ outcome: "accepted" })]);
-    // Nothing outlives the receive: no key and no acceptance afterwards.
+    // Nothing outlives the receive: no key afterwards.
     expect(await lookups.keySeam.resolve(jws)).toBeUndefined();
-    expect(source(lookups, peer.identity.actor)).not.toBe("accepted");
   });
 
-  it("keeps each receive's acceptance its own while another lookup is pending", async () => {
-    let releaseFirst: (() => void) | undefined;
+  it("keeps each receive's acceptance its own while another receive holds one", async () => {
     const lookups = await resolverFixture({
-      fetch: async ({ party }) => {
-        if (party !== peer.identity.actor) return null;
-        await new Promise<void>((resolve) => {
-          releaseFirst = resolve;
-        });
-        return answer();
-      },
+      operations: [OPERATION],
+      fetch: async ({ party }) => (party === peer.identity.actor ? answer() : null),
     });
     const o = options();
     const fixture = await createTestGate();
     await fixture.gate.close();
     const stranger = fixture.peer;
-    const first = lookups.receive(async () => {
-      const key = await lookups.keySeam.resolve(await signedJws(o));
-      return { key, accepted: source(lookups, peer.identity.actor) };
+    let hold: (() => void) | undefined;
+    let accepted: (() => void) | undefined;
+    const holding = new Promise<void>((resolve) => {
+      accepted = resolve;
     });
-    await vi.waitFor(() => expect(releaseFirst).toBeDefined());
+    const jws = await signedJws(o);
+    const first = lookups.receive(async () => {
+      const key = await lookups.keySeam.resolve(jws);
+      accepted?.();
+      await new Promise<void>((resolve) => {
+        hold = resolve;
+      });
+      return { key, recipient: recipient(lookups, peer.identity.actor) };
+    });
+    await holding;
     const strangerJws = await signedJws(o, {
       signer: stranger,
       actor: "https://stranger.example/agent#id",
     });
+    // Receive A holds an acceptance for the peer; receive B must not see it.
     const second = await lookups.receive(async () => ({
       key: await lookups.keySeam.resolve(strangerJws),
-      // The first sender's pending acceptance is not this receive's answer.
-      firstSender: source(lookups, peer.identity.actor),
       recipient: recipient(lookups, peer.identity.actor),
     }));
     expect(second.result).toEqual({
       key: { ok: false, reason: "unknown-key" },
-      firstSender: expect.not.stringMatching(/^accepted$/),
       recipient: "no-route",
     });
     expect(second.scope.records).toEqual([
       expect.objectContaining({ outcome: "no-route", reason: "source-unknown" }),
     ]);
-    releaseFirst?.();
-    const { result } = await first;
-    expect(result).toEqual({
+    hold?.();
+    expect((await first).result).toEqual({
       key: { ok: true, key: expect.objectContaining({ kid: peer.actorKey.kid }) },
-      accepted: "accepted",
+      recipient: "accepted",
     });
   });
 
