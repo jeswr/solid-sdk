@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 2)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 3)
 import { type AnyMessage, canonicalJson, digestBytes } from "@jeswr/agent-model";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
 import { createServer, type ServerResponse } from "http";
@@ -273,6 +274,7 @@ describe("A2A send carriage", () => {
   it("records delivery only for a structurally valid A2A acknowledgement", async () => {
     const reply = { messageId: "urn:example:reply:1", role: "ROLE_AGENT", parts: [] };
     const task = { id: "urn:example:task:1", status: { state: "TASK_STATE_WORKING" } };
+    const parts = (items: unknown[]) => ({ message: { ...reply, parts: items } });
     for (const [value, outcome] of [
       [{ message: reply }, "accepted"],
       [{ message: { ...reply, role: "ROLE_USER" } }, "accepted"],
@@ -289,6 +291,42 @@ describe("A2A send carriage", () => {
       [{ task: { id: task.id } }, "uncertain"],
       [{ task: { id: task.id, status: {} } }, "uncertain"],
       [{ task: { ...task, status: { ...task.status, message: {} } } }, "uncertain"],
+      // Round 3: every part must be a known variant with its required fields.
+      [parts([{ text: "Received." }]), "accepted"],
+      [parts([{ data: { ok: true }, mediaType: "application/json" }]), "accepted"],
+      [
+        parts([
+          {
+            file: { uri: "https://peer.example/f.txt", mediaType: "text/plain", name: "f" },
+            filename: "f.txt",
+            metadata: {},
+          },
+        ]),
+        "accepted",
+      ],
+      [parts([{ file: { bytes: "aGk=" } }]), "accepted"],
+      [{ task: { ...task, status: { state: "TASK_STATE_AUTH_REQUIRED" } } }, "accepted"],
+      [parts([null]), "uncertain"],
+      [parts(["Received."]), "uncertain"],
+      [parts([{}]), "uncertain"],
+      [parts([{ text: "a", data: {} }]), "uncertain"],
+      [parts([{ text: 1 }]), "uncertain"],
+      [parts([{ data: "x" }]), "uncertain"],
+      [parts([{ data: [1] }]), "uncertain"],
+      [parts([{ text: "a", extra: true }]), "uncertain"],
+      [parts([{ text: "a", mediaType: 1 }]), "uncertain"],
+      [parts([{ text: "a", filename: 1 }]), "uncertain"],
+      [parts([{ text: "a", metadata: "m" }]), "uncertain"],
+      [parts([{ file: "https://peer.example/f.txt" }]), "uncertain"],
+      [parts([{ file: {} }]), "uncertain"],
+      [parts([{ file: { uri: "u", bytes: "b" } }]), "uncertain"],
+      [parts([{ file: { uri: 1 } }]), "uncertain"],
+      [parts([{ file: { bytes: 1 } }]), "uncertain"],
+      [parts([{ file: { uri: "u", size: 1 } }]), "uncertain"],
+      [parts([{ file: { uri: "u", mediaType: 1 } }]), "uncertain"],
+      [parts([{ file: { uri: "u", name: 1 } }]), "uncertain"],
+      [{ task: { ...task, status: { state: "TASK_STATE_UNKNOWN" } } }, "uncertain"],
+      [{ task: { ...task, status: { state: "TASK_STATE_UNSPECIFIED" } } }, "uncertain"],
     ] as const) {
       const peer = await peerServer(json(200, result(value)));
       const send = a2a(`${peer.origin}/a2a`);
@@ -809,6 +847,7 @@ describe("MCP send carriage", () => {
   });
 
   it("records delivery only for a valid completed tool result", async () => {
+    const content = (block: unknown) => ({ ...toolResult, content: [block] });
     for (const [value, outcome] of [
       [toolResult, "accepted"],
       [{ resultType: "complete", content: [{ type: "text", text: "Delivered." }] }, "accepted"],
@@ -821,13 +860,32 @@ describe("MCP send carriage", () => {
       [{ ...toolResult, content: [{ text: "x" }] }, "uncertain"],
       [{ ...toolResult, isError: "false" }, "uncertain"],
       [{ ...toolResult, isError: 0 }, "uncertain"],
+      // Round 3: each supported content type needs its fields; unknown types are uncertain.
+      [content({ type: "image", data: "aGk=", mimeType: "image/png" }), "accepted"],
+      [content({ type: "audio", data: "aGk=", mimeType: "audio/wav" }), "accepted"],
+      [content({ type: "resource", resource: { uri: "urn:example:r", text: "r" } }), "accepted"],
+      [content({ type: "resource_link", uri: "urn:example:r", name: "r" }), "accepted"],
+      [content({ type: "text" }), "uncertain"],
+      [content({ type: "text", text: 1 }), "uncertain"],
+      [content({ type: "image", data: "aGk=" }), "uncertain"],
+      [content({ type: "audio", data: 1, mimeType: "audio/wav" }), "uncertain"],
+      [content({ type: "resource" }), "uncertain"],
+      [content({ type: "resource", resource: {} }), "uncertain"],
+      [content({ type: "resource_link", uri: "urn:example:r" }), "uncertain"],
+      [content({ type: "video", data: "aGk=", mimeType: "video/mp4" }), "uncertain"],
+      [content({ type: "toString" }), "uncertain"],
+      [content(null), "uncertain"],
     ] as const) {
       const peer = await toolServer({ "tools/call": json(200, result(value)) });
       const send = mcp(`${peer.origin}/mcp`);
       const wire = await send.render(proposal, MCP_STRUCTURED, expected);
       const settled = await send.transmit(wire, mcpIo(`${peer.origin}/mcp`)).then(
         (sent) => sent.outcome,
-        (error: unknown) => (error instanceof SendNotDispatchedError ? "unsent" : "uncertain"),
+        // Definitive non-delivery, as the executor maps it: not-sent or provider-rejected.
+        (error: unknown) =>
+          error instanceof SendNotDispatchedError || error instanceof ProviderRejectedError
+            ? "unsent"
+            : "uncertain",
       );
       expect([value, settled]).toEqual([value, outcome]);
     }

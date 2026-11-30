@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 2) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 3) -->
 
 # Brief 60-80d report: A2A and MCP send carriage (sst-ans.30; TR-1, TR-4, TR-8)
 
@@ -222,3 +223,12 @@ Review: `reviews/60-80d-gpt-review-2.md` (FAIL, two mediums; everything else res
 
 Fail-first: with the round-1 channel source restored in place, the three new channel tests
 fail; with the intake's resource replaced by `sent.endpoint`, the daemon resource test fails.
+
+## Review round 3
+
+Review: `reviews/60-80d-gpt-review-3.md` (grant snapshot resolved; one medium, one low).
+
+| Finding | Severity | Fix | Test (fails before) |
+| --- | --- | --- | --- |
+| Result validation too loose: A2A `parts: [null]`, an unknown task state, an MCP text block without `text` recorded sent | medium | A2A: every part is a non-null object with exactly one variant (`text` string, `file` with exactly one of a string `uri` or `bytes`, `data` object) and only `mediaType`, `filename`, `metadata` besides; task states must be in the A2A 1.0 `TaskState` enum (not unspecified). MCP: `text` needs string `text`; `image`/`audio` need string `data` and `mimeType`; `resource` needs a `resource` object with a string `uri`; `resource_link` needs string `uri` and `name`; any other or inherited type is uncertain | the A2A and MCP tables add the three GPT examples plus every missing or mistyped field, extra members, doubled variants and unknown types (uncertain), and each valid variant (accepted); both tables fail on the round-2 source |
+| MCP table counted `ProviderRejectedError` as uncertain | low | the MCP table maps `ProviderRejectedError` to unsent, as the executor and the A2A table do | test-only |

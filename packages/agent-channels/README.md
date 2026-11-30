@@ -721,10 +721,14 @@ which must pass any signed copy to the host's inbound gate correlated with `id` 
 and report `{ admitted }`. The executor records the send as `accepted` (delivered) when
 the gate admitted a reply, or when a 2xx body is a JSON-RPC 2.0 `result` for the sent ID
 with no `error` whose result is structurally valid: for A2A exactly one message
-(`messageId`, `ROLE_USER` or `ROLE_AGENT`, a `parts` array) or one task (an `id` and a
-`status.state`, with any `status.message` itself valid); for MCP a completed tool result
-(`resultType: "complete"`, a `content` array of typed items, `isError` absent or exactly
-`false`). Anything else, including `result: {}`, a partial result, a string `isError`, a
+(`messageId`, `ROLE_USER` or `ROLE_AGENT`, and `parts` whose every entry is exactly one
+of `text` (string), `file` (a string `uri` or `bytes`) or `data` (object), with optional
+`mediaType`, `filename` and `metadata` only) or one task (an `id` and a `status.state` from
+the A2A 1.0 `TaskState` enum, with any `status.message` itself valid); for MCP a completed
+tool result (`resultType: "complete"`, a `content` array in which `text` has a string
+`text`, `image` and `audio` have string `data` and `mimeType`, `resource` has a `resource`
+object with a string `uri`, and `resource_link` has string `uri` and `name`, any other type
+refusing; `isError` absent or exactly `false`). Anything else, including `result: {}`, a partial result, a string `isError`, a
 JSON-RPC error, a body that is not JSON-RPC, another ID or a hook failure, is uncertain.
 The send grant is read once per attempt (`access`, `accessToken`, `resource`), and only
 that snapshot is checked and presented on every request. Neither

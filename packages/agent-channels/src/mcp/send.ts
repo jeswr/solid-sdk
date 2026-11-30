@@ -115,6 +115,29 @@ function checkPreflight(method: Method, response: CarriageResponse): void {
   }
 }
 
+const isString = (value: unknown) => typeof value === "string";
+/** The required members of each supported MCP content block type. */
+const CONTENT: Readonly<Record<string, (block: Record<string, unknown>) => boolean>> = {
+  text: (block) => isString(block.text),
+  image: (block) => isString(block.data) && isString(block.mimeType),
+  audio: (block) => isString(block.data) && isString(block.mimeType),
+  resource: (block) => {
+    const resource = record(block.resource);
+    return isString(resource.uri);
+  },
+  resource_link: (block) => isString(block.uri) && isString(block.name),
+};
+function validContent(item: unknown): boolean {
+  try {
+    const block = record(item);
+    const type = String(block.type);
+    // An unknown or inherited type name is not a supported content block.
+    return Object.hasOwn(CONTENT, type) && (CONTENT[type] as (b: typeof block) => boolean)(block);
+  } catch {
+    return false;
+  }
+}
+
 /** Construct the send half. No lookup or idempotent resend: unresolved sends stay uncertain. */
 export function createMcpSend(options: McpSendOptions): NonNullable<ChannelBinding["send"]> {
   return createCarriageSend(
@@ -140,17 +163,11 @@ export function createMcpSend(options: McpSendOptions): NonNullable<ChannelBindi
         return grant.resource;
       },
       // Only a valid completed tool result records delivery: a reported error, a partial
-      // result or a malformed one leaves delivery uncertain.
+      // result, an unknown content type or a malformed one leaves delivery uncertain.
       delivered: (result) =>
         result.resultType === "complete" &&
         Array.isArray(result.content) &&
-        result.content.every((item) => {
-          try {
-            return typeof record(item).type === "string";
-          } catch {
-            return false;
-          }
-        }) &&
+        result.content.every(validContent) &&
         (result.isError === undefined || result.isError === false),
       async preflight(exchange, grant) {
         for (const method of ["server/discover", "tools/list"] as const)

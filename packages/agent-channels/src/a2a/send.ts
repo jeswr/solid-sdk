@@ -45,12 +45,62 @@ function request(compactJws: string, id: string): string {
 }
 
 const ROLES: readonly unknown[] = ["ROLE_USER", "ROLE_AGENT"];
+/** The A2A 1.0 `TaskState` enum, without the unspecified value. */
+const TASK_STATES: readonly unknown[] = [
+  "TASK_STATE_SUBMITTED",
+  "TASK_STATE_WORKING",
+  "TASK_STATE_COMPLETED",
+  "TASK_STATE_FAILED",
+  "TASK_STATE_CANCELED",
+  "TASK_STATE_INPUT_REQUIRED",
+  "TASK_STATE_REJECTED",
+  "TASK_STATE_AUTH_REQUIRED",
+];
+const PART_KEYS: readonly string[] = ["text", "file", "data", "mediaType", "filename", "metadata"];
+const optional = (value: unknown, check: (value: unknown) => boolean) =>
+  value === undefined || check(value);
+const isString = (value: unknown) => typeof value === "string";
+const isObject = (value: unknown) => {
+  try {
+    return Boolean(record(value));
+  } catch {
+    return false;
+  }
+};
+/**
+ * One part, in the flattened shape this package and the reference binding write: exactly one
+ * variant (`text` string, `file` with a string `uri` or `bytes`, or `data` object) plus the
+ * optional `mediaType`, `filename` and `metadata`. Any other member refuses.
+ */
+function validPart(value: unknown): boolean {
+  const part = record(value);
+  const variants = ["text", "file", "data"].filter((key) => part[key] !== undefined);
+  const file = part.file === undefined ? {} : record(part.file);
+  return (
+    Object.keys(part).every((key) => PART_KEYS.includes(key)) &&
+    variants.length === 1 &&
+    optional(part.text, isString) &&
+    optional(part.data, isObject) &&
+    (part.file === undefined ||
+      (Object.keys(file).every((key) => ["uri", "bytes", "mediaType", "name"].includes(key)) &&
+        isString(file.uri) !== isString(file.bytes) &&
+        optional(file.uri, isString) &&
+        optional(file.bytes, isString) &&
+        optional(file.mediaType, isString) &&
+        optional(file.name, isString))) &&
+    optional(part.mediaType, isString) &&
+    optional(part.filename, isString) &&
+    optional(part.metadata, isObject)
+  );
+}
 function validMessage(value: unknown): boolean {
   const message = record(value);
+  const parts = message.parts as unknown[];
   return (
     typeof message.messageId === "string" &&
     ROLES.includes(message.role) &&
-    Array.isArray(message.parts)
+    Array.isArray(parts) &&
+    parts.every(validPart)
   );
 }
 function validTask(value: unknown): boolean {
@@ -58,7 +108,7 @@ function validTask(value: unknown): boolean {
   const status = record(task.status);
   return (
     typeof task.id === "string" &&
-    typeof status.state === "string" &&
+    TASK_STATES.includes(status.state) &&
     (status.message === undefined || validMessage(status.message))
   );
 }
