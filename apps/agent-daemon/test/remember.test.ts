@@ -163,16 +163,18 @@ it("writes nothing for an approval signed by a key the owner does not control", 
   const document = f.documents.get(id) ?? "";
   // A faulty store that reports the foreign-signed, well-formed document as verified: the
   // daemon pairs it, and memory's own verification refuses it before anything is written.
-  vi.mocked(f.store.findVerified).mockResolvedValueOnce([
+  const faulty = [
     {
       id,
       approves: proposal.id,
       termsDigest: proposal.termsDigest,
       expires: EXPIRES,
-      decision: "approve",
+      decision: "approve" as const,
       document,
     },
-  ]);
+  ];
+  // Both lookups of the settlement (choice, then the pre-write re-check) see it.
+  vi.mocked(f.store.findVerified).mockResolvedValueOnce(faulty).mockResolvedValueOnce(faulty);
   expect(await f.approvals.settle()).toEqual([
     { proposal: proposal.id, status: "failed", reason: "approval-refused" },
   ]);
@@ -195,9 +197,8 @@ it("writes nothing when the approval store returns an unsigned or mismatched app
     decision: "approve" as const,
   };
   // A store that skips verification cannot grant authority: memory verifies the signature itself.
-  vi.mocked(f.store.findVerified).mockResolvedValueOnce([
-    { ...unsigned, document: "<urn:x> <urn:y> <urn:z> ." },
-  ]);
+  const skipped = [{ ...unsigned, document: "<urn:x> <urn:y> <urn:z> ." }];
+  vi.mocked(f.store.findVerified).mockResolvedValueOnce(skipped).mockResolvedValueOnce(skipped);
   expect(await f.approvals.settle()).toEqual([
     { proposal: proposal.id, status: "failed", reason: "approval-refused" },
   ]);
@@ -543,6 +544,55 @@ it("re-checks for a denial immediately before writing memory", async () => {
     approval,
     denial,
   ]);
+});
+
+it("keeps a verified denial the second lookup returned, even if it expired meanwhile", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  await f.sign(proposal);
+  const lookup = f.store.findVerified;
+  let calls = 0;
+  let denial: string | undefined;
+  const store: RememberApprovalStore = {
+    findVerified: async (context) => {
+      calls += 1;
+      if (calls === 1) return lookup(context);
+      denial = await f.sign(proposal, { decision: "deny" });
+      const found = await lookup(context);
+      // The denial verified at the lookup's clock but expired before the lookup returned.
+      return found.map((a) =>
+        a.decision === "deny" ? { ...a, expires: new Date(0).toISOString() } : a,
+      );
+    },
+  };
+  const proceed = vi.fn(() => true);
+  const outcomes = await f.open({ approvals: store }).settle({ proceed });
+  expect(outcomes).toEqual([{ proposal: proposal.id, status: "denied", approval: denial }]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect(proceed).not.toHaveBeenCalled();
+  expect(await f.stored()).toEqual([]);
+});
+
+it("does not promote when the second lookup no longer returns the chosen approval", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  await f.sign(proposal);
+  const lookup = f.store.findVerified;
+  let calls = 0;
+  const store: RememberApprovalStore = {
+    findVerified: async (context) => {
+      calls += 1;
+      return calls === 1 ? lookup(context) : [];
+    },
+  };
+  const proceed = vi.fn(() => true);
+  const outcomes = await f.open({ approvals: store }).settle({ proceed });
+  expect(outcomes).toEqual([
+    { proposal: proposal.id, status: "failed", reason: "approval-unavailable" },
+  ]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect(proceed).not.toHaveBeenCalled();
+  expect(await f.stored()).toEqual([]);
 });
 
 it("accepts no replacement approval once a record's approval history is full", async () => {

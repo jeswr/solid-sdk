@@ -243,22 +243,32 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
       consumed: history2,
       ...(record.refused ? { refused: record.refused } : {}),
     });
-    // Look again for a denial that arrived during the lookup or the local write.
+    // Look again for a denial that arrived during the lookup or the local write. Any denial
+    // the store verified for these terms wins, even one that expired while the lookup ran,
+    // and the chosen approval must still be verified at that lookup's clock.
+    const again = now();
     let latest: Awaited<ReturnType<RememberApprovalStore["findVerified"]>>;
     try {
-      latest = await approvals.findVerified({ proposal, termsDigest, ownerWebId, now: now() });
+      latest = await approvals.findVerified({ proposal, termsDigest, ownerWebId, now: again });
     } catch {
       return { proposal, status: "failed", reason: "approval-unavailable" };
     }
-    const late = latest.find(
+    const forTerms = latest.filter(
       (approval) =>
-        approval.decision === "deny" &&
         approval.approves === proposal &&
         approval.termsDigest === termsDigest &&
-        Date.parse(approval.expires) > now().getTime() &&
         typeof approval.document === "string",
     );
+    const late = forTerms.find(({ decision }) => decision === "deny");
     if (late) return deny({ approval: late.id, document: digestBytes(late.document) });
+    const still = forTerms.some(
+      (a) =>
+        a.decision === "approve" &&
+        a.id === chosen.id &&
+        digestBytes(a.document) === decision.document &&
+        Date.parse(a.expires) > again.getTime(),
+    );
+    if (!still) return { proposal, status: "failed", reason: "approval-unavailable" };
     // The authority fence, immediately before the only external write.
     let allowed: boolean;
     try {
