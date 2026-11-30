@@ -10,6 +10,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
@@ -75,6 +76,7 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
+  SourceAuthorityAssessment,
   VerificationResult,
 } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
@@ -3271,6 +3273,28 @@ export class AgentRuntime {
     );
   }
 
+  /**
+   * CORE-K-3: the own-list block of a signed message's sender. The claimed party, the actor and
+   * the party the verifying actor key is bound to are each checked, so neither a pin nor an
+   * address that names only the actor passes a block.
+   */
+  private senderBlock(
+    message: AnyMessage,
+    kid: string,
+    at: string,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    const resolver = this.options.gates?.resolver;
+    if (!resolver) return undefined;
+    const keyParty = this.trust.resolver("actor")(kid)?.party;
+    const question = `Is ${message.from.onBehalfOf ?? message.from.actor ?? "this sender"} allowed to send me this message?`;
+    for (const party of new Set([message.from.onBehalfOf, message.from.actor, keyParty])) {
+      if (!party) continue;
+      const blocked = resolver.resolveBlock({ party, at, question });
+      if (blocked) return blocked;
+    }
+    return undefined;
+  }
+
   private acceptRegisteredSender(
     message: AnyMessage,
     party: Iri,
@@ -6169,6 +6193,28 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     admission.passIntegrity(checked);
+    // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
+    // registration, register answer and unknown-sender prompt, in every configuration.
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(msg, checked.signedBy.kid, at)
+      : undefined;
+    if (senderBlocked) {
+      this.inbound.verdictEvent(
+        "source",
+        "fail",
+        senderBlocked.path[0]?.says ?? senderBlocked.answer,
+        {
+          ...resolutionTrace(senderBlocked, this.options.gates ?? {}),
+          reason: "not-authorised",
+        },
+      );
+      this.inbound.decisionEvent(
+        "refuse",
+        "The principal blocked this sender; the message remains outside the core.",
+        "not-authorised",
+      );
+      return this.result("rejected", { reason: "not-authorised", outbound: [] });
+    }
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
@@ -12440,13 +12486,30 @@ export class AgentRuntime {
         return check;
       },
       assessSource: (input) => {
-        const a = this.trust.assessSource({
-          evaluator: this.identity.actor,
-          at: this.now(),
-          ...input,
+        const query = { evaluator: this.identity.actor, at: this.now(), ...input };
+        // CORE-K-3: a handler's source question also meets the principal's block first.
+        const blocked = this.options.gates?.resolver?.resolveBlock({
+          party: query.source,
+          at: query.at,
+          question: `Is ${query.source} an authority for ${query.claimType} claims?`,
         });
+        const a: SourceAuthorityAssessment = blocked
+          ? {
+              type: "source-authority",
+              evaluator: query.evaluator,
+              source: query.source,
+              claimType: query.claimType,
+              ...(query.subject ? { subject: query.subject } : {}),
+              at: query.at,
+              outcome: "not-accepted",
+              reason: "the principal blocked this source",
+            }
+          : this.trust.assessSource(query);
         this.record(a);
-        this.admission?.sourceAssessed(a);
+        this.admission?.sourceAssessed(
+          a,
+          blocked && resolutionTrace(blocked, this.options.gates ?? {}),
+        );
         return a;
       },
     };

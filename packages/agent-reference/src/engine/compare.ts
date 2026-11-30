@@ -677,9 +677,19 @@ export function scenarioAcceptsRecipient(
   check: TraceEvent,
 ): boolean {
   const ownList = scenario.trust.ownLists[agent] ?? [];
-  // CORE-K-3, as the engine reads it: any blocking entry for the party prevails.
-  if (ownList.some((entry) => entry.party === recipient && entry.block === true)) return false;
-  const own = ownList.find((entry) => entry.party === recipient);
+  // CORE-K-3, as the engine reads it: any live blocking entry for the party prevails. A block
+  // lapses at its expiry (exclusive); a time or expiry that does not parse keeps it.
+  const at = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
+  if (
+    ownList.some((entry) => {
+      if (entry.party !== recipient || entry.block !== true) return false;
+      const until = entry.expiresAt === undefined ? Number.NaN : Date.parse(entry.expiresAt);
+      return !(Number.isFinite(at) && Number.isFinite(until) && at >= until);
+    })
+  )
+    return false;
+  // A block entry is never an acceptance, also after it lapses.
+  const own = ownList.find((entry) => entry.party === recipient && entry.block !== true);
   if (
     own?.tasks.includes(operation) &&
     (!own.expiresAt ||

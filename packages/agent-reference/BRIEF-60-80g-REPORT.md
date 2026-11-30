@@ -138,7 +138,101 @@ Runs:
   and manifest rows.").
 - CORE-K-3 matrix row: `src/gates/outbound.ts` added to the cited code.
 
+## Round 1 review fixes (PR #746)
+
+Both reviews failed the branch at 8ffc6455. Several admission and release paths did not go
+through the resolver, so a block did not yet prevail "in every mode". Each item below has a
+fail-first test. Against the 8ffc6455 source, 12 of the 35 tests in the two test files failed.
+Each item also has a mutation check.
+
+1. **Inbound sender admission, through pins and registrations.**
+   - The gap: a current gate pin admitted a sender before any block check. A blocked sender
+     with a valid registration was reduced to `false` and then held behind an unknown-sender
+     prompt. The engine also built gate pins and retained registrations entry by entry, so a
+     block listed after an accepting entry left the pin in place.
+   - The fix: `AgentRuntime.senderBlock` checks the claimed party, the actor and the party the
+     verifying actor key is bound to, through `resolveBlock`. It runs for every signed message,
+     in every configuration, before the pin, registration and unknown-sender paths. A blocked
+     sender gets a `source` `fail` with reason `not-authorised` and the own-list resolution, a
+     `refuse` decision, and `rejected`.
+   - `run.ts` now builds pins and retained registrations from `unblockedEntries`, which drops
+     every entry for a party that a live block covers.
+   - Tests: a pin with `[block]` and with `[accepting, block]`; a register-accepted sender with
+     a block (refused, no prompt); unblocked controls; and the `unblockedEntries` cases.
+   - Mutations: turning off the sender check fails 2 tests. Going back to the per-entry filter
+     fails 1.
+2. **Inbound federation admission.**
+   - The gap: `Admission.source` used `present().ok` directly.
+   - The fix: when the sender is the federation subject, the block is checked first. A blocked
+     subject gets a `source` `fail` with reason `not-authorised` and the own-list resolution. It
+     becomes the source failure, and the chain is not evaluated.
+   - Test: at `Admission.source`, with a verified chain and an unblocked control.
+   - Mutation: 1 test fails.
+3. **Actor-only addresses.**
+   - The fix: `resolveBlock` also checks each party that a pinned actor key for the given actor
+     IRI is bound to.
+   - Tests: an actor-only address for a blocked party is stopped. An unblocked address, and a
+     block on an unrelated party, are released.
+   - Mutation: 1 test fails.
+4. **Message-release boundary.**
+   - The fix: `checkMessageRelease` checks the block of `to.party` and `to.actor` before the
+     registration check and before the shortcut that skips the recipient check for a matching
+     intent. It records `not-authorised` with the own-list path.
+   - Tests: both branches. The matching-intent shortcut with a current pin is stopped. With no
+     pin, the result is `not-authorised`, not `source-unknown`.
+   - Mutation: 2 tests fail.
+5. **Block expiry (TF-2).**
+   - The fix: `ownListBlock` (used by `blockedBy`, `resolveBlock` and `unblockedEntries`) and the
+     oracle both treat a block with `expiresAt` as lapsed at that instant (exclusive) and after
+     it.
+   - Fail closed: a time or expiry that does not parse keeps the block. The oracle also keeps
+     the block when `createdAt` is not a string.
+   - A block entry, even a lapsed one, is never read as an own-list acceptance, in either the
+     resolver or the oracle.
+   - Tests: just before, at and after expiry; an expired block followed by a live one;
+     unparsable times; a lapsed block entry that lists the task.
+   - Mutations: ignoring expiry in the resolver fails 3 tests; in the oracle, 1.
+6. **Handler source assessments.**
+   - The fix: the handler `assessSource` adapter reads `resolveBlock` first. A blocked source
+     comes back as a `source-authority` assessment with outcome `not-accepted`, reason
+     `the principal blocked this source` and no rule.
+   - That assessment is recorded, and `Admission.sourceAssessed` adds the own-list resolution
+     to the source trace event.
+   - Test: through a handler that calls `ctx.assessSource`, with a control.
+   - Mutation: 1 test fails.
+7. **Reputation.** `tighten()` returns a `blocked` resolution unchanged, so it keeps the same
+   object, path and trace basis. The test asserts the full one-step path and `traceBasis`.
+   Mutation: 1 test fails.
+8. **Matrix note and report.**
+   - The CORE-K-3 note now lists exactly what the tests cover, and still says that no trace
+     demonstrates it.
+   - The row also cites `src/suites/trust-reputation.ts`, `src/gates/inbound.ts`,
+     `src/runtime/agent.ts`, `src/engine/run.ts` and the new test file.
+
+Runs (one vitest process, `--maxWorkers=1`, 2048 MB):
+
+- The two test files: 35 tests passed.
+- The two test files with the trust tests, `register-freshness`, `conformance-matrix`,
+  `labels`, `oracle`, `oracle-snapshot`, `anonymous` and `principal-stop` (which uses the same
+  runtime fixture): 17 files, 91 tests passed.
+- `engine.test.ts -t "data contracts"`: 7 passed (7 skipped by the filter).
+- The `compare.ts` importers (`after-refusal`, `branch-comparison`,
+  `mortgage-suite-scenarios`, `transport-bindings`): 4 files, 192 tests passed.
+- `check-no-trace-change.mjs` passed after `tsc -p tsconfig.build.json` and
+  `copy-generated.mjs`. Typecheck passes, and Biome has no new findings.
+
 ## Remaining limits
 
 - No published scenario or trace demonstrates CORE-K-3. Under this brief, new scenarios belong
   to the matrix evidence thread.
+- An unsigned or anonymous inbound message names no verified sender, so no sender block applies
+  to it. Its claims still meet the source checks, which read the block.
+- Reason codes differ by check. A blocked recipient or sender is `not-authorised`. A blocked
+  source in claim and handler source checks is `source-not-authoritative`, which is what the
+  existing source-check code gives every non-accepted source. Recommend one reason code for a
+  block in a follow-up bead, with a trace review.
+- The engine builds gate pins once, at setup time. A block that lapses later still removes the
+  pin for that run, which fails closed. The runtime's own check reads the block at the time of
+  each message.
+- The handler adapter applies only the block. Otherwise it still reads the trust store's source
+  rules, not the register (unchanged behaviour, so no trace changes).

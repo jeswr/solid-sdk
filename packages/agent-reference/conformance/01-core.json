@@ -963,18 +963,23 @@
       "code": [
         "src/trust/resolver.ts",
         "src/suites/trust-federation.ts",
+        "src/suites/trust-reputation.ts",
         "src/gates/outbound.ts",
+        "src/gates/inbound.ts",
+        "src/runtime/agent.ts",
+        "src/engine/run.ts",
         "src/gates/common.ts",
         "src/mechanisms/trust.ts"
       ],
       "tests": [
         "test/trust-own-list-block.test.ts",
+        "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
         "test/trust-index-proofs.test.ts"
       ],
       "traces": [],
       "reasons": [],
-      "note": "Unit tests show an own-list block prevailing over source rules, registers, signed register answers, retained registrations, a presented federation chain and the outbound gate's no-task path in every mode, but no committed trace demonstrates it."
+      "note": "Unit and runtime tests show a live own-list block prevailing at the resolver (source rules, registers, signed answers, retained registrations, federation, reputation), at signed inbound sender admission, inbound federation admission, the outbound release boundary including actor-only addresses, and handler source assessments, and lapsing at its expiry; no committed trace demonstrates it."
     },
     {
       "id": "CORE-K-4",

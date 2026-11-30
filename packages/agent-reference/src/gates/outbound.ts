@@ -89,6 +89,7 @@ import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
+import type { Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
@@ -2206,6 +2207,20 @@ export class OutboundGate {
     return { outcome: "go", verdicts, decision };
   }
 
+  /** CORE-K-3: the own-list block of a recipient named by party, by actor, or both. */
+  private recipientBlock(
+    ...addresses: readonly (Iri | undefined)[]
+  ): { party: Iri; resolution: Resolution } | undefined {
+    const resolver = this.deps.gate.resolver;
+    if (!resolver) return undefined;
+    for (const party of addresses) {
+      if (!party) continue;
+      const resolution = resolver.resolveBlock({ party, at: this.deps.now() });
+      if (resolution) return { party, resolution };
+    }
+    return undefined;
+  }
+
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */
   private recipient(
     verdicts: CheckVerdict[],
@@ -2219,12 +2234,16 @@ export class OutboundGate {
     const resolver = gate.resolver;
     // CORE-K-3: the principal's block is read first, also when no task is known and the
     // recipient would otherwise pass on its introduced key alone.
-    const block = party ? resolver?.resolveBlock({ party, at: this.deps.now() }) : undefined;
+    const block = this.recipientBlock(party);
     if (party && block) {
-      this.verdict(verdicts, subject, "recipient", "fail", `${this.name(party)}: ${block.answer}`, {
-        reason: "not-authorised",
-        ...resolutionTrace(block, gate),
-      });
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        "fail",
+        `${this.name(party)}: ${block.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(block.resolution, gate) },
+      );
       return false;
     }
     const needsRegistration =
@@ -3106,6 +3125,26 @@ export class OutboundGate {
       );
       this.decide("stop", "The public read header contains unapproved text.", "context-not-clear");
       return finish("stop", "context-not-clear");
+    }
+    // CORE-K-3: the release boundary reads the principal's block before the registration
+    // check and before the shortcut that skips the recipient check for a matching intent. An
+    // address that names only the actor is checked against the party its key is bound to.
+    const releaseBlock = this.recipientBlock(envelope.to?.party, envelope.to?.actor);
+    if (releaseBlock) {
+      this.verdict(
+        verdicts,
+        digest,
+        "recipient",
+        "fail",
+        `${this.name(releaseBlock.party)}: ${releaseBlock.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(releaseBlock.resolution, this.deps.gate) },
+      );
+      this.decide(
+        "stop",
+        "The principal blocked this recipient; nothing leaves.",
+        "not-authorised",
+      );
+      return finish("stop", "not-authorised");
     }
     if (
       this.deps.recipientPinned &&

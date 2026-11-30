@@ -53,6 +53,40 @@ export interface OwnListEntry {
   readonly expiresAt?: string;
 }
 
+/**
+ * CORE-K-3 / TF-2: the own-list entry that blocks `party` at `at`, if any. A block with
+ * `expiresAt` lapses at that instant (exclusive, like the own list's other entries). A time or
+ * an expiry that does not parse keeps the block (fail closed). Without `at`, every block
+ * counts, so a caller that cannot know the time of use never drops one.
+ */
+export function ownListBlock(
+  ownList: readonly OwnListEntry[] | undefined,
+  party: string,
+  at?: string,
+): OwnListEntry | undefined {
+  return (ownList ?? []).find((entry) => {
+    if (entry.party !== party || entry.block !== true) return false;
+    if (entry.expiresAt === undefined || at === undefined) return true;
+    const now = Date.parse(at),
+      until = Date.parse(entry.expiresAt);
+    return !(Number.isFinite(now) && Number.isFinite(until) && now >= until);
+  });
+}
+
+/**
+ * The own-list entries that may grant anything: no block entry, and no entry for a party that
+ * a live block covers at `at` (CORE-K-3). Pins and retained registrations are built from this,
+ * so a block listed after an accepting entry still removes the party.
+ */
+export function unblockedEntries<T extends OwnListEntry>(
+  ownList: readonly T[] | undefined,
+  at?: string,
+): T[] {
+  return (ownList ?? []).filter(
+    (entry) => entry.block !== true && !ownListBlock(ownList, entry.party, at),
+  );
+}
+
 export interface RegisterEntry {
   readonly party: Iri;
   /** Operation or regulated-role IDs authorized by the register. */
@@ -190,13 +224,13 @@ export class TrustResolver {
   }
 
   /**
-   * CORE-K-3: the principal's block of `party`, if any entry of the own list blocks it. A
-   * block is not scoped by task or claim type, and one blocking entry prevails over any other
-   * entry for the same party. Subclasses that answer from elsewhere (a presented federation
-   * chain) call this before their own answer.
+   * CORE-K-3: the principal's block of `party`, if a live entry of the own list blocks it
+   * (see `ownListBlock`). A block is not scoped by task or claim type, and one blocking entry
+   * prevails over any other entry for the same party. Subclasses that answer from elsewhere (a
+   * presented federation chain) call this before their own answer.
    */
   protected blockedBy(party: Iri, question: string, at: string): Resolution | undefined {
-    const entry = (this.opts.ownList ?? []).find((e) => e.party === party && e.block === true);
+    const entry = ownListBlock(this.opts.ownList, party, at);
     if (!entry) return undefined;
     return this.traced(
       {
@@ -213,15 +247,23 @@ export class TrustResolver {
   }
 
   /**
-   * CORE-K-3: the principal's block of `party` for a check that names no task (the outbound
-   * gate's introduced-key path). Undefined when no own-list entry blocks the party.
+   * CORE-K-3: the principal's block of `party` for a check that names no task (a release or an
+   * admission that does not go through `resolveRecipient`). An actor IRI also stands for every
+   * party its pinned actor keys are bound to, so an address that names only the actor cannot
+   * pass a block on its party. Undefined when no live own-list entry blocks it.
    */
-  resolveBlock(input: { party: Iri; at: string }): Resolution | undefined {
-    return this.blockedBy(
-      input.party,
-      `Is ${this.opts.name(input.party)} a party I can send this message to?`,
-      input.at,
-    );
+  resolveBlock(input: { party: Iri; at: string; question?: string }): Resolution | undefined {
+    const question =
+      input.question ?? `Is ${this.opts.name(input.party)} a party I can send this message to?`;
+    const direct = this.blockedBy(input.party, question, input.at);
+    if (direct) return direct;
+    for (const key of this.opts.trust.data.keys) {
+      if (key.role !== "actor" || key.subject !== input.party || !key.party) continue;
+      if (key.party === input.party) continue;
+      const bound = this.blockedBy(key.party, question, input.at);
+      if (bound) return bound;
+    }
+    return undefined;
   }
 
   /**
@@ -363,7 +405,8 @@ export class TrustResolver {
     const blocked = this.blockedBy(input.party, question, input.at);
     if (blocked) return blocked;
     const path: PathStep[] = [];
-    const own = (this.opts.ownList ?? []).find((e) => e.party === input.party);
+    // A block entry is never an acceptance, also after it lapses.
+    const own = (this.opts.ownList ?? []).find((e) => e.party === input.party && !e.block);
     if (
       !input.registeredRole &&
       own?.tasks.includes(input.task) &&

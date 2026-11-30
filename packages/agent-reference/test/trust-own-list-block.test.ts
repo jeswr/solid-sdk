@@ -269,7 +269,7 @@ describe("an own-list block against a presented federation chain", () => {
 });
 
 describe("an own-list block with the reputation suite", () => {
-  it("stays blocked: a score cannot lift a block", () => {
+  it("stays blocked and unchanged: a score cannot lift a block or add a step", () => {
     const resolver = new ReputationResolver(
       options({ ownList: [block] }),
       {
@@ -284,14 +284,85 @@ describe("an own-list block with the reputation suite", () => {
       resolver.resolveSource(sourceInput),
       resolver.resolveRecipient(recipientInput),
     ]) {
-      expect(resolution.outcome).toBe("blocked");
-      expect(resolution.path[0]).toEqual({
-        at: "Sam's own list",
-        kind: "own-list",
-        says: "A fictional lender is blocked.",
+      expectBlocked(resolution);
+      expect(resolver.traceBasis(resolution)).toEqual({
+        entry: block,
+        owner: "urn:fictional:sam",
       });
-      expect(resolution.path.some((s) => s.kind === "register" || s.kind === "root")).toBe(false);
     }
+  });
+});
+
+describe("a block with an expiry (TF-2)", () => {
+  const expiresAt = "2026-11-13T09:00:00.000Z";
+  const before = "2026-11-13T08:59:59.999Z";
+  const after = "2026-11-13T09:00:00.001Z";
+  const expiring: OwnListEntry = { ...block, expiresAt };
+  const source = (ownList: readonly OwnListEntry[], at: string) =>
+    new TrustResolver(options({ ownList })).resolveSource({ ...sourceInput, at });
+  const recipient = (ownList: readonly OwnListEntry[], at: string) =>
+    new TrustResolver(options({ ownList })).resolveRecipient({ ...recipientInput, at });
+
+  it("blocks until just before its expiry and lapses at and after it", () => {
+    for (const ask of [source, recipient]) {
+      expect(ask([expiring], before).outcome).toBe("blocked");
+      expect(ask([expiring], expiresAt).outcome).toBe("accepted");
+      expect(ask([expiring], after).outcome).toBe("accepted");
+    }
+  });
+
+  it("still blocks when an expired block is followed by a live one", () => {
+    for (const ask of [source, recipient])
+      for (const at of [expiresAt, after]) {
+        const resolution = ask([expiring, block], at);
+        expect(resolution.outcome).toBe("blocked");
+      }
+    const resolver = new TrustResolver(options({ ownList: [expiring, block] }));
+    const resolution = resolver.resolveRecipient({ ...recipientInput, at: after });
+    expect(resolver.traceBasis(resolution)?.entry).toBe(block);
+  });
+
+  it("keeps the block when the time or the expiry does not parse (fail closed)", () => {
+    expect(recipient([expiring], "not-a-time").outcome).toBe("blocked");
+    expect(recipient([{ ...block, expiresAt: "never" }], after).outcome).toBe("blocked");
+  });
+
+  it("never turns a lapsed block entry into an own-list acceptance", () => {
+    const resolver = new TrustResolver(
+      options({ ownList: [{ ...expiring, tasks: [op] }], ownListOnly: true }),
+    );
+    expect(resolver.resolveRecipient({ ...recipientInput, at: after }).outcome).not.toBe(
+      "accepted",
+    );
+    expect(
+      scenarioAcceptsRecipient(
+        { trust: { ownLists: { a: [{ ...expiring, tasks: [op] }] } } } as unknown as Scenario,
+        "a",
+        lender,
+        op,
+        after,
+        {} as unknown as TraceEvent,
+      ),
+    ).toBe(false);
+  });
+
+  it("is read the same way by the comparison oracle", () => {
+    const check = { rule: { id: registerEntry.id } } as unknown as TraceEvent;
+    const oracle = (ownList: readonly OwnListEntry[], at: unknown) =>
+      scenarioAcceptsRecipient(
+        { trust: { ownLists: { a: ownList }, root } } as unknown as Scenario,
+        "a",
+        lender,
+        op,
+        at,
+        check,
+      );
+    expect(oracle([expiring], before)).toBe(false);
+    expect(oracle([expiring], expiresAt)).toBe(true);
+    expect(oracle([expiring], after)).toBe(true);
+    expect(oracle([expiring, block], after)).toBe(false);
+    expect(oracle([expiring], undefined)).toBe(false);
+    expect(oracle([{ ...block, expiresAt: "never" }], after)).toBe(false);
   });
 });
 
