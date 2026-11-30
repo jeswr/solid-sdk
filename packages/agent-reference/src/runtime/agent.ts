@@ -147,6 +147,7 @@ import {
 } from "../mechanisms/selective.js";
 import { singleUseStatusSchema } from "../mechanisms/single-use.js";
 import {
+  type OwnerApproval,
   paymentTaskBudgetSchema,
   principalInstructionSchema,
   type RepresentationStatement,
@@ -418,6 +419,16 @@ export type MandateReloadResult =
       readonly reason: string;
       readonly code?: "authorization-grant-reload-unsupported";
     };
+
+export type ApprovalPreflightResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: ReasonCode };
+
+type ApprovalCheck =
+  | { ok: true; approval: OwnerApproval; conv?: ConversationState; held?: ConfigurationHold }
+  | { ok: false; reason: "expired"; approval: OwnerApproval; conv: ConversationState }
+  | { ok: false; reason: "stopped-by-principal" | "approval-mismatch"; approval: OwnerApproval }
+  | { ok: false; reason: "approval-denied"; detail?: string };
 
 export interface StepResult {
   readonly malformedCarriage?: true;
@@ -10397,6 +10408,14 @@ export class AgentRuntime {
     );
   }
 
+  /** Check an owner approval against the current pending action without recording or resuming it.
+   * Submission rechecks the approval and requires any applicable attestation.
+   */
+  async preflightApproval(jws: string): Promise<ApprovalPreflightResult> {
+    const check = this.checkApproval(await this.verifyOwnerApproval(jws));
+    return check.ok ? { ok: true } : { ok: false, reason: check.reason };
+  }
+
   /** Submit an owner approval (or denial) JWS; resumes the matching pending action. */
   submitApproval(
     jws: string,
@@ -10455,13 +10474,6 @@ export class AgentRuntime {
     hold: ConfigurationHold,
     approval: { id: Iri; actionDigest: string; conversation: Iri; decision: "approve" | "deny" },
   ): Promise<StepResult> {
-    const conv = this.state.conversations[hold.intent.conversation];
-    if (
-      approval.conversation !== hold.intent.conversation ||
-      Date.parse(hold.expiresAt) <= Date.parse(this.now()) ||
-      (conv && (isTerminal(conv.phase) || conv.history.some((h) => h.direction === "in")))
-    )
-      return this.result("rejected", { reason: "approval-denied", outbound: [] });
     this.state.usedApprovals[approval.id] = true;
     delete this.state.configurationHolds?.[approval.actionDigest];
     this.persist();
@@ -10497,17 +10509,19 @@ export class AgentRuntime {
     );
   }
 
-  private async submitApprovalInner(
-    jws: string,
-    extra: { evidence?: readonly EvidenceItem[]; consumeOnly?: boolean } = {},
-  ): Promise<StepResult> {
-    const v = await verifyApproval(jws, {
+  private verifyOwnerApproval(jws: string) {
+    return verifyApproval(jws, {
       trust: this.trust,
       actor: this.identity.actor,
       limits: this.limits,
       at: this.now(),
     });
-    this.record(v.verification);
+  }
+
+  private checkApproval(
+    v: Awaited<ReturnType<typeof verifyApproval>>,
+    extra?: { evidence?: readonly EvidenceItem[] },
+  ): ApprovalCheck {
     const approval = v.ok ? v.approval : v.expiredApproval;
     const waiting = approval && this.state.pending[approval.actionDigest];
     const conv = waiting && this.state.conversations[waiting.conversation];
@@ -10519,53 +10533,40 @@ export class AgentRuntime {
       challenge &&
       Date.parse(challenge.expiresAt) <= Date.parse(this.now())
     )
-      return this.expireChallenge(conv, approval.id);
-    if (!v.ok) {
-      this.persist();
-      return this.result("rejected", { reason: "approval-denied", detail: v.reason, outbound: [] });
-    }
+      return { ok: false, reason: "expired", approval, conv };
+    if (!v.ok) return { ok: false, reason: "approval-denied", detail: v.reason };
     const a = v.approval;
-    if (this.approvalBeforeStop(a.issuedAt)) {
-      const reason: ReasonCode = "stopped-by-principal";
-      this.record({
-        type: "approval-refused",
-        reason,
-        id: a.id,
-        at: this.now(),
-      });
-      this.persist();
-      this.options.gates?.sink?.emit({
-        part: "principal",
-        kind: "record",
-        outcome: "refuse",
-        reason,
-        actionDigest: a.actionDigest,
-        caption: "The signed approval is refused because of the principal's stop.",
-      });
-      return this.result("rejected", { reason, outbound: [] });
-    }
+    if (this.approvalBeforeStop(a.issuedAt))
+      return { ok: false, reason: "stopped-by-principal", approval: a };
     if (this.state.usedApprovals[a.id])
-      return this.result("rejected", {
-        reason: "approval-denied",
-        detail: "approval already used",
-        outbound: [],
-      });
+      return { ok: false, reason: "approval-denied", detail: "approval already used" };
     const held = this.state.configurationHolds?.[a.actionDigest];
-    if (held) return this.resumeConfigurationHold(held, a);
+    if (held) {
+      const heldConv = this.state.conversations[held.intent.conversation];
+      if (
+        a.conversation !== held.intent.conversation ||
+        Date.parse(held.expiresAt) <= Date.parse(this.now()) ||
+        (heldConv &&
+          (isTerminal(heldConv.phase) || heldConv.history.some((h) => h.direction === "in")))
+      )
+        return { ok: false, reason: "approval-denied" };
+      return { ok: true, approval: a, held };
+    }
     if (!waiting)
-      return this.result("rejected", {
+      return {
+        ok: false,
         reason: "approval-denied",
         detail: "no action is waiting with this digest",
-        outbound: [],
-      });
+      };
     if (a.conversation !== waiting.conversation)
-      return this.result("rejected", {
+      return {
+        ok: false,
         reason: "approval-denied",
         detail: "approval names another conversation",
-        outbound: [],
-      });
+      };
     const demand = this.getDomain(`_challenge:${waiting.conversation}`);
     if (
+      extra !== undefined &&
       a.decision === "approve" &&
       challenge &&
       demand &&
@@ -10581,16 +10582,8 @@ export class AgentRuntime {
           challenge,
         ),
       )
-    ) {
-      this.record({
-        type: "approval-refused",
-        reason: "approval-mismatch",
-        id: a.id,
-        at: this.now(),
-      });
-      this.persist();
-      return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
-    }
+    )
+      return { ok: false, reason: "approval-mismatch", approval: a };
     if (waiting.intent.action === "pay") {
       const expected = this.paymentApprovalBinding(a.actionDigest);
       if (
@@ -10598,21 +10591,57 @@ export class AgentRuntime {
         a.payment?.termsDigest !== expected.termsDigest ||
         a.payment?.orderDigest !== expected.orderDigest
       )
-        return this.result("rejected", {
+        return {
+          ok: false,
           reason: "approval-denied",
           detail: "Payment approval must cover the agreed terms and exact order.",
-          outbound: [],
-        });
+        };
       if (
         a.decision === "approve" &&
         digestOf(a.payment.taskBudget ?? null) !== digestOf(expected.taskBudget ?? null)
       )
-        return this.result("rejected", {
+        return {
+          ok: false,
           reason: "approval-denied",
           detail: "Payment approval must match the task budget scope shown in the request.",
+        };
+    }
+    return { ok: true, approval: a, conv };
+  }
+
+  private async submitApprovalInner(
+    jws: string,
+    extra: { evidence?: readonly EvidenceItem[]; consumeOnly?: boolean } = {},
+  ): Promise<StepResult> {
+    const verified = await this.verifyOwnerApproval(jws);
+    this.record(verified.verification);
+    const check = this.checkApproval(verified, extra);
+    if (!check.ok) {
+      const { reason } = check;
+      if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
+      if (reason === "approval-denied") {
+        if (!verified.ok) this.persist();
+        return this.result("rejected", {
+          reason,
+          ...(check.detail !== undefined ? { detail: check.detail } : {}),
           outbound: [],
         });
+      }
+      this.record({ type: "approval-refused", reason, id: check.approval.id, at: this.now() });
+      this.persist();
+      if (reason === "stopped-by-principal")
+        this.options.gates?.sink?.emit({
+          part: "principal",
+          kind: "record",
+          outcome: "refuse",
+          reason,
+          actionDigest: check.approval.actionDigest,
+          caption: "The signed approval is refused because of the principal's stop.",
+        });
+      return this.result("rejected", { reason, outbound: [] });
     }
+    const { approval: a, held, conv } = check;
+    if (held) return this.resumeConfigurationHold(held, a);
     this.state.approvals[a.actionDigest] = {
       id: a.id,
       decision: a.decision,

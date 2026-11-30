@@ -928,13 +928,26 @@ export class EngineHost {
       const application = this.#application;
       const ask = this.#livePending().find((item) => item.kind === "face-check");
       if (!application || !ask || ask.kind !== "face-check") return blocked("missing-context");
-      if (!this.#answersAsk(ask, approvalJws, "approve")) return blocked("approval-mismatch");
+      if (!approvalJws) return blocked("approval-mismatch");
+      const approval = await shopper.preflightApproval(approvalJws);
+      await this.#guard();
+      const refusal = approval.ok || approval.reason === "expired" ? undefined : approval.reason;
+      if (!this.#answersAsk(ask, approvalJws, "approve"))
+        return blocked(refusal ?? "approval-mismatch");
+      if (refusal) {
+        // Let the engine record the refusal without requesting an attestation.
+        const result = await shopper.submitApproval(approvalJws);
+        return this.#finishFaceCheck(shopper, application, approvalJws, result);
+      }
       const now = this.#now();
-      if (Date.parse(ask.expiresAt) <= now.getTime()) {
+      if (!approval.ok || Date.parse(ask.expiresAt) <= now.getTime()) {
         // Let the engine record the expired challenge.
         const result = await shopper.retryChallenge(ask.conversation);
-        this.#application = undefined;
-        return blocked(result.reason ?? "expired");
+        if (result.reason === "expired") this.#application = undefined;
+        return blocked(
+          result.reason ??
+            (result.pendingApproval ? "approval-required" : "assurance-insufficient"),
+        );
       }
       const evidence =
         attestationJws === undefined
@@ -959,18 +972,29 @@ export class EngineHost {
       if (!admit.admitted) return blocked(admit.reason ?? "evidence-invalid");
       await this.#guard();
       const result = await shopper.submitApproval(approvalJws, { evidence: [evidence] });
-      const deliveries = await this.#deliver(shopper, result);
-      if (!deliveries.some(({ admitted, kind }) => admitted && kind === "deliver")) {
-        return blocked(
-          deliveries.find(({ reason }) => reason)?.reason ??
-            result.reason ??
-            "assurance-insufficient",
-        );
-      }
-      this.#principalRecords.push(approvalJws);
-      application.bank = undefined;
-      return this.#proposeMortgage(application);
+      return this.#finishFaceCheck(shopper, application, approvalJws, result);
     });
+  }
+
+  async #finishFaceCheck(
+    shopper: AgentRuntime,
+    application: Application,
+    approvalJws: string,
+    result: StepResult,
+  ): Promise<MortgageProgress> {
+    const deliveries = await this.#deliver(shopper, result);
+    if (result.reason === "expired" && this.#application === application)
+      this.#application = undefined;
+    if (!deliveries.some(({ admitted, kind }) => admitted && kind === "deliver")) {
+      return blocked(
+        deliveries.find(({ reason }) => reason)?.reason ??
+          result.reason ??
+          "assurance-insufficient",
+      );
+    }
+    this.#principalRecords.push(approvalJws);
+    application.bank = undefined;
+    return this.#proposeMortgage(application);
   }
 
   mandateDraft(change?: MandateChange, replace?: PrincipalAsk): MandateDrafts {
