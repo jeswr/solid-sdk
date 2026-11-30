@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { scopedUrn } from "@jeswr/agent-reference/core/canonical";
@@ -200,16 +201,39 @@ export async function installMandate(directory: string, path: string) {
   }
 }
 
+/**
+ * Verify the record the way the engine trusts it: only rows up to the checkpoint saved with the
+ * runtime state are recorded. Rows past it (a crash between a ledger append and the state save)
+ * are reported as an uncommitted tail, never counted as recorded, and make the status not ok.
+ * The engine drops such a tail when it next writes, and only when a saved checkpoint exists.
+ */
 export function ledgerStatus(directory: string) {
-  const state = readRuntimeStateFile(stateFile(directory));
-  const head = state.ledgerAuditHead ?? LEDGER_GENESIS;
+  const saved = readRuntimeStateFile(stateFile(directory)).ledgerAuditHead;
+  const head = saved ?? LEDGER_GENESIS;
   const ledger = new FileLedger(ledgerFile(directory));
   const ledgerHead = ledger.head();
   const rows = ledger.entries();
-  const check = verifyLedgerAtHead(rows, ledgerHead);
   const committed = verifyLedgerAtHead(
     rows.filter(({ seq }) => seq <= head.seq),
     head,
   );
-  return { head, ledgerHead, ledger: check.ok ? committed : check };
+  const tail = rows.filter(({ seq }) => seq > head.seq);
+  const first = tail[0];
+  const last = tail.at(-1);
+  const uncommitted =
+    first && last
+      ? {
+          rows: tail.length,
+          fromSeq: first.seq,
+          toSeq: last.seq,
+          recoverable: saved !== undefined && committed.ok,
+        }
+      : undefined;
+  return {
+    ok: committed.ok && !uncommitted,
+    head,
+    ledgerHead,
+    ledger: committed,
+    ...(uncommitted ? { uncommitted } : {}),
+  };
 }

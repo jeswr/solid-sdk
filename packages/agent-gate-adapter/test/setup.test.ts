@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import {
@@ -14,7 +15,15 @@ import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import { provisionAgent } from "@jeswr/agent-reference/setup";
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
-import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test } from "vitest";
@@ -38,6 +47,7 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
   const actor = "https://applicant.example/#gate";
   const owner = "https://applicant.example/#principal";
   const clock = () => new Date();
+  let checkpoint: { state: Buffer; head: { seq: number; hash: string } } | undefined;
   try {
     await expect(init(directory, join(directory, "nested"), actor, owner)).rejects.toThrow(
       /outside/,
@@ -116,14 +126,63 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
       expect(blocked.outbound).toEqual([]);
       expect(blocked.decisions).toContainEqual(expect.objectContaining({ outcome: "deny" }));
       const head = runtime.recordHead();
-      expect(ledgerStatus(directory)).toMatchObject({
+      expect(ledgerStatus(directory)).toEqual({
+        ok: true,
         head,
         ledgerHead: head,
-        ledger: { ok: true },
+        ledger: expect.objectContaining({ ok: true }),
       });
+      checkpoint = { state: readFileSync(stateFile(directory)), head };
+      // A second recorded refusal, whose state save is rolled back below like a crash would.
+      await runtime.startNegotiation({
+        operation: PREQUAL_OP,
+        peer: { actor: card.actor, party: card.party },
+        models: [MODEL_MONTHLY],
+        terms: applicationTermsFor(owner, 450000, 380000),
+        configuration: CONFIG_ED25519,
+        discover: false,
+      });
+      expect(runtime.recordHead().seq).toBeGreaterThan(head.seq);
     } finally {
       runtime.close();
     }
+    const saved = checkpoint;
+    if (!saved) throw new Error("Missing checkpoint");
+    writeFileSync(stateFile(directory), saved.state);
+    const tail = ledgerStatus(directory);
+    expect(tail).toMatchObject({
+      ok: false,
+      head: saved.head,
+      ledger: { ok: true },
+      uncommitted: { fromSeq: saved.head.seq + 1, recoverable: true },
+    });
+    expect(tail.ledgerHead.seq).toBeGreaterThan(saved.head.seq);
+    expect(tail.uncommitted?.toSeq).toBe(tail.ledgerHead.seq);
+    expect(tail.uncommitted?.rows).toBe(tail.ledgerHead.seq - saved.head.seq);
+    // The engine agrees: it reloads at the saved checkpoint and does not count the tail.
+    const reloaded = await AgentRuntime.create({
+      identity: pinned.identity,
+      actorKeys: [pinned.actorKey],
+      accepted: pinned.identity.accepted,
+      trust,
+      mandateJws: signed,
+      handlers: [],
+      store: new FileStateStore(stateFile(directory)),
+      ledger: new FileLedger(ledgerFile(directory)),
+    });
+    try {
+      expect(reloaded.recordHead()).toEqual(saved.head);
+    } finally {
+      reloaded.close();
+    }
+    // Without any saved checkpoint every row is uncommitted and the engine cannot resume.
+    rmSync(stateFile(directory));
+    expect(ledgerStatus(directory)).toMatchObject({
+      ok: false,
+      head: { seq: 0 },
+      ledger: { ok: true },
+      uncommitted: { fromSeq: 1, recoverable: false },
+    });
     appendFileSync(ledgerFile(directory), "not a record\n");
     expect(() => ledgerStatus(directory)).toThrow();
   } finally {

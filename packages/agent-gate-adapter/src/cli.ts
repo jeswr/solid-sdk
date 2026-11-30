@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { PREQUAL_OP } from "@jeswr/agent-reference/domains/mortgage";
@@ -103,7 +104,7 @@ export async function adapterCli(args: string[]) {
       gateDirectory(dir);
       const status = ledgerStatus(dir);
       console.log(JSON.stringify(status));
-      if (!status.ledger.ok) process.exitCode = 1;
+      if (!status.ok) process.exitCode = 1;
       break;
     }
     case "serve":
