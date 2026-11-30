@@ -6468,27 +6468,32 @@ export class AgentRuntime {
             ? verifyLedgerAtHead(prefix, head)
             : verifyLedger(prefix);
         if (!check.ok) warning = check.problem ?? "ledger verification failed";
-        const verified = check.ok ? prefix : prefix.slice(0, check.firstBadIndex ?? 0);
-        // A pruned prefix still needs its own checkpoint. A head mismatch alone provides no split.
-        if (check.ok || (check.firstBadIndex !== undefined && verifyLedger(verified).ok)) {
-          for (const row of verified) {
+        // Only a headless legacy record may split at the first bad row: its self-consistent prefix
+        // is all such a record ever offered. With a trusted head (or a required one), rows before
+        // a failure are not authenticated by it, so none of them count as verified.
+        const splittable =
+          !head &&
+          !this.ledger.requiresTrustedCheckpoint &&
+          check.firstBadIndex !== undefined &&
+          verifyLedger(prefix.slice(0, check.firstBadIndex)).ok;
+        const verified = check.ok ? prefix : splittable ? prefix.slice(0, check.firstBadIndex) : [];
+        for (const row of verified) {
+          const eviction = readEviction(row);
+          if (eviction) restore(eviction);
+        }
+        if (!check.ok) {
+          const evictions = this.configurationEvictions;
+          const retained = [...evictions.values()];
+          for (const row of prefix.slice(verified.length)) {
+            if (evictions.size >= this.limits.maxSeenMessages) break;
             const eviction = readEviction(row);
-            if (eviction) restore(eviction);
+            if (!eviction) continue;
+            const { party, lastSeenAt, at } = eviction;
+            if (!Object.hasOwn(memory, party) && !evictions.has(party))
+              evictions.set(party, { party, lastSeenAt, at });
           }
-          if (!check.ok) {
-            const evictions = this.configurationEvictions;
-            const retained = [...evictions.values()];
-            for (const row of prefix.slice(verified.length)) {
-              if (evictions.size >= this.limits.maxSeenMessages) break;
-              const eviction = readEviction(row);
-              if (!eviction) continue;
-              const { party, lastSeenAt, at } = eviction;
-              if (!Object.hasOwn(memory, party) && !evictions.has(party))
-                evictions.set(party, { party, lastSeenAt, at });
-            }
-            // Put uncertain floors first so future evictions also discard them before verified ones.
-            for (const eviction of retained) this.addConfigurationEviction(eviction);
-          }
+          // Put uncertain floors first so future evictions also discard them before verified ones.
+          for (const eviction of retained) this.addConfigurationEviction(eviction);
         }
       }
     }

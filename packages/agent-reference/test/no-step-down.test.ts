@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
+// AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-34b re-review)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -649,7 +650,46 @@ it("warns once and preserves unknown floors when the ledger cannot be verified",
   );
 });
 
-it("keeps the verified floor and budget when fabricated rows overflow a failed file-ledger seed", async () => {
+it("restores the verified prefix of a headless legacy record and only unknown floors after it", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.ledger.append(
+    { type: evictionType, party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+    at,
+  );
+  f.ledger.append(
+    {
+      type: evictionType,
+      party: "urn:party:later",
+      configuration: CONFIG_ED25519,
+      lastSeenAt: at,
+      at,
+    },
+    at,
+  );
+  const entries = f.ledger.entries.bind(f.ledger);
+  const corrupted = vi
+    .spyOn(f.ledger, "entries")
+    .mockImplementation(() =>
+      entries().map((row) =>
+        row.seq === 2 ? { ...row, record: { ...row.record, lastSeenAt: entry } } : row,
+      ),
+    );
+  onTestFinished(() => {
+    corrupted.mockRestore();
+  });
+  // A legacy ledger with no head of its own and no saved checkpoint.
+  expect(f.store.load().ledgerAuditHead).toBeUndefined();
+  Object.defineProperty(f.ledger, "head", { value: undefined, configurable: true });
+  await f.make();
+  expect(f.store.load().configurationEvictions).toEqual([
+    { party: "urn:party:later", lastSeenAt: at, at },
+    { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+  ]);
+  expect(f.store.load().configurationEvictionTimes).toEqual([Date.parse(at)]);
+});
+
+it("trusts no row before a failure under a checkpoint, and fabricated rows take only spare slots", async () => {
   const f = await fixture();
   const directory = mkdtempSync(join(tmpdir(), "agent-eviction-seed-"));
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
@@ -703,11 +743,17 @@ it("keeps the verified floor and budget when fabricated rows overflow a failed f
   expect(warnings()).toMatchObject([
     { kind: "record", caption: expect.stringContaining("hash mismatch") },
   ]);
+  // The checkpoint does not authenticate the intact first row once a later row fails, so it
+  // gives only an unknown floor and no eviction budget; the overflow takes the one spare slot.
   expect(f.store.load()).toMatchObject({
-    configurationEvictions: [{ party: substitutions[1], lastSeenAt: at, at }, genuine],
-    configurationEvictionTimes: [Date.parse(genuineAt)],
+    configurationEvictions: [
+      { party: sender.party, lastSeenAt: genuineAt, at: genuineAt },
+      { party: substitutions[1], lastSeenAt: at, at },
+    ],
+    configurationEvictionTimes: [],
     ledgerAuditHead: checkpoint,
   });
+  expect(f.store.load().configurationEvictions?.[0]).not.toHaveProperty("configuration");
   expect(ledger.head()).toEqual(checkpoint);
   await f.make(undefined, f.store, options);
   expect(warnings()).toHaveLength(1);

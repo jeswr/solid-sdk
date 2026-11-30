@@ -131,3 +131,24 @@ Updated wording
 - All five selected engine data-contract tests and all 18 Personal Agent review-fix tests
   passed. The Personal Agent run used the installed workspace Vitest binary and a
   temporary local link to the compiled Agent Reference package.
+
+## Lead fix after the re-review
+
+The GPT re-review (`reviews/734-stepdown-followups-rereview.md`) found that re-verifying the rows
+before the first failure only checks their internal consistency: under a trusted head, a
+replacement ledger with a self-consistent forged prefix followed by a failing row would restore
+forged floors as verified and charge them to the eviction budget. The split now applies only to a
+record with no trusted head of its own and no required checkpoint, where a self-consistent prefix
+is all such a record ever offered. Under a trusted head no row counts as verified, so every row
+can supply only an unknown floor in a spare slot and none seeds the budget. The file-ledger test
+now pins that (the intact first row gives an unknown floor and no budget), and a new test pins the
+headless split. BL-9 now reads:
+
+> warns before saving the migration. A record with no trusted head of its own restores floors
+> and seeds any missing eviction budget from the self-consistent rows before the first failing
+> row. Under a trusted head no row counts as verified, because the head authenticates only the
+> whole chain. The remaining rows may supply unknown floors for identifiable parties only in
+> spare slots.
+
+The re-review's low finding (the capacity precheck shows whether a claimed party has a memory
+slot before representation is verified) is filed as a follow-up bead.

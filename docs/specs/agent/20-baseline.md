@@ -178,9 +178,11 @@ run the reference agent.
   eviction of an unknown floor.
   It records when an eviction supplied the floor for an approval request. On upgrade, the reference
   engine seeds a missing list from retained eviction records. If ledger verification fails, it
-  warns before saving the migration and restores floors and seeds any missing eviction budget
-  from the prefix it can verify before the first failing row. If it can verify that prefix,
-  remaining rows may supply unknown floors for identifiable parties only in spare slots.
+  warns before saving the migration. A record with no trusted head of its own restores floors
+  and seeds any missing eviction budget from the self-consistent rows before the first failing
+  row. Under a trusted head no row counts as verified, because the head authenticates only the
+  whole chain. The remaining rows may supply unknown floors for identifiable parties only in
+  spare slots.
   These floors leave active floors, verified evictions and the eviction budget intact. The
   agent discards them first when later evictions need room.
 
