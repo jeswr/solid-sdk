@@ -87,7 +87,7 @@
     }
   ],
   "generated": {
-    "commit": "99887f95bbdd777d16519730d43eca688493cfc0",
+    "commit": "5aaa359f62c8c218300f29c32e065a79d5c97dcc",
     "core": "scripted",
     "statement": "sha-256:b29511769438be479978f701ce7dad01223f257532420d792736da977c527688"
   },
@@ -167,7 +167,11 @@
         "answer": "Accepted, for payee-account claims only."
       },
       "caption": "The payment provider's payee account statement: The payment provider is an accepted source for this kind of claim.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:419a25a060e2a54ca2b6cc02e87e7e85616c6ae070a0f847e36880db3019b60a",
+        "sha-256:b499f752d61034cb15a9c9703df9c6792a46e120bf37b490e970343baf1e96c6"
+      ]
     },
     {
       "seq": 3,
@@ -214,7 +218,10 @@
         "text": "Its terms allow this: ."
       },
       "caption": "The payment provider's payee account statement: its terms allow this: .",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:02688dab70f683a3dc30e84e44f478593d5cf79ffce9bf7665bd0080077e01c6"
+      ]
     },
     {
       "seq": 5,
@@ -258,7 +265,10 @@
       "verdict": "pass",
       "outcome": "admit",
       "caption": "The payment provider's payee account statement is admitted.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:16762e0723d2f6ff3e23c1e673fd033634b665a0bf04b7f628ffad0739f7931a"
+      ]
     },
     {
       "seq": 7,
@@ -281,7 +291,10 @@
         },
         "provenance": "signed by The payment provider"
       },
-      "caption": "The payment provider's payee account statement is stored with its source, how it was produced, its date and its terms."
+      "caption": "The payment provider's payee account statement is stored with its source, how it was produced, its date and its terms.",
+      "linked": [
+        "sha-256:2bd4f2863438b8debd2cfa1fa688fa842e28a04685b0db54823924a417ca0c81"
+      ]
     },
     {
       "seq": 8,
@@ -344,7 +357,11 @@
         "answer": "Accepted, for invoice claims only."
       },
       "caption": "The chosen merchant's invoice statement: The chosen merchant is an accepted source for this kind of claim.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:3f010654c3962cf465c7249407505500febe34280638276a39be31e2fa85098a",
+        "sha-256:53193f6671ec56726c437ffe195654fc55ce4213e5d92baae162507b1a24d111"
+      ]
     },
     {
       "seq": 10,
@@ -435,7 +452,10 @@
       "verdict": "pass",
       "outcome": "admit",
       "caption": "The chosen merchant's invoice statement is admitted.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:e406a707c481e7eb731972ca7be9bb3cf16711063f9423d404022f56ae2481bc"
+      ]
     },
     {
       "seq": 14,
@@ -454,7 +474,10 @@
         "asOf": "2026-11-13T09:00:00.000Z",
         "provenance": "signed by The chosen merchant"
       },
-      "caption": "The chosen merchant's invoice statement is stored with its source, how it was produced, its date and its terms."
+      "caption": "The chosen merchant's invoice statement is stored with its source, how it was produced, its date and its terms.",
+      "linked": [
+        "sha-256:8e946e1af98622d4c7cb98ad6b254954783daf7cefc6ed1432c6902ba6274f89"
+      ]
     },
     {
       "seq": 15,
@@ -517,7 +540,11 @@
         "answer": "Accepted, for other-offer claims only."
       },
       "caption": "The other merchant's other offer statement: The other merchant is an accepted source for this kind of claim.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:a0f5c3dc5174c6cf9f7d9885fc57859231bcb3d4d446380f0952ad03c42ebe24",
+        "sha-256:2c1d45fd9254f93337fd0145d313df0f7c5a767d0cefca207147636a056e4266"
+      ]
     },
     {
       "seq": 17,
@@ -608,7 +635,10 @@
       "verdict": "pass",
       "outcome": "admit",
       "caption": "The other merchant's other offer statement is admitted.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:c843b52fb20cb2478b717bc8d496f48d5572f793c9bf60ca54d7f03757fcfec7"
+      ]
     },
     {
       "seq": 21,
@@ -627,7 +657,10 @@
         "asOf": "2026-11-13T09:00:00.000Z",
         "provenance": "signed by The other merchant"
       },
-      "caption": "The other merchant's other offer statement is stored with its source, how it was produced, its date and its terms."
+      "caption": "The other merchant's other offer statement is stored with its source, how it was produced, its date and its terms.",
+      "linked": [
+        "sha-256:1f7205a62f6357aaebc3b9a9adc510af237ab14a7ceb54590676644417c71f62"
+      ]
     },
     {
       "seq": 22,
@@ -673,7 +706,10 @@
       },
       "reason": "within-mandate",
       "caption": "The chosen merchant's mandate covers this action.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:04e278787b4c5ee3913b7cb7287bc8556ca5e49baabd3f260dec4016b198159f"
+      ]
     },
     {
       "seq": 24,
@@ -718,7 +754,10 @@
       },
       "reason": "recipient-established",
       "caption": "The shopper: Accepted, for Agree the service only.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:0515834905c2403079c38ecb542ca5c1d6c5093a82b56418317d70f142488bc4"
+      ]
     },
     {
       "seq": 25,
@@ -1030,7 +1069,10 @@
           "purpose": "urn:purpose:shopping-agent"
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:8f59e31ce5316f07cc65d1355b68e3cf5740ffacf20bedebc429ae0a12355d95"
+      ]
     },
     {
       "seq": 31,
@@ -2085,7 +2127,10 @@
           "purpose": "urn:purpose:shopping-agent"
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:365b6da3822864c2a296e2af16eab9ab52f9574535516c32cab69fff07ab0409"
+      ]
     },
     {
       "seq": 39,
@@ -2131,7 +2176,10 @@
       },
       "reason": "within-mandate",
       "caption": "The shopper's mandate covers this action.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:90dd3bc4f19334c7d58df76c40d2b2f55a1a785f550f5139f3f55551535444f7"
+      ]
     },
     {
       "seq": 41,
@@ -2176,7 +2224,10 @@
       },
       "reason": "recipient-established",
       "caption": "The chosen merchant: Accepted, for Agree the service only.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:d892d9ea8c68881ddc2b507db0da9f1f12c07d72c28944de4b41533df9f22780"
+      ]
     },
     {
       "seq": 42,
@@ -2324,7 +2375,10 @@
       "messageId": "urn:awp:engine-shopping-agent-branch-1:business-agent:0001",
       "messageDigest": "sha-256:cd707622f95092ceca0246f1144f876fe8ed16537b651b187df4c0b41fe85480",
       "caption": "The accept message goes to The chosen merchant’s agent.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:5765fc3a400fb41566520f726ac991fab519e6bdd9cd390c11b51fef2db23a44"
+      ]
     },
     {
       "seq": 47,
@@ -2743,7 +2797,10 @@
       "messageId": "urn:awp:engine-shopping-agent-branch-1:business-agent:0001",
       "messageDigest": "sha-256:cd707622f95092ceca0246f1144f876fe8ed16537b651b187df4c0b41fe85480",
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:1121559aceee84561794211a34f088363af09fb8d62ee460161384ccc783869a"
+      ]
     },
     {
       "seq": 55,
@@ -2822,7 +2879,10 @@
       },
       "reason": "recipient-established",
       "caption": "The shopper: Accepted, for Agree the service only.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:0515834905c2403079c38ecb542ca5c1d6c5093a82b56418317d70f142488bc4"
+      ]
     },
     {
       "seq": 57,
@@ -2970,7 +3030,10 @@
       "messageId": "urn:awp:engine-shopping-agent-branch-1:supplier-agent:0003",
       "messageDigest": "sha-256:2bb59c261e70d82273301749672408c32dc0d668a20306f39f6ab1fb36f05d2d",
       "caption": "The receipt message goes to The shopper’s agent.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:516edc17cf3150b269638f5321ee953b7126cc8c50e91581745491fc561c2f07"
+      ]
     },
     {
       "seq": 62,
@@ -3319,7 +3382,10 @@
       "messageId": "urn:awp:engine-shopping-agent-branch-1:supplier-agent:0003",
       "messageDigest": "sha-256:2bb59c261e70d82273301749672408c32dc0d668a20306f39f6ab1fb36f05d2d",
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
-      "gateRun": 5
+      "gateRun": 5,
+      "linked": [
+        "sha-256:31df163b5646018987eae60b7a17cc7f4ddf5357f79692aaf2b79e9844a406b6"
+      ]
     },
     {
       "seq": 70,
@@ -3396,7 +3462,10 @@
       },
       "reason": "within-mandate",
       "caption": "The chosen merchant's mandate covers this action.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:eb2122352bd5622d32f9077eda35c766f96fa9a0ca7ccbbfd27b9419ca10910e"
+      ]
     },
     {
       "seq": 73,
@@ -3441,7 +3510,10 @@
       },
       "reason": "recipient-established",
       "caption": "The shopper: Accepted, for Request payment only.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:0515834905c2403079c38ecb542ca5c1d6c5093a82b56418317d70f142488bc4"
+      ]
     },
     {
       "seq": 74,
@@ -3687,7 +3759,10 @@
           "totalPaymentDue": "600.00"
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:6746bf23d8e20eecc6633e6719aa5faabda6159e70f6fdead91751b3a8eaa707"
+      ]
     },
     {
       "seq": 80,
@@ -4216,7 +4291,11 @@
           "totalPaymentDue": "600.00"
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:3f010654c3962cf465c7249407505500febe34280638276a39be31e2fa85098a",
+        "sha-256:53193f6671ec56726c437ffe195654fc55ce4213e5d92baae162507b1a24d111"
+      ]
     },
     {
       "seq": 84,
@@ -4400,7 +4479,10 @@
           "totalPaymentDue": "600.00"
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:79c7e602c00b92f09d81813575cd36bc6ec0a45d880f70bc055629bebb6b63c7"
+      ]
     },
     {
       "seq": 88,
@@ -4442,7 +4524,10 @@
           "totalPaymentDue": "600.00"
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:ee06c280c80f8a362568dd371780c8887cd22e0818336afac7b4821601423a1b"
+      ]
     },
     {
       "seq": 89,
@@ -4858,7 +4943,10 @@
           ]
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:f27030f9505c91f48cd160f0f6fd2ebe4473d2da6449be3b59bcd71926ada860"
+      ]
     },
     {
       "seq": 96,
@@ -4938,7 +5026,10 @@
           ]
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:c8f9780f6d12c51fba795498f3e1a89a639b18f618c15f9f61b14085a730e88a"
+      ]
     },
     {
       "seq": 97,
@@ -5134,7 +5225,10 @@
           ]
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:f27030f9505c91f48cd160f0f6fd2ebe4473d2da6449be3b59bcd71926ada860"
+      ]
     },
     {
       "seq": 100,
@@ -5191,7 +5285,10 @@
           ]
         },
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
-      }
+      },
+      "linked": [
+        "sha-256:2646f37d096c88ddd086fea53f0bb94489104f40c5a04f08bcebb47eab9fd4ef"
+      ]
     },
     {
       "seq": 101,
@@ -5240,5 +5337,6 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       }
     }
-  ]
+  ],
+  "linkedTable": "linked/shopping-agent--baseline.json"
 }

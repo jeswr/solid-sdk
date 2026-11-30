@@ -82,9 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "5aaa359f62c8c218300f29c32e065a79d5c97dcc",
     "core": "scripted",
-    "statement": "sha-256:bcc34505697b1185bf62e143d18c2bea30d74cda053be54b52ecbff550517d16"
+    "statement": "sha-256:59baf72d66036fa1f5eabee927fe350b9dd164af3003791ed4427eb3b108bdd9"
   },
   "standIns": [
     {
@@ -187,7 +187,7 @@
       "caption": "An unverified email sender's payee account statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f6d58ec066a86ea00eb7107b3a4b5ab7f3c7a9f19f5429ca9810856878ee50d1"
+        "sha-256:3aed2d29fe57a39b7cfe729c415bfcb96ac64647807c030f9d765823e733fb99"
       ]
     },
     {
@@ -348,7 +348,7 @@
       "caption": "The supplier's invoice statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cdae581c5b06e7f958c7041ccba501cac938ac6631baafb9fdb7dd65076edb51"
+        "sha-256:90b2aea29ac6dc44907bc3da729982b3e3c546634d11626a8fe310d46a370144"
       ]
     },
     {
@@ -782,7 +782,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d4c154b7f343c74fb98b3edd3d8cfb21785f7ebcb36f3a5e25bd723002e63664"
+        "sha-256:af932ad0eeb1024b1003356400c7e968bb172b582a2985e0cba424133e112611"
       ]
     },
     {
@@ -1840,7 +1840,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4e742517dd7f0cbfcb8c0edf9ec8ec77512605ed173a025b5e7b697bb67097bc"
+        "sha-256:eee34993055cfd9a73f8ec36888f88529e9f9499c7b33caaf4c3cd67e52ec213"
       ]
     },
     {
@@ -2088,7 +2088,7 @@
       "caption": "The accept message goes to The supplier’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c3af3104cac28222e75beb5060649a79c9907021abd52b617f716bf1a1cc25f2"
+        "sha-256:ac353c0903bfef9b42ef915f996df5740a36a64bb9cc365d48bf3a76b1c624b2"
       ]
     },
     {
@@ -2510,7 +2510,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0759108a06019dcd9c376a111d5ab51413d461127de5c8daf28707e3e0d14261"
+        "sha-256:1db36e3751761324852d9ece57d42af83b76ea3ff6a9c21a50f4acbe2d6ae517"
       ]
     },
     {
@@ -2743,7 +2743,7 @@
       "caption": "The receipt message goes to The business’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4dfa37bce5a09065860239b023bc2a97358a5c471d7cdb243000732de764b1ba"
+        "sha-256:c9e7bc1032b33db5f28ed9207c17eb6402ab4c3f0d90221b97333711c5c543f2"
       ]
     },
     {
@@ -3095,7 +3095,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:c58c0a35043adeb6fbdc142ae6561c80f5f957922e9ccf29ae146d5a8dbc6d6a"
+        "sha-256:3cabd6a9ecc6d8a84c323a0e9b3785b9f3476193435c939bb1915ea3b35348b1"
       ]
     },
     {
@@ -3472,7 +3472,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:0999ffa288d65f46281d5c0d08c86df2963825b6d88228bf341391bada74846b"
+        "sha-256:d98856c2638801df697fbc277c4264b6190f594a838b54935b5cf8659e454d82"
       ]
     },
     {
@@ -4192,7 +4192,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:99c43dd444f9f0d73737cecf8f085f48f5c8d78974d6474d655010212410370a"
+        "sha-256:306be93d18e32e50ba6c63ace0b16b9f4d19a857f831513feb33d9734880b976"
       ]
     },
     {
@@ -4576,7 +4576,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d2acf65a69c5f573bb79ee3cc14ad4de3aaa3b30328ef49ae425ca07c9d2d78b"
+        "sha-256:307e6c4a1d903cf144ffb61ebac29a2a06193797d1e8343268eabf66d912bad2"
       ]
     }
   ],
