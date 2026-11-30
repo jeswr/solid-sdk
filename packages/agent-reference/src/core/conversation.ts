@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -351,16 +352,27 @@ export function transition(
       };
       break;
     }
-    case "refuse": {
-      if (phase === "open" || phase === "discovering") {
-        return fail("protocol-violation", `nothing to refuse in ${phase}`);
-      }
-      next = { ...base, phase: "refused", closedReason: message.body.reason };
-      break;
-    }
+    case "refuse":
     case "unsupported":
     case "indeterminate": {
-      next = { ...base, phase: message.kind, closedReason: message.body.reason };
+      if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
+        return fail("protocol-violation", `nothing to refuse in ${phase}`);
+      }
+      // CORE-M-12 binds a received closing notice to an outbound message in this conversation.
+      if (
+        direction === "in" &&
+        !state.history.some(({ id, direction }) => id === message.body.ref && direction === "out")
+      ) {
+        return fail(
+          "protocol-violation",
+          "closing notice must refer to a message we sent in this conversation",
+        );
+      }
+      next = {
+        ...base,
+        phase: message.kind === "refuse" ? "refused" : message.kind,
+        closedReason: message.body.reason,
+      };
       break;
     }
     case "invoke": {

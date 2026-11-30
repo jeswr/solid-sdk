@@ -736,6 +736,12 @@ const addedSegment = z.strictObject({
     .optional(),
 });
 const registry = scenarioRegistry();
+const configurationWorld = object
+  .refine((world) => !Object.hasOwn(world, "profileChange"), {
+    error: "Set profileChange on the configuration, outside world",
+    path: ["profileChange"],
+  })
+  .meta({ not: { required: ["profileChange"] } });
 const configurationOptions = LAYER_IDS.flatMap((layer) =>
   registry
     .suitesFor(layer)
@@ -750,7 +756,7 @@ const configurationOptions = LAYER_IDS.flatMap((layer) =>
           suite.id === "direct-http" ? TRANSPORT_DIRECT_HTTP_LIVE : `${layer}-${suite.id}`,
         ),
         change: z.strictObject({ [layer]: z.literal(suite.id) }),
-        world: object.default({}),
+        world: configurationWorld.default({}),
         // Brief 31 §1 (C3): baseline items this layer replaces, as "<kind>:<id>".
         replaces: z.array(replacedItem).optional(),
         // Brief 31 §1 (C5): each added segment, named by its first step, and how it ends.
