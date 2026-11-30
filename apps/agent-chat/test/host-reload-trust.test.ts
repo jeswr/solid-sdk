@@ -377,6 +377,53 @@ it.each([
   await restored.close();
 });
 
+it.each([
+  "missing",
+  "invalid",
+])("recovers the authenticated shopper Stop when a retained provider row is %s", async (damage) => {
+  const f = trustStorage();
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const spy = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+    const runtime = await create(options);
+    if (options.identity.party === PROVIDER)
+      for (let i = 0; i < 1_100; i++) options.ledger?.append({ type: "test-history" }, START);
+    return runtime;
+  });
+  const host = await f.open().finally(() => spy.mockRestore());
+  await host.stop();
+  const kid = host.deviceKid;
+  await host.close();
+  f.control().stopped = false;
+  shopperState(f, (state) => {
+    if (!state.principalControl?.stopped) throw new Error("Missing engine Stop");
+    Object.assign(state.principalControl, { stopped: false });
+  });
+  const seq = f.checkpoint().runtimes[PROVIDER]?.ledgerFrom;
+  if (!seq) throw new Error("Missing provider ledger boundary");
+  const key = `engine-ledger:${JSON.stringify([PROVIDER, seq])}`;
+  if (damage === "missing") expect(f.rows.delete(key)).toBe(true);
+  else Object.assign(f.rows.get(key) as LedgerEntry, { seq: -1 });
+
+  const restored = await f.open();
+  try {
+    expect(restored.notices).toContain(DISCARDED);
+    expect(restored.deviceKid).not.toBe(kid);
+    expect(restored.stopped).toBe(true);
+    expect(f.control().stopped).toBe(true);
+    await expect(restored.tools.searchProducts("shoes")).rejects.toThrow("stopped-by-principal");
+    const records = await restored.exportRecords();
+    expect(records?.records).toHaveLength(1);
+    if (!records?.records[0]) throw new Error("Missing signed Stop");
+    const { payload } = await compactVerify(
+      records.records[0],
+      await importJWK(records.publicKey, "ES256"),
+    );
+    expect(JSON.parse(new TextDecoder().decode(payload))).toMatchObject({ action: "stop" });
+  } finally {
+    await restored.close();
+  }
+});
+
 it("binds saved Activity to the order the device approved and rebuilds its display", async () => {
   const f = trustStorage();
   const host = await f.open();
@@ -575,6 +622,133 @@ it("labels a saved chat approval without a matching signed decision", async () =
   }
 });
 
+it.each([
+  "Activity",
+  "chat message",
+])("skips a malformed %s and preserves saved history through receipt projection", async (damage) => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [bought] = host.receipts();
+  const kid = host.deviceKid;
+  await host.close();
+  if (!bought || !kid) throw new Error("Missing purchase records");
+  const line = { id: "line", at: START, type: "text", role: "user", text: "Keep this chat" };
+  const entry = {
+    id: "earlier",
+    at: START,
+    filter: "shared",
+    outcome: "go",
+    summary: "Keep this Activity",
+  };
+  f.rows.set("engine-chat", {
+    kid,
+    chat: {
+      chats: [
+        {
+          id: "chat",
+          title: "Saved chat",
+          messages:
+            damage === "chat message"
+              ? [line, null, { ...line, text: {} }, { ...line, type: "products", items: [null] }]
+              : [line],
+        },
+      ],
+      activeChat: "chat",
+      activity: damage === "Activity" ? [null, { ...entry, summary: {} }, entry] : [entry],
+    },
+  });
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const state = session.engine.getState();
+    expect(state.startupError).toBeUndefined();
+    expect(state.readOnly).toBe(false);
+    expect(state.savedHistoryNotice).toContain(SAVED_HISTORY);
+    expect(state.activeChat).toBe("chat");
+    expect(state.chats[0]?.messages).toEqual([
+      line,
+      expect.objectContaining({ type: "receipt", orderRef: bought.receipt.orderRef }),
+      expect.objectContaining({ type: "limit-chip" }),
+    ]);
+    expect(state.activity).toEqual([
+      expect.objectContaining({ orderRef: bought.receipt.orderRef }),
+      { ...entry, savedHistory: true },
+    ]);
+    expect(await f.storage.loadChat?.(kid)).toMatchObject({
+      activeChat: "chat",
+      chats: state.chats,
+      activity: state.activity,
+    });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it.each([
+  "invalid collection",
+  "failed verification",
+])("blocks chat writes on %s until the saved history is restored", async (failure) => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const kid = host.deviceKid;
+  await host.close();
+  if (!kid) throw new Error("Missing saved principal");
+  const chat = {
+    chats: [{ id: "chat", title: "Saved chat", messages: [] }],
+    activeChat: "chat",
+    activity: [
+      {
+        id: "entry",
+        at: START,
+        filter: "shared",
+        outcome: "go",
+        summary: "Saved Activity",
+        consentJws: "unverified",
+      },
+    ],
+  } as const;
+  const damaged = failure === "invalid collection" ? { ...chat, activity: null } : chat;
+  f.rows.set("engine-chat", { kid, chat: damaged });
+  const session = new Session({
+    ...f.options,
+    async openHost(options) {
+      const host = await EngineHost.open(options);
+      if (failure === "failed verification")
+        vi.spyOn(host, "verifyRecords").mockRejectedValueOnce(new Error("Read failed"));
+      return host;
+    },
+  });
+  try {
+    await session.engine.ready;
+    session.engine.newChat();
+    await session.engine.flushPersistence();
+    expect(f.rows.get("engine-chat")).toEqual({ kid, chat: damaged });
+    expect(session.engine.getState()).toMatchObject({
+      readOnly: true,
+      restoreNotice: "Chat could not be loaded. This tab is read-only. Reload to try again.",
+    });
+  } finally {
+    await session.engine.close();
+  }
+
+  f.rows.set("engine-chat", { kid, chat });
+  const restored = new Session({ ...f.options });
+  try {
+    await restored.engine.ready;
+    expect(restored.engine.getState()).toMatchObject({
+      readOnly: false,
+      activeChat: "chat",
+      activity: expect.arrayContaining([expect.objectContaining({ id: "entry" })]),
+    });
+  } finally {
+    await restored.engine.close();
+  }
+});
+
 it("opens verified state and safely displays a saved chat receipt without a total", async () => {
   const f = trustStorage();
   const host = await f.open();
@@ -757,6 +931,32 @@ it("exports saved principal Stop or Resume claims only as saved history", async 
     expect(trace.events.filter(({ caption }) => caption.includes(SAVED_HISTORY)).length).toBe(
       events.length,
     );
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("drops step titles beyond the saved trace on idle reload", async () => {
+  const f = trustStorage();
+  const host = await f.open();
+  await limit(host);
+  await host.close();
+
+  const { trace } = f.checkpoint();
+  const forged = "The payment passed a review in a later step.";
+  const futureStep = trace.step + 1;
+  Object.assign(trace, {
+    steps: { [trace.step]: "A saved step", [futureStep]: forged, invalid: forged },
+  });
+
+  const session = new Session({ ...f.options });
+  try {
+    await session.engine.ready;
+    const exported = await session.engine.sessionTrace();
+    if (!exported) throw new Error("Missing trace");
+    validateTrace(exported);
+    expect(exported.scenario.steps).toEqual({ [trace.step]: SAVED_HISTORY });
+    expect(JSON.stringify(exported)).not.toContain(forged);
   } finally {
     await session.engine.close();
   }

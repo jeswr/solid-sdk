@@ -18,6 +18,7 @@ import type {
   SpendingMeter,
 } from "./host/tools.js";
 import { compactTrace, traceChecks } from "./host/trace.js";
+import { isSavedActivity, isSavedChat, isSavedMessage } from "./saved-chat.js";
 import {
   CHAT_HANDOVER_FAILED,
   type EngineStorage,
@@ -26,14 +27,15 @@ import {
   type SavedChat,
   withChatSaveDeadline,
 } from "./storage.js";
-import type {
-  ActivityChecks,
-  ActivityEntry,
-  Chat,
-  ChatMessage,
-  EngineState,
-  NewMessage,
-  ProductView,
+import {
+  type ActivityChecks,
+  type ActivityEntry,
+  type Chat,
+  type ChatMessage,
+  type EngineState,
+  type NewMessage,
+  type ProductView,
+  SAVED_HISTORY,
 } from "./types.js";
 import type { WorkerHost } from "./worker/proxy.js";
 
@@ -152,6 +154,7 @@ export class Engine {
   #chatContext?: ChatContext;
   #chatLoad?: Promise<void>;
   #chatLoadFailed = false;
+  #skippedSavedHistory = false;
   #closed = false;
   #actionError?: string;
   #chatSaveFailed = false;
@@ -270,7 +273,6 @@ export class Engine {
 
     const context = { kid, owner, readOnly };
     this.#chatContext = context;
-    this.#chatLoadFailed = false;
     const sessionChanged = kid !== previous?.kid;
     const lostWriter = previous?.readOnly === false && (readOnly || previous.owner !== owner);
     if (sessionChanged || lostWriter) {
@@ -288,11 +290,15 @@ export class Engine {
     // the last chat for this principal until the tab needs a snapshot for a new grant.
     this.#chatLoad =
       !previous || sessionChanged || !readOnly
-        ? this.#loadChat(context).finally(() => {
-            if (this.#chatContext !== context) return;
-            this.#chatLoad = undefined;
-            this.#sync();
-          })
+        ? this.#loadChat(context)
+            .catch(() => {
+              if (this.#chatContext === context) this.#chatLoadFailed = true;
+            })
+            .finally(() => {
+              if (this.#chatContext !== context) return;
+              this.#chatLoad = undefined;
+              this.#sync();
+            })
         : undefined;
     this.#update({
       ...(sessionChanged
@@ -311,32 +317,34 @@ export class Engine {
   async #loadChat(context: ChatContext) {
     const { kid, owner, readOnly } = context;
     const host = this.#getHost();
-    let saved: SavedChat | undefined;
-    try {
-      saved =
-        kid && !host.notices.includes(IN_MEMORY)
-          ? await this.#storage.loadChat?.(kid, owner)
-          : undefined;
-    } catch {
-      if (this.#chatContext === context) this.#chatLoadFailed = true;
+    const saved =
+      kid && !host.notices.includes(IN_MEMORY)
+        ? await this.#storage.loadChat?.(kid, owner)
+        : undefined;
+    if (this.#chatContext !== context || this.#closed) return;
+    if (saved === undefined) {
+      this.#chatLoadFailed = false;
+      this.#skippedSavedHistory = false;
       return;
     }
-    if (
-      this.#chatContext !== context ||
-      this.#closed ||
-      !Array.isArray(saved?.chats) ||
-      !Array.isArray(saved.activity) ||
-      !saved.chats.some((chat) => chat?.id === saved.activeChat)
-    )
-      return;
-    this.#historyConsents = new Map(
-      saved.activity.flatMap(({ id, consentJws }) =>
+    if (!Array.isArray(saved?.chats) || !Array.isArray(saved.activity))
+      throw new Error("Invalid saved chat or Activity");
+    const savedChats = saved.chats.filter(isSavedChat);
+    if (!savedChats.some(({ id }) => id === saved.activeChat))
+      throw new Error("Missing active saved chat");
+    const entries = saved.activity.filter(isSavedActivity);
+    const historyConsents = new Map(
+      entries.flatMap(({ id, consentJws }) =>
         typeof consentJws === "string" ? [[id, consentJws]] : [],
       ),
     );
-    const checked = await this.#checkActivity(saved.activity.slice(0, ACTIVITY_PAGE_SIZE));
+    const checked = await this.#checkActivity(
+      entries.slice(0, ACTIVITY_PAGE_SIZE),
+      false,
+      historyConsents,
+    );
     if (this.#chatContext !== context || this.#closed) return;
-    const activity = saved.activity.map((entry, index) => {
+    const activity = entries.map((entry, index) => {
       if (checked[index]) return checked[index];
       const { consentJws: _consent, ...rest } = entry;
       return { ...rest, savedHistory: true };
@@ -355,9 +363,9 @@ export class Engine {
         digest && consentJws && orderRef && outcome === "go" ? [[digest, summary]] : [],
       ),
     );
-    const chats = saved.chats.map((chat: Chat) => ({
+    const chats = savedChats.map((chat) => ({
       ...chat,
-      messages: chat.messages.map((message) => {
+      messages: chat.messages.filter(isSavedMessage).map((message) => {
         if (message.type === "limit-chip" || message.type === "rule-change")
           return { ...message, savedHistory: true };
         if (message.type === "approval") {
@@ -378,9 +386,20 @@ export class Engine {
           : { ...rest, savedHistory: true };
       }),
     }));
-    const chat = { ...saved, activity, chats, usedLive: host.usedLive || saved.usedLive === true };
+    const chat = {
+      activeChat: saved.activeChat,
+      activity,
+      chats,
+      usedLive: host.usedLive || saved.usedLive === true,
+    };
+    this.#historyConsents = historyConsents;
+    this.#skippedSavedHistory =
+      entries.length !== saved.activity.length ||
+      savedChats.length !== saved.chats.length ||
+      chats.some(({ messages }, index) => messages.length !== savedChats[index]?.messages.length);
+    this.#chatLoadFailed = false;
     if (
-      saved.activity.some((entry) => entry.authority === "You completed a face check") &&
+      entries.some((entry) => entry.authority === "You completed a face check") &&
       kid &&
       !readOnly &&
       !host.readOnly
@@ -392,6 +411,7 @@ export class Engine {
   async #checkActivity(
     entries: readonly ActivityEntry[],
     archived = false,
+    historyConsents = this.#historyConsents,
   ): Promise<ActivityEntry[]> {
     const host = this.#getHost();
     const recent = new Map<string, Pick<SettledPurchase, "receipt" | "receiptJws" | "agreement">>(
@@ -400,9 +420,7 @@ export class Engine {
         .filter(({ savedHistory }) => !savedHistory)
         .map((record) => [record.receipt.orderRef, record]),
     );
-    const consent = entries.map(
-      ({ id, consentJws }) => consentJws ?? this.#historyConsents.get(id),
-    );
+    const consent = entries.map(({ id, consentJws }) => consentJws ?? historyConsents.get(id));
     const candidates = archived
       ? entries.flatMap(({ orderRef, receiptJws }) =>
           orderRef && receiptJws && !recent.has(orderRef) ? [{ orderRef, receiptJws }] : [],
@@ -490,7 +508,13 @@ export class Engine {
       if (change && !patch) return;
       const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
       let saveFailed = this.#chatSaveFailed;
-      if (kid && owner !== undefined && this.#host?.readOnly === false && this.#storage.saveChat) {
+      if (
+        kid &&
+        owner !== undefined &&
+        !this.#chatLoadFailed &&
+        this.#host?.readOnly === false &&
+        this.#storage.saveChat
+      ) {
         try {
           const storedActivity = activity.map((entry) => {
             const consentJws = this.#historyConsents.get(entry.id);
@@ -580,6 +604,10 @@ export class Engine {
       restoreNotice: this.#chatLoadFailed
         ? "Chat could not be loaded. This tab is read-only. Reload to try again."
         : undefined,
+      savedHistoryNotice:
+        !this.#chatLoadFailed && this.#skippedSavedHistory
+          ? `Some saved chat or Activity entries could not be displayed. ${SAVED_HISTORY}`
+          : undefined,
     });
     if (this.#chatLoadFailed) return;
     for (const receipt of host.receipts()) this.#projectReceipt(receipt);

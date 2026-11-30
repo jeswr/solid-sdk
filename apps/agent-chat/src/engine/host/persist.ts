@@ -211,7 +211,23 @@ export function readSnapshot(saved: StoredEngine): EngineSnapshot | undefined {
     )
   )
     corrupt();
-  return snapshot;
+  const titles =
+    typeof trace.steps === "object" && !Array.isArray(trace.steps)
+      ? Object.entries(trace.steps)
+      : [];
+  const steps = Object.fromEntries(
+    titles.filter(([key, title]) => {
+      const step = Number(key);
+      return (
+        Number.isSafeInteger(step) &&
+        step >= 0 &&
+        step <= trace.step &&
+        String(step) === key &&
+        typeof title === "string"
+      );
+    }),
+  );
+  return { ...snapshot, trace: { ...trace, steps } };
 }
 
 type PrivateKey = Pick<SigningKey, "kid" | "publicJwk" | "privateKey">;
@@ -388,6 +404,74 @@ export function savedEngineStop(snapshot: unknown, runtime: string): boolean {
   }
 }
 
+/** Recover a Stop from the shopper's signed tip even when the full checkpoint is unusable. */
+export async function savedLedgerStop(
+  snapshot: unknown,
+  runtime: string,
+  storage: EngineStorage,
+): Promise<boolean> {
+  const checkpoint = snapshot as Partial<EngineSnapshot> | undefined;
+  const saved = checkpoint?.runtimes?.[runtime];
+  if (!checkpoint?.principal || typeof saved?.ledgerHeadSeal !== "string") return false;
+  const readRows = checkpoint.version === 3 && storage.loadRuntimeLedger?.bind(storage);
+  const from = saved.ledgerFrom ?? 1;
+  let head: LedgerHead;
+  let options: CursorOptions;
+  try {
+    const { seq, hash, ledgerCommit } = decodeJwt(saved.ledgerHeadSeal);
+    if (
+      typeof seq !== "number" ||
+      !Number.isSafeInteger(seq) ||
+      seq < 0 ||
+      typeof hash !== "string" ||
+      typeof ledgerCommit !== "string" ||
+      !Number.isSafeInteger(from) ||
+      from < 1 ||
+      (from > seq && (from !== 1 || seq !== 0)) ||
+      (readRows && seq - from >= LEDGER_CHECKPOINT_INTERVAL)
+    )
+      return false;
+    head = { seq, hash };
+    const { publicJwk } = await sessionPrincipal(checkpoint.principal);
+    // The signed commitment can authenticate this tip on its own for Stop recovery.
+    // Restoring the world still requires recomputing and matching the full commitment.
+    options = { runtime, principal: publicJwk, ledgerCommit };
+    await verifySeal(LEDGER_HEAD_TYP, saved.ledgerHeadSeal, head, options);
+  } catch {
+    return false;
+  }
+  const entries = readRows
+    ? head.seq === 0
+      ? []
+      : await readRows(runtime, { from, through: head.seq })
+    : saved.entries;
+  let cursor: RuntimeCursor;
+  try {
+    const ledger = await restoreRuntimeLedger(
+      entries as readonly LedgerEntry[],
+      saved,
+      head,
+      options,
+    );
+    cursor = new RuntimeCursor(new MemoryStateStore(), ledger, options, undefined, saved);
+  } catch {
+    return false;
+  }
+  return cursor.restoreStop(async () => {
+    const rows = readRows ? await readRows(runtime) : saved.entries;
+    try {
+      const prefix = (rows as readonly LedgerEntry[])
+        .filter((row) => row?.seq <= head.seq)
+        .sort((a, b) => a.seq - b.seq);
+      if (prefix.length === head.seq)
+        return MemoryLedger.from(prefix, { expectedHead: head }).entries();
+    } catch {
+      // The older rows cannot supply authenticated control evidence.
+    }
+    return [];
+  });
+}
+
 export async function runtimeCursor(
   saved: RuntimeCheckpoint | undefined,
   options: CursorOptions,
@@ -412,7 +496,17 @@ export async function runtimeCursor(
   const head = restored.ledgerAuditHead;
   if (!head) corrupt();
   await verifySeal(LEDGER_HEAD_TYP, saved.ledgerHeadSeal, head, options);
-  const ledger = MemoryLedger.from(saved.entries, { expectedHead: head });
+  const ledger = await restoreRuntimeLedger(saved.entries, saved, head, options);
+  return new RuntimeCursor(state, ledger, options, restored, saved);
+}
+
+async function restoreRuntimeLedger(
+  entries: readonly LedgerEntry[],
+  saved: RuntimeCheckpoint,
+  head: LedgerHead,
+  options: CursorOptions,
+): Promise<MemoryLedger> {
+  const ledger = MemoryLedger.from(entries, { expectedHead: head });
   const from = saved.ledgerFrom ?? 1;
   if (from > 1)
     await verifySeal(
@@ -421,7 +515,7 @@ export async function runtimeCursor(
       ledger.entries().find(({ seq }) => seq === from),
       options,
     );
-  return new RuntimeCursor(state, ledger, options, restored, saved);
+  return ledger;
 }
 
 /** A payment receipt the engine recorded after verifying it, keyed by the receipt id. */
@@ -625,7 +719,7 @@ export class RuntimeCursor {
     saved?: Pick<RuntimeCheckpoint, "ledgerFrom" | "ledgerSeal" | "ledgerHeadSeal">,
   ) {
     this.#options = options;
-    this.#head = restored ? ledger.head() : LEDGER_GENESIS;
+    this.#head = ledger.head();
     this.#revision = restored ? state.revision : -1;
     this.#stateHead = restored?.ledgerAuditHead;
     this.#restored = restored;
@@ -685,11 +779,11 @@ export class RuntimeCursor {
     );
   }
 
-  async restoreStop(load: () => Promise<StoredEngine>): Promise<boolean> {
+  async restoreStop(loadArchive: () => Promise<readonly LedgerEntry[]>): Promise<boolean> {
     const stopped = this.#ledgerStopped();
     if (stopped !== undefined) return stopped;
     // Older sealed boundaries did not carry principal control. Verify the archived prefix.
-    this.#archivedStop = lastAppliedStop(await this.archive(load)) ?? false;
+    this.#archivedStop = lastAppliedStop(await loadArchive()) ?? false;
     return this.#archivedStop;
   }
 

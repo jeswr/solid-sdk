@@ -65,6 +65,7 @@ import {
   type SettledPurchase,
   STORE_KEYS_TYP,
   savedEngineStop,
+  savedLedgerStop,
   sessionPrincipal,
   sign,
   signingChallenge,
@@ -1712,7 +1713,7 @@ export class EngineHost {
       await this.#install(this.#signer(this.#principal), snapshot, async (cursor) => {
         const storage = this.#storage;
         if (!saved || !storage) return;
-        const ledgerStopped = await cursor.restoreStop(() => storage.load());
+        const ledgerStopped = await cursor.restoreStop(() => cursor.archive(() => storage.load()));
         stoppedOnReload ||= ledgerStopped;
         if (
           ledgerStopped !== saved.stopped ||
@@ -1726,8 +1727,10 @@ export class EngineHost {
       if (snapshot && saved && this.#isStopped() !== saved.stopped)
         throw new Error("The saved stop does not match the engine checkpoint");
     } catch (error) {
-      // The shopper may never have been installed: read a saved engine Stop from the raw state.
+      // A failed full restore may never reach the shopper cursor.
       stoppedOnReload ||= this.#isStopped() || savedEngineStop(saved?.snapshot, SAM);
+      if (!stoppedOnReload && saved && this.#storage)
+        stoppedOnReload = await savedLedgerStop(saved.snapshot, SAM, this.#storage);
       this.#discard();
       if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
       this.#notices.add(error instanceof UnsignedLedgerError ? error.message : DISCARDED);

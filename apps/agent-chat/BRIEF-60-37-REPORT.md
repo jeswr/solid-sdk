@@ -104,3 +104,48 @@ Commands ran from `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
   server reported `listen EPERM: operation not permitted 127.0.0.1:5192`
   and Playwright's readiness probe reported `connect EPERM` on that port.
   The existing `agent-trace/0.2` assertion was never reached.
+
+## Final review
+
+- **Stop on reload.** A missing or malformed retained provider row invalidated
+  the storage read before the host reached the shopper cursor. Before discarding
+  a failed restore, the host now checks the raw Stop flags and can independently
+  verify the shopper's signed ledger tip and retained rows. A recovered Stop is
+  signed again under the fresh session key. Full restore still verifies the
+  shared commitment across all runtimes. Both regression cases reopened as
+  running on the original code with both editable flags set to running. They
+  now require a stopped session, a rejected tool call and a verifiable Stop
+  under the fresh key. [Host restore](src/engine/host/host.ts#L1702) ·
+  [Shopper ledger recovery](src/engine/host/persist.ts#L407)
+- **Chat and Activity restore.** Receipt projection could write after the read
+  completed even when restoring the saved history failed. The window now
+  stays read-only on a collection or verification failure until a restore
+  succeeds. It skips malformed individual entries, shows the saved-history
+  notice and preserves valid entries through receipt projection. The four
+  regression cases reproduced the restore exceptions or the overwrite on the
+  original code. They check the notice, valid rows and saved data, and the
+  return to writable state after a successful restore.
+  [Window restore](src/engine/engine.ts#L317) ·
+  [Entry validation](src/engine/saved-chat.ts)
+- **Saved trace step titles.** Checkpoint restore drops titles whose keys are
+  outside the saved step range and filters malformed keys and values. Valid
+  saved titles receive the saved-history label in the export. The idle-reload
+  regression exported the out-of-range title on the original code. It now
+  requires a schema-valid export with the in-range title labelled and the
+  forged title absent. [Snapshot validation](src/engine/host/persist.ts#L185)
+
+All seven regressions are in [host-reload-trust.test.ts](test/host-reload-trust.test.ts).
+
+### Verification
+
+Commands ran in `apps/agent-chat` with `PATH=/opt/node24/bin:$PATH`.
+
+- `pnpm run lint` passed with seven existing warnings. The Biome error-level
+  check on all eight changed TypeScript and TSX files and `git diff --check`
+  passed.
+- `pnpm run typecheck` passed.
+- `npx vitest run test/host-reload-trust.test.ts --maxWorkers=1 --coverage.enabled=false`
+  passed all 30 tests in 95.74 seconds.
+- `NODE_OPTIONS=--max-old-space-size=3072 pnpm test --maxWorkers=1` ran once
+  and passed all 344 tests across 23 files in 1,161.72 seconds. Coverage passed
+  with 95.61% of lines and 87.51% of branches covered.

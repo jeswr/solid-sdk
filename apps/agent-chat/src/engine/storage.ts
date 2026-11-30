@@ -228,8 +228,8 @@ const PAYMENT_PREFIX = "engine-payment:";
 export const LEDGER_CHECKPOINT_INTERVAL = 1_024;
 const ledgerRange = () => IDBKeyRange.bound(LEDGER_PREFIX, "engine-ledger;", false, true);
 const paymentRange = () => IDBKeyRange.bound(PAYMENT_PREFIX, "engine-payment;", false, true);
-const ledgerKey = (runtime: string, seq: number) =>
-  `${LEDGER_PREFIX}${JSON.stringify([runtime, seq])}`;
+const runtimeLedgerPrefix = (runtime: string) => `${LEDGER_PREFIX}[${JSON.stringify(runtime)},`;
+const ledgerKey = (runtime: string, seq: number) => `${runtimeLedgerPrefix(runtime)}${seq}]`;
 
 interface EngineControl {
   readonly generation: number;
@@ -292,6 +292,11 @@ export interface EngineStorage {
   load(): Promise<StoredEngine>;
   /** Load the verified runtime's retained suffix when a ledger checkpoint is available. */
   loadCheckpoint?(): Promise<StoredEngine>;
+  /** Read one runtime's rows for independent verification during Stop recovery. */
+  loadRuntimeLedger?(
+    runtime: string,
+    bounds?: { from: number; through: number },
+  ): Promise<readonly unknown[]>;
   /** Read the fictional payment journal only when the provider has a new order to settle. */
   loadPayments?(): Promise<readonly unknown[]>;
   /** Read control and checkpoint metadata without loading the history. */
@@ -611,7 +616,9 @@ export function indexedDbEngineStorage(
           if (owner !== undefined && readOwner(ownerRead.result) !== owner)
             throw new GenerationConflict();
           const row = fields(chatRead.result);
-          return row?.kid === kid ? (row.chat as SavedChat | undefined) : undefined;
+          if (row?.kid !== kid) return undefined;
+          if (row.chat === undefined) throw new Error("Missing saved chat");
+          return row.chat as SavedChat;
         },
       ),
     saveChat: (kid, chat, signal, owner) =>
@@ -628,6 +635,21 @@ export function indexedDbEngineStorage(
       ),
     load: () => transaction("readonly", (saved) => saved, true),
     loadCheckpoint: () => transaction("readonly", (saved) => saved, "checkpoint"),
+    loadRuntimeLedger: (runtime, bounds) => {
+      if (!bounds) {
+        const prefix = runtimeLedgerPrefix(runtime);
+        return read((store) => store.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+      }
+      const { from, through } = bounds;
+      return transact(
+        "readonly",
+        (store) =>
+          Array.from({ length: through - from + 1 }, (_, index) =>
+            store.get(ledgerKey(runtime, from + index)),
+          ),
+        (requests) => requests.map(({ result }) => result),
+      );
+    },
     loadPayments: () => read((store) => store.getAll(paymentRange())),
     loadControl: () => transaction("readonly", (saved) => saved),
     loadGeneration: async () =>

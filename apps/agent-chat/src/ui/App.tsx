@@ -193,17 +193,23 @@ export function App({
             </button>
           </div>
         )}
-        {ready && (state.readOnly || state.storageNotice || state.restoreNotice) && (
-          <div className="column muted" role="status">
-            {state.readOnly && !state.restoreNotice && !state.resumeBlocked && (
-              <div>
-                Errand is open in another tab. This tab is read-only. You can still press Stop here.
-              </div>
-            )}
-            {state.storageNotice && <div>{state.storageNotice}</div>}
-            {state.restoreNotice && <div>{state.restoreNotice}</div>}
-          </div>
-        )}
+        {ready &&
+          (state.readOnly ||
+            state.storageNotice ||
+            state.restoreNotice ||
+            state.savedHistoryNotice) && (
+            <div className="column muted" role="status">
+              {state.readOnly && !state.restoreNotice && !state.resumeBlocked && (
+                <div>
+                  Errand is open in another tab. This tab is read-only. You can still press Stop
+                  here.
+                </div>
+              )}
+              {state.storageNotice && <div>{state.storageNotice}</div>}
+              {state.restoreNotice && <div>{state.restoreNotice}</div>}
+              {state.savedHistoryNotice && <div>{state.savedHistoryNotice}</div>}
+            </div>
+          )}
         {state.stopped && !state.resetting && (
           <div className="stopped-banner" role="status">
             <Icon name="pause" size={16} />
