@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
 import type { createExecutor, OutboxEntry, ProposalRelease } from "@jeswr/agent-executor";
@@ -58,6 +59,11 @@ export interface DaemonOptions {
   readonly proposerImplementation?: ProposerImplementation;
   readonly proposerContext: Omit<ProposerContext, "memoryRecall">;
   readonly memory: { recall(query: string): Promise<unknown> };
+  /**
+   * Pairs staged `remember` proposals with verified owner approvals (createRememberApprovals).
+   * Settled on every maintenance pass under the lease, skipped while the agent is stopped.
+   */
+  readonly remember?: { settle(): Promise<unknown> };
   /** Read trusted owner selections, never flags supplied by channel content. */
   readonly isFlagged: (account: string, thread: string) => Promise<boolean>;
   /**

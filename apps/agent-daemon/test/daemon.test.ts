@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 import {
   AuditWriter,
@@ -1147,6 +1148,31 @@ it("requires an inbound gate", () => {
   expect(() => createDaemon({ ...h.options, gate: undefined } as unknown as DaemonOptions)).toThrow(
     "Missing inbound gate",
   );
+});
+
+it("settles staged memory approvals under the lease, never while stopped, and fences on failure", async () => {
+  const h = harness();
+  const held: boolean[] = [];
+  const settle = vi.fn(async () => {
+    held.push(h.state.held());
+    return [];
+  });
+  await createDaemon({ ...h.options, remember: { settle } }).once();
+  expect(settle).toHaveBeenCalledTimes(1);
+  expect(held).toEqual([true]);
+
+  h.executor.status.mockResolvedValue("stopped" as never);
+  await createDaemon({ ...h.options, remember: { settle } }).once();
+  expect(settle).toHaveBeenCalledTimes(1);
+
+  h.executor.status.mockResolvedValue("running");
+  settle.mockRejectedValueOnce(new Error("Remember record name mismatch"));
+  const runs = h.executor.runOutboxOnce.mock.calls.length;
+  await expect(createDaemon({ ...h.options, remember: { settle } }).once()).rejects.toThrow(
+    "Remember record name mismatch",
+  );
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledTimes(runs);
+  expect(h.state.held()).toBe(false);
 });
 
 it("opens the durable gate under the process lease and closes it after executor drain", async () => {

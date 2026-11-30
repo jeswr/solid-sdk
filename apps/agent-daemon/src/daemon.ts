@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -615,6 +616,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
       invalidate("approval");
       await authority;
       if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+      // Owner-approved memory writes run under the lease, never while the agent is stopped.
+      if (o.remember && (await o.executor.status()) !== "stopped") await o.remember.settle();
       if (now() >= heartbeat) {
         await o.workspace.heartbeat(new Date(now()), await o.executor.status());
         heartbeat = now() + HEARTBEAT_MS;
