@@ -599,6 +599,23 @@ it.each([
   });
 });
 
+it.each([
+  ["typ", "invalid", { alg: "EdDSA", kid: "k", typ: { toString: 1, valueOf: 1 } }],
+  ["alg", "unsupported", { alg: { toString: 1, valueOf: 1 }, kid: "k", typ: TYP.implementation }],
+] as const)("verifyCompact rejects a header %s that cannot be stringified", async (_, outcome, header) => {
+  const jws = [JSON.stringify(header), "{}", "x"]
+    .map((part) => Buffer.from(part).toString("base64url"))
+    .join(".");
+  await expect(
+    verifyCompact(jws, {
+      typ: TYP.implementation,
+      limits: RECORD_LIMITS,
+      allowedAlgs: ["EdDSA"],
+      resolve: () => undefined,
+    }),
+  ).resolves.toMatchObject({ outcome });
+});
+
 it("AC-14 accepts a forum activation with the subject's pinned statement key", async () => {
   expect(await (await fixture("v2-anchor", { activation: "valid" })).run()).toMatchObject({
     reason: "evidence-missing",

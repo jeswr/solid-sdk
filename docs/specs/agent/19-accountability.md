@@ -132,8 +132,8 @@ is accepted only while nothing is in force.
   that needs to rule this out MUST require the digest in the anchor receipt, or MUST refuse
   a range in which an entry after the anchor names no statement.
 - **AC-14. Activation entries in a range.** Chain verification checks the form of an
-  activation entry: that it is sealed with the statement it brings into force, and that the
-  core did not write it. That check does not show that the statement was signed. A verifier
+  activation entry: that it is sealed with the statement it brings into force, and that it is
+  not labelled as written by the core. That check does not show that the statement was signed. A verifier
   that relies on which statement was in force, for example to decide who built or operates
   the agent (`vendor-fault`), MUST also verify the signed statement in each activation
   entry it relies on: that the signature is valid under the subject's statement key, that
