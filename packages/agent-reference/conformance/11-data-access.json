@@ -28,7 +28,7 @@
         "mortgage-deposit-missing-attestation--baseline.json"
       ],
       "reasons": [],
-      "note": "The named by-query and aggregate-mpc mortgage paths run with the documented research-grade aggregation assumptions. The two proved deposits still await sparq."
+      "note": "The named aggregate-mpc mortgage paths run with the documented research-grade aggregation assumptions. The named by-query income path runs as a plain invocation with a scripted source derivation, not the dataset-query capability and its minimum-cohort safeguard (bead sst-ans.123). The two proved deposits still await sparq."
     },
     {
       "id": "DA-2",
@@ -58,7 +58,7 @@
         "mortgage-deposit-missing-attestation--baseline.json"
       ],
       "reasons": ["derivation-not-verified", "deriver-not-accepted"],
-      "note": "The lender checks the payroll source, or checks all signed roster commitments before accepting the total. A missing commitment fails the derivation."
+      "note": "The lender checks the payroll source, or checks all signed roster commitments before accepting the total. A missing commitment fails the derivation: in the missing-attestation trace the lender’s computation agent refuses its own partial before any partial or total leaves, so no intake-side refusal of an incomplete total is exercised."
     },
     {
       "id": "DA-4",
