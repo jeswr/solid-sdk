@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -36,6 +37,7 @@ import type {
   OutcomeConclusion,
 } from "../core/types.js";
 import type { ContextItem } from "../gates/common.js";
+import type { PinnedKey } from "../mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo, SnapshotReader } from "../model/store/state.js";
 import {
   closeSync,
@@ -289,7 +291,13 @@ export interface RuntimeState {
       message?: string;
     }
   >;
-  trustPins: { kid: string; party: string; purpose: string; expiresAt: string }[];
+  trustPins: {
+    kid: string;
+    party: string;
+    purpose: string;
+    expiresAt: string;
+    verifiedKey?: PinnedKey;
+  }[];
   trustHolds: Record<
     string,
     {
@@ -301,6 +309,7 @@ export interface RuntimeState {
       party: string;
       purpose: string;
       expiresAt: string;
+      verifiedKey?: PinnedKey;
     }
   >;
   trustRefusals: Record<string, true>;

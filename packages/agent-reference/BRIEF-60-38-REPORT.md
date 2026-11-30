@@ -233,3 +233,45 @@ New:
 - The state-file format suite passed 42 cases when split. Its 3,000-reference case
   exhausted the 2 GB heap both in the combined run and in isolation. The optional state
   corpus run was interrupted to prioritize the requested checks.
+
+## Re-review fix (60-38c)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
+
+- A valid crossing withdrawal voids the agreement even when it arrives after the
+  offer deadline. An acknowledgement from the offeror prevents the withdrawal.
+  The offeree clears duties and pending plans and records attempted effects.
+- Legacy adoption uses the party named in signed evidence. An actor-only ledger
+  description can establish the actor as its own party. A different party needs
+  independent evidence from the saved outbox.
+- Approving a fetched sender pins the exact actor key that verified the held
+  message. The window starts at local receipt. Compact and native document tests
+  cover a restart while held, one delivery, one approval use and pin restoration.
+- Record-key delegations keep their local provisioning time in the trust file.
+  Restart tests cover provisioning before and at signer retirement. Undated
+  legacy entries use the local time when loaded or written.
+- Updated the Core, Identity and Commitments specs and their conformance rows.
+  Regenerated the RDF store model for the saved key and provisioning timestamp.
+
+### Verification
+
+- All four barrier mutations triggered their targeted assertions and were
+  reverted. Moving the deadline check rejected the delayed crossing. Substituting
+  the caller’s party opened the wrong snapshot. Skipping the key pin re-held both
+  message formats. Replacing provisioning time with load time dropped the valid
+  delegation after restart.
+- TypeScript compilation and generated-file copy, package typecheck and lint,
+  agent-layer guard and trace-preservation guard passed. The reference trace
+  generator exited 0 and wrote five traces. Its writes were restored with the
+  requested Git commands, using a temporary index for the read-only worktree
+  index.
+- Vitest passed 127 tests across 16 reference files, run individually with
+  one worker and a 2 GB heap. The files cover offer withdrawal, principal
+  isolation, key rotation, trust and state RDF, store vocabulary, record-key
+  challenges, principal stop, DID, WebID, agreements, inbound closing,
+  conformance, codegen drift, behaviour scenarios and loadable stores.
+  The Errand pre-principal-marker checkpoint regression also passed.
+- An isolated linked run reproduced all five `mortgage-offer-withdrawn` paths.
+  The compact trace commit metadata reflected the current HEAD. The events,
+  linked traces, outlines and manifest rows matched the published artifacts,
+  so no explorer import was needed.

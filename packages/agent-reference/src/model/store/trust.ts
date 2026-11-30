@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -64,6 +65,7 @@ storeModel("RecordKeyDelegation", {
   identity: identifier("identity"),
   key: link("node", "recordPublicKey", "TrustRecordPublicKey"),
   delegation: exact("delegation", "delegationDigest"),
+  provisionedAt: instant("at"),
 });
 storeModel("TrustController", {
   identity: identifier("identity"),

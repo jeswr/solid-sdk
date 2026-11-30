@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
@@ -193,10 +194,16 @@ it("admits the offeror's withdrawal of its open offer, records it, and refuses a
 });
 
 it.each([
-  "accept",
-  "withdrawal",
-] as const)("voids a crossing agreement when %s is sent first", async (first) => {
-  const f = await fixture();
+  { first: "accept", delayed: false },
+  { first: "withdrawal", delayed: false },
+  { first: "withdrawal", delayed: true },
+] as const)("voids a crossing agreement (first: $first, delayed past deadline: $delayed)", async ({
+  first,
+  delayed,
+}) => {
+  const f = await fixture(
+    delayed ? { price: 450, currency: "GBP", validUntil: "2026-11-13T09:00:20Z" } : undefined,
+  );
   try {
     const withdraw = async () => required((await f.a.withdrawOffer(f.conversation)).outbound[0]);
     const [accept, withdrawal] =
@@ -259,7 +266,13 @@ it.each([
     try {
       expect(b.pendingApprovals()).toHaveLength(1);
       const deliverAccept = () => f.a.receive(accept.wire);
-      const deliverWithdrawal = () => b.receive(withdrawal.wire);
+      const deliverWithdrawal = () => {
+        if (delayed) {
+          f.advance(30_000);
+          expect(Date.parse(withdrawal.message.expiresAt)).toBeGreaterThan(f.now().getTime());
+        }
+        return b.receive(withdrawal.wire);
+      };
       const checkAccept = async () =>
         expect(await deliverAccept()).toMatchObject({
           disposition: "rejected",
@@ -295,6 +308,49 @@ it.each([
         },
       ]);
       expect((await b.recover()).outbound).toEqual([]);
+    } finally {
+      b.close();
+    }
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("refuses a delayed withdrawal after the offeror acknowledged the acceptance", async () => {
+  const f = await fixture({ price: 450, currency: "GBP", validUntil: "2026-11-13T09:00:20Z" });
+  try {
+    const accept = await f.approveAccept();
+    const agreement = required(f.b.conversation(f.conversation)?.agreement);
+    expect((await f.a.receive(accept.wire)).disposition).toBe("accepted");
+    const receipt: Message<"receipt"> = {
+      ...f.offer.message,
+      id: "urn:test:acceptance-receipt",
+      inReplyTo: accept.id,
+      kind: "receipt",
+      body: { ref: accept.id, activity: "urn:test:acceptance", outcome: "completed" },
+    };
+    expect(await f.b.receive(await craftSigned(f.cast.get(offeror.name), receipt))).toMatchObject({
+      disposition: "accepted",
+    });
+    const withdrawal: Message<"refuse"> = {
+      ...f.offer.message,
+      id: "urn:test:delayed-withdrawal",
+      kind: "refuse",
+      body: { ref: f.offer.id, reason: "status-withdrawn", termsDigest: f.offerDigest },
+    };
+    f.advance(30_000);
+    expect(Date.parse(withdrawal.expiresAt)).toBeGreaterThan(f.now().getTime());
+    f.b.close();
+    const b = await f.open(offeree);
+    try {
+      expect(
+        await b.receive(await craftSigned(f.cast.get(offeror.name), withdrawal)),
+      ).toMatchObject({ disposition: "rejected", reason: "protocol-violation" });
+      expect(b.conversation(f.conversation)?.agreement).toBe(agreement);
+      const saved = required(f.stores.get(offeree.name));
+      expect(saved.store.load().agreements[agreement]).toBeDefined();
+      expect(records(saved.ledger, "agreement-voided")).toHaveLength(0);
     } finally {
       b.close();
     }

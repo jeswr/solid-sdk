@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -998,7 +998,7 @@
       "tests": ["test/principal-isolation.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and the runtime refuses actor and party mismatches in saved state and signed ledger descriptions, and refuses legacy state without ownership evidence."
+      "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and the runtime refuses actor and party mismatches in saved state and signed ledger descriptions, and refuses legacy state without ownership evidence. An actor-only ledger description proves only the actor as party. A different party needs independent proof in the signed outbox."
     },
     {
       "id": "CORE-K-5",

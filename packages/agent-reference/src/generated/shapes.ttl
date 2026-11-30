@@ -37,7 +37,7 @@ awp:RecordEntryShape a sh:NodeShape;
     sh:targetClass awp:RecordEntry.
 awp:TrustPinShape a sh:NodeShape;
     sh:name "TrustPin";
-    sh:property shapes:55fde8a13c4738c83b3fb2431fe44e56cb1d9ac9d934016d40941175e0c8e42e-TrustPin-admittedPurpose, shapes:89570e4868a0690cd3e7eb8dd8fdc0362517f82365f56bf162010c877688971b-TrustPin-kid, shapes:a340833e0de7b7de4b0116024b0e619753223ab6ef6539e7a8556820ce57127f-TrustPin-party, shapes:bcc14cea97e352d21a6e97640ffeda0308f4335648b5d69318bbdef1cd6c31b4-TrustPin-instantLexical, shapes:d9585dc00b914c2ce4fb1d0495f0345ade88bcb6d14459e2b08d4430ac6903f4-TrustPin-effectiveUntil;
+    sh:property shapes:40c9529a2650aec08e546f7113bdb82b82bb0fc4b075683d0baf3cb13a8e7ce3-TrustPin-trustActorKey, shapes:55fde8a13c4738c83b3fb2431fe44e56cb1d9ac9d934016d40941175e0c8e42e-TrustPin-admittedPurpose, shapes:89570e4868a0690cd3e7eb8dd8fdc0362517f82365f56bf162010c877688971b-TrustPin-kid, shapes:a340833e0de7b7de4b0116024b0e619753223ab6ef6539e7a8556820ce57127f-TrustPin-party, shapes:bcc14cea97e352d21a6e97640ffeda0308f4335648b5d69318bbdef1cd6c31b4-TrustPin-instantLexical, shapes:d9585dc00b914c2ce4fb1d0495f0345ade88bcb6d14459e2b08d4430ac6903f4-TrustPin-effectiveUntil;
     sh:targetClass awp:TrustPin.
 awp:WithheldRecordEntryShape a sh:NodeShape;
     sh:name "WithheldRecordEntry";
@@ -94,6 +94,10 @@ shapes:3fd7a691799c18dc51cf701ddc95cf967aa03cc9d63b177baeb8f480d1d4eac1-Configur
     sh:minCount 1;
     sh:name "at";
     sh:path awp:at.
+shapes:40c9529a2650aec08e546f7113bdb82b82bb0fc4b075683d0baf3cb13a8e7ce3-TrustPin-trustActorKey sh:maxCount 1;
+    sh:name "verifiedKey";
+    sh:nodeKind sh:IRI;
+    sh:path awp:trustActorKey.
 shapes:4373902ac7e6b0ef191cb06361e26fd4f31090da199358ea2ff024537b3a3a43-WithheldRecordEntry-record sh:maxCount 0;
     sh:name "record";
     sh:nodeKind sh:IRI;

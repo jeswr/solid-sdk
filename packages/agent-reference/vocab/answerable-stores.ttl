@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -838,6 +839,10 @@ awp:delegation a rdf:Property; rdfs:label "delegation";
 awp:delegationDigest a rdf:Property; rdfs:label "delegation digest";
     rdfs:comment "Records the delegation digest in a durable store projection.";
     rdfs:domain awp:RecordKeyDelegation; rdfs:range xsd:string .
+
+awp:trustActorKey a rdf:Property; rdfs:label "trust actor key";
+    rdfs:comment "The fetched actor key that verified a held message, with the local receipt as its window start.";
+    rdfs:domain rdfs:Resource; rdfs:range awp:PinnedKey .
 
 awp:trustMessage a rdf:Property; rdfs:label "trust message";
     rdfs:comment "Records the trust message in a durable store projection.";

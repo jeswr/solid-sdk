@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -7,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import ShaclValidator from "rdf-validate-shacl";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -61,6 +62,7 @@ async function trust(): Promise<TrustStoreData> {
         identity: owner,
         key: { kid: key.kid, alg: key.alg, publicJwk: key.publicJwk },
         delegation,
+        provisionedAt: "2026-01-01T00:00:00Z",
       },
     ],
     controllers: { "urn:example:z": owner, "urn:example:a": owner },
@@ -194,26 +196,42 @@ it("persists key windows and a block through the Turtle trust file", async () =>
   expect(stored.resolver("actor", undefined, "2026-11-12T00:00:00Z")(actor.kid)).toBeUndefined();
 });
 
-it("uses local load time to check the identity signing a record-key delegation", async () => {
+it.each([
+  { provisionedAt: "2026-11-12T00:00:00.000Z", admitted: true },
+  { provisionedAt: "2026-11-13T00:00:00.000Z", admitted: false },
+])("keeps delegation admission across restart (provisioned $provisionedAt)", async ({
+  provisionedAt,
+  admitted,
+}) => {
+  root = mkdtempSync(join(tmpdir(), "awp-trust-test-"));
   const original = await trust();
-  const recordKid = original.recordKeys?.[0]?.key.kid;
+  const record = original.recordKeys?.[0];
   const ownerKey = original.keys.find(({ role }) => role === "party");
-  if (!recordKid || !ownerKey) throw new Error("Missing key delegation fixture");
-  const receipt = "2026-11-12T00:00:00Z";
+  if (!record || !ownerKey) throw new Error("Missing key delegation fixture");
+  const { provisionedAt: _fixtureTime, ...delegation } = record;
   const retirement = "2026-11-13T00:00:00Z";
+  const afterRestart = "2026-11-14T00:00:00Z";
   const input = {
     ...original,
+    recordKeys: [delegation],
     keys: original.keys.map((key) => (key === ownerKey ? { ...key, validUntil: retirement } : key)),
   };
-  expect(
-    (await TrustStore.load(input, receipt)).resolver("issuer", undefined, receipt)(recordKid),
-  ).toBeDefined();
-  expect(
-    (await TrustStore.load(input, retirement)).resolver("issuer", undefined, retirement)(recordKid),
-  ).toBeUndefined();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(provisionedAt));
+    await writeTrustFile(root, input);
+  } finally {
+    vi.useRealTimers();
+  }
+  const stored = await readTrustFile(root);
+  expect(stored.recordKeys).toEqual([{ ...delegation, provisionedAt }]);
+  for (const at of [provisionedAt, afterRestart]) {
+    const loaded = await TrustStore.load(stored, at);
+    expect(loaded.resolver("issuer", undefined, at)(record.key.kid) !== undefined).toBe(admitted);
+  }
   const lost = await TrustStore.load(
-    { ...input, blockedKeys: [{ kid: ownerKey.kid, from: retirement }] },
-    receipt,
+    { ...stored, blockedKeys: [{ kid: ownerKey.kid, from: retirement }] },
+    afterRestart,
   );
-  expect(lost.resolver("issuer", undefined, receipt)(recordKid)).toBeUndefined();
+  expect(lost.resolver("issuer", undefined, afterRestart)(record.key.kid)).toBeUndefined();
 });

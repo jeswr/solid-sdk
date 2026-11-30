@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6
 /**
  * Local provisioning: keys, owner-signed mandate and representation statement, public
@@ -30,7 +31,12 @@ import {
 } from "./mechanisms/jws.js";
 import { type OwnerMandate, signMandate } from "./mechanisms/mandate.js";
 import { type RepresentationStatement, signStatement, TYP } from "./mechanisms/statements.js";
-import type { PinnedKey, SourceAuthorityRule, TrustStoreData } from "./mechanisms/trust.js";
+import {
+  type PinnedKey,
+  type SourceAuthorityRule,
+  type TrustStoreData,
+  timestampRecordKeyDelegations,
+} from "./mechanisms/trust.js";
 import { trustFromRdf, trustTurtleGraph } from "./model/store/trust.js";
 import {
   basename,
@@ -502,9 +508,10 @@ export async function writeTrustFile(
   const json = join(dir, "trust.json");
   const legacy = format !== "turtle" && !hasTrustFile(turtle) && hasTrustFile(json);
   const destination = legacy ? json : turtle;
+  const provisioned = timestampRecordKeyDelegations(data, new Date().toISOString());
   const text = legacy
-    ? JSON.stringify(data, null, 2)
-    : await serialize([...trustTurtleGraph(data)], {
+    ? JSON.stringify(provisioned, null, 2)
+    : await serialize([...trustTurtleGraph(provisioned)], {
         format: "text/turtle",
         prefixes: { awp: AWP, prov: PROV, schema: SCHEMA, sec: "https://w3id.org/security#" },
       });

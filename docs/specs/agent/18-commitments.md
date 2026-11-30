@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
@@ -79,12 +80,16 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - The offeror may withdraw its open offer with a signed `refuse` whose `ref` names its
   `propose` and whose body carries the matching terms digest. The offeree MUST refuse an
   invalid withdrawal with `protocol-violation`, including one from anyone other than the
-  offeror, with a different digest, or naming a superseded or expired offer. An acceptance
-  takes effect only if the offeror has yet to withdraw the offer. The offeror refuses an
-  acceptance of a withdrawn offer with `conversation-closed`. If the offeree already sent
-  an acceptance when the withdrawal arrives, it MUST void the agreement, remove its duties
-  and pending plans, and stop performance. Its `agreement-voided` record MUST account for
-  effects it already attempted or completed. Both sides record the withdrawal.
+  offeror, with a different digest, or naming a superseded offer. The offer deadline
+  governs new acceptances. The offeror refuses an acceptance of a withdrawn offer with
+  `conversation-closed`. A withdrawal crosses an acceptance if the offeree has already
+  sent its acceptance and has received no acknowledgement from the offeror. The offeree
+  MUST admit a valid crossing withdrawal even after the offer deadline, provided the
+  withdrawal’s signed envelope is valid at receipt. The offeree MUST void the agreement,
+  remove its duties and pending plans, and stop performance. Its `agreement-voided` record
+  MUST account for effects it already attempted or completed. Both sides record the
+  withdrawal. The offeree MUST refuse a withdrawal after an acknowledgement or a
+  withdrawal of an expired offer it never accepted with `protocol-violation`.
 - A change after agreement is a new `propose` that names the agreement it replaces, and
   takes effect only on a new `accept`.
 - Every later message under the agreement names it by digest.

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
@@ -266,4 +267,46 @@ it("requires a valid local signature to adopt a paired legacy snapshot", async (
   });
   const adopted = await f.open(ash, { store: MemoryStateStore.from(state), ledger: legitimate });
   adopted.close();
+});
+
+it("requires independent party proof when a paired legacy description names only the actor", async () => {
+  const f = await fixture();
+  const first = await f.open({ ...ash, party: undefined });
+  first.close();
+  const saved = required(f.saved.get(ash.name));
+  const state = saved.store.load();
+  delete state.domain._principal;
+  const expectedHead = required(state.ledgerAuditHead);
+  const open = (who: Who) =>
+    f.open(who, {
+      store: MemoryStateStore.from(state),
+      ledger: MemoryLedger.from(saved.ledger.entries(), { expectedHead }),
+    });
+
+  await expect(open(ash)).rejects.toThrow(/saved ledger belongs to another principal/);
+  const actorAsParty = await open({ ...ash, party: ash.actor });
+  actorAsParty.close();
+
+  const partyStore = new MemoryStateStore();
+  const partyRuntime = await f.open(ash, { store: partyStore, ledger: new MemoryLedger() });
+  try {
+    const invocation = await partyRuntime.startInvocation({
+      peer: provider,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
+    });
+    expect(invocation.outbound).toHaveLength(1);
+  } finally {
+    partyRuntime.close();
+  }
+  state.outbox = partyStore.load().outbox;
+  const partyProven = await open(ash);
+  partyProven.close();
+  await expect(open({ ...ash, party: bea.party })).rejects.toThrow(
+    /saved state belongs to another principal/,
+  );
 });

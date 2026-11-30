@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)",
   "schema": "agent-conformance/0.1",
   "document": "12-identity.md",
   "requirements": [
@@ -37,7 +37,8 @@
         "src/mechanisms/trust.ts",
         "src/gates/inbound.ts",
         "src/standins/webid.ts",
-        "src/standins/did.ts"
+        "src/standins/did.ts",
+        "src/runtime/agent.ts"
       ],
       "tests": [
         "test/key-rotation.test.ts",
@@ -48,7 +49,7 @@
       ],
       "traces": ["mortgage-main--identity-webid.json", "mortgage-main--identity-did.json"],
       "reasons": ["unknown-key"],
-      "note": "Pinned keys now carry start-inclusive, end-exclusive windows and block entries, and tests show rotation at the exact change instant and replacement after loss, but no published trace shows a rotation (the scenario schema cannot express one) and enforcing a stated lifetime on entries without validUntil is a profile choice not yet made."
+      "note": "Pinned keys carry start-inclusive, end-exclusive windows and block entries. Tests show rotation, loss, and approval of the exact fetched key from receipt time. The scenario schema cannot express a rotation. Requiring validUntil remains a profile choice."
     },
     {
       "id": "ID-5",
@@ -61,12 +62,13 @@
       ],
       "tests": [
         "test/key-rotation.test.ts",
+        "test/trust-rdf.test.ts",
         "test/capabilities.test.ts",
         "test/authenticity-origin-proofs.test.ts"
       ],
       "traces": [],
       "reasons": ["unknown-key"],
-      "note": "Statements and recorded messages use the first local receipt or recording time. Fresh backdated items and blocked keys fail verification. No published trace exercises historical verification after rotation."
+      "note": "Statements and recorded messages use the first local receipt or recording time. Record-key delegations retain their local provisioning time across restart, including after the signer retires. Fresh backdated items and blocked keys fail verification. No published trace exercises historical verification after rotation."
     },
     {
       "id": "ID-6",

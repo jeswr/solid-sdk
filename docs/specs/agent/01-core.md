@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
@@ -450,6 +451,12 @@ come from a domain profile.
   memory, policies and record apart.
 - **CORE-K-5.** The checks MUST NOT depend on any rule staying secret from the core or from
   the other party. Secrets, such as keys, are kept out of the core's reach altogether.
+
+CORE-K-4 also applies when adopting saved state without an ownership marker. The
+implementation MUST establish the actor and party through local signed evidence. A
+verified description in the checkpointed ledger that names only the actor can establish
+that actor as its own party. A different party requires independent proof, such as a
+locally signed outgoing envelope in the saved state that names the party.
 
 ## 7. The record
 

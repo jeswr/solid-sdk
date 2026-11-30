@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -173,6 +174,7 @@ export type IntegrityResult =
       readonly message: AnyMessage;
       readonly verification: VerificationResult;
       readonly signedBy?: VerifiedSender;
+      readonly fetchedKey?: PinnedKey;
     }
   | {
       readonly ok: false;
@@ -489,6 +491,7 @@ export class InboundGate {
     let payload: unknown;
     let verification: VerificationResult;
     let signedBy: VerifiedSender | undefined;
+    let fetchedKey: PinnedKey | undefined;
     const rawDigest = digestBytes(JSON.stringify(w).slice(0, limits.maxEnvelopeBytes * 2));
     const directory = this.deps.gate.webId;
     const selectsDiscovery = (configuration: unknown) =>
@@ -564,6 +567,7 @@ export class InboundGate {
       if (declared.signed && !pinned)
         return { ok: false, reason: "unknown-key", detail: "message key is not pinned" };
       if (pinned) {
+        if (pinned === fetched) fetchedKey = pinned;
         signedBy = {
           subject: pinned.subject,
           party: pinned.party,
@@ -648,6 +652,7 @@ export class InboundGate {
         };
       }
       rate?.verified(v.pinned);
+      if (v.pinned === webIdKey) fetchedKey = v.pinned;
       payload = v.payload;
       signedBy = { subject: v.pinned.subject, party: v.pinned.party, alg: v.alg, kid: v.kid };
     } else if (w.format === "awp-unsigned-json/0.1" && typeof w.payload === "string") {
@@ -846,7 +851,13 @@ export class InboundGate {
     if (unsupported) {
       return { ...fail("unsupported-configuration", unsupported), unsupportedSender: signedBy };
     }
-    return { ok: true, message: msg, verification, ...(signedBy ? { signedBy } : {}) };
+    return {
+      ok: true,
+      message: msg,
+      verification,
+      ...(signedBy ? { signedBy } : {}),
+      ...(fetchedKey ? { fetchedKey } : {}),
+    };
   }
 
   configurationDecision(

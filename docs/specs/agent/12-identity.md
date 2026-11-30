@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
@@ -70,6 +71,16 @@ checks still apply. The principal records lost or stolen keys in its block list.
 blocked key MUST fail every verification, including verification of previously admitted
 items and verification with keys fetched from identity documents. A local pin's window
 and block take precedence when the same key is fetched through WebID or DID.
+
+When the principal approves a held message verified with a WebID or DID key, the
+verifier MUST pin the exact public key that verified the message. The local key window
+begins at the verifier’s receipt of the held message. The approval remains limited to
+its recorded party, purpose and expiry.
+
+The verifier MUST keep the local provisioning time with each record-key delegation
+and check the signer’s key window at that time on subsequent loads. A delegation
+provisioned while its signer’s key was valid survives that key’s retirement. The
+signer’s block status and the delegation’s own validity and claim scope still apply.
 
 ### `webid`
 

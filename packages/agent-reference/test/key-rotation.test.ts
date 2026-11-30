@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
@@ -16,10 +17,12 @@ import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { signStatement, TYP, verifyStatement } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
+import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { craftSigned } from "../src/scenarios/common.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { verifyRecordedMessage } from "../src/wire/recorded-message.js";
-import { controlsFixture, required, sender } from "./helpers/runtime-controls.js";
+import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { controlsFixture, principal, required, sender } from "./helpers/runtime-controls.js";
 
 const START = "2026-11-01T00:00:00.000Z";
 const CHANGE = "2026-11-13T12:00:00.000Z";
@@ -319,6 +322,104 @@ it.each([
     expect(await blocked.receive(await wire(13))).toMatchObject({ reason: "unknown-key" });
   } finally {
     blocked.close();
+  }
+});
+
+it.each([
+  "compact",
+  "document",
+] as const)("pins the fetched %s sender on approval and delivers once", async (format) => {
+  const f = await controlsFixture();
+  const data = required(f.cast.trust.get(principal.name));
+  const key = required(data.keys.find(({ kid }) => kid === f.peer.actorKey.kid));
+  const trust = await TrustStore.load({
+    ...data,
+    keys: data.keys.filter(({ kid }) => kid !== key.kid),
+  });
+  const resolve = async () => ({ ok: true as const, key });
+  const purpose = "urn:purpose:fictional-catalogue";
+  const gates = {
+    webId: { resolve, resolveDeclared: resolve, recipient: async () => undefined },
+    purposes: { [purpose]: [] },
+    trust: { levels: ["own-list" as const], onUnknown: "ask-principal" as const },
+  };
+  const make = (discoverKey = true) =>
+    f.make({
+      gates: discoverKey ? gates : { ...gates, webId: undefined },
+      trust,
+      handlers: [
+        {
+          ...f.handler,
+          onInvoke(ctx) {
+            const reply = f.onInvoke(ctx);
+            return { ...reply, intent: { ...reply.intent, purpose } };
+          },
+        },
+      ],
+    });
+  const wireFor = (id: number) => {
+    const original = f.message(id);
+    const message = {
+      ...original,
+      kind: "invoke",
+      body: { ...original.body, basis: { kind: "public" }, purpose },
+    } as const;
+    return format === "compact"
+      ? craftSigned(f.peer, message)
+      : writeMessagePacket(MessageNode.toNode(message), {
+          suite: "jws",
+          key: f.peer.actorKey,
+          verificationMethod: `urn:awp:key:${key.kid}`,
+          created: f.now().toISOString(),
+        });
+  };
+  const wire = await wireFor(1);
+  // Make the local receipt distinct from the sender's creation and approval times.
+  f.advance(1_000);
+  const receivedAt = f.now().toISOString();
+  const first = await make();
+  expect(await first.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  const [requestId, hold] = required(Object.entries(first.pendingTrustRequests())[0]);
+  first.close();
+  const roundTripState = () =>
+    f.store.save(stateFromRdf(readNQuads(writeNQuads(stateDataset(f.store.load())))));
+  roundTripState();
+
+  f.advance(1_000);
+  const approval = await f.cast.approval(principal.name, hold.digest, hold.message.conversation);
+  const second = await make();
+  try {
+    const approved = await second.submitTrustDecision(requestId, approval);
+    expect(approved).toMatchObject({ disposition: "accepted" });
+    expect(approved.outbound.map(({ kind }) => kind)).toEqual(["deliver"]);
+    expect(second.pendingTrustRequests()).toEqual({});
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+    expect(f.store.load().trustPins).toMatchObject([
+      { kid: key.kid, purpose, verifiedKey: { ...key, validFrom: receivedAt } },
+    ]);
+  } finally {
+    second.close();
+  }
+
+  roundTripState();
+  const third = await make(false);
+  try {
+    expect(await third.receive(wire)).toMatchObject({ disposition: "duplicate" });
+    expect(await third.submitTrustDecision(requestId, approval)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+    });
+    expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(1);
+    expect(third.pendingTrustRequests()).toEqual({});
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+    expect(await third.receive(await wireFor(2))).toMatchObject({
+      disposition: "accepted",
+      outbound: [{ kind: "deliver" }],
+    });
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
+  } finally {
+    third.close();
   }
 });
 

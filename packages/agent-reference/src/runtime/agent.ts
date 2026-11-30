@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -1335,6 +1336,8 @@ export class AgentRuntime {
       : options.trust;
     const rt = new AgentRuntime({ ...options, conformance, trust });
     await rt.claimPrincipal();
+    for (const pin of rt.state.trustPins)
+      if (pin.verifiedKey?.kid === pin.kid) await rt.trust.pinApprovedActor(pin.verifiedKey);
     rt.state.domain.derivedRequests ??= {};
     rt.state.domain.fixedJointSessions ??= {};
     // Use first load as the last-seen time for undated legacy entries.
@@ -2098,35 +2101,47 @@ export class AgentRuntime {
         ({ record }) => record.type === "implementation-statement" && record.producer !== "core",
       ),
     ];
-    const verified = new Map<string, { statement: ImplementationStatement; seq: number }>();
-    for (const entry of activations) {
-      const jws = entry.record.jws;
-      if (typeof jws !== "string" || verified.has(jws)) continue;
-      const statement = await this.readImplementationRecord(entry);
-      if (!statement) continue;
-      if (!this.principalMatches(statement.issuer, statement.description.onBehalfOf ?? party))
-        throw new Error(
-          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
-        );
-      verified.set(jws, { statement, seq: entry.seq });
-    }
-    if (this.getDomain(PRINCIPAL_KEY) !== undefined) return;
-
+    const verified = new Set<string>();
     const { ledgerAuditHead } = this.state;
     const localKeys = [
       ...this.keysByAlg.values(),
       ...(this.options.gateKey ? [this.options.gateKey] : []),
     ];
+    let ledgerProvesPrincipal = false;
+    let ledgerOmitsParty = false;
+    for (const entry of activations) {
+      const jws = entry.record.jws;
+      if (typeof jws !== "string" || verified.has(jws)) continue;
+      const statement = await this.readImplementationRecord(entry);
+      if (!statement) continue;
+      const describedParty = statement.description.onBehalfOf;
+      if (
+        statement.issuer !== actor ||
+        (describedParty !== undefined && !this.principalMatches(statement.issuer, describedParty))
+      )
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
+        );
+      verified.add(jws);
+      if (describedParty === undefined && party !== actor) {
+        ledgerOmitsParty = true;
+      } else if (
+        ledgerAuditHead &&
+        entry.seq <= ledgerAuditHead.seq &&
+        localKeys.some(({ kid }) => kid === statement.key)
+      ) {
+        ledgerProvesPrincipal = true;
+      }
+    }
+    if (this.getDomain(PRINCIPAL_KEY) !== undefined) return;
+
     const prefix = ledgerAuditHead && entries.filter(({ seq }) => seq <= ledgerAuditHead.seq);
     const paired =
+      ledgerProvesPrincipal &&
       ledgerAuditHead &&
       ledgerAuditHead.seq > 0 &&
       prefix &&
-      verifyLedgerAtHead(prefix, ledgerAuditHead).ok &&
-      [...verified.values()].some(
-        ({ statement, seq }) =>
-          seq <= ledgerAuditHead.seq && localKeys.some(({ kid }) => kid === statement.key),
-      );
+      verifyLedgerAtHead(prefix, ledgerAuditHead).ok;
     if ((!this.loadedFresh || entries.length > 0) && !paired) {
       let proven = false;
       for (const entry of Object.values(this.state.outbox)) {
@@ -2144,6 +2159,10 @@ export class AgentRuntime {
           );
         proven = true;
       }
+      if (!proven && ledgerOmitsParty)
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
+        );
       if (!proven)
         throw new Error(
           `Cannot open the runtime for ${actor}: the saved state has no proof of its principal`,
@@ -3455,11 +3474,13 @@ export class AgentRuntime {
       }
       if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
         return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
+      if (hold.verifiedKey) await this.trust.pinApprovedActor(hold.verifiedKey);
       this.state.trustPins.push({
         kid: hold.kid,
         party: hold.party,
         purpose: hold.purpose,
         expiresAt: hold.expiresAt,
+        ...(hold.verifiedKey ? { verifiedKey: hold.verifiedKey } : {}),
       });
       this.record({
         type: "trust-pinned",
@@ -6345,6 +6366,9 @@ export class AgentRuntime {
           party,
           purpose: typeof purpose === "string" ? purpose : "",
           expiresAt: msg.expiresAt,
+          ...(checked.fetchedKey && {
+            verifiedKey: copyData({ ...checked.fetchedKey, validFrom: checked.verification.at }),
+          }),
         };
         this.state.trustHolds[requestId] = hold;
         const trustRule = "The sender's key is in no own list accepted for this purpose.";
@@ -6995,6 +7019,25 @@ export class AgentRuntime {
     );
   }
 
+  private acknowledgesAcceptance(
+    message: AnyMessage,
+    conv: ConversationState,
+    acceptance: Iri,
+  ): boolean {
+    return (
+      conv.agreement !== undefined &&
+      conv.peer.actor !== undefined &&
+      message.from.actor === conv.peer.actor &&
+      (!conv.peer.party || message.from.onBehalfOf === conv.peer.party) &&
+      (message.inReplyTo === acceptance ||
+        ("ref" in message.body &&
+          (message.body.ref === acceptance || message.body.ref === conv.agreement)) ||
+        ((message.kind === "invoke" || message.kind === "deliver") &&
+          message.body.basis.kind === "agreement" &&
+          message.body.basis.agreement === conv.agreement))
+    );
+  }
+
   private async dispatch(msg: AnyMessage): Promise<{
     disposition: Disposition;
     outbound: OutboundMessage[];
@@ -7073,12 +7116,29 @@ export class AgentRuntime {
       created = true;
     }
 
-    if (withdrawal && this.offerLapsed(msg.body.ref))
-      this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
-        conversation: conv.id,
-      });
     const agreement =
       withdrawal && conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const sentAcceptIndex = conv.agreement
+      ? conv.history.findLastIndex(
+          ({ kind, direction }) => kind === "accept" && direction === "out",
+        )
+      : -1;
+    const sentAccept = conv.history[sentAcceptIndex];
+    const conversation = conv;
+    const acknowledged =
+      withdrawal &&
+      sentAccept &&
+      (conv.peerAcknowledgedAgreement === conv.agreement ||
+        conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
+          const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
+          return (
+            reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
+          );
+        }));
+    if (acknowledged)
+      this.reject("protocol-violation", "the offeror already acknowledged the acceptance", {
+        conversation: conv.id,
+      });
     const crossing =
       agreement?.offeror.actor === msg.from.actor &&
       agreement?.acceptor.actor === this.identity.actor
@@ -7086,16 +7146,22 @@ export class AgentRuntime {
         : undefined;
     // An acceptance with only the offeror's credential proof can leave a provisional
     // conversation without an installed agreement. The withdrawal still closes it.
-    const sentAccept =
-      withdrawal && conv.agreement && !agreement
-        ? conv.history.findLast(({ kind, direction }) => kind === "accept" && direction === "out")
-        : undefined;
-    const retainedAccept = sentAccept ? this.retainedMessageViews.get(sentAccept.id) : undefined;
+    const retainedAccept =
+      sentAccept && !agreement ? this.retainedMessageViews.get(sentAccept.id) : undefined;
     const withdrawalAgreement =
       crossing ??
       (retainedAccept?.kind === "accept" && retainedAccept.body.agreement === conv.agreement
         ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
         : undefined);
+    if (
+      withdrawal &&
+      (withdrawalAgreement?.offer !== msg.body.ref ||
+        withdrawalAgreement.termsDigest !== msg.body.termsDigest) &&
+      this.offerLapsed(msg.body.ref)
+    )
+      this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
+        conversation: conv.id,
+      });
     const next = transition(
       conv,
       {
@@ -7139,8 +7205,12 @@ export class AgentRuntime {
       }
       this.reject(next.reason, next.detail, { conversation: conv.id });
     }
-    if (peerNotice) return this.onClosed(next.state, msg, crossing);
-    conv = this.saveConversation(next.state);
+    const nextState =
+      sentAccept && this.acknowledgesAcceptance(msg, conv, sentAccept.id)
+        ? { ...next.state, peerAcknowledgedAgreement: conv.agreement }
+        : next.state;
+    if (peerNotice) return this.onClosed(nextState, msg, crossing);
+    conv = this.saveConversation(nextState);
     const declaredPurpose =
       msg.kind === "invoke"
         ? msg.body.purpose
