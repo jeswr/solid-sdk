@@ -9,7 +9,7 @@
 // AUTHORED-BY Claude Opus 5.5 (demo fixtures)
 import { type Money, money } from "@jeswr/agent-consent";
 import {
-  AgentRuntime,
+  type AgentRuntime,
   BALANCE_OP,
   BASELINE,
   BalanceRequestHandler,
@@ -68,7 +68,7 @@ import {
 } from "jose";
 import { AGENT_NAME, PRINCIPAL } from "../presentation.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
-import { type EngineSnapshot, RuntimeCursor, runtimeStores } from "./persist.js";
+import { type EngineSnapshot, runtimeCursor } from "./persist.js";
 
 export interface Store {
   readonly id: string;
@@ -450,11 +450,10 @@ export async function createWorld(
       const checkpoint = saved?.runtimes[party.id];
       if (saved && (!checkpoint || !!checkpoint.ownerKey !== (party.id !== SAM)))
         throw new Error("Missing runtime or counterparty key");
-      const { state, ledger } = await runtimeStores(checkpoint);
       return {
         ...party,
         checkpoint,
-        cursor: new RuntimeCursor(state, ledger, !!checkpoint),
+        cursor: await runtimeCursor(checkpoint),
         actorKey: checkpoint?.actorKey ?? (await newKey()),
         ownerKey: checkpoint?.ownerKey ?? (party.id === SAM ? undefined : await newKey()),
       };
@@ -675,9 +674,10 @@ export async function createWorld(
     validUntil: mandate.validUntil,
     issuedAt,
   });
-  let currentMandate = saved?.runtimes[SAM]?.mandate
+  const savedShopperMandate = saved?.runtimes[SAM]?.mandate
     ? decodeJwt<OwnerMandate>(saved.runtimes[SAM].mandate)
     : undefined;
+  let currentMandate = savedShopperMandate;
   const settlement = new RdfOrderSuite();
   const paymentLedger = new PaymentLedger();
   paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
@@ -862,9 +862,11 @@ export async function createWorld(
           (ownerKey
             ? await localSign(ownerKey, "awp-representation+jws", representation)
             : undefined);
-        const savedGrant = checkpoint?.entries.findLast(
-          ({ record }) => record.type === "grant" && record.kind === "owner-mandate",
-        );
+        const savedGrant = checkpoint
+          ? cursor.ledger
+              .entries()
+              .findLast(({ record }) => record.type === "grant" && record.kind === "owner-mandate")
+          : undefined;
         if (
           checkpoint &&
           id === SAM &&
@@ -975,7 +977,8 @@ export async function createWorld(
               }
             : {}),
         };
-        const runtime = await AgentRuntime.create({
+        const runtime = await cursor.createRuntime({
+          savedGrant,
           identity: { actor, party: id },
           actorKeys: [actorKey],
           trust,
@@ -992,8 +995,6 @@ export async function createWorld(
             id === PROVIDER ? { ...payment, requiresRepresentation: false } : payment,
             ...(domainHandlers.get(id) ?? []),
           ],
-          store: cursor.state,
-          ledger: cursor.ledger,
           core: { id: "urn:errand:demo-core", version: "0.1", kind: "scripted" },
           settlement,
           gates,
@@ -1004,7 +1005,26 @@ export async function createWorld(
           newId: newUrn,
           effects: effects.get(id) ?? [],
         });
-        const digest = runtime.activeMandateDigest();
+        const { revoked } = runtime.mandateStatus();
+        const revocation =
+          savedGrant &&
+          cursor.ledger
+            .entries()
+            .findLast(
+              ({ record }) =>
+                record.type === "mandate-revoked" &&
+                record.producer !== "core" &&
+                record.mandate === savedGrant.record.id &&
+                record.digest === savedGrant.record.digest,
+            );
+        if (revoked !== !!revocation)
+          throw new Error("The saved mandate revocation does not match the ledger");
+        let digest = runtime.activeMandateDigest();
+        if (revocation && mandateJws) {
+          const mandate = decodeJwt<OwnerMandate>(mandateJws);
+          if (revocation.record.version === mandate.version) digest = digestOf(mandate);
+          if (id === SAM) currentMandate = undefined;
+        }
         if (
           ((ownerKey || mandateJws) && !digest) ||
           (checkpoint && digest !== savedGrant?.record.digest)
@@ -1169,9 +1189,7 @@ export async function createWorld(
     requested: (conversation: string) => requested.get(conversation) ?? [],
     returnedProducts: () => productSearchHandler.returned.splice(0),
     shopper,
-    initialMandate: shopperMandateJws
-      ? (decodeJwt(shopperMandateJws) as OwnerMandate)
-      : freshMandate,
+    initialMandate: savedShopperMandate ?? freshMandate,
     shopperMandateJws,
     shopperRepresentationJws: party(SAM).representationJws,
     shopperState: party(SAM).cursor.state,

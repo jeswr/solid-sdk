@@ -1,9 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+
+const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 /** Pages builds pass a base path; the artifact build is one self-contained file. */
 export function basePath(value = "/"): string {
@@ -33,7 +36,15 @@ function inlineArtifact(): Plugin {
       handler(html, { bundle }) {
         if (!bundle) return html;
         const local = (url: string) => url.replace(/^\.\//, "");
-        return html
+        const hashes = { script: [] as string[], style: [] as string[] };
+        const inline = (tag: keyof typeof hashes, code: string) => {
+          // Hash the escaped text as the HTML parser sees it, with LF line endings.
+          const body = code.replace(/\r\n?/g, "\n");
+          hashes[tag].push(`'sha256-${createHash("sha256").update(body).digest("base64")}'`);
+          return `<${tag}${tag === "script" ? ' type="module"' : ""}>${body}</${tag}>`;
+        };
+        const inlined = html
+          // The single-file artifact keeps the local font fallbacks.
           .replace(
             /^\s*<link [^>]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>\s*$/gm,
             "",
@@ -46,7 +57,7 @@ function inlineArtifact(): Plugin {
             const code = script.code
               .replace(/<\/script/gi, "<\\/script")
               .replace(/<!--/g, "<\\x21--");
-            return `<script type="module">${code}</script>`;
+            return inline("script", code);
           })
           .replace(
             /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"[^>]*>/g,
@@ -59,20 +70,41 @@ function inlineArtifact(): Plugin {
                 typeof style.source === "string"
                   ? style.source
                   : new TextDecoder().decode(style.source);
-              return `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>`;
+              return inline("style", css.replace(/<\/style/gi, "<\\/style"));
             },
           );
+        return inlined.replace(policyMeta, (_meta, source: string) => {
+          let policy = source;
+          for (const tag of ["script", "style"] as const) {
+            const directive = `${tag}-src 'self'`;
+            policy = policy.replace(directive, [directive, ...hashes[tag]].join(" "));
+          }
+          return `<meta http-equiv="Content-Security-Policy" content="${policy}" />`;
+        });
       },
     },
   };
 }
+
+const devHtml: Plugin = {
+  name: "errand-dev-html",
+  // The dev server injects its refresh preamble.
+  transformIndexHtml: {
+    order: "pre",
+    handler: (html) => html.replace(policyMeta, ""),
+  },
+};
 
 export default defineConfig(async ({ mode, command }) => ({
   base:
     mode === "artifact"
       ? "./"
       : basePath(process.env.CLIENT_BASE_PATH || process.env.APP_BASE_PATH),
-  plugins: [react(), ...(mode === "artifact" ? [inlineArtifact()] : [])],
+  plugins: [
+    react(),
+    ...(command === "serve" ? [devHtml] : []),
+    ...(mode === "artifact" ? [inlineArtifact()] : []),
+  ],
   define: {
     ERRAND_BUILD_COMMIT: JSON.stringify(await buildCommit()),
     ERRAND_EXPLORER_ORIGIN: JSON.stringify(
