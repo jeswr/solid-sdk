@@ -8,6 +8,7 @@
  */
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import {
   bookingKey,
   ConventionalBookingAdapter,
@@ -70,7 +71,8 @@ describe("review item 3 — bounded provider responses", () => {
     expect(body.pulls()).toBeLessThanOrEqual(1);
   });
 
-  it("the deadline covers body consumption (a stalled body times out)", async () => {
+  it("the deadline covers body consumption (a stalled body times out)", async (ctx) => {
+    await needs("listen")(ctx);
     const server = createServer((_req, res) => {
       res.writeHead(200, JSON_HEADERS);
       res.write('{"slots": ['); // …and never finishes

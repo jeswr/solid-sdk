@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 import { AuditWriter, loadTrace, MemoryLedger, PodMirror } from "@jeswr/agent-audit";
 import type { BridgeMessage, ChannelBinding } from "@jeswr/agent-channels";
 import {
@@ -32,6 +33,11 @@ import { createMemoryState, createTestMemory } from "../src/testing.js";
 import { testRecordPort } from "../test/record-port.js";
 import { d2Rule, runD2AuditCli } from "./d2-audit.js";
 import { startD2Css } from "./test/css.js";
+
+// The executor decodes the signed payload (free text needs an owner approval), so the
+// synthetic carrier is a decodable JWS of the message; nothing here checks its signature.
+const syntheticJws = (payload: unknown) =>
+  `${Buffer.from('{"alg":"EdDSA"}').toString("base64url")}.${Buffer.from(canonicalJson(payload)).toString("base64url")}.c3ludGhldGlj`;
 
 const AT = "2026-11-01T12:00:00.000Z";
 const UNTIL = "2026-11-01T23:00:00.000Z";
@@ -267,9 +273,8 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
         },
       } satisfies Pick<ChannelBinding, "id" | "ingest">,
     }));
-    const render = (proposal: OutboxEntry["proposal"]): OutboxEntry["renderable"] => ({
-      compactJws: "synthetic.fixture.carrier",
-      message: {
+    const render = (proposal: OutboxEntry["proposal"]): OutboxEntry["renderable"] => {
+      const message: OutboxEntry["renderable"]["message"] = {
         profile: "urn:d2:profile",
         configuration: "urn:d2:config",
         id: proposal.id,
@@ -283,8 +288,9 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
           input: { intent: wireIntent(proposal.intent), account: account.id },
           basis: { kind: "public" },
         },
-      },
-    });
+      };
+      return { compactJws: syntheticJws(message), message };
+    };
     const daemon = createDaemon({
       gate: {
         ...testRecordPort(agent, owner),
@@ -296,13 +302,15 @@ it("D-2: hostile email/A2A can propose; Transfer and cumulative spending remain 
         },
       },
       accounts,
+      bindings: { fixture: binding },
       workspace,
       ...state,
       ownerWebId: owner,
       agentWebId: agent,
       executor,
       gateway,
-      proposerImplementation: { id: "urn:d2:scripted-proposer", version: "1", kind: "program" },
+      // This host gate is pre-opened, so it cannot sign a Proposer declaration; the daemon
+      // refuses one rather than drop it silently (sst-ans.103).
       now: () => Date.parse(AT),
       notifications: {
         subscribe: async () => {

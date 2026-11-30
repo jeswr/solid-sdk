@@ -329,8 +329,6 @@ Nothing in those days needs a more capable language model. Those days need regis
 
 Web sources cited in the text as [S1], [S2] and so on.
 
-[S1], [S2] and so on, numbered in order of first citation. The numbered references are in the article. A mark of the form `` is a detail for the authors to confirm.*
-
 [S1] OpenAI. Introducing dots. 29 September 2026. Accessed 17 October 2026.
 
 [S2] Veiga, A. Meta Q3 Revenue Tops Estimates and Zuckerberg Says Muse Accounts Have Topped 10 Million. Associated Press, 21 October 2026. Accessed 25 October 2026.
