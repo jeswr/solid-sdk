@@ -67,7 +67,9 @@ three more parts were missing:
   and covers the exact bytes, whatever the carriage. A changed draft for the same proposal is
   `proposal-conflict`. A second proposal answering the same request is refused by the runtime
   (`protocol-violation`). An entry whose signed bytes changed after approval is refused by the
-  executor.
+  executor. Correction (review round 1): as first written, the approval was required only when
+  the executor mandate's decision for the action was `confirm-required`; the executor now
+  requires it for every model-authored payload. See "Review round 1".
 
 ### Tests (`test/prose-reply.test.ts`, 19; all fail on the baseline sources)
 
@@ -219,11 +221,57 @@ All commands used `PATH=/opt/node24/bin:$PATH` and `NODE_OPTIONS=--max-old-space
    `awp:ContentPart` shape) and `authorship`. Today the shipped bindings refuse a prose payload;
    the daemon tests use a content-capable stand-in for the direct carriage. The gate's
    `releasedMessage` check can then move into the shared schema.
-3. **Preview size:** the summary and the wire preview both carry the text, so with the 16,384
+3. **Preview size (fixed in review round 1):** the summary and the wire preview both carry the text, so with the 16,384
    character preview limit, a long reply (roughly over 7 KB on the direct carriage) is refused
    with `preview-mismatch`. Text with invisible or layout characters is refused the same way.
-   Both directions are safe.
+   That refusal came after signing and burned the request; round 1 moves both checks before
+   signing.
 4. **Approval documents:** the host must supply an approval store that also returns the signed
    document. Composition of the real pod-backed store (reading `agent/approvals/`) is left to the
    host, as it already is for the executor.
 5. Settlement runs on the 30-second maintenance pass, not on each approval-change notification.
+
+## Review round 1
+
+Reviews: `reviews/60-80f-claude-review-1.md` and `reviews/60-80f-gpt-review-1.md` (both FAIL).
+Before the fixes, base PR #740's round-1 fixes were merged (ea63fdce) and the executor dist was
+rebuilt. Every fix has a test that fails on the code before it (checked by restoring the earlier
+source and running the new tests), except where the table says the test is new coverage.
+
+| Finding (severity) | Fix | Test (fails before the fix?) | Commit |
+| --- | --- | --- | --- |
+| A verified denial was ignored once an approval was consumed (high / medium) | `settle` looks for a verified denial of the exact terms first, in every state, before any retry. The denied record keeps every consumed approval and the denial. | `lets a verified denial win over an approval consumed by a failed attempt` (yes) | 1432eb57 |
+| Prose approval optional at dispatch (high / medium) | The executor treats a signed payload with `authorship` or `content`, or one it cannot decode, as `confirm-required`, whatever the mandate grants. The README claim is corrected. | executor `decision.test.ts`: `model-written free text (authorship / content)` and `an undecodable signed payload` (yes, 3); daemon `still waits for an owner approval of the exact text when the mandate sends autonomously` (yes, against the earlier executor dist) | b81e4205, cfc7b99b |
+| Stuck `settling` record (medium / low) | A settling record retries its consumed approval while it is verified (`approveRemember` is idempotent: it completes a created or promoted target). Otherwise it needs a fresh, unconsumed approval of the same terms. Consumed identities are kept. Deterministic memory errors stay per record. | `completes a promotion interrupted after create / write / delete / commit under the same approval` (new coverage, 4) and `reconciles ... with fresh authority once the approval expired` (yes, 4). Each injects a failure right after that durable write. | 1432eb57 |
+| A sealed reply passed `verifyOwn` after unpinning (medium) | `verifyOwn` rechecks a prose payload's signed `to` against the conversation's peer and its current pin. | `refuses to dispatch a sealed reply once the operator unpins the peer` (yes): project, approve, unpin, reopen, dispatch | 3b69b147 |
+| Preview bounds enforced only after signing (medium / low) | Before `sendMessage`, the gate builds the summary and runs `composeApprovalPreview` on it (characters), and refuses text whose worst case (summary plus two more JSON copies of the text plus a 4,096-character reserve) exceeds the 16,384-character record limit. No receipt is written. | `refuses text with a line separator / a zero-width character / a preview over the proposal record limit before signing and keeps the request answerable` (yes, 3); `keeps the gate's preview limit equal to the proposal record limit` | 3b69b147 |
+| Halt during settlement missed (medium / low) | `settle({ proceed })` checks the fence for each record right before `approveRemember`; a false or throwing fence gives `stopped`. The daemon passes a fresh `executor.status()` read. | `stops before writing when the agent is halted during approval lookup` (yes); daemon `settles staged memory approvals under the lease with a per-record stop fence` (yes) | 1432eb57 |
+| One bad record fenced all outbound effects (low) | Records are read one by one; an unreadable or renamed record is `invalid` (quarantined, not listed as pending) and the rest settle. A local write failure is `state-write-failed` for that record. The daemon no longer fails the pass on memory outcomes, even an unreadable directory; it logs a body-free count. The global fence is not kept. | `quarantines a tampered record and still settles the others` (yes); daemon `isolates memory approval faults from outbound effects and logs only counts` (yes) | 1432eb57 |
+| Vacuous foreign-signer test (low) | The test now has the store report the foreign-signed, well-formed document as verified, so the daemon pairs it and memory's own verification refuses it. | `writes nothing for an approval signed by a key the owner does not control` (new coverage: memory already refused it) | 1432eb57 |
+| No test for another conversation or for the restart index (low) | Tests added; the redundant restart test was replaced. | `refuses a reply to a request the gate admitted in another conversation`, `rebuilds the admission index on restart from confirmed verdicts only` (new coverage: the code already refused) | 3b69b147 |
+| No end-to-end prose flow (medium) | Kept blocked on sst-ans.293 (engine, needs Jesse) and sst-ans.294 (message schema). The operation is off unless the host supplies `outbound.reply`; no shipped composition does. README and SKILL say so. | `leaves free-text replies off unless the host configures the reply operation` | 3b69b147, this commit |
+
+Notes.
+
+- Two daemon fixtures (`test/polling-executor.test.ts`, `demos/d2-spending-limits.test.ts`)
+  used placeholder carrier strings that are not JWS. Under the executor's fail-closed rule they
+  would need an approval, so they now carry a decodable JWS of the same message. Their
+  assertions are unchanged (cfc7b99b).
+- A denial that arrives after `approveRemember` finished on the pod but before the local
+  `approved` record was written is recorded as `denied`, while the fact stays in memory with
+  valid owner evidence for the earlier approval. The daemon cannot tell this case from an
+  unwritten one without reading memory; it never writes after the denial.
+- When a settling promotion is completed with a fresh approval, memory's evidence file names
+  the fresh approval; the local record keeps both.
+
+Verification (`PATH=/opt/node24/bin:$PATH`, `NODE_OPTIONS=--max-old-space-size=3072`, one
+vitest process at a time, `--maxWorkers=2`):
+
+| Command | Result |
+| --- | --- |
+| `pnpm -w exec tsc -p packages/agent-executor/tsconfig.json` and `... tsconfig.test.json` | Passed (dist rebuilt). |
+| `pnpm -w exec tsc -p apps/agent-daemon/tsconfig.json` and `... tsconfig.test.json` | Passed. |
+| `pnpm exec biome check apps/agent-daemon packages/agent-executor` | Passed, 81 files. |
+| `pnpm -w exec vitest run --root packages/agent-executor --maxWorkers=2` | 13 files, 619 passed; coverage thresholds met. |
+| `pnpm -w exec vitest run --root packages/agent-audit --maxWorkers=2` (executor dependent) | 11 files, 205 passed. |
+| `pnpm -w exec vitest run --root apps/agent-daemon --maxWorkers=2` | 22 files, 433 passed, 0 failed, 0 skipped. |
