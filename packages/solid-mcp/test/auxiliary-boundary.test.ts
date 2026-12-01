@@ -16,6 +16,7 @@ const TARGETS = [
   `${ROOT}agent/`,
   `${ROOT}agent/context/`,
   `${ROOT}agent/memory/`,
+  `${ROOT}agent/memory/health/`,
   `${ROOT}agent/accounts/`,
   `${ROOT}profile/`,
   `${ROOT}profile/card`,
@@ -94,6 +95,8 @@ describe.each(["portable", "fetch"])("advertised auxiliary boundary: %s", (adapt
     ["agent/context/", "acl", "policies/context"],
     ["agent/memory/", "describedby", "policies/memory.acr"],
     ["agent/accounts/", "describedby", "policies/accounts?ext=acr"],
+    ["agent/memory/health/", "acl", "policies/health-rules"],
+    ["agent/memory/health/", "describedby", "meta/health.acr"],
     ["agent/", "acl", "policies/agent.acr"],
     ["agent/", "acl", "policies/agent?ext=acr"],
     ["profile/", "acl", "policies/profile-parent"],
@@ -130,6 +133,13 @@ describe.each(["portable", "fetch"])("advertised auxiliary boundary: %s", (adapt
     const acr = `${ROOT}POLICIES/%2561GENT-RULES.TTL/`;
     f.metadata.set(`${ROOT}agent/`, { acr: [acr], auxiliaryResources: [acr] });
     await refused(f, `${ROOT}policies/agent-rules.ttl`);
+  });
+
+  it("protects the health container's own ACP association", async () => {
+    const f = fixture(adapter);
+    const acr = `${ROOT}policies/health-control`;
+    f.metadata.set(`${ROOT}agent/memory/health/`, { acr: [acr], auxiliaryResources: [acr] });
+    await refused(f, acr);
   });
 
   it("fetches shared ancestors once per mutation and never consults an unrelated sibling's ACL", async () => {
