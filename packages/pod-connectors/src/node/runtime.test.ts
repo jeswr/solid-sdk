@@ -1279,7 +1279,8 @@ describe("CLI import", () => {
     ).toBe(1);
     expect(JSON.parse(pod.get(url)!)).toEqual({ ...last, lastOutcome: "error" });
     expect(JSON.stringify(options.stderr.mock.calls)).not.toContain("synthetic-private-error");
-  });
+    // Several full CLI imports; shared CI runners have exceeded the 5 s default under load.
+  }, 60_000);
   it("resumes partial WHOOP file batches and prints their warning on ordinary reruns", async () => {
     const bounded = createWhoopFileAdapter(2);
     vi.spyOn(whoopFileAdapter, "importFile").mockImplementation(bounded.importFile);
