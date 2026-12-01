@@ -401,3 +401,34 @@ New:
 - `git diff --check` passed and the conflict-marker scan found no matches.
   The lead still needs to stage the 12 resolutions and the report, then
   commit the merge.
+
+## Merge main #758 (60-38g)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g) -->
+
+- Merged main’s split decoding and verification, restore cache, and all three
+  cache budgets with #745’s receipt-time key resolution for JSON-LD and legacy
+  compact JWS proofs. Both checkpoint restore paths pass the runtime clock.
+- Kept one cache entry per proof. A cache hit resolves the pinned actor key at
+  the requesting runtime’s receipt time and compares the full pin. A missing or
+  changed pin triggers fresh verification with that runtime’s trust store. This
+  preserves shared verification for equivalent pins and keeps the same budget
+  accounting across runtimes.
+- Extended the wire test to verify one signature for callers with equivalent
+  historical pins and to reject the same cached proof for a receipt at the
+  revocation boundary. The test also checks the no-receipt fallback after
+  revocation, trust-role isolation, and independent datasets.
+
+### Verification
+
+- Reference TypeScript compilation, generated-file copy, typecheck, and lint
+  passed. The RDF pipeline reported zero failures.
+- The 23-file reference run with one worker and a 3 GB heap passed 22 files,
+  including the wire regression and cache budget test. The worker ran out of
+  heap in `state-file-format.test.ts`, leaving 22 cases unfinished. All 43
+  tests in that file passed on an isolated rerun with one worker and a 6 GB
+  heap, covering every case in the requested reference set across both runs.
+- Agent-chat typecheck and lint passed. All 22 engine tests passed with one
+  worker and a 3 GB heap. Both linters reported existing diagnostics.
+- The agent-layer guard and `git diff --check` passed. The two resolved files
+  are free of conflict markers. Staging and the merge commit remain with the lead.

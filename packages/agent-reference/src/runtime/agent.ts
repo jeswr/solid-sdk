@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
@@ -291,7 +292,11 @@ import {
   verifyPaymentProofs,
   withPaymentOffer,
 } from "../wire/payment.js";
-import { encodeMessageProof, verifyRecordedMessage } from "../wire/recorded-message.js";
+import {
+  encodeMessageProof,
+  type RecordedMessageRestore,
+  verifyRecordedMessage,
+} from "../wire/recorded-message.js";
 import { receiveCarriage } from "./carriage-gate.js";
 
 import { DutyExecutor, type DutyRule, deadlineMissed, dutyRuleSchema } from "./duties.js";
@@ -1382,7 +1387,11 @@ export class AgentRuntime {
     return metadata;
   }
 
-  static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
+  // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+  static async create(
+    options: AgentRuntimeOptions,
+    recordedMessages?: RecordedMessageRestore,
+  ): Promise<AgentRuntime> {
     const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
@@ -1458,7 +1467,15 @@ export class AgentRuntime {
     await rt.loadInitialMandate(deferRecords);
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
-        const message = await inspectMessagePacket(entry.wire);
+        const record = rt.state.recordMessages[entry.id];
+        const message = await (recordedMessages
+          ? recordedMessages.inspectOutgoing(
+              entry.wire,
+              record?.direction === "out" ? record.jws : undefined,
+              rt.trust,
+              rt.now(),
+            )
+          : inspectMessagePacket(entry.wire));
         if (message) rt.inbound.stageCredentials(message)();
       }
     for (const agreement of Object.values(rt.state.agreements)) {
@@ -1471,7 +1488,9 @@ export class AgentRuntime {
     }
     let legacyDecisions: ReturnType<AgentRuntime["legacyCredentialDecisions"]> | undefined;
     for (const [id, record] of Object.entries(rt.state.recordMessages)) {
-      const read = await verifyRecordedMessage(record.jws, rt.trust, rt.now());
+      const read = await (recordedMessages
+        ? recordedMessages.read(record.jws, rt.trust, rt.now())
+        : verifyRecordedMessage(record.jws, rt.trust, rt.now()));
       if (!read) continue;
       rt.retainedMessageViews.set(id, read.message);
       const remember = rt.inbound.stageCredentials(read.message);
