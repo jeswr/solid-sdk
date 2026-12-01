@@ -1,14 +1,20 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import type { AnyMessage } from "../src/core/types.js";
+import type { ActionIntent, AnyMessage, AuthorisationDecision } from "../src/core/types.js";
 import { GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
+import { actionDigest } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { FictionalDeliberationPlatform } from "../src/standins/deliberation.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import type { TraceEventInput } from "../src/trace/types.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 async function fixture() {
   const [platform, proposer, peer, sam, lender] = await Promise.all([
@@ -135,9 +141,34 @@ it("rejects an agent signing as a person, a changed definition and approval for 
   await expect(f.service.record(changed, f.accepted, f.approvals)).rejects.toThrow(/scope/);
 });
 
-it("rechecks term approval at the message boundary even when a generic action approval is supplied", async () => {
+it.each([
+  { description: "missing term approvals", approvals: false, blocked: false },
+  { description: "term approvals at a blocked platform", approvals: true, blocked: true },
+  { description: "term approvals at an accepted platform", approvals: true, blocked: false },
+  { description: "valid term approvals without a block policy", approvals: true, noPolicy: true },
+  {
+    description: "valid term approvals with no platform identity",
+    approvals: true,
+    invalidPlatform: "missing",
+  },
+  {
+    description: "valid term approvals with a relative platform identity",
+    approvals: true,
+    invalidPlatform: "unknown",
+  },
+  {
+    description: "valid term approvals with a malformed platform identity",
+    approvals: true,
+    invalidPlatform: "https://",
+  },
+  {
+    description: "valid term approvals with an invalid percent escape in the platform identity",
+    approvals: true,
+    invalidPlatform: "https://platform.example/%GG",
+  },
+])("checks $description before accepting a term or disclosing data", async (test) => {
   const f = await fixture();
-  await f.service.record(f.signed, f.accepted, []);
+  await f.service.record(f.signed, f.accepted, test.approvals ? f.approvals : []);
   const offered = {
     evidenceRequest: [
       {
@@ -147,18 +178,43 @@ it("rechecks term approval at the message boundary even when a generic action ap
     ],
   };
   const operation = f.service.settings.operation;
+  const platform = f.service.identity;
+  const actor = "urn:agent:sam";
+  const owner = "urn:sam";
+  const at = "2026-11-13T09:00:00Z";
+  const events: TraceEventInput[] = [];
+  const negotiatedMeaning = {
+    operation,
+    term: f.proposal.term,
+    platform: test.invalidPlatform ?? platform,
+    approved: (
+      exchange: string,
+      principal: string | undefined,
+      peer: string | undefined,
+      at: string,
+    ) => f.service.approved(exchange, principal, peer, at, f.trust, actor),
+  };
+  // JavaScript hosts upgrading from the previous shape can omit the required field.
+  if (test.invalidPlatform === "missing") Reflect.deleteProperty(negotiatedMeaning, "platform");
   const gate = new OutboundGate({
-    identity: { actor: "urn:agent:sam", party: "urn:sam" },
-    now: () => "2026-11-13T09:00:00Z",
+    identity: { actor, party: owner },
+    now: () => at,
     mandate: () => undefined,
     gate: {
       configuration: BASELINE,
-      negotiatedMeaning: {
-        operation,
-        term: f.proposal.term,
-        approved: (exchange, principal, peer, at) =>
-          f.service.approved(exchange, principal, peer, at, f.trust, "urn:agent:sam"),
-      },
+      name: String,
+      ...(!test.noPolicy
+        ? {
+            resolver: new TrustResolver({
+              principal: "Sam",
+              name: String,
+              trust: f.trust,
+              ownList: test.blocked ? [{ party: platform, tasks: [], block: true }] : [],
+            }),
+          }
+        : {}),
+      sink: { agent: owner, emit: (event) => events.push(event) },
+      negotiatedMeaning,
     },
     memory: new GateMemory(),
     isReplyTo: () => true,
@@ -180,8 +236,69 @@ it("rechecks term approval at the message boundary even when a generic action ap
       termsDigest: digestOf(offered),
     },
   } as AnyMessage;
-  expect(gate.checkMessage(message, { operation, approved: true })).toMatchObject({
-    outcome: "ask-principal",
-    reason: "approval-required",
-  });
+  const intent: ActionIntent = {
+    action: "distribute",
+    operation,
+    conversation: f.proposal.exchange,
+    target: "urn:requested-income-evidence",
+    recipient: "urn:lender",
+    parameters: { termsDigest: digestOf(offered) },
+  };
+  const decision: AuthorisationDecision = {
+    action: intent,
+    actionDigest: actionDigest(intent),
+    type: "authorisation-decision",
+    decider: actor,
+    at,
+    policy: { id: "urn:mandate", digest: "sha-256:test", evaluator: "test" },
+    outcome: "permit",
+    reason: "within-mandate",
+  };
+  for (const run of [
+    () => gate.checkMessage(message, { operation, approved: true }),
+    () => gate.release(intent, decision),
+  ]) {
+    events.length = 0;
+    const result = run();
+    if (test.blocked) {
+      expect(result.outcome).toBe("stop");
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          check: "disclosure",
+          verdict: "fail",
+          reason: "source-not-authoritative",
+          resolution: {
+            question: expect.stringContaining(platform),
+            path: [{ at: "Sam's own list", kind: "own-list", says: `${platform} is blocked.` }],
+            answer: "Blocked.",
+          },
+        }),
+      );
+    } else if (test.noPolicy || test.invalidPlatform) {
+      expect(result.outcome).toBe("stop");
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          check: "disclosure",
+          verdict: "fail",
+          reason: "source-not-authoritative",
+          caption: expect.stringContaining(
+            test.noPolicy ? "own-list policy is unavailable" : "absolute IRI",
+          ),
+        }),
+      );
+    } else if (test.approvals) {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          check: "disclosure",
+          verdict: "pass",
+          caption: expect.stringContaining("principals approved this exact definition"),
+        }),
+      );
+    } else {
+      expect(result.outcome).toBe("ask-principal");
+      expect(events).toContainEqual(
+        expect.objectContaining({ check: "disclosure", reason: "approval-required" }),
+      );
+    }
+  }
 });

@@ -1,7 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -68,6 +71,8 @@ export interface ConversationState {
     readonly round: number;
   };
   readonly agreement?: Iri;
+  /** The offeror sent a signed acknowledgement of our outgoing acceptance. */
+  readonly peerAcknowledgedAgreement?: Iri;
   readonly invocation?: Iri;
   readonly challenge?: {
     readonly id: Iri;
@@ -110,6 +115,8 @@ export type ConversationEvent =
       readonly direction: "in" | "out";
       readonly message: AnyMessage;
       readonly at: string;
+      /** Local agreement formed by our outgoing acceptance, if a withdrawal arrives. */
+      readonly withdrawalAgreement?: { readonly offer: Iri; readonly termsDigest: string };
       /** Local operation obligation, never taken from the peer's message. */
       readonly agreementDelivery?: "offeror" | "acceptor";
     }
@@ -191,10 +198,31 @@ export function transition(
 
   const { direction, message, at } = event;
   const by: Side = direction === "out" ? "self" : "peer";
-  if (isTerminal(state.phase)) {
+  const withdrawal = message.kind === "refuse" && message.body.termsDigest !== undefined;
+  const crossing =
+    withdrawal &&
+    direction === "in" &&
+    state.agreement !== undefined &&
+    event.withdrawalAgreement?.offer === message.body.ref &&
+    event.withdrawalAgreement.termsDigest === message.body.termsDigest;
+  if (withdrawal && !crossing) {
+    const open = state.openProposal;
+    if (
+      (state.phase !== "negotiating" && state.phase !== "awaiting-approval") ||
+      !open ||
+      open.id !== message.body.ref ||
+      open.by !== by ||
+      open.termsDigest !== message.body.termsDigest
+    )
+      return fail(
+        "protocol-violation",
+        "a withdrawal must name the sender's own open offer and its terms digest",
+      );
+  }
+  if (isTerminal(state.phase) && !crossing) {
     return fail("conversation-closed", `conversation is ${state.phase}`);
   }
-  if (state.messageCount + 1 > limits.maxMessagesPerConversation) {
+  if (!crossing && state.messageCount + 1 > limits.maxMessagesPerConversation) {
     return fail("protocol-violation", "message limit for conversation reached");
   }
   // A peer that does not accept our configuration can only say so under one of its own;
@@ -358,7 +386,26 @@ export function transition(
       if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
         return fail("protocol-violation", `nothing to refuse in ${phase}`);
       }
-      // CORE-M-12 binds a received closing notice to an outbound message in this conversation.
+      if (withdrawal) {
+        const { openProposal: _withdrawn, agreement, requests, ...rest } = base;
+        const remaining =
+          requests &&
+          Object.fromEntries(
+            Object.entries(requests).filter(
+              ([, request]) =>
+                request.basis.kind !== "agreement" || request.basis.agreement !== agreement,
+            ),
+          );
+        next = {
+          ...rest,
+          ...(remaining ? { requests: remaining } : {}),
+          phase: "refused",
+          closedReason: message.body.reason,
+        };
+        break;
+      }
+      // CORE-M-12 binds a received closing notice to an outbound message in this conversation;
+      // a withdrawal (above) may instead name the sender's own open offer.
       if (
         direction === "in" &&
         !state.history.some(({ id, direction }) => id === message.body.ref && direction === "out")
