@@ -106,6 +106,8 @@ export function createMemoryPod(): MemoryPod {
 
       if (method === "GET" || method === "HEAD") {
         const links = `<${url}.acl>; rel="acl"`;
+        // A WAC server (CSS) always reports the requester's permissions.
+        const wacAllow = 'user="read write append control",public=""';
         if (url === ROOT_ACL && !existing)
           return new Response(method === "HEAD" ? null : await fixtureOwnerAcl(), {
             headers: { "content-type": "text/turtle", etag: '"owner-acl"' },
@@ -115,6 +117,7 @@ export function createMemoryPod(): MemoryPod {
             headers: {
               "content-type": "text/turtle",
               etag: '"root"',
+              "wac-allow": wacAllow,
               link: `${links}, <${NS.LDP}BasicContainer>; rel="type", <http://www.w3.org/ns/pim/space#Storage>; rel="type"`,
             },
           });
@@ -125,6 +128,7 @@ export function createMemoryPod(): MemoryPod {
             headers: {
               "content-type": existing.contentType,
               etag: `"v${existing.version}"`,
+              "wac-allow": wacAllow,
               link: links,
             },
           });
@@ -136,7 +140,12 @@ export function createMemoryPod(): MemoryPod {
           if (listing) {
             return new Response(method === "HEAD" ? null : listing, {
               status: 200,
-              headers: { "content-type": "text/turtle", etag: '"container"', link: links },
+              headers: {
+                "content-type": "text/turtle",
+                etag: '"container"',
+                "wac-allow": wacAllow,
+                link: links,
+              },
             });
           }
         }

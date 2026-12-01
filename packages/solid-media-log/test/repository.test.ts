@@ -793,6 +793,8 @@ it.each([
       return new Response(null, {
         headers: {
           Link: `<${url}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type"${url === root ? ', <http://www.w3.org/ns/pim/space#Storage>; rel="type"' : ""}`,
+          // A WAC server (CSS) always reports the requester's permissions.
+          "WAC-Allow": 'user="read write append control",public=""',
         },
       });
     }
