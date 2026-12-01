@@ -1,36 +1,44 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { loadSigningKey, type SigningKey } from "@jeswr/agent-reference/mechanisms/jws";
 import { signApproval } from "@jeswr/agent-reference/mechanisms/mandate";
-import { randomUUID } from "crypto";
 import { parseArgs } from "util";
 import {
-  type ApprovalRequest,
+  answerId,
   approvalRequest,
   approvalsDirectory,
   listRequests,
+  loadGateKey,
+  printable,
+  type VerifiedRequest,
   writeAnswer,
 } from "./approvals.js";
 import { readLocal } from "./files.js";
 
 const answerLifetimeMs = 5 * 60_000;
-const usage = `answerable-approve --approvals DIR list
-answerable-approve --approvals DIR --key FILE approve|deny REQUEST_ID`;
+const usage = `answerable-approve --approvals DIR --gate-key FILE list
+answerable-approve --approvals DIR --gate-key FILE --key FILE [--request-hash HASH] approve|deny REQUEST_ID`;
 
 export async function loadPrincipalKey(keyPath: string): Promise<SigningKey> {
   const { jwk, alg } = JSON.parse(readLocal(keyPath, 16 * 1024, true));
   return loadSigningKey(jwk, alg);
 }
 
+/**
+ * Sign an answer to one verified request. The answer's id names the hash of that exact signed
+ * request, so the gate submits it only while that issuance is the one it presents.
+ */
 export async function answerRequest(
   directory: string,
-  request: ApprovalRequest,
+  verified: VerifiedRequest,
   key: SigningKey,
   decision: "approve" | "deny",
   now = new Date(),
-  id = `urn:uuid:${randomUUID()}`,
+  id = answerId(verified.requestHash),
 ) {
+  const { request } = verified;
   const jws = await signApproval(key, {
     type: "OwnerApproval",
     id,
@@ -56,7 +64,9 @@ export async function approvalCli(args: string[]) {
     allowPositionals: true,
     options: {
       approvals: { type: "string" },
+      "gate-key": { type: "string" },
       key: { type: "string" },
+      "request-hash": { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -64,21 +74,35 @@ export async function approvalCli(args: string[]) {
     console.log(usage);
     return;
   }
-  const directory = approvalsDirectory(values.approvals);
-  if (command === "list" && !id) {
-    for (const request of listRequests(directory))
-      console.log(
-        JSON.stringify(request).replace(
-          /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-          (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-        ),
-      );
-    return;
+  const folder = approvalsDirectory(values.approvals);
+  try {
+    await run(folder.path);
+  } finally {
+    folder.close();
   }
-  if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);
-  const request = approvalRequest(directory, id);
-  if (!request) throw new Error("No such approval request");
-  if (!values.key) throw new Error("Missing --key");
-  await answerRequest(directory, request, await loadPrincipalKey(values.key), command);
-  console.log("Signed answer queued.");
+
+  async function run(directory: string) {
+    if (!values["gate-key"]) throw new Error("Missing --gate-key");
+    // Requests are shown and answered only after the gate's signature over all of their fields
+    // verifies against the gate key the principal pinned at provisioning.
+    const gateKey = await loadGateKey(values["gate-key"]);
+    if (command === "list" && !id) {
+      if (values["request-hash"]) throw new Error(usage);
+      const { requests, skipped } = await listRequests(directory, gateKey);
+      for (const { request, requestHash } of requests)
+        console.log(printable(JSON.stringify({ ...request, requestHash })));
+      for (const { entry, reason } of skipped) console.error(`Skipped ${entry}: ${reason}`);
+      return;
+    }
+    if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);
+    const verified = await approvalRequest(directory, id, gateKey);
+    if (!verified) throw new Error("No such approval request");
+    // With --request-hash the answer is signed only for the exact request that was listed.
+    const expected = values["request-hash"];
+    if (expected !== undefined && expected !== verified.requestHash)
+      throw new Error("The request changed since it was listed; list it again");
+    if (!values.key) throw new Error("Missing --key");
+    await answerRequest(directory, verified, await loadPrincipalKey(values.key), command);
+    console.log("Signed answer queued.");
+  }
 }

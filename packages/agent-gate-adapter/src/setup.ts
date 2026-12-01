@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { scopedUrn } from "@jeswr/agent-reference/core/canonical";
@@ -20,6 +21,8 @@ import {
 import {
   FileLedger,
   LEDGER_GENESIS,
+  type LedgerEntry,
+  type LedgerHead,
   verifyLedgerAtHead,
 } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore, readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
@@ -92,6 +95,9 @@ export function denyAll({
 }
 
 const custodyFile = (directory: string) => join(directory, "custody.json");
+/** Where `init` puts the principal's pinned copy of the gate's public request-signing key. */
+export const gateKeyPath = (ownerDir: string, name: string) =>
+  join(dirname(ownerKeyPath(ownerDir, name)), "gate.public.json");
 
 export function requireSeparatePrincipal(directory: string) {
   const uid = process.getuid?.();
@@ -128,6 +134,9 @@ export async function init(directory: string, ownerDir: string, actor: string, o
   mkdirSync(dir, { mode: 0o700 });
   await saveAgent(dirname(dir), gate, [CONFIG_ED25519], { ownerDir: custody });
   writeLocal(custodyFile(dir), JSON.stringify({ principalUid }));
+  // The principal's pinned copy of the gate key, which verifies the gate's approval requests.
+  const { kid, alg, publicJwk } = gate.actorKey;
+  writeLocal(gateKeyPath(custody, name), JSON.stringify({ kid, alg, publicJwk }), 0o644);
 }
 
 export function gateDirectory(directory: string) {
@@ -200,16 +209,45 @@ export async function installMandate(directory: string, path: string) {
   }
 }
 
+/**
+ * Assess retained rows (oldest first, as stored) against the checkpoint saved with the runtime
+ * state, the way the engine does. The recorded prefix is the physical prefix through the saved
+ * checkpoint row, verified to end at that head; rows after it are an uncommitted tail, never
+ * counted as recorded. `recoverable` holds only when the engine would drop that tail and resume:
+ * a saved checkpoint exists, the prefix verifies, and every tail row is past the checkpoint
+ * (otherwise `FileLedger.recoverUncommittedSuffix` refuses the interleaved rows).
+ */
+export function assessLedger(rows: readonly LedgerEntry[], saved: LedgerHead | undefined) {
+  const head = saved ?? LEDGER_GENESIS;
+  const at = head.seq === 0 ? -1 : rows.findIndex(({ seq }) => seq === head.seq);
+  const prefix = head.seq === 0 ? [] : at < 0 ? rows : rows.slice(0, at + 1);
+  const committed = verifyLedgerAtHead(prefix, head);
+  const tail = head.seq === 0 ? rows : at < 0 ? [] : rows.slice(at + 1);
+  const first = tail[0];
+  const last = tail.at(-1);
+  const uncommitted =
+    first && last
+      ? {
+          rows: tail.length,
+          fromSeq: first.seq,
+          toSeq: last.seq,
+          recoverable:
+            saved !== undefined && committed.ok && tail.every(({ seq }) => seq > head.seq),
+        }
+      : undefined;
+  return { ok: committed.ok && !uncommitted, head, ledger: committed, uncommitted };
+}
+
+/** Verify the gate's record as the engine trusts it. See `assessLedger`. */
 export function ledgerStatus(directory: string) {
-  const state = readRuntimeStateFile(stateFile(directory));
-  const head = state.ledgerAuditHead ?? LEDGER_GENESIS;
+  const saved = readRuntimeStateFile(stateFile(directory)).ledgerAuditHead;
   const ledger = new FileLedger(ledgerFile(directory));
-  const ledgerHead = ledger.head();
-  const rows = ledger.entries();
-  const check = verifyLedgerAtHead(rows, ledgerHead);
-  const committed = verifyLedgerAtHead(
-    rows.filter(({ seq }) => seq <= head.seq),
+  const { ok, head, ledger: check, uncommitted } = assessLedger(ledger.entries(), saved);
+  return {
+    ok,
     head,
-  );
-  return { head, ledgerHead, ledger: check.ok ? committed : check };
+    ledgerHead: ledger.head(),
+    ledger: check,
+    ...(uncommitted ? { uncommitted } : {}),
+  };
 }
