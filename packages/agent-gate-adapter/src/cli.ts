@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { PREQUAL_OP } from "@jeswr/agent-reference/domains/mortgage";
@@ -13,7 +14,7 @@ import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
 import { resolve } from "path";
 import { parseArgs } from "util";
-import { Adapter, approvalPrompts } from "./adapter.js";
+import { Adapter, approvalPrompts, trackCheckpoint } from "./adapter.js";
 import { approvalsDirectory } from "./approvals.js";
 import { peerCarriage } from "./carriage.js";
 import { readLocal } from "./files.js";
@@ -103,7 +104,7 @@ export async function adapterCli(args: string[]) {
       gateDirectory(dir);
       const status = ledgerStatus(dir);
       console.log(JSON.stringify(status));
-      if (!status.ledger.ok) process.exitCode = 1;
+      if (!status.ok) process.exitCode = 1;
       break;
     }
     case "serve":
@@ -116,10 +117,23 @@ export async function adapterCli(args: string[]) {
 
   async function serve() {
     process.umask(0o027);
-    const approvals = approvalsDirectory(values.approvals);
+    const folder = approvalsDirectory(values.approvals);
+    try {
+      if (!folder.pinned)
+        process.stderr.write(
+          "Approvals folder: no open-handle path is available here, so its canonical path is re-resolved on each use\n",
+        );
+      await serveWith(folder.path);
+    } finally {
+      folder.close();
+    }
+  }
+
+  async function serveWith(approvals: string) {
     gateDirectory(dir);
     requireSeparatePrincipal(dir);
     const store = new FileStateStore(stateFile(dir));
+    const tracked = trackCheckpoint(store);
     let runtime: AgentRuntime | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     let polling: Promise<void> | undefined;
@@ -154,6 +168,7 @@ export async function adapterCli(args: string[]) {
         allowedOnward: values["allow-onward"] ?? [],
       });
       const { prompts, sink } = approvalPrompts(undefined, dir);
+      const ledger = new FileLedger(ledgerFile(dir));
       runtime = await AgentRuntime.create({
         identity: stored.identity,
         actorKeys: [stored.actorKey],
@@ -162,8 +177,8 @@ export async function adapterCli(args: string[]) {
         representationJws: stored.representationJws,
         handlers: [handler],
         trust,
-        store,
-        ledger: new FileLedger(ledgerFile(dir)),
+        store: tracked.store,
+        ledger,
         gates: { sink, taskId: "urn:gate-adapter:mortgage-preview" },
       });
       if (wallet.length)
@@ -180,14 +195,25 @@ export async function adapterCli(args: string[]) {
         prompts,
         carry,
         operations: mortgageOperations(runtime, { actor, party: peer.party }, configuration),
+        requestKey: stored.actorKey,
+        ledger,
+        checkpoint: tracked.checkpoint,
         receipts: handler.receipts,
       });
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      // A notice is printed when it first appears and again whenever it recurs after a poll
+      // without it, so repeated tampering stays visible without repeating every tick.
+      let reported = new Set<string>();
       timer = setInterval(() => {
         if (!polling)
           polling = host
             .pollApprovals()
+            .then((notices) => {
+              for (const notice of notices)
+                if (!reported.has(notice)) process.stderr.write(`Approval entry: ${notice}\n`);
+              reported = new Set(notices);
+            })
             .catch(() => {
               process.stderr.write("Approval polling failed\n");
             })

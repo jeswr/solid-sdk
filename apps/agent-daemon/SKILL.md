@@ -81,6 +81,41 @@ requires an out-of-band comparison through the operator. Only the operator
 can add peers. `awp gate status` displays pins, ledger integrity, counts and
 interrupted digests without message content or signing material.
 
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80c) -->
+<!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
+Trust registers (`src/trust-registers.ts`): `awp gate root`, `register`, `block` and their
+removals (`unroot`, `unregister`, `unblock`) write the private `trust-registers.json` only
+after out-of-band confirmation of a review that still matches under the lock. Keep every
+check in the runtime key seam (`gates.webId`), which runs after carriage decoding on every
+binding; never pre-parse wire units in the daemon. Blocks cover the identities bound to the
+signing key and the declared ones. A pinned key never triggers a lookup; an unpinned key never
+speaks for a pinned identity or the gate, and a register-listed party signs as itself. Ask
+only registers configured for the message's declared purpose; verify answers only with the
+reference `verifyFederationChain`, at response time, and fail a route through an unconfigured
+register before reading scope. Unreachable or unverifiable gives `lookup-failed` and never
+falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); cache signed
+statements, not decisions; budget lookups before any fetch. Record lookups content-free:
+digests for declared identities, configured block and register IRIs only, and accepted
+lookups only when the runtime verified with that key. After each admitting receive, check the
+envelope's verified sender (the one verification over the compact bytes the seam saw, never a
+credential's) and declared party against the own list; while any block exists, refuse a signed
+admission without that single envelope verification, which includes every signed document;
+with no block, keep a pin basis when the document's own verification is the sole valid
+one attributed to its sender and uses that sender's pinned key. Compact credentials from
+other actors leave the document basis independent, and ambiguous or unpinned attribution
+leaves no basis.
+Record the admission basis (`trust-admission`) under the receive's admission receipt; reuse a
+saved admission, or recall its facts, only while the basis for its own receipt is retained in
+the ledger and still holds (pin thumbprint and identities, or register IRI, scope and root keys
+with the actor still unpinned), never without one.
+Register answers authenticate senders only; never grant source authority from them, because the
+effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits: charge
+a party's count only for the fetch matching the register and key thumbprint that verified
+the message. Every fetch spends the window total. A failed fetch belongs to the key that
+missed. A "no entry" answer drops that register's chains for the party and purpose.
+All lookup state stays in ES private
+fields: the reference runtime walks the gate context for known identifiers.
+
 Maintain 30-second authority reconciliation independent of ingest and 60-second
 heartbeat writes. Every detected approval/control availability change must invoke
 the executor's invalidation hooks synchronously, including removals and resync.
@@ -96,6 +131,18 @@ bounded ingress, explicit cloud binding allowlist, UID 65532 owner-only Files
 storage, Key Vault/UAMI secret references, and complete shutdown drain. The normal
 CLI still has no inbound server. The A2A protocol remains a trusted host seam.
 The GitOps files are an undeployed handoff; never deploy or enable without Jesse's go.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+Brief 60-80d adds `createCarriageReplies(gate)` (in `src/cloud-receivers.ts`), the reply
+intake for the channels A2A and MCP send halves, and the `a2a-result`/`mcp-result`
+gate carriage with `replyTo`. Keep TR-8: never derive a verdict from HTTP status, task
+state or `isError`, and never pass unsigned content to the gate as a reply. Keep TR-4:
+`replyTo` must reach the runtime as `directHttp.replyTo`, so a reply correlates with the
+sent outbox message and its conversation. MCP intake uses the grant's `sent.resource`,
+never the endpoint, and refuses without it. Daemon code must not import send subpaths;
+operators compose them in the trusted preload. Only `test/carriage-send-e2e.test.ts` may
+import `a2a/send` and `mcp/send` (a narrow layer-lint exception) for the end-to-end test. `mcp-http` is the cloud ID for remote MCP;
+`mcp` stays local-only.
 
 Installer confirmation precedes all filesystem writes. Refuse existing plist files
 and symlinks; never load launchd automatically. Logs exclude bodies and secret or

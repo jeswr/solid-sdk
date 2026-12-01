@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import {
@@ -39,6 +40,7 @@ import {
 } from "@jeswr/agent-reference";
 import type { A2A_BINDING } from "@jeswr/agent-reference/bindings/a2a";
 import type { ByteMessage, HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
+import type { ChannelToken, MCP_BINDING } from "@jeswr/agent-reference/bindings/mcp";
 import { mandateWindowFailure } from "@jeswr/agent-reference/mechanisms/mandate";
 import {
   LEDGER_GENESIS,
@@ -54,9 +56,21 @@ import { basename, dirname, join, resolve } from "path";
 import { z } from "zod";
 import { readPrivate, syncDirectory, writePrivate } from "./local.js";
 import { createOutboundGate, type OutboundMapping } from "./outbound.js";
+import {
+  type AdmissionBasis,
+  admissionBases,
+  type LookupLimits,
+  type RegisterFetch,
+  RegisterLookups,
+  readTrustRegisters,
+  TRUST_ADMISSION_EVENT,
+  TRUST_LOOKUP_EVENT,
+  trustSummary,
+} from "./trust-registers.js";
 import type { ProposerImplementation } from "./types.js";
 
 export type { OutboundMapping } from "./outbound.js";
+export type { RegisterFetch } from "./trust-registers.js";
 
 export type GateOutcome = "admitted" | "unstructured" | "refused";
 export interface GateVerdict {
@@ -100,6 +114,23 @@ type CarriageInput =
       binding: typeof A2A_BINDING;
       delivery: { carriage: "a2a-request"; frame: HttpExchange };
     }
+  // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+  // A peer's response to a message this gate released. `replyTo` is the sent message ID; the
+  // runtime admits only a signed reply whose signed inReplyTo names it, in its conversation,
+  // from the actor it was sent to (TR-4). `token` carries only the pinned resource (TR-7).
+  | {
+      binding: typeof A2A_BINDING;
+      delivery: { carriage: "a2a-result"; frame: HttpExchange; replyTo: string };
+    }
+  | {
+      binding: typeof MCP_BINDING;
+      delivery: {
+        carriage: "mcp-result";
+        frame: HttpExchange;
+        token: ChannelToken;
+        replyTo: string;
+      };
+    }
   | { binding: "direct-http"; delivery: ByteMessage };
 type InboundInput = CheckInput | ParseRefusalInput | CarriageInput;
 export type ParseRefusal = {
@@ -118,6 +149,16 @@ type GateOptions = {
     taskId: string;
     handlers: AgentRuntimeOptions["handlers"];
   };
+  /**
+   * Trusted host seam for register lookups (TF-3 to TF-7). The normal CLI installs none, so a
+   * configured register is unreachable and its lookups give `lookup-failed`.
+   */
+  registerFetch?: RegisterFetch;
+  registerTimeoutMs?: number;
+  /** One deadline for every register call of a single lookup (default 8 s). */
+  registerDeadlineMs?: number;
+  /** Register lookup budget per window, for all parties and for one declared party. */
+  registerLimits?: Partial<LookupLimits>;
 };
 const filePattern = /^verdict-([a-f0-9]{64}(?:-[a-f0-9]{64})?)\.json$/;
 const reasonCode = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -225,7 +266,7 @@ type Decision =
   | { outcome: "admitted"; messageId: string; conversation: string; messageDigest?: string }
   | { outcome: "unstructured" }
   | { outcome: "refused"; reason: string };
-type VerdictStore = {
+export type VerdictStore = {
   get(hex: string): Promise<StoredVerdict | undefined>;
   put(
     hex: string,
@@ -355,6 +396,8 @@ function inboundAddress(input: InboundInput) {
           path,
           headers["A2A-Version"] ?? null,
           headers["A2A-Extensions"] ?? null,
+          // Responses are scoped to the message they answer; request keys are unchanged.
+          ...("replyTo" in delivery ? [delivery.carriage, delivery.replyTo] : []),
         ]),
       };
     }
@@ -621,6 +664,8 @@ export function createGate(
   admittedReceipts = new Set<string>(),
   outbound?: Awaited<ReturnType<typeof createOutboundGate>>,
   durable = false,
+  /** When set, a fact is recalled only while its admission's retained basis still holds. */
+  basisHolds?: (basis: AdmissionBasis | undefined) => boolean,
   admissions?: Admissions,
 ) {
   let pending: Promise<unknown> = Promise.resolve();
@@ -791,6 +836,8 @@ export function createGate(
           await rt.receive(delivery ?? { format: "awp-jws-compact/0.1", jws }, {
             binding,
             admissionReceipt,
+            // The runtime's local HTTP correlation check: a response must answer this send.
+            ...(delivery && "replyTo" in delivery && { directHttp: { replyTo: delivery.replyTo } }),
             checkEmailParity: () =>
               parityMismatch
                 ? "The readable channel copy does not match the structured message."
@@ -935,10 +982,13 @@ export function createGate(
       }),
     facts() {
       if (closed) throw new Error("Inbound gate is closed");
+      // The retained ledger is read on every recall: a pruned basis stops live recall too.
+      const bases = basisHolds && admissionBases(ledger.entries());
       return rt
         .admittedFacts({
           includeSuperseded: true,
-          isAdmittedReceipt: (receipt) => admittedReceipts.has(receipt),
+          isAdmittedReceipt: (receipt) =>
+            admittedReceipts.has(receipt) && (!bases || !!basisHolds?.(bases.get(receipt))),
         })
         .map(({ admittingDelivery: _delivery, ...fact }) => fact);
     },
@@ -1053,6 +1103,7 @@ async function gateStatus(
   ledger: { entries(): Parameters<typeof verifyLedger>[0] },
   peers: readonly { subject: string; thumbprint: string }[],
   checkpointed: ReferenceEntries,
+  trust?: ReturnType<typeof trustSummary>,
 ) {
   // Startup resolves an interrupted operation before any proof it staged is used.
   const unfinished = unfinishedDecision(checkpointed);
@@ -1076,10 +1127,57 @@ async function gateStatus(
     ledger: verifyLedger(ledger.entries()),
     verdicts: counts,
     uncertainDigests: [...uncertainDigests],
+    trustLookups: trustLookups(checkpointed),
+    ...(trust && { trust }),
     ...(decisionMismatch && { decisionMismatch }),
     // Startup refuses this ledger; the remedy is a restore from backup.
     ...(malformedAttempt && { malformedAttempt }),
   };
+}
+
+const lookupRecord = z.object({
+  type: z.literal(TRUST_LOOKUP_EVENT),
+  binding: z.string(),
+  partyDigest: decisionDigest,
+  party: z.string().optional(),
+  block: z.string().optional(),
+  register: z.string().optional(),
+  kid: z.string(),
+  outcome: z.string(),
+  reason: z.string().optional(),
+  checkedAt: time,
+  expires: time.optional(),
+  cached: z.literal(true).optional(),
+  path: z.array(z.object({ at: z.string(), kind: z.string(), says: z.string() })).max(64),
+});
+const STATUS_LOOKUPS = 20;
+
+/** TF-6: each lookup path with the gate decision it supported, without message content. */
+function trustLookups(entries: ReferenceEntries) {
+  const lookups = [];
+  for (let index = entries.length - 1; index >= 0 && lookups.length < STATUS_LOOKUPS; index--) {
+    const parsed = lookupRecord.safeParse(entries[index]?.record);
+    if (!parsed.success) continue;
+    const { type: _type, ...lookup } = parsed.data;
+    // The gate serializes checks, so the next decision record is the one this lookup supported.
+    const next = entries
+      .slice(index + 1)
+      .find(({ record }) => record.type === decisionType || record.type === TRUST_LOOKUP_EVENT);
+    const decision =
+      next?.record.type === decisionType ? decisionFields.safeParse(next.record).data : undefined;
+    lookups.unshift({
+      ...lookup,
+      seq: entries[index]?.seq,
+      ...(decision && {
+        decision: {
+          outcome: decision.outcome,
+          reason: decision.reason,
+          messageDigest: decision.messageDigest,
+        },
+      }),
+    });
+  }
+  return lookups;
 }
 
 type GateStatusReport = Awaited<ReturnType<typeof gateStatus>>;
@@ -1090,7 +1188,9 @@ export type GateStatus = Omit<GateStatusReport, "verdicts" | "uncertainDigests">
 /** Inspect retained public pins, verdict counts and the ledger without opening the runtime. */
 export async function readGateStatus(directory: string): Promise<GateStatus> {
   const stored = await readGate(directory);
-  await TrustStore.load(stored.trust);
+  const trust = await TrustStore.load(stored.trust);
+  const config = await readTrustRegisters(stored.dir);
+  const summary = trustSummary(config);
   const peers = pinnedPeers(stored.trust);
   let ledger: FileLedger | undefined;
   let checkpointed: ReferenceEntries;
@@ -1100,9 +1200,27 @@ export async function readGateStatus(directory: string): Promise<GateStatus> {
     checkpointed = savedGateLedger(ledger, saved).entries;
   } catch (error) {
     // Show the failure instead of throwing; no verdict can be trusted without the ledger.
-    return { peers, ledger: failedLedgerCheck(stored.dir, ledger, error) };
+    return {
+      peers,
+      ledger: failedLedgerCheck(stored.dir, ledger, error),
+      trust: summary,
+      trustLookups: [],
+    };
   }
-  return gateStatus(fileVerdicts(stored.dir), ledger, peers, checkpointed);
+  // Count verdicts as the live gate would reuse them under the current trust configuration.
+  const lookups = new RegisterLookups({
+    config,
+    trust,
+    identity: stored.identity,
+    now: () => new Date(),
+  });
+  return gateStatus(
+    trustedVerdicts(fileVerdicts(stored.dir), { entries: () => checkpointed }, lookups),
+    ledger,
+    peers,
+    checkpointed,
+    summary,
+  );
 }
 
 function failedLedgerCheck(
@@ -1153,25 +1271,20 @@ async function openStoredGate(
       at: "+275760-09-13T00:00:00.000Z",
     }),
   );
-  const { runtime, ledger } = await openRuntime(stored, options);
+  const { runtime, ledger, lookups } = await openRuntime(stored, options);
   try {
     await recoverLegacyDecision(runtime, ledger, stored.dir);
     await recoverGateDecision(runtime, ledger.entries(), stored.dir);
-    const verdicts = fileVerdicts(stored.dir);
+    const verdicts = trustedVerdicts(fileVerdicts(stored.dir), ledger, lookups);
     const admittedReceipts = new Set<string>();
-    if (admission) {
-      for (const hex of await verdicts.digests()) {
-        const verdict = await verdicts.get(hex);
-        if (verdict?.outcome === "admitted" && verdict.admissionReceipt)
-          admittedReceipts.add(verdict.admissionReceipt);
-      }
-    }
-    // Confirmed admissions a prose reply may answer, by message ID (rebuilt on every open).
     const admissions: Admissions = new Map();
-    if (outbound?.reply) {
+    // Rebuild both indexes from confirmed verdicts whose trust basis still holds.
+    if (admission || outbound?.reply) {
       for (const hex of await verdicts.digests()) {
         const verdict = await verdicts.get(hex);
-        if (verdict?.outcome === "admitted" && verdict.messageDigest)
+        if (verdict?.outcome !== "admitted") continue;
+        if (admission && verdict.admissionReceipt) admittedReceipts.add(verdict.admissionReceipt);
+        if (outbound?.reply && verdict.messageDigest)
           admissions.set(verdict.messageId, {
             digest: verdict.messageDigest,
             conversation: verdict.conversation,
@@ -1181,8 +1294,8 @@ async function openStoredGate(
     const outboundGate =
       outbound &&
       (await createOutboundGate(runtime, stored.dir, outbound, (id) => admissions.get(id)));
-    return createGate(
-      runtime,
+    const gate = createGate(
+      registerRuntime(runtime, lookups, ledger),
       verdicts,
       ledger,
       pinnedPeers(stored.trust),
@@ -1190,19 +1303,152 @@ async function openStoredGate(
       admittedReceipts,
       outboundGate,
       true,
+      (basis) => lookups.stillAdmits(basis),
       admissions,
     );
+    const trust = trustSummary(lookups.config);
+    return { ...gate, status: async () => ({ ...(await gate.status()), trust }) };
   } catch (error) {
     runtime.close();
     throw error;
   }
 }
 
+/**
+ * Run each receive in its own trust scope. The runtime's key seam checks blocks, pins and
+ * registers there, after carriage decoding; the wrapper then records each lookup path in the
+ * gate ledger ahead of the gate decision it supports (TF-6).
+ */
+function registerRuntime(
+  runtime: AgentRuntime,
+  lookups: RegisterLookups,
+  ledger: FileLedger,
+): GateRuntime {
+  return {
+    get identity() {
+      return runtime.identity;
+    },
+    async receive(wire, meta) {
+      const binding = meta?.binding ?? "unknown";
+      const mark = ledger.head().seq;
+      const received = await lookups.receive(() => runtime.receive(wire, meta));
+      const { scope } = received;
+      let written: Record<string, unknown>[] | undefined;
+      const since = () => {
+        written ??= ledger
+          .entries()
+          .filter(({ seq }) => seq > mark)
+          .map(({ record }) => record);
+        return written;
+      };
+      // The key seam can only say the key is unknown or the lookup failed; when the runtime
+      // refused for exactly that, the gate decides with the lookup's own reason.
+      let result =
+        scope.refusal &&
+        received.result.disposition === "rejected" &&
+        received.result.reason === scope.refusal.seam
+          ? { ...received.result, reason: scope.refusal.decision }
+          : received.result;
+      const verifiedWith = (kid: string) =>
+        since().some(
+          (r) =>
+            r.type === "verification" && r.outcome === "valid" && r.verificationMaterial === kid,
+        );
+      // An accepted lookup is recorded only when the runtime verified the message with that
+      // key: forged traffic naming a cached key leaves no audit record of its own.
+      const records = scope.records.filter(
+        (lookup) => lookup.outcome !== "accepted" || verifiedWith(lookup.kid),
+      );
+      if (scope.accepted && verifiedWith(scope.accepted.kid)) lookups.confirm(scope);
+      let basis: AdmissionBasis | undefined;
+      if (inboundDecision(result).outcome === "admitted") {
+        // The envelope's verified sender and declared party meet the own list before the daemon
+        // uses the admission; the basis is bound to this receive's admission receipt.
+        const admitted = lookups.admission(
+          since(),
+          {
+            id: result.messageId,
+            conversation: result.conversation,
+            receipt: meta?.admissionReceipt,
+          },
+          scope,
+        );
+        if (admitted.block) {
+          const blocked = lookups.blockedRecord(admitted.block, admitted.kid ?? "");
+          if (blocked) records.push(blocked);
+          result = {
+            disposition: "rejected",
+            reason: "source-not-authoritative",
+            outbound: [],
+            decisions: [],
+          };
+        } else basis = admitted.basis;
+      }
+      for (const lookup of records)
+        await runtime.commitBindingEvent({ type: TRUST_LOOKUP_EVENT, binding, ...lookup });
+      if (basis)
+        await runtime.commitBindingEvent({ binding, ...basis, type: TRUST_ADMISSION_EVENT });
+      return result;
+    },
+    commitBindingEvent: (record) => runtime.commitBindingEvent(record),
+    admittedFacts: (options) => runtime.admittedFacts(options),
+    publicKeys: () => runtime.publicKeys(),
+    recordHead: () => runtime.recordHead(),
+    witnessRecordHead: (...args) => runtime.witnessRecordHead(...args),
+    close: () => runtime.close(),
+  };
+}
+
+/**
+ * A saved admission is reused only while the basis recorded for its own admission receipt is
+ * still retained in the ledger and still holds: no identity behind it blocked, and the same pin
+ * or the same register scope and root keys in effect. A verdict without a receipt, or whose
+ * basis is missing or pruned, needs fresh evidence. The retained ledger is read on every reuse,
+ * so a basis pruned after an earlier read is never served from memory. Exported for tests.
+ */
+export function trustedVerdicts(
+  verdicts: VerdictStore,
+  ledger: { entries(): ReferenceEntries },
+  lookups: Pick<RegisterLookups, "stillAdmits">,
+): VerdictStore {
+  return {
+    ...verdicts,
+    async get(hex) {
+      const verdict = await verdicts.get(hex);
+      if (verdict?.outcome !== "admitted") return verdict;
+      const receipt = verdict.admissionReceipt;
+      const basis = receipt ? admissionBases(ledger.entries()).get(receipt) : undefined;
+      if (lookups.stillAdmits(basis)) return verdict;
+      return { outcome: "refused", reason: "unknown-key", time: verdict.time };
+    },
+  };
+}
+
 async function openRuntime(
   stored: Awaited<ReturnType<typeof readGate>>,
-  { now = () => new Date(), admission, outbound, core }: GateOptions,
+  {
+    now = () => new Date(),
+    admission,
+    outbound,
+    core,
+    registerFetch,
+    registerTimeoutMs,
+    registerDeadlineMs,
+    registerLimits,
+  }: GateOptions,
 ) {
   const trust = await TrustStore.load(stored.trust);
+  // Operator-configured roots, registers and blocks; the pinned trust store stays the own list.
+  const lookups = new RegisterLookups({
+    config: await readTrustRegisters(stored.dir),
+    trust,
+    identity: stored.identity,
+    ...(registerFetch && { fetch: registerFetch }),
+    ...(registerTimeoutMs !== undefined && { timeoutMs: registerTimeoutMs }),
+    ...(registerDeadlineMs !== undefined && { deadlineMs: registerDeadlineMs }),
+    ...(registerLimits && { limits: registerLimits }),
+    now,
+  });
   const store = new FileStateStore(join(stored.dir, "state.json"));
   try {
     const saved = store.load().ledgerAuditHead;
@@ -1218,12 +1464,20 @@ async function openRuntime(
       accepted: [CONFIG_ED25519],
       core,
       handlers: [...new Set([...(admission?.handlers ?? []), ...(outbound?.handlers ?? [])])],
-      ...(admission && { gates: { taskId: admission.taskId, reliance: admission.reliance } }),
+      gates: {
+        ...(admission && { taskId: admission.taskId, reliance: admission.reliance }),
+        // The resolver answers source and recipient questions only when the operator has
+        // configured registers or blocks; without them the pinned trust store decides as before.
+        ...((lookups.config.registers.length > 0 || lookups.config.blocked.length > 0) && {
+          resolver: lookups.resolver,
+        }),
+        webId: lookups.keySeam,
+      },
       store,
       ledger,
       now,
     });
-    return { runtime, ledger };
+    return { runtime, ledger, lookups };
   } catch (error) {
     store.close();
     throw error;

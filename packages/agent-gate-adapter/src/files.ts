@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { fsyncDir } from "@jeswr/agent-reference/store/state";
@@ -13,6 +14,7 @@ import {
   readSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "fs";
 import { dirname, join } from "path";
@@ -21,15 +23,29 @@ export const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.cod
 export const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+/**
+ * Who may have written a file that is read: `any` (no check), `private` (owned by this account
+ * and closed to group and others, for secrets) or `owned` (owned by this account and writable
+ * by nobody else, for a pinned public record that nobody else may replace).
+ */
+export type Custody = "any" | "private" | "owned";
+
 /** Read a regular local file without following a symlink or blocking on a FIFO. */
-export function readLocal(path: string, max = 128 * 1024, privateKey = false): string {
+export function readLocal(
+  path: string,
+  max = 128 * 1024,
+  privateKey: boolean | Custody = false,
+): string {
+  const custody: Custody = privateKey === true ? "private" : privateKey || "any";
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
     if (
       !stat.isFile() ||
       stat.size > max ||
-      (privateKey && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))
+      (custody !== "any" &&
+        (stat.uid !== process.getuid?.() ||
+          (stat.mode & (custody === "private" ? 0o077 : 0o022)) !== 0))
     )
       throw new Error("Unsafe local file");
     const buffer = Buffer.alloc(max + 1);
@@ -48,6 +64,15 @@ export function readLocal(path: string, max = 128 * 1024, privateKey = false): s
 export function readOptional(path: string, max?: number): string | undefined {
   try {
     return readLocal(path, max);
+  } catch (error) {
+    if (!missing(error)) throw error;
+  }
+}
+
+/** Remove a directory entry (a symlink itself, never its target). A missing entry is fine. */
+export function removeOptional(path: string) {
+  try {
+    unlinkSync(path);
   } catch (error) {
     if (!missing(error)) throw error;
   }

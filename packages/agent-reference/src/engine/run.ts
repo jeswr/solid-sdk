@@ -4,8 +4,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -142,7 +144,7 @@ import {
   type TraceEvent,
   type TraceFile,
 } from "../trace/types.js";
-import { TrustResolver } from "../trust/resolver.js";
+import { TrustResolver, unblockedEntries } from "../trust/resolver.js";
 import { AgreementCredentialProtocol } from "../wire/agreement-credential.js";
 import { alterDocumentForTest, changeSelectiveSalt } from "../wire/document-faults.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
@@ -2291,8 +2293,11 @@ async function runPath(
     const pinnedRegistrations = pinnedOnly
       ? scenario.trust.root?.delegates.flatMap(({ entries, answerTtlMs }) =>
           entries.flatMap((entry) => {
-            const pin = ownList?.find(({ party }) => party === entry.party);
-            return pin?.expiresAt && !pin.block
+            // CORE-K-3: a party with a live block gets no retained registration.
+            const pin = unblockedEntries(ownList, now().toISOString()).find(
+              ({ party }) => party === entry.party,
+            );
+            return pin?.expiresAt
               ? [
                   {
                     ...entry,
@@ -2547,6 +2552,12 @@ async function runPath(
       ...verifiers,
       acceptedProofs: profile.acceptedProofs,
       acceptedJoint: profile.acceptedJoint,
+      ...(jointParams
+        ? {
+            jointOpeningFailure: (sender, opening) =>
+              required(jointParties.get(agent.id)).openingFailure(sender, opening),
+          }
+        : {}),
       proofIssuerKeys,
       proofCredentials: proofCredentials.filter(
         ({ holder }) => !holder || holder === cast.get(agent.id).identity.party,
@@ -2652,9 +2663,9 @@ async function runPath(
       agreementDeadlineSeconds: profile.agreementDeadlineSeconds,
       notificationRecipients: profile.notificationRecipients,
       trust: profile.trust,
-      pins: (scenario.trust.ownLists[agent.id] ?? [])
-        .filter((entry) => !entry.block)
-        .flatMap((entry) => {
+      // CORE-K-3: filtered by party, so a block listed after an accepting entry removes the pin.
+      pins: unblockedEntries(scenario.trust.ownLists[agent.id], now().toISOString()).flatMap(
+        (entry) => {
           const peer = agents.find((p) => parties.get(p.actsFor ?? "")?.identity === entry.party);
           if (!peer) return [];
           return (entry.purposes ?? []).map((purpose) => ({
@@ -2663,7 +2674,8 @@ async function runPath(
             kid: cast.get(peer.id).actorKey.kid,
             expiresAt: entry.expiresAt ?? "1970-01-01T00:00:00Z",
           }));
-        }),
+        },
+      ),
       claimSources: Object.fromEntries(profile.claims.map((c) => [c.kind, c.sources])),
       recordBackedClaims: profile.claims.filter((c) => c.recordBacked).map((c) => c.kind),
       ...(negotiated && deliberation && agent.id === negotiated.proposer
@@ -3226,6 +3238,15 @@ async function runPath(
       ruleDigest: made.ruleDigest,
       purpose: spec.purpose,
       assurances: ["joint"],
+      question: {
+        rule: spec.rule,
+        receiver: required(cast.get(spec.requester).identity.party),
+        purpose: spec.purpose,
+        subject: spec.subject,
+        item: spec.item,
+        ...(spec.notBefore ? { notBefore: spec.notBefore } : {}),
+      },
+      ...(spec.completeness ? { completeness: spec.completeness } : {}),
     };
     for (const agent of agents) {
       if (!(await required(runtimes.get(agent.id)).acceptJointSession(jointFixed)))
@@ -3246,7 +3267,6 @@ async function runPath(
           ),
           purpose: spec.purpose,
           recipient: cast.get(spec.requester).identity.party ?? "",
-          requireQuestion: scenario.suites["data-access"] === "aggregate-mpc",
         }),
       );
     }
@@ -3629,6 +3649,7 @@ async function runPath(
               session: jointFixed.session,
               outcome: finished.outcome,
               contributions: finished.contributions,
+              attestations: finished.attestations,
               parties: (jointFixed.session.roster as JsonObject[]).map((p) => p.party),
               assumption: party.options.protocol.assumption,
             } as unknown as JsonObject;
@@ -3660,7 +3681,11 @@ async function runPath(
         const input: JsonObject = {
           sessionId: required(jointFixed).session.sessionId as string,
           ...(step.operation === "open"
-            ? { session: required(jointFixed).session, ruleDigest: required(jointFixed).ruleDigest }
+            ? {
+                session: required(jointFixed).session,
+                ruleDigest: required(jointFixed).ruleDigest,
+                question: required(jointFixed).question,
+              }
             : {}),
           ...payload,
         };
@@ -4730,6 +4755,7 @@ async function runPath(
       steps.set(event.seq, {
         id: step.id,
         descriptor: event.part === "inbound-gate" ? inboundDescriptor : descriptor,
+        at: new Date(clock).toISOString(),
       });
     if (step.type === "admit") {
       const decisions = events.filter(

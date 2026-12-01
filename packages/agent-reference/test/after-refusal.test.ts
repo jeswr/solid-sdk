@@ -129,10 +129,28 @@ it("accepts only a joint suppression outcome for the stopped session and its req
       "utf8",
     ),
   ) as TraceFile;
-  const stop = trace.events.find(({ seq }) => seq === 923);
-  const reply = trace.events.find(({ seq }) => seq === 933);
-  if (!stop || !reply?.packet) throw new Error("Missing archived stop or reply");
-  const before = trace.events.filter(({ seq }) => seq <= stop.seq);
+  // Find the archived stop and the reply after it by content, so a re-recorded trace that
+  // shifts sequence numbers does not break the fixture.
+  const stops = trace.events.filter(
+    (e) => e.kind === "decision" && e.outcome === "stop" && e.reason === "prohibited",
+  );
+  expect(stops).toHaveLength(1);
+  const keyed = stops[0];
+  const keyedReply =
+    keyed && trace.events.find((e) => e.seq > keyed.seq && e.kind === "message-out" && e.packet);
+  if (!keyed || !keyedReply?.packet) throw new Error("Missing archived stop or reply");
+  // As recorded, the stop and the reply carry different action digests, so the reply passes.
+  const keyedBefore = trace.events.filter(({ seq }) => seq <= keyed.seq);
+  expect(hasRefusalCorrelation(keyedBefore, keyed)).toBe(true);
+  expect(afterRefusalProblem([...keyedBefore, keyedReply], keyed)).toBeUndefined();
+  // This test is about the keyless path (a recording without action digests), where only a
+  // joint suppression outcome for the stopped session and its requester may follow the stop.
+  const keyless = <T extends { actionDigest?: unknown }>({ actionDigest: _, ...event }: T) =>
+    event as Omit<T, "actionDigest">;
+  const stop = keyless(keyed);
+  const reply = keyless(keyedReply);
+  if (!reply.packet) throw new Error("Missing archived reply packet");
+  const before = keyedBefore.map(keyless);
   expect(hasRefusalCorrelation(before, stop)).toBe(false);
   expect(afterRefusalProblem([...before, reply], stop)).toBeUndefined();
 
@@ -152,7 +170,7 @@ it("accepts only a joint suppression outcome for the stopped session and its req
   for (const corruption of corruptions) {
     expect(
       afterRefusalProblem([...before, { ...reply, packet: patch(reply.packet, corruption) }], stop),
-    ).toMatch(/message-out.*933/);
+    ).toMatch(new RegExp(`message-out at event ${reply.seq}\\b`));
   }
 });
 

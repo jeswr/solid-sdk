@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Codex GPT-6.2 Sol (merge with main)
 import { DIRECT, encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import * as execution from "@jeswr/agent-executor";
@@ -628,6 +629,23 @@ it("rebuilds the admission index on restart from confirmed verdicts only", async
     for (const proof of proofs) await rm(join(f.options.directory, proof));
     await f.reopen();
     // The engine still records the request, but the daemon refuses before it signs anything.
+    await refusedRelease(f, "protocol-violation");
+    expect(await f.receipts()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("excludes a confirmed admission from the reply index after its peer is blocked", async () => {
+  const f = await fixture();
+  try {
+    await f.gate.close();
+    await daemon.blockParty({
+      directory: f.options.directory,
+      party: peer.party,
+      confirm: async () => true,
+    });
+    await f.reopen();
     await refusedRelease(f, "protocol-violation");
     expect(await f.receipts()).toEqual([]);
   } finally {

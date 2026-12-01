@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)",
   "schema": "agent-conformance/0.1",
   "document": "11-data-access.md",
   "requirements": [
@@ -47,7 +47,8 @@
         "test/derive.test.ts",
         "test/content-parts.test.ts",
         "test/joint.test.ts",
-        "test/mortgage-suite-scenarios.test.ts"
+        "test/mortgage-suite-scenarios.test.ts",
+        "test/joint-attestation.test.ts"
       ],
       "traces": [
         "cohort-count--baseline.json",
@@ -58,7 +59,7 @@
         "mortgage-deposit-missing-attestation--baseline.json"
       ],
       "reasons": ["derivation-not-verified", "deriver-not-accepted"],
-      "note": "The lender checks the payroll source, or checks all signed roster commitments before accepting the total. A missing commitment fails the derivation: in the missing-attestation trace the lender’s computation agent refuses its own partial before any partial or total leaves, so no intake-side refusal of an incomplete total is exercised."
+      "note": "The lender checks the payroll source or the joint evidence. In the missing-attestation trace, the computation agent refuses its own partial before any outcome leaves. The input-attestation tests separately exercise intake refusal when an outcome omits a holder."
     },
     {
       "id": "DA-4",
@@ -94,6 +95,64 @@
       "traces": ["mortgage-deposit--baseline.json"],
       "reasons": [],
       "note": "The deposit trace names the research-grade adapter and the no-collusion and partial-routing assumptions."
+    },
+    {
+      "id": "DA-7",
+      "status": "met",
+      "code": ["src/engine/run.ts", "src/mechanisms/joint.ts"],
+      "tests": ["test/joint.test.ts", "test/mortgage-suite-scenarios.test.ts"],
+      "traces": ["mortgage-deposit--baseline.json"],
+      "reasons": [],
+      "note": "The signed opening binds the receiver, purpose, subject, item and earliest observation time."
+    },
+    {
+      "id": "DA-8",
+      "status": "met",
+      "code": ["src/mechanisms/joint.ts", "src/gates/outbound.ts"],
+      "tests": ["test/joint.test.ts", "test/mortgage-suite-scenarios.test.ts"],
+      "traces": [
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit--wrong-subject--baseline.json"
+      ],
+      "reasons": ["rule-not-accepted"],
+      "note": "The holder uses its own accepted-joint entry and records the failed check locally."
+    },
+    {
+      "id": "DA-9",
+      "status": "met",
+      "code": [
+        "src/mechanisms/joint-attestation.ts",
+        "src/mechanisms/joint.ts",
+        "src/runtime/agent.ts",
+        "src/gates/inbound.ts"
+      ],
+      "tests": [
+        "test/joint-attestation.test.ts",
+        "test/joint.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit--missing-completeness--baseline.json"
+      ],
+      "reasons": ["completeness-not-established"],
+      "note": "Each holder signs its input metadata, earliest input expiry, fit completeness reference with its method, and commitment digest with its identity key, refusing expired inputs and methods it cannot rank."
+    },
+    {
+      "id": "DA-10",
+      "status": "met",
+      "code": ["src/mechanisms/joint.ts", "src/gates/inbound.ts", "src/derive/verification.ts"],
+      "tests": [
+        "test/joint-attestation.test.ts",
+        "test/joint.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json"
+      ],
+      "reasons": ["derivation-not-verified"],
+      "note": "Computing parties check the entire attestation set before partial release and blame the sender of a failing or missing attestation. The receiver independently verifies the set."
     }
   ]
 }

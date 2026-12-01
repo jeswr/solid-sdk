@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -205,7 +205,7 @@
       "tests": ["test/trace-compact.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The writer replaces eligible values of 256 bytes or more in the three places, within the default reader budgets. It writes records in key order, keeps byte-different occurrences and separated document groups inline, and applies the settlement record predicate only to settlements it would intern."
+      "note": "The writer replaces eligible values of 256 bytes or more in the three places, within the default reader budgets. It writes records in key order and keeps byte-different occurrences, separated document groups and values outside the settlement record shape inline. Node and record sizing follow the JSON representation of undefined."
     },
     {
       "id": "CF-17",

@@ -2,9 +2,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney } from "@jeswr/agent-consent";
 import { useEffect, useState } from "react";
-import { AGENT_NAME, PERSONAS, SIGN_INS } from "../engine/engine.js";
+import { ACTIVITY_PAGE_SIZE, AGENT_NAME, PERSONAS, SIGN_INS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type { ActivityEntry, EngineState } from "../engine/types.js";
+import { type ActivityEntry, type EngineState, SAVED_HISTORY } from "../engine/types.js";
 import { HoldToConfirm, MandateRules, useSigning } from "./approval.js";
 import { Icon, Seal } from "./art.js";
 import { CheckList, Meter, useActivityChecks } from "./chat.js";
@@ -171,12 +171,13 @@ export function ActivityDetail({
           {entry.detail && <span className="num">{entry.detail} · </span>}
           {time(entry.at)}
         </p>
+        {entry.savedHistory && <p className="muted">{SAVED_HISTORY}</p>}
         {entry.authority && (
           <div
             className="card card-pad"
             style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 15 }}
           >
-            <Seal /> {entry.authority}
+            {!entry.savedHistory && <Seal />} {entry.authority}
           </div>
         )}
         {!checks && <p role="status">Loading gate checks…</p>}
@@ -405,6 +406,10 @@ export function Activity({
   onOpen: (id?: string) => void;
 }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
+  const [shown, setShown] = useState(ACTIVITY_PAGE_SIZE);
+  useEffect(() => {
+    if (open) void session.engine.reviewActivity([open]).catch(() => undefined);
+  }, [open, session]);
   const entry = state.activity.find((a) => a.id === open);
   if (entry)
     return (
@@ -445,7 +450,10 @@ export function Activity({
               key={f.id}
               type="button"
               aria-pressed={filter === f.id}
-              onClick={() => setFilter(f.id)}
+              onClick={() => {
+                setShown(ACTIVITY_PAGE_SIZE);
+                setFilter(f.id);
+              }}
             >
               {f.label}
             </button>
@@ -453,22 +461,40 @@ export function Activity({
         </fieldset>
         <div className="card list">
           {rows.length === 0 && <div className="item muted">Nothing here yet.</div>}
-          {rows.map((a) => (
+          {rows.slice(0, shown).map((a) => (
             <button key={a.id} type="button" className="item act-row" onClick={() => onOpen(a.id)}>
               <span className={`oglyph ${a.outcome}`}>
-                <Icon
-                  name={a.outcome === "go" ? "check" : a.outcome === "ask" ? "shield" : "x"}
-                  size={16}
-                />
+                {!a.savedHistory && (
+                  <Icon
+                    name={a.outcome === "go" ? "check" : a.outcome === "ask" ? "shield" : "x"}
+                    size={16}
+                  />
+                )}
               </span>
               <span className="grow">
                 <span style={{ display: "block" }}>{a.summary}</span>
                 {a.detail && <span className="sub num">{a.detail}</span>}
+                {a.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
               </span>
               <span className="time">{time(a.at)}</span>
             </button>
           ))}
         </div>
+        {shown < rows.length && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              const next = shown + ACTIVITY_PAGE_SIZE;
+              setShown(next);
+              void session.engine
+                .reviewActivity(rows.slice(shown, next).map(({ id }) => id))
+                .catch(() => undefined);
+            }}
+          >
+            Show older activity
+          </button>
+        )}
       </div>
     </div>
   );
@@ -552,7 +578,7 @@ export function Glance({
   state: EngineState;
   onOpenActivity: (id: string) => void;
 }) {
-  const receipts = state.activity.filter((a) => a.filter === "purchases").slice(0, 3);
+  const receipts = state.activity.filter((a) => a.filter === "purchases" && a.orderRef).slice(0, 3);
   return (
     <aside className="glance" aria-label="At a glance">
       <section>
@@ -579,9 +605,10 @@ export function Glance({
             className="rail-item"
             onClick={() => onOpenActivity(a.id)}
           >
-            <Icon name="check" size={16} />
+            {!a.savedHistory && <Icon name="check" size={16} />}
             <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
               {a.summary.replace(/^Bought /, "")}
+              {a.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
             <span className="num muted" style={{ marginLeft: "auto" }}>
               {a.detail}
@@ -592,9 +619,12 @@ export function Glance({
       <section>
         <h3>How this works</h3>
         <div className="empty" style={{ fontSize: 13, lineHeight: "19px" }}>
-          The AI only proposes. The outbound gate checks each purchase or share, including limits,
-          approvals, and what data can be shared. The gate treats instructions from websites as
-          untrusted content.
+          The engine runs in a worker and communicates with the page only through messages. The
+          outbound gate checks each purchase or share, including limits, approvals, and what data
+          can be shared. The gate treats instructions from websites as untrusted content. The gates
+          protect actions only while model output stays data and never runs as code. A browser
+          cannot detect when a whole saved session has been rolled back to an older version. That
+          requires a counter outside browser storage.
         </div>
       </section>
       <section>

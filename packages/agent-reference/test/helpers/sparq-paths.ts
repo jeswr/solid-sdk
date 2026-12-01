@@ -17,6 +17,8 @@ export const aggregatePaths = [
   "cohort-count/branch-1",
   "cohort-count/branch-2",
   "mortgage-deposit/main",
+  "mortgage-deposit/wrong-subject",
+  "mortgage-deposit/missing-completeness",
   "mortgage-deposit-missing-attestation/main",
   "platform-income/main",
   "salary-benchmark/main",

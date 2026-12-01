@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; Codex GPT-6",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "@context": {
     "@version": 1.1,
     "awps": "https://w3id.org/jeswr/awp/scenario#",
@@ -171,7 +171,16 @@
     },
     "acceptedJoint": {
       "@id": "awps:acceptedJoint",
-      "@container": "@list"
+      "@container": "@list",
+      "@context": {
+        "item": "awps:acceptedJointItem",
+        "receivers": {
+          "@id": "awps:acceptedJointReceivers",
+          "@container": "@list",
+          "@type": "@id"
+        },
+        "completeness": "awps:acceptedJointCompleteness"
+      }
     },
     "acceptedLists": {
       "@id": "awps:acceptedLists",
@@ -790,6 +799,10 @@
     "jointSession": {
       "@id": "awps:jointSession",
       "@context": {
+        "subject": { "@id": "awps:jointSubject", "@type": "@id" },
+        "item": "awps:jointItem",
+        "notBefore": { "@id": "awps:jointNotBefore", "@type": "xsd:dateTime" },
+        "completeness": "awps:jointCompleteness",
         "inputs": {
           "@id": "awps:jointInputs",
           "@type": "@json"

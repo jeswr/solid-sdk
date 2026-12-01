@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /**
  * The inspector's view of one verifiable message: the carriage (never trusted) and, inside
  * the signature, header and proof, authority, content, evidence, terms, and provenance and
@@ -9,6 +10,7 @@
 
 import { digestBytes, digestOf } from "../core/canonical.js";
 import type { AnyMessage, EvidenceItem, JsonObject } from "../core/types.js";
+import { jointLogView } from "../mechanisms/joint-privacy.js";
 import { unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import {
   CORE_CONTENT_VOCABULARY,
@@ -126,6 +128,7 @@ export function packetView(
     vocabulary?: ContentVocabulary;
     known?: KnownContent;
     inbound?: true;
+    jointPolicy?: Parameters<typeof jointLogView>[1];
   },
 ): PacketView {
   const { name } = opts;
@@ -197,7 +200,7 @@ export function packetView(
           summary: `${creds.length} statement(s) signed by their sources: ${creds
             .map((c) => `${str(c.claimType)} from ${name(str(c.issuer))}`)
             .join("; ")}.`,
-          raw: creds,
+          raw: opts.jointPolicy ? jointLogView(creds, opts.jointPolicy) : creds,
           digest: digestOf(creds),
         }
       : { present: false, summary: "No third-party statements." };

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 import * as entry0 from "@jeswr/app-agent-daemon";
@@ -37,9 +38,13 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "POLL_MS",
           "PodWorkspace",
           "TaskRecorder",
+          "addTrustRegister",
+          "addTrustRoot",
+          "blockParty",
           "composeDaemon",
           "configureCli",
           "configureCloud",
+          "createCarriageReplies",
           "createCliHost",
           "createDaemon",
           "createDaemonOutboxProjector",
@@ -55,12 +60,15 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "openGate",
           "pinPeer",
           "pollInterval",
+          "removeTrustRegister",
+          "removeTrustRoot",
           "runCli",
           "runCloud",
           "runConfiguredCli",
           "runConfiguredCloud",
           "scrubLog",
           "summarizeGateDecision",
+          "unblockParty",
         ]
       : ["createMemoryPod", "createMemoryState", "createTestGate", "createTestMemory"],
   );

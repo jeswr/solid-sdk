@@ -72,13 +72,13 @@ async function chooseSneakers(page: Page, product: string) {
 
 const blockedUpsell = (page: Page) => chooseSneakers(page, "Roadrunner Lite");
 
-// Seed with a checkout that does not open the Stride store page. The demo stops a second
-// store page publication in one profile (the publisher's own gate: evidence-invalid), so a
-// seeded Roadrunner checkout would leave the measured Blocked upsell flow without its stop.
+// Seed with the same Roadrunner Lite checkout the Blocked upsell flow measures. Each store
+// page publication replaces the publisher's earlier statement, so repeat checkouts in one
+// profile keep the upsell stop (PR #733).
 async function seedCheckout(page: Page) {
-  await chooseSneakers(page, "Dash 2");
+  await chooseSneakers(page, "Roadrunner Lite");
   await check(
-    page.getByRole("dialog", { name: /^May I pay .* to Peak Supply for Dash 2/ }),
+    page.getByRole("dialog", { name: /^May I pay .* to Stride & Co for Roadrunner Lite/ }),
   ).toBeVisible();
   await decline(page);
 }

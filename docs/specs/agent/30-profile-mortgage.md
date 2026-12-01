@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 # Mortgage profile
@@ -67,9 +68,19 @@ digest. A lender's request names the claim it needs and the assurances it accept
 | `deposit-at-least` | As `deposit-total`, and a threshold | True or false | Yes, per bank | `by-source` from a single bank, `proved`, `joint` |
 | `income-annual` | `income.gross.monthly-series` | `income.gross.annual`: the sum of twelve months | No: the series states its own period | `by-source`, `recomputed`, `proved` |
 
-A total without `accounts.complete` from each bank is `partial`. This profile accepts a
-partial total for `product-search` and not for `mortgage-application`: a search can start
-from an estimate, and an application cannot rest on one (DER-24, DER-25).
+A non-joint total without `accounts.complete` from each bank is `partial`. This profile
+accepts such an estimate for `product-search` and requires complete inputs for
+`mortgage-application` (DER-24, DER-25).
+
+When `deposit-total` is assured `joint`, each bank's input attestation names the item
+`deposit.balance`, Sam as the subject, the time of its oldest balance, its currency, and
+the reference to its `accounts.complete` statement when supplied. The lender dates the
+total from the oldest of those times and refuses a total whose banks state different
+currencies. For `mortgage-application` the lender's joint policy requires
+`accounts.complete` and the lender refuses with `completeness-not-established` if any
+bank's attestation lacks that reference. To accept a joint estimate for `product-search`,
+the lender needs a separate joint policy entry for that purpose with no completeness
+requirement. The result then covers the attested inputs (DER-14c).
 
 `deposit-total` says nothing about banks the subject did not name. No party can state that
 a person has no accounts anywhere else, so the profile does not ask for it. The lender's

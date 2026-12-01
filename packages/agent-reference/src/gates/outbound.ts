@@ -2,6 +2,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 
 import {
   accessRequests,
@@ -54,6 +62,7 @@ import { canonicalJson, digestOf } from "../core/canonical.js";
 import type {
   ActionIntent,
   AnyMessage,
+  AudienceRef,
   AuthorisationDecision,
   EvidenceItem,
   Iri,
@@ -88,6 +97,7 @@ import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
+import type { Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
@@ -177,7 +187,11 @@ export interface OutboundDeps {
   readonly paymentRecord?: (facts: PaymentFacts, intent: ActionIntent) => HeldPayment;
   readonly paymentSpent?: (rule: string, currency: string, intent: ActionIntent) => number;
   readonly consumeApproval?: (intent: ActionIntent) => void;
-  readonly reservePayment?: (intent: ActionIntent, releaseId: string) => void;
+  readonly reservePayment?: (
+    intent: ActionIntent,
+    releaseId: string,
+    staged?: boolean,
+  ) => ((reason: string) => void) | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
     rule: import("./approvals.js").ApprovalsRule,
@@ -209,6 +223,37 @@ const OUTCOME_VERDICT: Record<OutboundOutcome, Verdict> = {
   "ask-principal": "ask-principal",
   stop: "fail",
 };
+
+/**
+ * The one purpose a message is signed and checked under (UNS-1). The action intent and the
+ * message body must name the same purpose when both name one: disagreeing purposes refuse the
+ * release instead of choosing one. Without either, the conversation's purpose applies.
+ */
+export function releasePurpose(
+  intentPurpose: unknown,
+  conversationPurpose: unknown,
+  bodyPurpose: unknown,
+): { readonly ok: true; readonly purpose?: Iri } | { readonly ok: false } {
+  const named = (purpose: unknown) => (typeof purpose === "string" ? purpose : undefined);
+  const intended = named(intentPurpose);
+  const declared = named(bodyPurpose);
+  if (intended !== undefined && declared !== undefined && intended !== declared)
+    return { ok: false };
+  const purpose = intended ?? declared ?? named(conversationPurpose);
+  return purpose === undefined ? { ok: true } : { ok: true, purpose };
+}
+
+/**
+ * The purpose a message body declares for its own release: its `purpose` field. A proposal's
+ * `terms.purpose` is not read: it names the purpose of the agreement being negotiated, which
+ * may differ from the purpose of the proposer's own action (a lender's counter-proposal for a
+ * mortgage application is sent under its credit-assessment purpose).
+ */
+export function declaredPurpose(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const { purpose } = body as { purpose?: unknown };
+  return typeof purpose === "string" ? purpose : undefined;
+}
 
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
@@ -456,10 +501,29 @@ export class OutboundGate {
   }
 
   /** Independent record availability is an evidence precondition, never a core assertion. */
-  async ensureRecord(subject: string): Promise<boolean> {
+  async ensureRecord(subject: string, { retryBeforeDecision = false } = {}): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
-    if (await mirror.flush()) return true;
+    if (retryBeforeDecision) {
+      // The authorisation and message are already in the record. An ask-more would close
+      // their audit correlation, so report a wait only if the release cannot proceed.
+      const flush = async () => {
+        try {
+          return await mirror.flush();
+        } catch {
+          return false;
+        }
+      };
+      if (await flush()) return true;
+      if (mirror.recover) {
+        try {
+          await mirror.recover();
+          if (await flush()) return true;
+        } catch {
+          // A recovery failure leaves the record unavailable.
+        }
+      }
+    } else if (await mirror.flush()) return true;
     this.verdict(
       [],
       subject,
@@ -473,7 +537,7 @@ export class OutboundGate {
       "The action waits for the independent record store.",
       "record-unavailable",
     );
-    if (!mirror.recover) return false;
+    if (retryBeforeDecision || !mirror.recover) return false;
     await mirror.recover();
     return mirror.flush();
   }
@@ -569,9 +633,34 @@ export class OutboundGate {
       const { session, rule, method } = contributionSession;
       const roster = session.roster as JsonObject[];
       const slot = roster.find(({ party }) => party === this.deps.identity.party);
+      const subjectMatches =
+        slot?.computeOnly === true ||
+        input.inputs.every(
+          (id) =>
+            this.deps.memory.facts.get(id)?.statement?.subject ===
+            contributionSession.question.subject,
+        );
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        subjectMatches ? "pass" : "fail",
+        "Each input is a statement about the subject fixed in the question.",
+        {
+          reason: subjectMatches ? "terms-allow" : "prohibited",
+          rule: { id: "DA-8", text: "Only commit inputs about the subject fixed in the question." },
+        },
+      );
+      if (!subjectMatches) {
+        this.decide("stop", "The contribution stays with its holder.", "prohibited");
+        return false;
+      }
       const minimum = this.deps.gate.acceptedJoint?.find(
         (entry) =>
-          entry.rule === rule && entry.method === method && entry.purposes.includes(input.purpose),
+          entry.rule === rule &&
+          entry.method === method &&
+          entry.purposes.includes(input.purpose) &&
+          entry.item === contributionSession.question.item,
       )?.minimumContributors;
       const belowMinimum =
         minimum === undefined
@@ -1763,7 +1852,7 @@ export class OutboundGate {
       !this.recipient(
         verdicts,
         subject,
-        scope.recipient,
+        { party: scope.recipient },
         scope.operation,
         scope.conversation,
         scope.purpose,
@@ -2205,17 +2294,53 @@ export class OutboundGate {
     return { outcome: "go", verdicts, decision };
   }
 
+  /**
+   * CORE-K-3: the own-list block of a recipient named by party, by actor, or both. A named
+   * party is the selected binding; an actor-only address with several bound parties, one of
+   * them blocked, is refused as ambiguous (see `TrustResolver.resolveAddressBlock`).
+   */
+  private recipientBlock(
+    address: Partial<AudienceRef> | undefined,
+  ): { party: Iri; resolution: Resolution } | undefined {
+    const party = address?.party;
+    const actor = address?.actor;
+    const resolver = this.deps.gate.resolver;
+    const label = party ?? actor;
+    if (!resolver || !label) return undefined;
+    const resolution = resolver.resolveAddressBlock({
+      ...(party ? { party } : {}),
+      ...(actor ? { actor } : {}),
+      at: this.deps.now(),
+    });
+    return resolution ? { party: label, resolution } : undefined;
+  }
+
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */
   private recipient(
     verdicts: CheckVerdict[],
     subject: string,
-    party: Iri | undefined,
+    address: Partial<AudienceRef> | undefined,
     task: Iri | undefined,
     conversation?: Iri,
     purpose?: Iri,
   ): boolean {
     const gate = this.deps.gate;
     const resolver = gate.resolver;
+    const party = address?.party ?? address?.actor;
+    // CORE-K-3: the principal's block is read first, also when no task is known and the
+    // recipient would otherwise pass on its introduced key alone.
+    const block = this.recipientBlock(address);
+    if (party && block) {
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        "fail",
+        `${this.name(party)}: ${block.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(block.resolution, gate) },
+      );
+      return false;
+    }
     const needsRegistration =
       !!party && !!this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose);
     if (needsRegistration && (!gate.trust?.levels.includes("register") || !resolver || !task)) {
@@ -2428,6 +2553,27 @@ export class OutboundGate {
         reason: NOT_APPLICABLE.noPersonalData,
       },
     );
+  }
+
+  /**
+   * UNS-1: re-evaluate an item's distribution terms at the current time, exactly as the data
+   * terms check does, for the last recheck of a relayed part after the release's waits.
+   */
+  distributionTerms(
+    terms: ItemTerms | undefined,
+    use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
+  ): TermsVerdict {
+    return evaluateItemTerms(terms, {
+      name: this.deps.gate.name,
+      agent: this.deps.identity.actor,
+      action: "distribute",
+      target: use.target,
+      ...(use.purpose ? { purpose: use.purpose } : {}),
+      ...(use.recipient ? { recipient: use.recipient } : {}),
+      ...(use.retentionDays === undefined ? {} : { retentionDays: use.retentionDays }),
+      at: this.deps.now(),
+      recipientAllowed: (label) => this.recipientAllows(use.recipient, label),
+    });
   }
 
   private recipientAllows(party: string | undefined, role: string): boolean {
@@ -2757,11 +2903,24 @@ export class OutboundGate {
     return !!claims?.length && !claims.includes("unstructured-content");
   }
 
-  stopEvidence(
-    subject: string,
-    reason: "evidence-invalid" | "structured-form-required" = "evidence-invalid",
-    verdicts: CheckVerdict[] = [],
-  ): void {
+  /** The message, its action intent and its conversation name different purposes. */
+  stopPurposeConflict(subject: string, verdicts: CheckVerdict[] = []): void {
+    this.verdict(
+      verdicts,
+      subject,
+      "disclosure",
+      "fail",
+      "The message and its action name different purposes.",
+      { reason: "purpose-not-permitted" },
+    );
+    this.decide(
+      "stop",
+      "A release is checked under one purpose; conflicting purposes cannot leave.",
+      "purpose-not-permitted",
+    );
+  }
+
+  stopEvidence(subject: string, reason = "evidence-invalid", verdicts: CheckVerdict[] = []): void {
     const structured = reason === "structured-form-required";
     this.verdict(
       verdicts,
@@ -2770,12 +2929,18 @@ export class OutboundGate {
       "fail",
       structured
         ? "The action needs a structured claim; prose or a reading cannot supply it."
-        : "The outgoing credential was not verified.",
+        : reason === "evidence-invalid"
+          ? "The outgoing credential was not verified."
+          : "The outgoing credential is ineligible for this release.",
       { reason },
     );
     this.decide(
       "stop",
-      structured ? "Ask the source for the structured claim." : "Unverified evidence cannot leave.",
+      structured
+        ? "Ask the source for the structured claim."
+        : reason === "evidence-invalid"
+          ? "Unverified evidence cannot leave."
+          : "Ineligible evidence cannot leave.",
       reason,
     );
   }
@@ -2902,10 +3067,12 @@ export class OutboundGate {
     };
     const digest = opts.documentDigest ?? digestOf(message);
     const body = message.body as unknown as JsonObject;
-    const purpose =
-      opts.intent?.purpose ??
-      this.deps.conversationPurpose?.(envelope.conversationId) ??
-      (typeof body.purpose === "string" ? body.purpose : undefined);
+    const released = releasePurpose(
+      opts.intent?.purpose,
+      this.deps.conversationPurpose?.(envelope.conversationId),
+      declaredPurpose(body),
+    );
+    const purpose = released.ok ? released.purpose : undefined;
     const retentionDays =
       typeof opts.intent?.parameters.retentionDays === "number"
         ? opts.intent.parameters.retentionDays
@@ -2930,6 +3097,10 @@ export class OutboundGate {
       digest,
       intent,
     });
+    if (!released.ok) {
+      this.stopPurposeConflict(digest, verdicts);
+      return finish("stop", "purpose-not-permitted");
+    }
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
@@ -3096,6 +3267,26 @@ export class OutboundGate {
       this.decide("stop", "The public read header contains unapproved text.", "context-not-clear");
       return finish("stop", "context-not-clear");
     }
+    // CORE-K-3: the release boundary reads the principal's block before the registration
+    // check and before the shortcut that skips the recipient check for a matching intent. An
+    // address that names only the actor is checked against the party its key is bound to.
+    const releaseBlock = this.recipientBlock(envelope.to);
+    if (releaseBlock) {
+      this.verdict(
+        verdicts,
+        digest,
+        "recipient",
+        "fail",
+        `${this.name(releaseBlock.party)}: ${releaseBlock.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(releaseBlock.resolution, this.deps.gate) },
+      );
+      this.decide(
+        "stop",
+        "The principal blocked this recipient; nothing leaves.",
+        "not-authorised",
+      );
+      return finish("stop", "not-authorised");
+    }
     if (
       this.deps.recipientPinned &&
       envelope.to &&
@@ -3216,7 +3407,7 @@ export class OutboundGate {
         !this.recipient(
           verdicts,
           digest,
-          intent.recipient,
+          envelope.to,
           opts.operation,
           envelope.conversationId,
           purpose,
@@ -3232,7 +3423,8 @@ export class OutboundGate {
       !this.recipient(
         verdicts,
         digest,
-        intent.recipient,
+        // The intent's authorised party, with the envelope's actor for the block check.
+        { party: intent.recipient, actor: envelope.to?.actor },
         opts.operation,
         envelope.conversationId,
         purpose,
@@ -3888,7 +4080,7 @@ export class OutboundGate {
     return false;
   }
 
-  /** Seal the evidence now and return the announcement to emit when releasing the message. */
+  /** Seal the evidence now and defer the announcement until the message can be released. */
   seal(
     message: AnyMessage,
     wire: WireMessage,
@@ -3897,15 +4089,16 @@ export class OutboundGate {
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
+      stagePayment?: boolean;
     },
-  ): (recordConsumption?: OutboundDeps["consumeApproval"]) => void {
+  ) {
     const envelope =
       message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
     const verdicts: CheckVerdict[] = [];
-    if (opts.intent) {
-      this.deps.reservePayment?.(opts.intent, envelope.id);
-      this.pendingGo.delete(actionDigest(opts.intent));
-    }
+    const abortPayment = opts.intent
+      ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)
+      : undefined;
+    this.discardPendingRelease(opts.intent);
     const signed =
       wire.format === "awp-jws-compact/0.1" ||
       (isMessagePacket(wire) && documentConfiguration(wire).signed);
@@ -3929,7 +4122,7 @@ export class OutboundGate {
         },
       },
     );
-    return (recordConsumption = this.deps.consumeApproval) => {
+    const announce = (recordConsumption = this.deps.consumeApproval) => {
       this.decide(
         "go",
         `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
@@ -3949,6 +4142,7 @@ export class OutboundGate {
             name: this.name,
             vocabulary: opts.vocabulary ?? this.deps.gate.vocabulary,
             known: opts.known,
+            jointPolicy: this.deps.gate,
           }),
           ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
           caption: `${this.name(envelope.participant.actor)} sends ${article(envelope.messageKind)} ${envelope.messageKind} message to ${this.name(envelope.to?.actor)}.`,
@@ -3956,6 +4150,11 @@ export class OutboundGate {
         { kind: "payload", value: { message, wire } },
       );
     };
+    return { announce, abortPayment };
+  }
+
+  discardPendingRelease(intent: ActionIntent | undefined): void {
+    if (intent) this.pendingGo.delete(actionDigest(intent));
   }
 
   stopDisclosure(subject: string, reason = "excessive-scope"): void {

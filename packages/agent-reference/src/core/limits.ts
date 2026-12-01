@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 /**
  * Resource bounds for untrusted input and workflow execution (R15).
@@ -88,13 +89,15 @@ export function withinWindow(times: readonly number[], now: number, windowMs: nu
 
 // AUTHORED-BY Codex GPT-6
 /** Public range proofs and encrypted per-party packets have linear roster overhead. */
+export const JOINT_ATTESTATION_MAX_BYTES = 3072;
+
 export function jointLimits(
   kind: "open" | "contribute" | "partial" | "outcome",
   rosterLength: number,
 ): PilotLimits {
   if (!Number.isInteger(rosterLength) || rosterLength < 1 || rosterLength > 1024)
     throw new BoundsError("array-too-long", "joint roster must contain 1 to 1024 parties");
-  const contribution = 32 * 1024 + rosterLength * 2048;
+  const contribution = 32 * 1024 + rosterLength * 2048 + JOINT_ATTESTATION_MAX_BYTES;
   const maxEnvelopeBytes =
     kind === "partial"
       ? 4096

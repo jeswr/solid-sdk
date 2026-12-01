@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -81,6 +82,9 @@ const baseDomainProfileSchema = z.strictObject({
         rule: iri,
         method: z.string(),
         minimumContributors: z.number().int().positive(),
+        item: z.string().min(1),
+        receivers: z.array(iri).optional(),
+        completeness: z.string().min(1).optional(),
         purposes: z.array(iri),
       }),
     )
@@ -921,6 +925,10 @@ export const scenarioSchema = z.strictObject({
       requester: slug,
       finisher: slug,
       purpose: iri,
+      subject: iri,
+      item: z.string().min(1),
+      notBefore: z.iso.datetime({ offset: true }).optional(),
+      completeness: z.string().min(1).optional(),
       statistic: z.enum(["count", "sum", "count-and-sum"]),
       minimumGroup: z.number().int().nonnegative(),
       minimumContributors: z.number().int().positive(),

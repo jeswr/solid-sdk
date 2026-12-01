@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { A2A_BINDING, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
@@ -71,7 +72,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect } from "vitest";
-import { Adapter, approvalPrompts } from "../src/adapter.js";
+import { Adapter, approvalPrompts, trackCheckpoint } from "../src/adapter.js";
 import { approvalRequest } from "../src/approvals.js";
 import { answerRequest } from "../src/approve.js";
 import { DIRECT_BINDING, directCarriage, peerCarriage } from "../src/carriage.js";
@@ -161,6 +162,7 @@ export async function mortgageFixture({
   const purposeStore = new PurposeBoundStore(NORTH.party, lenderInternalRoles(), now);
   const auth = approvalPrompts(recorder.sink("sams-agent"));
   const ledger = new MemoryLedger();
+  const tracked = trackCheckpoint(new MemoryStateStore());
   let payments = 0;
   const common = (agent: typeof applicant) => ({
     identity: agent.identity,
@@ -176,6 +178,7 @@ export async function mortgageFixture({
   const applicantTrust = await trustWith(applicant, lender, true);
   const runtime = await AgentRuntime.create({
     ...common(applicant),
+    store: tracked.store,
     ledger,
     trust: applicantTrust,
     handlers: [handler],
@@ -250,10 +253,15 @@ export async function mortgageFixture({
         },
       },
     });
-    return { ...refused("not-authorised"), decisions: result.decisions };
+    // Report what the engine actually did: a release concludes the task, a stop denies it.
+    const stop = result.decisions.findLast((decision) => decision.outcome !== "permit");
+    return result.task.status === "concluded"
+      ? { disposition: "accepted", decisions: result.decisions, outbound: [] }
+      : { ...refused(stop?.reason ?? "fixture-saw-no-stop"), decisions: result.decisions };
   });
   let proposalSequence = 0;
   let approvalSequence = 50;
+  let issuanceSequence = 0;
   const issuer = "https://channel.example";
   const server = new FictionalAuthorizationServer(issuer, endpoint, lenderActor);
   const authorization = server.authorize({ resource: endpoint });
@@ -308,8 +316,13 @@ export async function mortgageFixture({
     prompts: auth.prompts,
     operations,
     carry,
+    requestKey: applicantActor,
+    ledger,
+    checkpoint: tracked.checkpoint,
     receipts: handler.receipts,
     newProposalId: () => uuid(++proposalSequence),
+    newIssuance: () => uuid(1000 + ++issuanceSequence),
+    now,
   });
 
   const forgerKey = await testKey("adapter forger");
@@ -419,12 +432,24 @@ export async function mortgageFixture({
     );
   }
 
-  async function answer(id: string, key: typeof applicantKey) {
-    const pending = approvalRequest(approvals, id);
-    expect(pending?.text).toMatch(/May I share them\?/);
+  async function answer(
+    id: string,
+    key: typeof applicantKey,
+    decision: "approve" | "deny" = "approve",
+  ) {
+    const pending = await approvalRequest(approvals, id, applicantActor);
+    expect(pending?.request.text).toMatch(/May I share them\?/);
     if (!pending) throw new Error("No approval request");
     recorder.step(3);
-    await answerRequest(approvals, pending, key, "approve", now(), uuid(++approvalSequence));
+    const nonce = uuid(++approvalSequence).slice("urn:uuid:".length);
+    await answerRequest(
+      approvals,
+      pending,
+      key,
+      decision,
+      now(),
+      `urn:awp:gate-answer:${pending.requestHash}:${nonce}`,
+    );
   }
 
   async function trace(): Promise<TraceFile & { "x-authored-by": string }> {
@@ -456,6 +481,9 @@ export async function mortgageFixture({
   recorder.step(2);
   return {
     adapter,
+    runtime,
+    approvals,
+    gateKey: applicantActor,
     applicantKey,
     forgerKey,
     requests,
@@ -483,6 +511,7 @@ export async function mortgageFixture({
         writeFileSync(fixturePath, `${JSON.stringify(observed, null, 2)}\n`);
       expect(observed).toEqual(JSON.parse(readFileSync(fixturePath, "utf8")));
     },
+    ledgerEntries: () => ledger.entries(),
     paymentCalls: () => payments,
     inboundStopped: () =>
       recorder
@@ -494,6 +523,16 @@ export async function mortgageFixture({
             event.outcome === "refuse" &&
             event.reason === "malformed",
         ),
+    gateStopReason: () =>
+      recorder
+        .events()
+        .find(
+          (event) =>
+            event.agent === "sams-agent" &&
+            event.part === "outbound-gate" &&
+            event.outcome === "stop" &&
+            event.actionScope?.target === PAYMENT_OP,
+        )?.reason,
     gateStopped: () =>
       recorder
         .events()

@@ -118,6 +118,11 @@
     e.preventDefault();
     AX.go(a.getAttribute('href'));
   });
+  // Reveal keyboard focus inside horizontally scrolling tab strips, including after routing.
+  document.addEventListener('focusin', (e) => {
+    const tab = e.target.closest('.tabs a, .tabs button');
+    if (tab) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
 
   // ---- Theme ---------------------------------------------------------------------
   var THEMES = ['system', 'light', 'dark'];

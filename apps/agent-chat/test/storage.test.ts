@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { Session } from "../src/engine/session.js";
 import { browserPeers, indexedDbEngineStorage } from "../src/engine/storage.js";
+import { waitForTakeover } from "./helpers/takeover.js";
 
 it("works in memory if IndexedDB throws on open", async () => {
   const open = vi.fn(() => {
@@ -89,7 +90,7 @@ it("queues the next writer and forwards only control messages for the current mo
     peers.publish("reset", true);
     expect(messages[0]).toMatchObject({ data: { demoMode: false, event: "reset" } });
     runQueued[0]?.();
-    await vi.waitFor(() => expect(handover).toHaveBeenCalledOnce());
+    await waitForTakeover(() => expect(handover).toHaveBeenCalledOnce());
     peers.close?.();
   } finally {
     vi.unstubAllGlobals();

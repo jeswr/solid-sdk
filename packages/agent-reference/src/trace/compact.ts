@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)
 import { canonicalJson, digestBytes } from "../core/canonical.js";
 import { copyData } from "../model/copy.js";
 import { strictJson } from "../wire/strict-json.js";
@@ -72,17 +73,17 @@ export function compactTrace(trace: TraceFile): CompactTraceFile {
   let bytes = measureTrace(trace, DEFAULT_MAX_EXPANDED_BYTES);
 
   function prepareRecord(value: unknown, settlementPath?: string) {
-    let hasUndefinedMember = false;
+    let hasUndefined = false;
     if (
       !isJsonData(value, () => {
-        hasUndefinedMember = true;
+        hasUndefined = true;
       })
     ) {
       if (settlementPath)
         throw new TraceRecordError(settlementPath, "Settlement is not canonicalisable JSON");
       throw new TypeError("Record is not canonicalisable JSON");
     }
-    const normalized: unknown = hasUndefinedMember ? JSON.parse(JSON.stringify(value)) : value;
+    const normalized: unknown = hasUndefined ? JSON.parse(JSON.stringify(value)) : value;
     const canonical = canonicalJson(normalized);
     // UTF-8 uses at least one byte per code unit. Avoid encoding large strings twice.
     if (
@@ -132,8 +133,7 @@ export function compactTrace(trace: TraceFile): CompactTraceFile {
       bytes + addedBytes > DEFAULT_MAX_EXPANDED_BYTES
     )
       return undefined;
-    if (settlementPath && !validSettlement(candidate.value))
-      throw new TraceRecordError(settlementPath, "Record must contain a settlement object");
+    if (ref === "settlementRef" && !validSettlement(candidate.value)) return undefined;
     if (document && !validDocument(candidate.value)) return undefined;
 
     if (!stored) records.set(key, { value: copyData(candidate.value), json });

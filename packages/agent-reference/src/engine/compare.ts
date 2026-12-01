@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 import { bitstringStatusListEntry } from "@jeswr/solid-vc";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
 import { BoundsError } from "../core/limits.js";
+import { instantAtOrBefore } from "../core/schema.js";
 import { mandateSchema } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
@@ -157,6 +159,8 @@ export function describeStep(
 export interface ComparisonStep {
   readonly id: string;
   readonly descriptor: StepDescriptor;
+  /** The engine clock while the step ran: the gate's decision time for its events. */
+  readonly at?: string;
 }
 
 export type { RefusedStatement } from "./refused-values.js";
@@ -672,16 +676,31 @@ function replyRecipientEstablished(
   );
 }
 
-function scenarioAcceptsRecipient(
+/** Exported for the CORE-K-3 oracle tests only. */
+export function scenarioAcceptsRecipient(
   scenario: Scenario,
   agent: string,
   recipient: string,
   operation: string,
   createdAt: unknown,
   check: TraceEvent,
+  decidedAt?: unknown,
 ): boolean {
-  const own = scenario.trust.ownLists[agent]?.find((entry) => entry.party === recipient);
-  if (own?.block) return false;
+  const ownList = scenario.trust.ownLists[agent] ?? [];
+  // CORE-K-3, as the engine reads it: any live blocking entry for the party prevails. A block
+  // is read at the gate's decision time, not the envelope's creation; it lapses at its expiry
+  // (exclusive, exact instants), and a missing or unparsable time or expiry keeps it.
+  if (
+    ownList.some(
+      (entry) =>
+        entry.party === recipient &&
+        entry.block === true &&
+        !(entry.expiresAt !== undefined && instantAtOrBefore(entry.expiresAt, decidedAt)),
+    )
+  )
+    return false;
+  // A block entry is never an acceptance, also after it lapses.
+  const own = ownList.find((entry) => entry.party === recipient && entry.block !== true);
   if (
     own?.tasks.includes(operation) &&
     (!own.expiresAt ||
@@ -776,6 +795,7 @@ function gateEstablishedSlots(
       scope.operation,
       message.createdAt,
       recipientCheck,
+      run.steps?.get(recipientCheck.seq)?.at,
     ) &&
     replyRecipientEstablished(run, go, message, recipient)
   )

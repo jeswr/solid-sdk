@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
@@ -14,11 +16,14 @@ import { loadSparqAggregate } from "../src/derive/adapters/sparq-aggregate.js";
 import { verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { clearDocumentCaches } from "../src/wire/document.js";
 
 const root = join(import.meta.dirname, "..");
 
 function oracleMode() {
-  const aggregate = loadSparqAggregate();
+  const directory = process.env.ANSWERABLE_SPARQ_AGGREGATE;
+  const empty = directory && existsSync(directory) && readdirSync(directory).length === 0;
+  const aggregate = empty ? undefined : loadSparqAggregate();
   if (!aggregate && process.env.ANSWERABLE_REQUIRE_LIVE_AGGREGATE === "1")
     throw new Error("Install the pinned sparq aggregate adapter to run the live oracle.");
   return { aggregate, registry: verifierRegistry(aggregate ? [aggregate] : []) };
@@ -38,7 +43,7 @@ it("uses recordings for an absent adapter unless live aggregate execution is req
 
 it("preserves every recorded decision, reason and check position in every executable path", async () => {
   const saved = JSON.parse(readFileSync(join(root, "test/oracle/pre-rdf.json"), "utf8"));
-  // The oracle predates the two zk proof methods and includes the eight aggregate paths.
+  // The oracle predates the two zk proof methods and includes the ten aggregate paths.
   const { aggregate, registry } = oracleMode();
   const manifest = aggregate
     ? undefined
@@ -50,6 +55,7 @@ it("preserves every recorded decision, reason and check position in every execut
     .filter((f) => f.endsWith(".json"))
     .sort()) {
     const id = file.slice(0, -5);
+    clearDocumentCaches();
     const { profile, scenario } = loadCase(root, id);
     for (const path of await runScenario(profile, scenario, {
       registry,
@@ -68,7 +74,7 @@ it("preserves every recorded decision, reason and check position in every execut
       }
     }
   }
-  expect(Object.keys(actual)).toHaveLength(198);
-  expect(recordings).toBe(aggregate ? 0 : 8);
+  expect(Object.keys(actual)).toHaveLength(200);
+  expect(recordings).toBe(aggregate ? 0 : 10);
   expect(actual).toEqual(saved);
 }, 900_000);

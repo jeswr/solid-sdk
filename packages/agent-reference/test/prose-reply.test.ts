@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
@@ -12,7 +13,7 @@ import {
 import type { AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
 import type { HandlerContext, ReplyPlan } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
-import { craftSigned, mandateOf, permit } from "../src/scenarios/common.js";
+import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
@@ -752,6 +753,97 @@ it("keeps the statement binding requirement for invocation content", async () =>
     discover: false,
   });
   refused(result, "evidence-invalid");
+});
+
+it("refuses invocation content whose attached statement is not the admitted binding", async () => {
+  const f = await fixture();
+  f.cast.rule(principal.name, {
+    id: "urn:test:catalogue-source",
+    version: "1",
+    source: principal.party,
+    claimTypes: ["unstructured-content"],
+    subjects: "any",
+  });
+  const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
+  const runtime = await f.make({
+    mandateJws: await signMandate(
+      f.receiver.ownerKey,
+      mandateOf("publish-content", [distribute])({
+        owner: principal.party,
+        actor: principal.actor,
+        validFrom: f.now().toISOString(),
+        validUntil: "2026-12-01T00:00:00Z",
+      }),
+    ),
+    handlers: [
+      {
+        ...f.handler,
+        intentForInvoke: (ctx) => ({ ...intentForPeer(ctx), action: "distribute" }),
+        contentProfile: {
+          ...f.handler.contentProfile,
+          purposes: { [purpose]: ["unstructured-content"] },
+        },
+      },
+    ],
+    gates: {
+      sink: f.trace.sink("receiver"),
+      taskId: task,
+      reliance: {
+        id: "urn:test:catalogue-reliance",
+        rules: [
+          {
+            id: "urn:test:catalogue-fitness",
+            claimType: "unstructured-content",
+            methods: ["recorded-by-authority"],
+            maxAgeDays: 1,
+            text: "Use current statements from the catalogue.",
+          },
+        ],
+      },
+    },
+  });
+  const digest = digestContent(text);
+  const statement = (id: string, contentDigest = digest) =>
+    signClaim(f.receiver.ownerKey, {
+      id,
+      issuer: principal.party,
+      claimType: "unstructured-content",
+      method: "recorded-by-authority",
+      issuedAt: f.now().toISOString(),
+      contentDigest,
+      terms: {
+        policy: {
+          id: `${id}#terms`,
+          permissions: [permit("use", id, [purpose]), permit("distribute", id, [purpose])],
+        },
+      },
+    });
+  const first = await statement("urn:test:catalogue:first");
+  const unrelated = await statement("urn:test:catalogue:unrelated", digestContent("Other text"));
+  const unadmitted = await statement("urn:test:catalogue:unadmitted");
+  const publish = (value: string, partId: string, bytes = text) =>
+    runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose,
+      models: [],
+      evidence: [{ role: "credential", format: "jws-compact", value }],
+      content: [{ id: partId, mediaType: "text/plain", bytes, digest }],
+      configuration: CONFIG_ED25519,
+      discover: false,
+    });
+  const admit = (jws: string) => runtime.admitStatements([{ jws }], { task, purpose });
+  expect(await admit(first)).toEqual({ admitted: 1, refused: 0 });
+  expect(await publish(first, "urn:part:first")).toMatchObject({
+    disposition: "local",
+    outbound: [{ kind: "invoke" }],
+  });
+  expect(await admit(unrelated)).toEqual({ admitted: 1, refused: 0 });
+  refused(await publish(unrelated, "urn:part:unrelated"), "evidence-invalid");
+  refused(await publish(unadmitted, "urn:part:unadmitted"), "evidence-invalid");
+  refused(await publish(first, "urn:part:changed", "Changed text"), "evidence-invalid");
 });
 
 it("refuses invalid reply evidence and a reply over the task budget", async () => {

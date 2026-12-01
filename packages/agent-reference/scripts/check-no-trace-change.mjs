@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { spawnSync } from "child_process";
@@ -90,7 +91,7 @@ try {
     const lines = stdout
       .split("\n")
       .filter((line) => line.includes("live data paths ran; manifest:"));
-    if (lines.length !== 1 || !lines[0].endsWith("320 runs, 0 disagree, 5 blocked"))
+    if (lines.length !== 1 || !lines[0].endsWith("322 runs, 0 disagree, 5 blocked"))
       differences.push(`${scenario}: unexpected manifest totals in runner output`);
   }
   const before = json(root, manifestFile);

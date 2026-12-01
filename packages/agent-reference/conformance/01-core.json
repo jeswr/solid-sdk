@@ -1023,15 +1023,26 @@
     {
       "id": "CORE-K-3",
       "status": "partly",
-      "code": ["src/trust/resolver.ts", "src/gates/common.ts", "src/mechanisms/trust.ts"],
+      "code": [
+        "src/trust/resolver.ts",
+        "src/suites/trust-federation.ts",
+        "src/suites/trust-reputation.ts",
+        "src/gates/outbound.ts",
+        "src/gates/inbound.ts",
+        "src/runtime/agent.ts",
+        "src/engine/run.ts",
+        "src/gates/common.ts",
+        "src/mechanisms/trust.ts"
+      ],
       "tests": [
+        "test/trust-own-list-block.test.ts",
+        "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
-        "test/anonymous.test.ts",
         "test/trust-index-proofs.test.ts"
       ],
       "traces": [],
       "reasons": [],
-      "note": "A recipient block is checked before any register and an own-list-only source lookup honours a block, but a source lookup in register mode never consults the block, and no test or committed trace shows a block beating an accepted register entry."
+      "note": "Unit and runtime tests show a live own-list block, read at the decision time with exact expiry, prevailing at the resolver (source rules, registers, signed answers, retained registrations, the federation subject, reputation), at signed inbound sender admission including duplicates, inbound federation admission, the outbound release boundary and queued transmissions, with ambiguous actor-only addresses refused, and handler source assessments; vetoes on supplying authorities and settlement ingress are not covered and no committed trace demonstrates it."
     },
     {
       "id": "CORE-K-4",

@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** Host-installed verification capabilities. A method name alone establishes nothing. */
 import type { Iri, Json, JsonObject } from "../core/types.js";
+import type { JointQuestion } from "../mechanisms/joint-attestation.js";
 /** Opt-in bounds for ~584 KB native presentations plus their signed wrappers. */
 export const DERIVATION_LIMITS = {
   maxEnvelopeBytes: 4 * 1024 * 1024,
@@ -179,4 +181,6 @@ export interface FixedJointSession {
   rule: string;
   purpose: string;
   assurances: readonly string[];
+  question: JointQuestion;
+  completeness?: string;
 }
