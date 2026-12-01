@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6 (Brief 60-80g, review round 3)
@@ -37,6 +38,7 @@ import {
   type TrustRoot,
   unblockedEntries,
 } from "../src/trust/resolver.js";
+import { deferred } from "./helpers/deferred.js";
 import {
   controlsFixture,
   operation,
@@ -652,7 +654,8 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
   it.each([
     "root",
     "register",
-  ])("withholds a queued release after blocking its original %s", async (role) => {
+    "legacy",
+  ])("withholds a queued release after blocking its original route (%s)", async (role) => {
     const f = await controlsFixture();
     const trust = await TrustStore.load(f.cast.trust.get(principal.name));
     const register = {
@@ -674,14 +677,94 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
     const started = await f.start(initial);
     const queued = required(initial.undeliveredOutbound()[0]);
     expect(started.outbound.map(({ id }) => id)).toEqual([queued.id]);
+    const request = {
+      messageId: queued.id,
+      binding: "fictional-binding",
+      externalId: "fictional-external-id",
+      wireDigest: wireDigest(queued.wire),
+    };
+    expect(await initial.checkTransmission(request)).toEqual({ ok: true });
+    if (role === "legacy") {
+      const state = f.store.load();
+      const { authorities: _authorities, ...entry } = required(state.outbox[queued.id]);
+      f.store.save({ ...state, outbox: { ...state.outbox, [queued.id]: entry } });
+    }
 
     const party = role === "root" ? root.id : register.id;
     const resolver = resolverFor(trust, [accepting, { party, tasks: [], block: true }]);
     const restarted = await f.make({ gates: { sink: f.trace.sink("receiver"), resolver } });
     expect(restarted.undeliveredOutbound()).toEqual([]);
+    expect(await restarted.checkTransmission(request)).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail:
+        role === "legacy" ? "Release authority provenance is missing." : `${party} is blocked.`,
+    });
     const event = f.trace
       .events()
       .findLast(({ messageId, verdict }) => messageId === queued.id && verdict === "fail");
+    if (role === "legacy") expect(event?.caption).toBe("Release authority provenance is missing.");
+    else {
+      expectOwnListBlock(event, "not-authorised");
+      expect(event?.resolution?.path[0]?.says).toBe(`${party} is blocked.`);
+    }
+  });
+
+  it("withholds the initial request when a supporting register is blocked during the final flush", async () => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const party = "urn:register:final-flush";
+    const root = {
+      id: "urn:root:final-flush",
+      name: "Catalogue root",
+      delegates: [
+        {
+          id: party,
+          name: "Catalogue register",
+          answersFor: "catalogue operators",
+          answerTtlMs: 60_000,
+          entries: [
+            {
+              id: "urn:register:entry",
+              party: sender.party,
+              authorizedFor: [operation.id],
+              status: "authorized" as const,
+            },
+          ],
+        },
+      ],
+    };
+    const ownList: OwnListEntry[] = [];
+    const flushing = deferred();
+    const resume = deferred();
+    let flushes = 0;
+    const runtime = await f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        resolver: resolverFor(trust, ownList, root),
+        recordMirror: {
+          flush: async () => {
+            if (++flushes === 2) {
+              flushing.resolve();
+              await resume.promise;
+            }
+            return true;
+          },
+        },
+      },
+    });
+    const started = f.start(runtime);
+    await Promise.race([flushing.promise, started]);
+    expect(flushes).toBe(2);
+    ownList.push({ party, tasks: [], block: true });
+    resume.resolve();
+    expect(await started).toMatchObject({
+      disposition: "rejected",
+      reason: "not-authorised",
+      outbound: [],
+    });
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    const event = f.trace.events().findLast(({ verdict }) => verdict === "fail");
     expectOwnListBlock(event, "not-authorised");
     expect(event?.resolution?.path[0]?.says).toBe(`${party} is blocked.`);
   });

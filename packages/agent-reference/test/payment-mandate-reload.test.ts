@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
@@ -26,6 +27,30 @@ import {
   required,
   sender,
 } from "./helpers/runtime-controls.js";
+
+it("rechecks the retained account registry at P4 independently of the bank", async () => {
+  const registry = "urn:account-registry";
+  const f = await paymentFixture("pay", false, {}, false, [], undefined, registry);
+  expect((await f.pay(f.rt, "allowed")).effect?.conclusion).toBe("completed");
+  const firstAuthorities = f.store.load().effects["urn:effect:allowed"]?.authorities;
+
+  f.ownList.push({ party: registry, tasks: [], block: true });
+  const restarted = await f.make();
+  expect((await f.pay(restarted, "blocked")).decisions.at(-1)).toMatchObject({
+    outcome: "deny",
+    reason: "source-not-authoritative",
+  });
+  expect(f.effects()).toBe(1);
+  expect(
+    f.recorder.events().findLast(({ check, verdict }) => check === "P4" && verdict === "fail"),
+  ).toMatchObject({
+    reason: "source-not-authoritative",
+    resolution: expect.objectContaining({
+      path: [{ at: "Payer's own list", kind: "own-list", says: `${registry} is blocked.` }],
+    }),
+  });
+  expect(firstAuthorities).toContain(registry);
+});
 
 it("runs the generic outbound checks and preserves the held payment and its exact-order ask", async () => {
   const names = new Map([

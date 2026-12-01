@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
@@ -9935,6 +9936,12 @@ export class AgentRuntime {
     });
     const max = this.options.maxEffectAttempts ?? 3;
     if (result.conclusion === "not-executed" && effect.attempts < max) {
+      if (effect.authorities === undefined)
+        return this.conclude(
+          effect,
+          { conclusion: "not-executed", reason: "First-attempt authority provenance is missing." },
+          "reconciliation",
+        );
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
       let decision: AuthorisationDecision | undefined;
@@ -9974,21 +9981,13 @@ export class AgentRuntime {
         }
       }
       if (plan && decision?.outcome === "permit") {
-        // Older attempts may have recorded the redeeming authority only in the ledger.
-        const firstAuthorities =
-          effect.authorities ??
-          this.auditEntries().flatMap(({ record }) => {
-            if (record.type !== "single-use-answer" || record.effect !== effect.key) return [];
-            const statement = record.statement as JsonObject | undefined;
-            return typeof statement?.issuer === "string" ? [statement.issuer] : [];
-          });
         const currentRegisters =
           this.options.gates?.singleUse?.actions
             .filter(({ action }) => action === plan.intent.action)
             .map(({ register }) => register) ?? [];
         const authorities = [
           ...new Set([
-            ...firstAuthorities,
+            ...effect.authorities,
             ...currentRegisters,
             ...this.outbound.actionAuthorities(plan.intent),
           ]),
@@ -10138,19 +10137,9 @@ export class AgentRuntime {
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
     const block = this.recipientBlocked(message);
     if (block) return { detail: block.path[0]?.says ?? block.answer, block, recipient: true };
-    let authorities = entry.authorities;
-    const meaning = this.options.gates?.negotiatedMeaning;
-    if (!authorities && meaning) {
-      // Older queued acceptances can identify the platform from their operation's policy.
-      const operation = this.state.conversations[entry.conversation]?.operation?.id;
-      if (
-        (message.kind === "accept" &&
-          (operation ?? entry.intent?.operation) === meaning.operation) ||
-        (entry.intent?.action === "distribute" && entry.intent.operation === meaning.operation)
-      )
-        authorities = [meaning.platform];
-    }
-    return this.outbound.checkAuthorityBlocks(authorities ?? [], this.now());
+    if (entry.authorities === undefined)
+      return { detail: "Release authority provenance is missing." };
+    return this.outbound.checkAuthorityBlocks(entry.authorities, this.now());
   }
 
   /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
@@ -12429,7 +12418,33 @@ export class AgentRuntime {
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
+    const releaseAuthorityFailure = (entry: OutboxEntry): "not-authorised" | undefined => {
+      const refusal = this.queuedReleaseRefusal(entry, message);
+      if (!refusal) return undefined;
+      this.outbound.refuseQueuedRelease(message, refusal);
+      return "not-authorised";
+    };
+    const requireReleaseAuthorities = (entry: OutboxEntry): void => {
+      const reason = releaseAuthorityFailure(entry);
+      if (reason) {
+        this.outbound.discardPendingRelease(opts.intent);
+        delete this.state.recordMessages[entry.id];
+        this.retainedMessageViews.delete(entry.id);
+        this.state.duties.transfers = this.state.duties.transfers.filter(
+          (transfer) => transfer.message !== entry.id,
+        );
+        this.record({ type: "message-release-aborted", id: entry.id, reason });
+        throw new MessageReleaseError(
+          this.result("rejected", {
+            reason,
+            conversation: conv.id,
+            outbound: [],
+          }),
+        );
+      }
+    };
     const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
+      requireReleaseAuthorities(entry);
       const out = this.outboundFromEntry(entry, message);
       const publication: AgentRuntime["releasePublication"] = release
         ? { id: entry.id, recorded: false, trace: [] }
@@ -12664,6 +12679,7 @@ export class AgentRuntime {
           });
           failure = delivered ? recheckBindings(message) : "record-unavailable";
         }
+        failure ??= releaseAuthorityFailure(entry);
         if (failure) {
           rollback(failure);
           return abortRelayedRelease(failure, true);
@@ -12721,6 +12737,7 @@ export class AgentRuntime {
             this.result("rejected", { reason: "record-unavailable", outbound: [] }),
           );
       }
+      if (pointers) requireReleaseAuthorities(entry);
       if (pointers || relayed) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
@@ -12804,13 +12821,15 @@ export class AgentRuntime {
         this.state.usedApprovals = usedApprovals;
         throw error;
       }
-    } catch {
+    } catch (error) {
       this.saveConversation(conv);
       delete this.state.recordMessages[message.id];
       this.retainedMessageViews.delete(message.id);
       this.state.duties.transfers = this.state.duties.transfers.filter(
         (transfer) => transfer.message !== message.id,
       );
+      if (error instanceof MessageReleaseError && error.result.reason === "not-authorised")
+        throw error;
       this.record({ type: "message-release-aborted", id: message.id, reason: "execution-failed" });
       this.outbound.stopAccessRelease();
       throw new MessageReleaseError(

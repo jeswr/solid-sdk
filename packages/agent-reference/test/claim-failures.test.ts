@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -12,20 +13,33 @@ import type { Scenario } from "../src/engine/schema.js";
 import { type ContextItem, type GateContext, GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
+import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
+import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { presentFederation } from "../src/standins/federation.js";
+import { issueAgentRating } from "../src/standins/reputation.js";
+import { emptyState } from "../src/store/state.js";
+import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
+import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
-import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { type OwnListEntry, TrustResolver, type TrustRoot } from "../src/trust/resolver.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
 const OP = "urn:test:claim-operation";
 const PURPOSE = "urn:test:purpose";
 const ISSUER = "urn:test:accepted-assessor";
-async function fixture(claims = ["assessment"], precedence = false, ownList?: OwnListEntry[]) {
+async function fixture(
+  claims = ["assessment"],
+  precedence = false,
+  ownList: OwnListEntry[] = [],
+  root?: TrustRoot,
+  supportingIssuer?: { id: string; key: Awaited<ReturnType<typeof testKey>>; claim: string },
+) {
   let now = AT;
   const cast = new Cast(() => new Date(AT));
   await cast.add(
@@ -35,21 +49,30 @@ async function fixture(claims = ["assessment"], precedence = false, ownList?: Ow
   );
   const key = await testKey("claims:issuer");
   cast.pinIssuer("receiver", ISSUER, key);
-  cast.rule("receiver", {
-    id: "urn:test:source-rule",
-    version: "1",
-    source: ISSUER,
-    claimTypes: ["assessment", "unstructured-content"],
-    subjects: "any",
-  });
+  if (!root)
+    cast.rule("receiver", {
+      id: "urn:test:source-rule",
+      version: "1",
+      source: ISSUER,
+      claimTypes: [...new Set(["assessment", "unstructured-content", ...claims])],
+      subjects: "any",
+    });
+  if (supportingIssuer) {
+    cast.pinIssuer("receiver", supportingIssuer.id, supportingIssuer.key);
+    cast.rule("receiver", {
+      id: "urn:test:supporting-source-rule",
+      version: "1",
+      source: supportingIssuer.id,
+      claimTypes: [supportingIssuer.claim],
+      subjects: "any",
+    });
+  }
   const trust = await TrustStore.load(cast.trust.get("receiver"));
   const memory = new GateMemory();
   const recorder = new TraceRecorder();
   const sources = { assessment: [ISSUER] };
   const gate: GateContext = {
-    ...(ownList
-      ? { resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList }) }
-      : {}),
+    resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList, root }),
     taskId: "urn:test:task",
     sink: recorder.sink("receiver"),
     actionClaims: [{ action: OP, claims }],
@@ -59,7 +82,7 @@ async function fixture(claims = ["assessment"], precedence = false, ownList?: Ow
       rules: [
         {
           id: "urn:test:fitness",
-          claimType: "assessment",
+          claimType: claims[0] ?? "assessment",
           methods: ["recorded-by-authority"],
           maxAgeDays: 30,
           text: "Require the accepted assessor's recent record.",
@@ -100,7 +123,7 @@ async function fixture(claims = ["assessment"], precedence = false, ownList?: Ow
     id: "urn:test:assessment",
     issuer: ISSUER,
     subject: "urn:test:subject",
-    claimType: "assessment",
+    claimType: claims[0] ?? "assessment",
     method: "recorded-by-authority",
     asOf: AT,
     value: "assessed",
@@ -109,6 +132,7 @@ async function fixture(claims = ["assessment"], precedence = false, ownList?: Ow
     inbound,
     outbound,
     key,
+    trust,
     memory,
     recorder,
     claim,
@@ -341,12 +365,34 @@ it("covers required kinds with this message or same-task fit evidence; missing a
   }
 });
 
-it.each([
-  "inbound",
-  "outbound",
-] as const)("rechecks the source of retained evidence before counting it for %s coverage", async (direction) => {
+const claimRegister = {
+  id: "urn:test:assessment-register",
+  name: "Assessment register",
+  answersFor: "assessors",
+  answerTtlMs: 60_000,
+  entries: [
+    {
+      id: "urn:test:assessor-entry",
+      party: ISSUER,
+      authorizedFor: [],
+      claimTypes: ["assessment"],
+      status: "authorized" as const,
+    },
+  ],
+};
+const claimRoot = { id: "urn:test:root", name: "Assessment root", delegates: [claimRegister] };
+
+it.each(
+  (["inbound", "outbound"] as const).flatMap((direction) =>
+    [ISSUER, claimRoot.id, claimRegister.id, undefined].map((party) => ({ direction, party })),
+  ),
+)("rechecks retained $direction coverage when authority $party is blocked or the policy is missing", async ({
+  direction,
+  party,
+}) => {
   const blocks: OwnListEntry[] = [];
-  const f = await fixture(["assessment"], false, blocks);
+  const throughRegister = party === claimRoot.id || party === claimRegister.id;
+  const f = await fixture(["assessment"], false, blocks, throughRegister ? claimRoot : undefined);
   expect(
     await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
       task: "urn:test:task",
@@ -354,6 +400,13 @@ it.each([
       purpose: PURPOSE,
     }),
   ).toEqual({ admitted: 1, refused: 0 });
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
 
   const intent = {
     action: "use",
@@ -374,18 +427,26 @@ it.each([
       reason: "within-mandate",
       policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
     });
+  if (direction === "inbound") expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  else {
+    expect(release().outcome).toBe("go");
+    if (throughRegister)
+      expect(f.outbound.actionAuthorities(intent)).toEqual(
+        expect.arrayContaining([ISSUER, claimRoot.id, claimRegister.id]),
+      );
+  }
+  if (party) blocks.push({ party, tasks: [], block: true });
+  else Object.assign(f.gate, { resolver: undefined });
+  const detail = party ?? "own-list policy is unavailable";
+
   if (direction === "inbound") {
-    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
-    blocks.push({ party: ISSUER, tasks: [], block: true });
     expect(await messageAdmission(f, [])).toMatchObject({
       ok: false,
       askMore: true,
       reason: "source-not-authoritative",
-      detail: expect.stringContaining(ISSUER),
+      detail: expect.stringContaining(detail),
     });
   } else {
-    expect(release().outcome).toBe("go");
-    blocks.push({ party: ISSUER, tasks: [], block: true });
     expect(release()).toMatchObject({
       outcome: "stop",
       decision: { reason: "source-not-authoritative" },
@@ -396,12 +457,128 @@ it.each([
       part: `${direction}-gate`,
       verdict: "fail",
       reason: "source-not-authoritative",
-      resolution: expect.objectContaining({
-        path: [{ at: "Receiver's own list", kind: "own-list", says: `${ISSUER} is blocked.` }],
-      }),
+      ...(party
+        ? {
+            resolution: expect.objectContaining({
+              path: [{ at: "Receiver's own list", kind: "own-list", says: `${party} is blocked.` }],
+            }),
+          }
+        : { caption: expect.stringContaining(detail) }),
     }),
   );
   expect(f.memory.facts.has(String(f.claim.id))).toBe(true);
+});
+
+it.each([
+  "federation-anchor",
+  "federation-superior",
+  "rating-service",
+  "certifier",
+] as const)("retains the verified %s behind an admitted fact and refuses reuse after it is blocked", async (role) => {
+  const certificate = role === "certifier";
+  const claimType = certificate ? "mortgage.product" : "assessment";
+  const party = `https://${role}.example/`;
+  const serviceKey = await testKey(party);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture([claimType], false, ownList, undefined, {
+    id: party,
+    key: serviceKey,
+    claim: certificate ? "dataset.quality" : "agent.reputation",
+  });
+  const options = { principal: "Receiver", name: String, trust: f.trust, ownList };
+  if (role === "federation-anchor" || role === "federation-superior") {
+    const anchor = { id: "https://federation-anchor.example/", key: await testKey("facts-anchor") };
+    const superior = {
+      id: "https://federation-superior.example/",
+      key: await testKey("facts-superior"),
+    };
+    const subject = { id: ISSUER, key: f.key, actorKey: await testKey("facts-federation-actor") };
+    const federation = new PresentedFederationResolver(options, {
+      anchor: anchor.id,
+      keys: [anchor.key],
+      subject: ISSUER,
+      purpose: PURPOSE,
+      claimTypes: [claimType],
+      expectedSubjectKey: f.key.kid,
+    });
+    const evidence = await presentFederation({
+      anchor,
+      superior,
+      subject,
+      purpose: PURPOSE,
+      claimTypes: [claimType],
+      at: AT,
+    });
+    expect(await federation.present(evidence, AT)).toMatchObject({ ok: true });
+    Object.assign(f.gate, { resolver: federation });
+  } else if (role === "rating-service") {
+    const target = { party: ISSUER, actor: "urn:test:assessor-agent", kid: f.key.kid };
+    const reputation = new ReputationResolver(
+      options,
+      { service: party, minimum: 0.8, targets: [target] },
+      f.trust,
+      "urn:test:receiver-agent",
+    );
+    const rating = await issueAgentRating(serviceKey, {
+      ...target,
+      service: party,
+      score: 0.9,
+      at: AT,
+    });
+    await reputation.present([rating], AT, () => {});
+    Object.assign(f.gate, { resolver: reputation });
+  } else {
+    const policy = {
+      references: {},
+      certifier: party,
+      source: "urn:test:subject",
+      dataset: "urn:test:dataset",
+      category: "residential",
+      policy: "urn:test:quality-policy",
+    };
+    const reference = "urn:test:quality-certificate";
+    const signed = await signStatement(serviceKey, "awp-quality-certificate+jws", {
+      type: "QualityCertificate",
+      id: reference,
+      issuer: party,
+      source: policy.source,
+      dataset: policy.dataset,
+      category: policy.category,
+      policy: policy.policy,
+      claimType,
+      quality: { accurate: true, current: true, complete: true },
+      validFrom: AT,
+      validUntil: "2026-12-01T00:00:00.000Z",
+    });
+    Object.assign(f.gate, {
+      qualityCertificate: { policy, reference, resolver: { resolve: async () => signed } },
+    });
+    Object.assign(f.claim, { qualityDataset: policy.dataset, productCategory: policy.category });
+  }
+  if (certificate) {
+    expect(await messageAdmission(f, [await signClaim(f.key, f.claim)])).toMatchObject({
+      ok: true,
+    });
+    expect(
+      f.recorder.events().some(({ caption }) => caption.includes("no per-record freshness")),
+    ).toBe(true);
+  } else {
+    expect(
+      await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
+        task: "urn:test:task",
+        taskId: "urn:test:task",
+        purpose: PURPOSE,
+      }),
+    ).toEqual({ admitted: 1, refused: 0 });
+  }
+  expect(f.memory.facts.get(String(f.claim.id))?.authorities).toContain(party);
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  ownList.push({ party, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(party),
+  });
 });
 
 it("retains passing statements on a partial request and keeps a failed required statement's more specific reason", async () => {

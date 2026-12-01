@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
@@ -19,7 +20,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { EffectAdapter } from "../src/runtime/operations.js";
-import { MemoryLedger } from "../src/store/ledger.js";
+import { FileLedger, MemoryLedger, verifyLedgerAtHead } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -238,9 +239,10 @@ it.each([
 });
 
 it.each([
-  false,
-  true,
-])("recovery rechecks the first attempt's single-use register (blocked: %s)", async (blocked) => {
+  "unblocked",
+  "blocked",
+  "legacy",
+])("recovery uses the first attempt's authorities after pruning (%s)", async (mode) => {
   const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
   scenario.branches = [];
   scenario.expect = [];
@@ -255,11 +257,14 @@ it.each([
     reason: "provider confirmed absence",
   });
   const create = AgentRuntime.create.bind(AgentRuntime);
+  const dir = mkdtempSync(join(tmpdir(), "awp-recovery-authorities-"));
+  const ledger = new FileLedger(join(dir, "evidence"), { segmentMaxEntries: 24, maxSegments: 1 });
   let saved: AgentRuntimeOptions | undefined;
   const capture = vi.spyOn(AgentRuntime, "create").mockImplementation((options) => {
     if (options.identity.actor !== owner || !options.gates?.singleUse) return create(options);
     saved = {
       ...options,
+      ledger,
       effects: options.effects?.map((effect) =>
         effect.id === "urn:scenario:effect" ? { ...effect, execute, reconcile } : effect,
       ),
@@ -273,12 +278,26 @@ it.each([
     expect(requests).toHaveBeenCalledTimes(2);
     expect(reconcile).not.toHaveBeenCalled();
     const options = required(saved);
-    expect(Object.values(options.store.load().effects)).toContainEqual(
-      expect.objectContaining({
-        status: "attempting",
-        attempts: 1,
-      }),
+    const state = options.store.load();
+    const effect = required(
+      Object.values(state.effects).find(({ status }) => status === "attempting"),
     );
+    expect(effect.attempts).toBe(1);
+    if (mode === "legacy") {
+      const { authorities: _authorities, ...legacy } = effect;
+      state.effects[effect.key] = legacy;
+    }
+    const at = options.now!().toISOString();
+    for (let index = 0; index < 48; index++) ledger.append({ type: "retention-marker" }, at);
+    const prune = required(ledger.preparePruning(at));
+    state.ledgerAuditHead = ledger.head();
+    options.store.save(state);
+    prune();
+    expect(verifyLedgerAtHead(ledger.entries(), state.ledgerAuditHead)).toMatchObject({
+      ok: true,
+      prunedThroughSeq: expect.any(Number),
+    });
+    expect(ledger.entries().some(({ record }) => record.type === "single-use-answer")).toBe(false);
 
     const events: unknown[] = [];
     const runtime = await create({
@@ -292,7 +311,7 @@ it.each([
           trust: options.trust,
           ownList: [
             { party: options.identity.party!, tasks: ["urn:op:sell-a-car"] },
-            ...(blocked ? [{ party: register, tasks: [], block: true }] : []),
+            ...(mode === "unblocked" ? [] : [{ party: register, tasks: [], block: true }]),
           ],
         }),
         sink: { agent: "owner", emit: (event) => events.push(event) },
@@ -301,8 +320,8 @@ it.each([
     await runtime.recover();
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(requests).toHaveBeenCalledTimes(2);
-    expect(execute).toHaveBeenCalledTimes(blocked ? 1 : 2);
-    if (blocked)
+    expect(execute).toHaveBeenCalledTimes(mode === "unblocked" ? 2 : 1);
+    if (mode === "blocked")
       expect(events).toContainEqual(
         expect.objectContaining({
           check: "evidence",
@@ -313,18 +332,28 @@ it.each([
           }),
         }),
       );
-    else expect(execute.mock.calls[1]).toEqual(execute.mock.calls[0]);
+    else if (mode === "unblocked") expect(execute.mock.calls[1]).toEqual(execute.mock.calls[0]);
+    else
+      expect(ledger.entries()).toContainEqual(
+        expect.objectContaining({
+          record: expect.objectContaining({
+            reason: "First-attempt authority provenance is missing.",
+          }),
+        }),
+      );
 
     expect(Object.values(options.store.load().effects)).toContainEqual(
       expect.objectContaining({
         status: "concluded",
-        conclusion: blocked ? "not-executed" : "completed",
-        attempts: blocked ? 1 : 2,
+        conclusion: mode === "unblocked" ? "completed" : "not-executed",
+        attempts: mode === "unblocked" ? 2 : 1,
       }),
     );
+    if (mode !== "legacy") expect(effect.authorities).toContain(register);
   } finally {
     requests.mockRestore();
     capture.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
@@ -140,6 +141,17 @@ it("requires the accepted service, signed score, exact actor key, lifetime and p
   const initiallyBlocked = make(true, source, ownList);
   const recorded: { type: string }[] = [];
   await initiallyBlocked.present([rating], at, (event) => recorded.push(event));
+  expect(recorded).toContainEqual(
+    expect.objectContaining({
+      type: "reputation-refused",
+      service: source,
+      reason: "source-not-authoritative",
+      ownListEntry: block,
+      resolution: expect.objectContaining({
+        path: [{ at: "Sam's own list", kind: "own-list", says: `${source} is blocked.` }],
+      }),
+    }),
+  );
   expect(recorded).not.toContainEqual(expect.objectContaining({ type: "reputation-checked" }));
   ownList.pop();
   // A score presented during the block never entered the cache.

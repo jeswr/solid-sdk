@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -287,6 +288,10 @@ export class TrustResolver {
     return `${this.opts.principal}'s own list`;
   }
 
+  protected blockingEntry(party: Iri, at: string): OwnListEntry | undefined {
+    return ownListBlock(this.opts.ownList, party, at);
+  }
+
   /**
    * CORE-K-3: the principal's block of `party`, if a live entry of the own list blocks it
    * (see `ownListBlock`). A block is not scoped by task or claim type, and one blocking entry
@@ -294,7 +299,7 @@ export class TrustResolver {
    * presented federation chain) call this before their own answer.
    */
   protected blockedBy(party: Iri, question: string, at: string): Resolution | undefined {
-    const entry = ownListBlock(this.opts.ownList, party, at);
+    const entry = this.blockingEntry(party, at);
     if (!entry) return undefined;
     return this.traced(
       {

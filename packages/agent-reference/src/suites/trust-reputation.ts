@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
@@ -41,11 +42,25 @@ export class ReputationResolver extends TrustResolver {
     at: string,
     record: <T extends { type: string }>(entry: T) => void,
   ) {
-    if (this.blockedBy(this.policy.service, "May the agent rely on this ratings service?", at))
-      return;
-    for (const item of evidence.filter(
+    const ratings = evidence.filter(
       (e) => e.role === "membership" && e.format === "agent-reputation+jws",
-    )) {
+    );
+    if (!ratings.length) return;
+    const refusesService = () => {
+      const service = this.policy.service;
+      const block = this.blockedBy(service, "May the agent rely on this ratings service?", at);
+      if (!block) return false;
+      record({
+        type: "reputation-refused",
+        service,
+        reason: "source-not-authoritative",
+        resolution: block,
+        ownListEntry: this.blockingEntry(service, at),
+      });
+      return true;
+    };
+    if (refusesService()) return;
+    for (const item of ratings) {
       const options = {
         trust: this.trust,
         typ: "awp-agent-reputation+jws",
@@ -81,12 +96,12 @@ export class ReputationResolver extends TrustResolver {
         score.string("actor") !== target.actor ||
         score.string("subjectKey") !== target.kid ||
         authority.outcome !== "accepted" ||
-        this.blockedBy(this.policy.service, "May the agent rely on this ratings service?", at) ||
         Date.parse(score.string("issuedAt")!) > Date.parse(at) ||
         Date.parse(score.string("validUntil")!) <= Date.parse(at) ||
         score.string("method") !== "evidence-reviewed-agent-behaviour"
       )
         continue;
+      if (refusesService()) return;
       this.scores.set(subject, {
         score: score.number("score")!,
         validUntil: score.string("validUntil")!,

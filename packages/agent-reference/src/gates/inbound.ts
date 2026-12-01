@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -143,6 +144,7 @@ import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../
 import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
+  type AuthorityRefusal,
   alternativeInstalled,
   type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
@@ -150,11 +152,13 @@ import {
   claimRequest,
   contentScopesOf,
   defaultName,
+  factAuthorities,
   type GateContext,
   type GateMemory,
   type ItemTerms,
   NOT_APPLICABLE,
   PASS_CODE,
+  recheckRetainedAuthorities,
   refsFor,
   resolutionTrace,
 } from "./common.js";
@@ -1436,6 +1440,7 @@ export class InboundGate {
     indexReceiptFailed?: true;
     verifiedCondition?: false;
     methodOverride?: string;
+    authorities?: readonly Iri[];
     resolution?: Resolution;
     rule?: { id: string; text: string };
   }> {
@@ -1631,6 +1636,12 @@ export class InboundGate {
       verdict,
       reason,
       claim: s,
+      ...(outcome === "accepted" &&
+      signerParty &&
+      metadata.method === "derived" &&
+      (s.derivation as JsonObject | undefined)?.assurance === "attested"
+        ? { authorities: [signerParty] }
+        : {}),
       ...(resolution ? { resolution } : {}),
       ...(resolution?.rule
         ? {
@@ -1795,35 +1806,30 @@ export class InboundGate {
   }
 
   /** Brief 26e seam: certification also precedes optional admission-batch quality work. */
-  private async qualityIsCertified(
+  private async qualityCertifier(
     claim: unknown,
     at: string,
     carriedBy?: string,
-  ): Promise<boolean> {
+  ): Promise<Iri | undefined> {
     const certificate = this.deps.gate.qualityCertificate;
-    return certificate
-      ? certifiedQuality(claim, {
-          ...certificate,
-          trust: this.deps.trust,
-          at,
-          verifier: this.deps.identity.actor,
-          evaluatorParty: this.deps.identity.party,
-          carriedBy,
-          blockPolicy: this.deps.gate.resolver,
-          currentTime: () => this.deps.now(),
-          onBlock: (block) =>
-            this.verdictEvent(
-              "source",
-              "fail",
-              "The receiver cannot rely on this quality certifier.",
-              {
-                reason: "source-not-authoritative",
-                ...resolutionTrace(block, this.deps.gate),
-              },
-            ),
-          record: this.deps.record,
-        })
-      : false;
+    if (!certificate) return undefined;
+    const accepted = await certifiedQuality(claim, {
+      ...certificate,
+      trust: this.deps.trust,
+      at,
+      verifier: this.deps.identity.actor,
+      evaluatorParty: this.deps.identity.party,
+      carriedBy,
+      blockPolicy: this.deps.gate.resolver,
+      currentTime: () => this.deps.now(),
+      onBlock: (block) =>
+        this.verdictEvent("source", "fail", "The receiver cannot rely on this quality certifier.", {
+          reason: "source-not-authoritative",
+          ...resolutionTrace(block, this.deps.gate),
+        }),
+      record: this.deps.record,
+    });
+    return accepted ? certificate.policy.certifier : undefined;
   }
 
   /** Source, terms and fitness of one claim: one event each. Returns whether all passed. */
@@ -1952,7 +1958,7 @@ export class InboundGate {
     return result;
   }
 
-  private derivationSourceCheck() {
+  private derivationSourceCheck(authorities = new Set<Iri>()) {
     const recordedBlocks = new Set<string>();
     return (issuer: string, claimType: string, subject: string | undefined): boolean => {
       const lookup = {
@@ -1978,7 +1984,13 @@ export class InboundGate {
       }
       const assessed = resolution ?? this.deps.trust.assessSource(lookup);
       const permitted = this.deps.gate.claimSources?.[claimType];
-      return assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
+      const accepted =
+        assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
+      if (accepted) {
+        authorities.add(issuer);
+        for (const party of resolution?.authorities ?? []) authorities.add(party);
+      }
+      return accepted;
     };
   }
 
@@ -2055,6 +2067,9 @@ export class InboundGate {
           claim: r.claim,
           resolution: indexBlock,
         };
+        cache.set(item.value, r);
+      } else {
+        r = { ...r, authorities: [...(r.authorities ?? []), this.deps.gate.trustedIndex.source] };
         cache.set(item.value, r);
       }
     }
@@ -2205,7 +2220,8 @@ export class InboundGate {
       }
     }
     if (phase === "source" && r.verdict === "pass" && c?.derivation && opaque) {
-      const acceptsSource = this.derivationSourceCheck();
+      const authorities = new Set(r.authorities);
+      const acceptsSource = this.derivationSourceCheck(authorities);
       const result = await verifyOpaqueDerivation({
         statement: c as JsonObject,
         signerParty: r.signerParty,
@@ -2263,6 +2279,7 @@ export class InboundGate {
         claim: c,
         verdict: "pass",
         reason: "source-accepted",
+        authorities: [...authorities],
         ...(result.reportedBySubject ? { methodOverride: "reported-by-subject" } : {}),
       });
       return true;
@@ -2291,6 +2308,7 @@ export class InboundGate {
         return false;
       }
       const record = c.derivation as JsonObject;
+      const authorities = new Set(r.authorities);
       for (const input of (record.inputs ?? []) as JsonObject[]) {
         const lookup = {
           evaluator: this.deps.identity.actor,
@@ -2332,7 +2350,11 @@ export class InboundGate {
           );
           return false;
         }
+        authorities.add(lookup.source);
+        for (const party of resolution?.authorities ?? []) authorities.add(party);
       }
+      r = { ...r, authorities: [...authorities] };
+      cache.set(item.value, r);
     }
     if (phase === "source") {
       this.verdictEvent(
@@ -2512,16 +2534,16 @@ export class InboundGate {
     const quality = StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method });
     // A certificate exempts per-record freshness, never the timestamp syntax (sst-ans.113).
     const wellFormed = qualityTimesWellFormed(quality);
-    const certified = wellFormed && (await this.qualityIsCertified(c, at, need.carriedBy));
+    const certifier = wellFormed ? await this.qualityCertifier(c, at, need.carriedBy) : undefined;
     const f = !wellFormed
       ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
-      : certified
+      : certifier
         ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
         : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
-      certified
+      certifier
         ? "An accepted current certificate covers this index, dataset, product category and quality policy; no per-record freshness check is applied."
         : f.verdict === "pass"
           ? `${label} is fit for ${need.task}: ${c.method ?? "method unstated"}, ${f.ageDays} days old.`
@@ -2695,6 +2717,10 @@ export class InboundGate {
         { reason: "fit-for-use" },
       );
     }
+    const authorities = new Set([...(r.resolution?.authorities ?? []), ...(r.authorities ?? [])]);
+    if (receivedClaim.issuer !== c.issuer) authorities.add(receivedClaim.issuer);
+    if (certifier) authorities.add(certifier);
+    authorities.delete(c.issuer);
     const fact: AdmittedFact = {
       ...(original ? { original } : {}),
       ...(this.deps.memory.receivingReceipt && {
@@ -2717,6 +2743,7 @@ export class InboundGate {
       label,
       claimType: c.claimType,
       source: c.issuer,
+      authorities: [...authorities],
       subject: c.subject ?? "unknown",
       ...((r.methodOverride ?? c.method) ? { method: r.methodOverride ?? c.method } : {}),
       ...(c.asOf ? { asOf: c.asOf } : {}),
@@ -2892,7 +2919,7 @@ export class InboundGate {
           at: this.deps.now(),
         }).verdict === "pass" &&
         qualityTimesWellFormed(StatementQualityNode.from(c)) &&
-        ((await this.qualityIsCertified(c, this.deps.now())) ||
+        ((await this.qualityCertifier(c, this.deps.now())) ||
           fitnessOf(StatementQualityNode.from(c), this.deps.gate.reliance, this.deps.now())
             .verdict === "pass")
       )
@@ -3219,13 +3246,13 @@ export class Admission {
     task: string,
     subject: string | undefined,
     purpose?: string,
-  ): { missing: string[]; blocked: ReadonlyMap<string, Resolution> } {
+  ): { missing: string[]; blocked: ReadonlyMap<string, AuthorityRefusal> } {
     const covered = new Set(
       this.admittedClaims
         .filter((c) => subject !== undefined && c.subject === subject)
         .map((c) => c.claimType),
     );
-    const blocked = new Map<string, Resolution>();
+    const blocked = new Map<string, AuthorityRefusal>();
     for (const item of this.deps.memory.contexts[task] ?? []) {
       const fact = this.deps.memory.facts.get(item.id);
       if (
@@ -3254,11 +3281,11 @@ export class Admission {
         }).verdict !== "pass"
       )
         continue;
-      const block = this.deps.gate.resolver?.resolveBlock({
-        party: fact.source,
-        at: this.deps.now(),
-        question: `May the receiver still rely on ${fact.source} for ${fact.claimType}?`,
-      });
+      const block = recheckRetainedAuthorities(
+        this.deps.gate.resolver,
+        factAuthorities(item),
+        this.deps.now(),
+      );
       if (block) {
         blocked.set(fact.claimType, block);
         continue;
@@ -3269,9 +3296,9 @@ export class Admission {
     for (const kind of missing) {
       const block = blocked.get(kind);
       if (block)
-        this.gate.verdictEvent("source", "fail", `The retained ${kind} has a blocked source.`, {
+        this.gate.verdictEvent("source", "fail", block.detail, {
           reason: "source-not-authoritative",
-          ...resolutionTrace(block, this.deps.gate),
+          ...(block.block ? resolutionTrace(block.block, this.deps.gate) : {}),
         });
     }
     return { missing, blocked };
@@ -3318,9 +3345,9 @@ export class Admission {
     );
   }
 
-  private coverageRequest(kind: string, block?: Resolution): string {
+  private coverageRequest(kind: string, block?: AuthorityRefusal): string {
     return block
-      ? `Required claim: ${kind}. ${block.path[0]?.says ?? block.answer}`
+      ? `Required claim: ${kind}. ${block.detail}`
       : claimRequest(this.deps.gate, kind, undefined, "label");
   }
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -16,6 +17,7 @@ import { MemoryLedger } from "../../src/store/ledger.js";
 import { MemoryStateStore, type StateStore } from "../../src/store/state.js";
 import { BASELINE } from "../../src/suites/baseline.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
+import { type OwnListEntry, TrustResolver } from "../../src/trust/resolver.js";
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Missing payment fixture value");
@@ -33,6 +35,7 @@ export async function paymentFixture(
   uncertain = false,
   recipients: string[] = [],
   limits?: Partial<PilotLimits>,
+  accountIssuer = "urn:bank",
 ) {
   let time = new Date("2026-11-13T09:00:00.000Z");
   const now = () => time;
@@ -169,11 +172,11 @@ export async function paymentFixture(
     }
   }
   const issuer = await testKey("durable/bank");
-  cast.pinIssuer("payer", "urn:bank", issuer);
+  cast.pinIssuer("payer", accountIssuer, issuer);
   cast.rule("payer", {
     id: "urn:rule:bank",
     version: "1",
-    source: "urn:bank",
+    source: accountIssuer,
     claimTypes: ["payee-account"],
     subjects: "any",
   });
@@ -181,11 +184,17 @@ export async function paymentFixture(
   let store: StateStore = initialStore;
   let ledger = new MemoryLedger();
   const recorder = new TraceRecorder();
+  const ownList: OwnListEntry[] = [
+    { party: "urn:bank", tasks: [op] },
+    ...payees.map((name) => ({ party: `urn:${name}`, tasks: [service] })),
+  ];
+  const trust = await TrustStore.load(cast.trust.get("payer"));
   let effects = 0;
   const gates: GateContext = {
     configuration: BASELINE,
     sink: recorder.sink("payer"),
     taskId: task,
+    resolver: new TrustResolver({ principal: "Payer", name: String, trust, ownList }),
     purposes: { [purpose]: ["payee-account"] },
     reliance: {
       id: "urn:rule:quality",
@@ -257,7 +266,7 @@ export async function paymentFixture(
         {
           jws: await signClaim(issuer, {
             id: `urn:account:binding:${name}`,
-            issuer: "urn:bank",
+            issuer: accountIssuer,
             subject: `urn:${name}`,
             claimType: "payee-account",
             method: "recorded-by-authority",
@@ -396,6 +405,7 @@ export async function paymentFixture(
       ledger = next;
     },
     recorder,
+    ownList,
     payer: p,
     acceptances,
     cast,

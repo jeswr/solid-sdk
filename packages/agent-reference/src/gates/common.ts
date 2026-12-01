@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -172,6 +173,8 @@ export interface AdmittedFact {
   readonly label: string;
   readonly claimType: string;
   readonly source: string;
+  /** Authorities in addition to the source that the inbound gate relied on. */
+  readonly authorities?: readonly Iri[];
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
@@ -193,6 +196,30 @@ export interface AdmittedFact {
   };
   readonly dataUseGrant?: import("@jeswr/solid-odrl").OdrlPolicy;
   readonly statement?: import("../core/types.js").JsonObject;
+}
+
+export interface AuthorityRefusal {
+  readonly detail: string;
+  readonly block?: Resolution;
+}
+
+export function recheckRetainedAuthorities(
+  resolver: TrustResolver | undefined,
+  authorities: readonly Iri[],
+  at: string,
+): AuthorityRefusal | undefined {
+  if (!resolver)
+    return { detail: "The current own-list policy is unavailable for the retained authorities." };
+  const block = resolver.resolveAuthorityBlock(
+    authorities,
+    at,
+    (party) => `May the agent still rely on ${party} for this retained evidence?`,
+  );
+  if (block) return { detail: block.path[0]?.says ?? block.answer, block };
+}
+
+export function factAuthorities(fact: Pick<AdmittedFact, "source" | "authorities">): Iri[] {
+  return [fact.source, ...(fact.authorities ?? [])];
 }
 
 /** A request for replacement evidence, built only from the receiver's profile. */
@@ -334,7 +361,9 @@ export class GateMemory {
       ...(this.identifiers[task] ?? []),
       ...(this.identifiers[conversation] ?? []),
       ...identifiersIn(profile),
-      ...this.context(task).flatMap((item) => identifiersIn(item)),
+      ...this.context(task).flatMap(({ authorities: _authorities, ...item }) =>
+        identifiersIn(item),
+      ),
     ]);
     for (const address of this.descriptionAddresses) known.delete(address);
     return known;

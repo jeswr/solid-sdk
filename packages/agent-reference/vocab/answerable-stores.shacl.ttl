@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -381,6 +382,7 @@ awp:MemoryItemShape a sh:NodeShape;
     sh:property [ sh:path rdfs:label; sh:name "label"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:claimType; sh:name "claimType"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path prov:wasAttributedTo; sh:name "wasAttributedTo"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:nodeKind sh:Literal ] ) ];
+    sh:property [ sh:path awp:supportingAuthorities; sh:name "supportingAuthorities"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:compactProofDigest; sh:name "compactProofDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:subject; sh:name "subject"; sh:maxCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:nodeKind sh:Literal ] ) ];

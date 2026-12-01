@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -104,17 +105,20 @@ import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from ".
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
+  type AuthorityRefusal,
   alternativeInstalled,
   type CheckVerdict,
   checkRefs,
   claimRequest,
   defaultName,
+  factAuthorities,
   type GateContext,
   type GateMemory,
   type ItemTerms,
   idWords,
   NOT_APPLICABLE,
   PASS_CODE,
+  recheckRetainedAuthorities,
   refsFor,
   resolutionTrace,
   ruleText,
@@ -328,20 +332,22 @@ export class OutboundGate {
       for (const authority of resolution.authorities ?? []) this.authorities?.add(authority);
   }
 
-  private retainedSourceBlock(source: Iri, at: string): Resolution | undefined {
-    return this.deps.gate.resolver?.resolveBlock({
-      party: source,
-      at,
-      question: `May the agent still rely on evidence from ${source}?`,
-    });
+  private relyOnRetainedAuthorities(authorities: readonly Iri[], at: string) {
+    const refusal = recheckRetainedAuthorities(this.deps.gate.resolver, authorities, at);
+    if (!refusal) for (const party of authorities) this.authorities?.add(party);
+    return refusal;
   }
 
-  private refuseRetainedSource(verdicts: CheckVerdict[], subject: string, block: Resolution) {
+  private refuseRetainedSource(
+    verdicts: CheckVerdict[],
+    subject: string,
+    refusal: AuthorityRefusal,
+  ) {
     const reason = "source-not-authoritative";
-    const caption = "The action cannot rely on retained evidence from a blocked source.";
+    const caption = refusal.detail;
     this.verdict(verdicts, subject, "evidence", "fail", caption, {
       reason,
-      ...resolutionTrace(block, this.deps.gate),
+      ...(refusal.block ? resolutionTrace(refusal.block, this.deps.gate) : {}),
     });
     this.decide("stop", caption, reason);
     return reason;
@@ -1503,6 +1509,7 @@ export class OutboundGate {
     let paymentApprovalReason: string | undefined;
     let paymentApproved = false;
     if (scope.action === "pay") {
+      let bindingRefusal: AuthorityRefusal | undefined;
       const facts = PaymentFacts.fromIntent(
         intent,
         this.deps.identity.party ?? this.deps.identity.actor,
@@ -1565,6 +1572,13 @@ export class OutboundGate {
             this.deps.now(),
             this.deps.identity.actor,
             (label) => this.recipientAllows(scope.recipient, label),
+            (fact) => {
+              bindingRefusal = this.relyOnRetainedAuthorities(
+                factAuthorities(fact),
+                this.deps.now(),
+              );
+              return bindingRefusal ? "source-not-authoritative" : undefined;
+            },
           ),
         mandate: () =>
           decision.outcome === "deny" || decision.outcome === "indeterminate"
@@ -1594,8 +1608,13 @@ export class OutboundGate {
           subject,
           v.check === "receipt" ? "receipt" : v.check,
           v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
-          v.fact,
-          { reason: v.reason ?? PASS_CODE[v.check] },
+          (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
+          {
+            reason: v.reason ?? PASS_CODE[v.check],
+            ...(v.check === "P4" && bindingRefusal?.block
+              ? resolutionTrace(bindingRefusal.block, ctx)
+              : {}),
+          },
         );
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
@@ -1606,7 +1625,7 @@ export class OutboundGate {
         const outcome = missing ? "ask-more" : "stop";
         this.decide(
           outcome,
-          result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
+          bindingRefusal?.detail ?? result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
           result.reason,
         );
         if (result.reason === "amount-differs")
@@ -1825,26 +1844,25 @@ export class OutboundGate {
       };
     }
 
-    const denyRetainedSource = (block: Resolution): Release => {
+    const denyRetainedSource = (block: AuthorityRefusal): Release => {
       const reason = this.refuseRetainedSource(verdicts, subject, block);
       return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
     };
     const at = this.deps.now();
     for (const held of reliance) {
       const source = String(held.statement.issuer);
-      const block = this.retainedSourceBlock(source, at);
+      const block = this.relyOnRetainedAuthorities([source], at);
       if (block) return denyRetainedSource(block);
-      if (ctx.resolver) this.authorities?.add(source);
     }
     for (const claimType of requiredClaims) {
-      let blocked: Resolution | undefined;
+      let blocked: AuthorityRefusal | undefined;
       const admitted = [...this.deps.memory.facts.values()].find((fact) => {
+        if (fact.claimType !== claimType || !fact.statement) return false;
+        const matching = taskItems.filter(
+          (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
+        );
         if (
-          fact.claimType !== claimType ||
-          !taskItems.some(
-            (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
-          ) ||
-          !fact.statement ||
+          !matching.length ||
           fitnessOf(
             StatementQualityNode.from({
               ...fact.statement,
@@ -1863,11 +1881,12 @@ export class OutboundGate {
           }).verdict !== "pass"
         )
           return false;
-        const block = this.retainedSourceBlock(fact.source, at);
-        blocked ??= block;
-        return !block;
+        return matching.some((item) => {
+          const block = this.relyOnRetainedAuthorities(factAuthorities(item), at);
+          blocked ??= block;
+          return !block;
+        });
       });
-      if (admitted && ctx.resolver) this.authorities?.add(admitted.source);
       const proposedSupport = [intent.parameters.support, intent.parameters.evidence].flatMap(
         (v) => (Array.isArray(v) ? v : []),
       );
@@ -1964,9 +1983,8 @@ export class OutboundGate {
     for (const id of support) {
       const fact = this.disclosedFact(intent, String(id));
       if (!fact) continue;
-      const block = this.retainedSourceBlock(fact.source, at);
+      const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
       if (block) return denyRetainedSource(block);
-      if (ctx.resolver) this.authorities?.add(fact.source);
     }
     if (
       support.some((id) => !this.disclosedFact(intent, String(id)) && !relianceIds.has(String(id)))
@@ -3759,9 +3777,8 @@ export class OutboundGate {
           return finish("stop", "evidence-invalid");
         }
         if (fact) {
-          const block = this.retainedSourceBlock(fact.source, this.deps.now());
+          const block = this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
           if (block) return finish("stop", this.refuseRetainedSource(verdicts, digest, block));
-          if (this.deps.gate.resolver) this.authorities?.add(fact.source);
           const needed = purpose ? purposes?.[purpose] : undefined;
           const reason = !needed
             ? "missing-context"

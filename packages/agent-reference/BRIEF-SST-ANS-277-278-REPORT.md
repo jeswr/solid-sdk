@@ -39,3 +39,26 @@ The test selection excluded `test/state-file-format.test.ts` as requested.
 First execution and recovery share the same own-list check. The runtime checks the action's supporting authorities and required registers before register requests, after register waits, and after both record flushes. Recovery also checks the first attempt's saved authorities. Missing resolvers and malformed authority IRIs stop reliance, and block refusals carry the named own-list entry. Successful term approval checks save the deliberation platform for queued hand-off.
 
 The merged package passed TypeScript compilation, typecheck, and lint on Node 24. The requested Vitest run passed 177 tests across 13 files, with 10 skips. Sixteen focused cases passed with RDF-backed state enabled, including restart recovery and queued hand-off. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
+
+## Fix round 1
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1) -->
+
+| Review item | Change and regression |
+| --- | --- |
+| 1 | Inbound coverage and outbound reliance refuse retained evidence when the own-list policy is unavailable. Both regressions first demonstrate coverage with the resolver installed, then remove it. |
+| 2 | Fact admission saves the supporting authority identities, including register roots and registers, federation anchors and superiors, ratings services, and quality certifiers. The RDF snapshot preserves those identities. Inbound coverage and outbound checks reapply the own list to the recorded source and authorities. The regressions admit signed evidence, demonstrate reuse, add a block, and verify that refusal names the authority. |
+| 3 | P4 rechecks the source and supporting authorities of the retained payee-account binding and records them with the allowed payment. The test blocks the registry independently of the receiving bank and verifies that P4 names the registry and the adapter does not run again. |
+| 4 | An outbox entry without recorded release authorities is withheld from hand-off and provider transmission. A direct recipient acceptance after restart cannot substitute for the missing original route. |
+| 5 | Recovery still reconciles a legacy uncertain attempt. If the adapter confirms absence and the snapshot has no first-attempt authorities, the attempt concludes without a retry and records the missing provenance. |
+| 6 | The ratings admission path records a refusal with the service's own-list entry even when there is no later trust lookup for the rated party. |
+| 7 | Initial hand-off rechecks the saved authorities after the final record flush. The regression blocks the original register during that flush and checks that the result and the outbox both withhold the message. |
+| 8 | The recovery regression verifies the first-attempt snapshot and prunes the real ledger past the register answers before restart. It checks that an unblocked retry uses the same key and parameters and that a blocked retry names the saved register. |
+
+The pre-release compatibility policy now refuses queued releases and effect retries that lack their recorded authority sets. A recorded empty set still represents a release or attempt with no supporting authorities. The earlier platform and ledger fallbacks are superseded. Older retained facts without supporting authority metadata still recheck the issuer they recorded.
+
+### Verification
+
+The regressions for items 1–7 reproduced 15 failures on the original branch source in a temporary copy. Removing only the first-attempt authority write from the fixed source broke both current-format recovery controls. The independent legacy refusal still passed.
+
+Node 24 compilation and generated-file copying, typecheck, and lint passed. The single-worker Vitest run passed all 327 tests across 27 files, including the oracle. The selection excluded `test/state-file-format.test.ts`. Twenty focused cases passed with RDF-backed state enabled. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
