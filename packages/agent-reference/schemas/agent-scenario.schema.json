@@ -6497,6 +6497,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
           },
+          "inputSources": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 512,
+              "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
+            }
+          },
           "rows": {
             "type": "array",
             "items": {
@@ -6560,6 +6573,7 @@
         "required": [
           "holder",
           "id",
+          "inputSources",
           "rows"
         ],
         "additionalProperties": false
@@ -15239,6 +15253,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)",
   "$id": "urn:agent-reference:schema:agent-scenario:0.2"
 }

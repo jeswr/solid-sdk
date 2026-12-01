@@ -1592,3 +1592,29 @@ expectations.
 | No-trace-change replay | Both replays preserved the traces, outlines and manifest rows. Each reported 298 runs, zero disagreements and five blocked paths. |
 | Vitest | 428 tests passed across 14 files, one file at a time with one worker and a 2 GB heap. The signed dataset-query suite passed 159 tests and the release oracle passed five. |
 | Trace generation | Exited zero with a 3 GB heap and wrote five traces. The requested checkout and cleanup restored the trace and manifest paths using a temporary copy of the Git index. |
+
+## One input kind per source record (60-29l)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
+
+DA-16 requires the holder to declare a stable source for each raw input kind and
+offer additional views as derived rules over that kind. Dataset rows had no
+source record IDs, so the reference validates the dataset's `inputSources` map
+at load. It fails with `rule-not-accepted` on an undeclared kind or a source
+declared under two kinds. The holder persists the bindings across datasets and
+restarts in a separate entry in its state store to preserve legacy release
+history recovery. This check relies on the holder's source declarations.
+
+The regressions cover overlapping cohorts over copied rows, missing
+declarations, and a signed derived average whose dependencies share the atoms of
+the direct population sum. The atom definition stays as specified in 60-29k.
+
+The research and mortgage income world fixtures now declare their sources. The
+scenario schema, pinned JSON-LD context and fixture digests were updated. All six
+paths replayed with their recorded events and outcomes. Trace regeneration was
+skipped.
+
+The requested compile, typecheck and lint gate passed. All 162 signed
+dataset-query tests and five release-oracle tests passed. The 14 fixture
+JSON-LD and vocabulary tests, agent layer guard, schema export check,
+embedded-context check and fixture digest check also passed.

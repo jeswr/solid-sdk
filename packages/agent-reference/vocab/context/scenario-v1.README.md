@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
 
 # Scenario JSON-LD context v1
 
@@ -57,6 +58,7 @@ scopes. The credentials context, when explicitly used, has its own pinned term d
 | `from` | Open interval start expression under a witness anchor. |
 | `identityNames` | Map from identity IRIs to names represented by IRIs. |
 | `input` | Open invocation input supplied by a script. |
+| `inputSources` | Dataset map from raw input kinds to stable source IRIs. |
 | `inputs` | Joint-session map from contributor slugs to statement-slug arrays. |
 | `intent` | Open action intent, including its structured parameters. |
 | `jws` | Script value or reference to a compact JWS. |

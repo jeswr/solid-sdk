@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6
@@ -16,6 +17,7 @@ import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
 import {
+  datasetInputSourcesSchema,
   datasetRowSchema,
   MAX_QUERY_CO_CONSENTS,
   protocolSchema,
@@ -1043,6 +1045,7 @@ export const scenarioSchema = z.strictObject({
       z.strictObject({
         holder: slug,
         id: iri,
+        inputSources: datasetInputSourcesSchema,
         rows: z.array(datasetRowSchema),
         subjectPins: z.array(slug).optional(),
       }),

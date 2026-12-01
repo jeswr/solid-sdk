@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i) -->
@@ -149,10 +150,15 @@ request-admission failures for either kind.
   outside the consent's own purpose or sharing beyond the reader. The source's signature
   covers the terms (DER-22).
 - **DA-16. Mixing the two.** An *input record* is one occurrence read by a rule,
-  including through its dependencies. An *atom* identifies the record by the
-  person, the input kind, its numeric values for all fields of that kind that
-  the holder's rule catalogue can aggregate, and its position among that
-  person's records of the same kind with the same values in the evaluation.
+  including through its dependencies. Every source record has exactly one input
+  kind. The holder's dataset schema MUST state a stable source identifier for each kind.
+  The holder MUST NOT expose a source record, or a copy or transformation of it,
+  as a record of a second input kind. Another view of the same records MUST be a
+  derived rule over that kind. Its dependencies carry the atoms of the underlying
+  kind. An *atom* identifies the record by the person, the input kind, its numeric
+  values for all fields of that kind that the holder's rule catalogue can
+  aggregate, and its position among that person's records of the same kind with
+  the same values in the evaluation.
   Positions start at one and give each duplicate its own atom. Dates, validity,
   units, strings and fields that no rule aggregates are outside the value vector.
   Filters determine which records enter each evaluation. Count uses the same
@@ -256,6 +262,12 @@ request-admission failures for either kind.
   Because release history persists, a small change in who contributes or in their
   input records can keep a cohort unanswerable for that reader until the change reaches
   the minimum.
+
+  For DA-16 conformance, check that the holder refuses a schema that declares the
+  same source for two input kinds, including across its datasets. Check that a
+  derived view releases under the same atoms as its dependencies.
+  [Reference holder](../../../packages/agent-reference/src/mechanisms/dataset-query.ts) ·
+  [Regression tests](../../../packages/agent-reference/test/dataset-query.test.ts)
 
 The question itself can reveal things about the asker. A query to a public service MUST
 carry no personal data, and the asker filters on its own side. The holder's outbound gate

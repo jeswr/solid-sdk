@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
@@ -92,7 +93,12 @@ async function fixture(
   protocol.rules.forEach((r) => {
     r.inputsFrom = ["urn:holder"];
   });
-  const data = rows ?? structuredClone(required(scenario.datasets[0]).rows);
+  const dataset = required(scenario.datasets[0]);
+  const data = rows ?? structuredClone(dataset.rows);
+  const inputSources: Record<string, string> = {
+    ...dataset.inputSources,
+    "research.second": "urn:fictional:research-data-access:source:second",
+  };
   const options = {
     identity: "urn:holder",
     key: holder,
@@ -101,6 +107,7 @@ async function fixture(
     ledger: new MemoryLedger(),
     dataset: "urn:dataset",
     rows: data,
+    inputSources,
     ruleCatalogue: catalogue(protocol.rules),
     now: () => at,
   };
@@ -1007,6 +1014,84 @@ function expectSum(answer: Awaited<ReturnType<LocalDatasetHolder["query"]>>, val
   if (!answer.ok) throw new Error(`expected sum ${value}, got ${answer.reason}`);
   expect(payload(answer.jws).value).toBe(value);
 }
+
+it("refuses to load overlapping dataset cohorts that reuse a source under a second kind", async () => {
+  const f = await sumFixture([
+    [0, 1],
+    [0, 1, 2],
+  ]);
+  const kind = f.sum.params.input;
+  const source = required(f.options.inputSources[kind]);
+  const copyRule = { ...f.sum, params: { ...f.sum.params, input: "research.copy" } };
+  const copiedRows = f.options.rows.map((row) => ({
+    ...row,
+    claims: row.claims.map((claim) => ({ ...claim, claimType: copyRule.params.input })),
+  }));
+  const copied = {
+    ...f.options,
+    dataset: "urn:dataset:copy",
+    rows: copiedRows,
+    inputSources: { [copyRule.params.input]: source },
+    ruleCatalogue: [...f.options.ruleCatalogue, [copyRule]],
+  };
+  expect(() => new LocalDatasetHolder(copied)).toThrow("rule-not-accepted");
+  expectSum(await f.population(0), 30);
+  const holderState = freshHolderState(f.options.holderState.store);
+  expect(() => new LocalDatasetHolder({ ...copied, holderState })).toThrow("rule-not-accepted");
+  const emptyHolderState = freshHolderState(new MemoryStateStore());
+  expect(
+    () =>
+      new LocalDatasetHolder({
+        ...copied,
+        holderState: emptyHolderState,
+        rows: [...f.options.rows, ...copiedRows],
+        inputSources: { [kind]: source, ...copied.inputSources },
+      }),
+  ).toThrow("rule-not-accepted");
+});
+
+it("refuses to load rows whose input kind has no declared source", async () => {
+  const f = await sumFixture([[0, 1]]);
+  expect(() => new LocalDatasetHolder({ ...f.options, inputSources: {} })).toThrow(
+    "rule-not-accepted",
+  );
+});
+
+it("groups a derived view with the raw input atoms of its dependencies", async () => {
+  const f = await sumFixture([
+    [0, 1],
+    [0, 1, 2],
+  ]);
+  const sum = f.sum;
+  const count: DerivationRule = {
+    ...sum,
+    id: "urn:research-count",
+    output: "research.derived-count",
+    template: "count",
+  };
+  const average: DerivationRule = {
+    ...sum,
+    id: "urn:research-average",
+    output: "research.average",
+    template: "ratio",
+    params: { numerator: sum.output, denominator: count.output },
+  };
+  const protocol = { ...f.populationProtocol(1, average), rules: [sum, count, average] };
+  const grant = await f.grant({ id: "urn:average-grant", protocol: [protocol], minimumPeople: 2 });
+  expectSum(await f.service.query(await f.request({ grant, protocol })), 20);
+  const releases = required(f.options.holderState.load().readers["urn:reader"]);
+  const evaluations = required(releases.populations[0]).rules;
+  expect(evaluations).toHaveLength(2);
+  const atoms = [0, 1, 2].map((i) => ({
+    person: person(i),
+    kind: sum.params.input,
+    values: { value: (i + 1) * 10 },
+    ordinal: 1,
+  }));
+  expect(evaluations.map(({ records }) => records)).toEqual([atoms, atoms]);
+  expect(await f.population(0)).toEqual(ruleNotAccepted);
+  expectSum(await f.population(1), 60);
+});
 
 function consentSpend(service: LocalDatasetHolder, jws: string) {
   return service.options.holderState.store.load().domain[

@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-income-answer",
   "useCase": "mortgage",
@@ -874,6 +874,9 @@
     {
       "holder": "paywell",
       "id": "urn:dataset:mortgage:paywell",
+      "inputSources": {
+        "income.gross.monthly-series": "urn:source:mortgage:paywell:payroll"
+      },
       "subjectPins": [
         "sam"
       ],

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
@@ -137,6 +138,7 @@ export const datasetRowSchema = z.strictObject({
   labels: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   claims: z.array(z.record(z.string(), z.json())).min(1),
 });
+export const datasetInputSourcesSchema = z.record(z.string().min(1), id);
 type DatasetRequest = z.infer<typeof datasetRequestSchema>;
 export type DatasetRow = z.infer<typeof datasetRowSchema>;
 interface QueryState {
@@ -386,6 +388,24 @@ export class DatasetHolderState {
   save(state: RuntimeState, registry: HolderRegistry) {
     this.assertOpen();
     state.domain[this.key] = registry as unknown as Json;
+    this.store.save(state);
+  }
+
+  registerInputSources(inputSources: Readonly<Record<string, string>>) {
+    this.assertOpen();
+    // Loading a catalogue must not initialise the release registry before legacy recovery.
+    const key = `dataset-input-sources:${this.party}`;
+    const state = this.store.load();
+    const previous = (state.domain[key] ?? {}) as Record<string, string>;
+    const kindsBySource = new Map(Object.entries(previous));
+    const previousSize = kindsBySource.size;
+    for (const [kind, source] of Object.entries(inputSources)) {
+      const existing = kindsBySource.get(source);
+      if (existing !== undefined && existing !== kind) throw new Error("rule-not-accepted");
+      kindsBySource.set(source, kind);
+    }
+    if (kindsBySource.size === previousSize) return;
+    state.domain[key] = Object.fromEntries(kindsBySource);
     this.store.save(state);
   }
 
@@ -814,6 +834,8 @@ export class LocalDatasetHolder {
       holderState: DatasetHolderState;
       dataset: string;
       rows: DatasetRow[];
+      /** Stable source IRI for each raw input kind exposed by this dataset. */
+      inputSources: Readonly<z.infer<typeof datasetInputSourcesSchema>>;
       /** All installed rule sets across the holder's datasets, independent of any one grant. */
       ruleCatalogue: readonly (readonly DerivationRule[])[];
       nonce?: string;
@@ -824,13 +846,22 @@ export class LocalDatasetHolder {
     this.gate = new ServiceGate({ ...options, sink: (event) => this.emitTrace(event) });
     this.aggregableFields = catalogueFields(options.ruleCatalogue);
     this.rows = z.array(datasetRowSchema).parse(structuredClone(options.rows));
+    const inputSources = datasetInputSourcesSchema.parse(options.inputSources);
     for (const row of this.rows) {
+      if (
+        row.claims.some(
+          ({ claimType }) =>
+            typeof claimType !== "string" || !Object.hasOwn(inputSources, claimType),
+        )
+      )
+        throw new Error("rule-not-accepted");
       const rows = this.rowsByPerson.get(row.person) ?? [];
       rows.push(row);
       this.rowsByPerson.set(row.person, rows);
     }
     const holderState = DatasetHolderState.shared(options.holderState);
-    this.options = { ...options, holderState };
+    holderState.registerInputSources(inputSources);
+    this.options = { ...options, holderState, inputSources };
     holderState.prune(options.now());
   }
 

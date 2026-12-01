@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -1013,6 +1014,11 @@ awps:inputs a rdf:Property;
     rdfs:comment "Records inputs in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdf:List.
+awps:inputSources a rdf:Property;
+    rdfs:label "input sources";
+    rdfs:comment "Maps each dataset input kind to its source IRI.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:JSON.
 awps:inputsFrom a rdf:Property;
     rdfs:label "inputs from";
     rdfs:comment "Records inputs from in the authored fixture.";

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
@@ -1851,6 +1852,7 @@ async function runPath(
         holderState,
         ledger: new MemoryLedger(),
         dataset: d.id,
+        inputSources: d.inputSources,
         rows: d.rows,
         ruleCatalogue: scenario.queryGrants
           .filter((grant) => parties.get(grant.holder)?.identity === identity)
