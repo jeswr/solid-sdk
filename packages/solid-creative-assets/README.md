@@ -161,8 +161,40 @@ copied; anything else on the input object is ignored.
 Parse-then-rebuild also loses what the facade does not follow: a `schema:thumbnail` or
 `prov:wasGeneratedBy` that points outside the document is not returned and so not rewritten, a
 second `prov:wasGeneratedBy` value makes the whole generation disappear, and a `prov:used` or
-`prov:wasAssociatedWith` link to a missing node is dropped. An app that edits and rewrites a
-document written by another tool will delete that tool's links.
+`prov:wasAssociatedWith` link to a missing node is dropped. An app that parses and rebuilds a
+document written by another tool will delete that tool's links. To change a field of such a
+document use `editAssetDocument` (next section) instead.
+
+### Preserving edits
+
+```ts
+const turtle = await editAssetDocument(url, body, "text/turtle", {
+  name: "New name", // string sets, null removes, undefined leaves alone
+  thumbnail: { contentUrl: "https://pod.example/t.webp", encodingFormat: "image/webp" },
+});
+if (turtle !== undefined) await put(url, turtle); // undefined: not ours, or nothing changed
+```
+
+`editAssetDocument(url, body, contentType, patch)` parses `body` exactly as
+`parseAssetDocumentTtl` does, applies `patch` to the asset through the generated wrapper and
+entity builders, and reserialises the rest of the dataset untouched: foreign predicates on
+`<doc#it>`, other subjects, incoming links, links that leave the document and blank-node
+structures all survive. It returns `undefined` when the document is not one of our asset
+documents (same admission as the parser) or the patch changes nothing, so a second identical
+patch returns `undefined`. Values get the builder's normalisation (control characters
+stripped, IRI checks on `contentUrl`); an invalid value, an unknown patch key or a non-object
+patch throws `TypeError` and writes nothing. The package sets no name length limit and does
+not strip bidi characters; neither does the builder.
+
+- `thumbnail` replaces only the model's own `<doc#thumbnail>` node (its `contentUrl`,
+  `encodingFormat`, `width`, `height` and class; foreign triples on that node stay). The node
+  is set to exactly the given `contentUrl` and `encodingFormat` (omitted clears it), and
+  `width` and `height` are kept only when `contentUrl` is unchanged.
+- A foreign thumbnail (a `schema:thumbnail` pointing anywhere but `<doc#thumbnail>`, or a
+  blank node) is not the model's: setting a thumbnail replaces that link with ours, and the
+  foreign node's own triples stay; `thumbnail: null` leaves a foreign link alone.
+- Turtle prefixes in the input are not carried over; the output uses this model's prefixes
+  and writes foreign namespaces as full IRIs. The same quads are preserved.
 
 Reading with legacy `http://schema.org/` class IRIs works; serialising writes the canonical
 `https://schema.org/` class. Legacy `http://schema.org/` **predicates** are not read, only

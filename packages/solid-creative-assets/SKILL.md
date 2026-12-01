@@ -18,11 +18,15 @@ Use the facade, never triples:
 - `buildAssetDocument` / `parseAssetDocument` / `serializeAssetDocument` / `parseAssetDocumentTtl`
   for an image, video or 3D asset with its optional thumbnail and generation (run, prompt,
   model, settings).
+- `editAssetDocument(url, body, contentType, patch)` changes `name` and/or `thumbnail` of an
+  existing document and keeps every other quad (foreign triples, other subjects, blank nodes,
+  external links). `undefined` result: not our document, or no change. Use it, never
+  parse-then-rebuild, to edit a document another tool may have written.
 - `buildProjectDocument`, `buildCollection` and their `parse…` / `serialize…` forms.
 - `documentUrl(url)` is a normalised http(s) URL (`new URL(x).href === x`) with no userinfo or
   fragment. The asset is always `<doc#it>`; the other nodes are `#run`, `#prompt`, `#model`,
   `#thumbnail`, `#setting-<n>`. `#thumbnail` is not a library item. Links outside the document
-  are never followed, so a rewrite of another tool's document drops them (README).
+  are never followed, so a parse-and-rebuild of another tool's document drops them (README); edit with `editAssetDocument`.
 
 Rules that bite:
 
