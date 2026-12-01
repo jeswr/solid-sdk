@@ -1,0 +1,266 @@
+// AUTHORED-BY Claude Fable 5.2
+// @vitest-environment jsdom
+import { toast } from "@jeswr/suite-ui";
+import { Editor, EditorContent, getSchema } from "@tiptap/react";
+import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
+import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { useDocumentComments } from "../src/apps/docs/hooks/use-document-comments";
+import { captureCommentAnchor } from "../src/apps/docs/lib/editor/comment-anchors";
+import {
+  adjacentComment,
+  commentFromHash,
+  commentId,
+  commentLink,
+  commentNavigationKey,
+  filterThreads,
+} from "../src/apps/docs/lib/editor/comment-navigation";
+import { shortcuts } from "../src/apps/docs/lib/editor/logic";
+import { type CommentThread, DocumentCommentStore } from "../src/apps/docs/lib/model/comments";
+
+const resource = "https://pod.example/docs/plan.ttl";
+const comments = "https://pod.example/docs/plan/comments/";
+const webId = "https://pod.example/profile#me";
+let runtime: DocumentPersistence;
+let editor: Editor;
+let threads: CommentThread[];
+let api: ReturnType<typeof useDocumentComments>;
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+function Harness() {
+  api = useDocumentComments(runtime, editor);
+  return (
+    <>
+      <EditorContent editor={editor} />
+      {api.controls}
+      {api.sidebar}
+    </>
+  );
+}
+function thread(id: string, from: number, to: number, extra: Partial<CommentThread["root"]> = {}) {
+  editor.commands.setTextSelection({ from, to });
+  return {
+    root: {
+      url: `${comments}${id}.ttl`,
+      etag: `"${id}"`,
+      text: `About ${id}`,
+      creator: "https://bob.example/#me",
+      created: "2026-11-10T10:00:00Z",
+      kind: "root" as const,
+      target: resource,
+      anchor: captureCommentAnchor(editor.state),
+      resolved: false,
+      ...extra,
+    },
+    replies: [],
+  };
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  HTMLElement.prototype.getBoundingClientRect = () =>
+    ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () =>
+    ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+  const doc = prosemirrorJSONToYDoc(getSchema(baseExtensions(fetch)), {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "alpha beta gamma delta" }] }],
+  });
+  editor = new Editor({ extensions: editorExtensions(doc, fetch) });
+  runtime = {
+    doc,
+    stored: { url: resource },
+    online: true,
+    readOnly: false,
+    session: {
+      mode: "solid",
+      webId,
+      storageUrl: "https://pod.example/",
+      displayName: "Alice",
+      fetch: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+      publicFetch: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+    },
+  } as unknown as DocumentPersistence;
+  threads = [
+    thread("gamma", 12, 17),
+    thread("alpha", 1, 6),
+    thread("beta", 7, 11, { resolved: true }),
+    thread("lost", 18, 23, {
+      anchor: { exact: "zzzz qqqq xxxx", prefix: "", suffix: "", start: "!", end: "!" },
+    }),
+  ];
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockImplementation(async () => threads);
+  window.history.replaceState(null, "", "/docs/d/ref");
+});
+afterEach(() => {
+  cleanup();
+  editor.destroy();
+  runtime.doc.destroy();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+const articles = () => screen.getAllByRole("article").map((item) => item.dataset.thread);
+
+it("filters threads with Open, Resolved and All chips and groups unanchored threads last", async () => {
+  render(<Harness />);
+  await waitFor(() => expect(button("Comments, 3 open")).toBeTruthy());
+  fireEvent.click(button("Comments, 3 open"));
+  const group = screen.getByRole("group", { name: "Filter comments" });
+  expect(
+    within(group)
+      .getAllByRole("button")
+      .map((chip) => chip.textContent),
+  ).toEqual(["Open", "Resolved", "All"]);
+  expect(articles()).toEqual([
+    `${comments}alpha.ttl`,
+    `${comments}gamma.ttl`,
+    `${comments}lost.ttl`,
+  ]);
+  const unanchored = screen.getByRole("region", { name: "Unanchored" });
+  expect(within(unanchored).getAllByRole("article")).toHaveLength(1);
+  expect(unanchored.textContent).toContain("zzzz qqqq xxxx");
+  expect(editor.view.dom.querySelectorAll(".docs-comment-anchor")).toHaveLength(2);
+  fireEvent.click(button("Resolved"));
+  expect(articles()).toEqual([`${comments}beta.ttl`]);
+  expect(screen.queryByRole("region", { name: "Unanchored" })).toBeNull();
+  expect(editor.view.dom.querySelectorAll(".docs-comment-anchor")).toHaveLength(1);
+  fireEvent.click(button("All"));
+  expect(articles()).toHaveLength(4);
+  threads = threads.filter(({ root }) => !root.resolved);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  fireEvent.click(button("Resolved"));
+  await screen.findByText("No resolved comments");
+});
+
+it("opens the thread named by #comment=<uuid>, widening the filter when it is hidden", async () => {
+  window.history.replaceState(null, "", "/docs/d/ref#comment=beta");
+  render(<Harness />);
+  const article = await screen.findByRole("article", { name: /beta/ });
+  await waitFor(() => expect(article).toBe(document.activeElement));
+  expect(button("All").getAttribute("aria-pressed")).toBe("true");
+  expect(editor.state.selection.from).toBe(7);
+  expect(article.className).toContain("docs-comment-thread-active");
+  // Later navigations are followed; a visible thread keeps the chosen filter.
+  fireEvent.click(button("Open"));
+  window.history.replaceState(null, "", "/docs/d/ref#comment=alpha");
+  await act(async () => window.dispatchEvent(new Event("hashchange")));
+  await waitFor(() =>
+    expect(screen.getByRole("article", { name: /alpha/ })).toBe(document.activeElement),
+  );
+  expect(button("Open").getAttribute("aria-pressed")).toBe("true");
+  // Unknown ids wait without effect; an unanchored thread still opens.
+  window.history.replaceState(null, "", "/docs/d/ref#comment=missing");
+  await act(async () => window.dispatchEvent(new Event("hashchange")));
+  window.history.replaceState(null, "", "/docs/d/ref#comment=lost");
+  await act(async () => window.dispatchEvent(new Event("hashchange")));
+  await waitFor(() =>
+    expect(screen.getByRole("article", { name: /zzzz/ })).toBe(document.activeElement),
+  );
+  window.history.replaceState(null, "", "/docs/d/ref#other");
+  await act(async () => window.dispatchEvent(new Event("hashchange")));
+});
+
+it("steps to the next and previous anchored comment without leaving the document", async () => {
+  render(<Harness />);
+  await waitFor(() => expect(button("Comments, 3 open")).toBeTruthy());
+  const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
+  let moved = false;
+  await act(async () => {
+    moved = api.step(1);
+  });
+  expect(moved).toBe(true);
+  expect(editor.state.selection.from).toBe(1);
+  const first = screen.getByRole("article", { name: /alpha/ });
+  expect(first.className).toContain("docs-comment-thread-active");
+  expect(document.activeElement).not.toBe(first);
+  expect(scroll).toHaveBeenCalled();
+  await act(async () => void api.step(1));
+  expect(editor.state.selection.from).toBe(12);
+  await act(async () => void api.step(1));
+  expect(editor.state.selection.from).toBe(1);
+  await act(async () => void api.step(-1));
+  expect(editor.state.selection.from).toBe(12);
+  threads = [];
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(button("Comments, 0 open")).toBeTruthy());
+  await act(async () => {
+    moved = api.step(1);
+  });
+  expect(moved).toBe(false);
+});
+
+it("toggles the pane and copies a thread link from the comment menu", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const success = vi.spyOn(toast, "success").mockImplementation(() => "");
+  const error = vi.spyOn(toast, "error").mockImplementation(() => "");
+  render(<Harness />);
+  await waitFor(() => expect(button("Comments, 3 open")).toBeTruthy());
+  await act(async () => api.toggle());
+  const article = screen.getByRole("article", { name: /alpha/ });
+  // Another author's thread still offers the link, but not Edit or Delete.
+  fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
+  expect(within(article).queryByRole("button", { name: "Edit" })).toBeNull();
+  fireEvent.click(within(article).getByRole("button", { name: "Copy link" }));
+  await waitFor(() => expect(success).toHaveBeenCalledWith("Link copied"));
+  expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/docs/d/ref#comment=alpha`);
+  expect(within(article).queryByRole("button", { name: "Copy link" })).toBeNull();
+  writeText.mockRejectedValueOnce(new Error("denied"));
+  fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(within(article).getByRole("button", { name: "Copy link" }));
+  await waitFor(() => expect(error).toHaveBeenCalledOnce());
+  await act(async () => api.toggle());
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+it("derives ids, links, filters, neighbours and navigation keys", () => {
+  expect(commentId(`${comments}abc-123.ttl`)).toBe("abc-123");
+  expect(commentId("https://pod.example/c/plain?x#y")).toBe("plain");
+  expect(commentId("")).toBe("");
+  expect(commentFromHash("#comment=abc-123")).toBe("abc-123");
+  expect(commentFromHash("comment=a%20b&x=1")).toBe("a b");
+  expect(commentFromHash("#comment=")).toBeUndefined();
+  expect(commentFromHash("#heading")).toBeUndefined();
+  expect(commentLink("https://suite.example/docs/d/ref?x=1#old", `${comments}abc.ttl`)).toBe(
+    "https://suite.example/docs/d/ref?x=1#comment=abc",
+  );
+  expect(filterThreads(threads, "open")).toHaveLength(3);
+  expect(filterThreads(threads, "resolved")).toHaveLength(1);
+  expect(filterThreads(threads, "all")).toHaveLength(4);
+  expect(adjacentComment([], undefined, 1)).toBeUndefined();
+  expect(adjacentComment(["a", "b"], undefined, 1)).toBe("a");
+  expect(adjacentComment(["a", "b"], "gone", -1)).toBe("b");
+  expect(adjacentComment(["a", "b"], "b", 1)).toBe("a");
+  expect(adjacentComment(["a", "b"], "a", -1)).toBe("b");
+  const key = (code: string, extra: object = {}) =>
+    commentNavigationKey({
+      code,
+      ctrlKey: true,
+      metaKey: false,
+      altKey: true,
+      shiftKey: false,
+      getModifierState: () => false,
+      ...extra,
+    });
+  expect(key("KeyN")).toBe(1);
+  expect(key("KeyP", { ctrlKey: false, metaKey: true })).toBe(-1);
+  expect(key("KeyM")).toBeNull();
+  expect(key("KeyN", { ctrlKey: false })).toBeNull();
+  expect(key("KeyN", { altKey: false })).toBeNull();
+  expect(key("KeyN", { shiftKey: true })).toBeNull();
+  expect(key("KeyN", { getModifierState: () => true })).toBeNull();
+  expect(shortcuts.map(([keys]) => keys)).toEqual(
+    expect.arrayContaining(["Mod+Alt+M", "Mod+Alt+N / P", "]"]),
+  );
+});

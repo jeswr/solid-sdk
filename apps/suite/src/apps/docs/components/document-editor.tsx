@@ -43,6 +43,7 @@ import { useDocumentComments } from "../hooks/use-document-comments";
 import { useDocumentSharing } from "../hooks/use-document-sharing";
 import { useNow } from "../hooks/use-now";
 import { useStarred } from "../hooks/use-starred";
+import { commentNavigationKey } from "../lib/editor/comment-navigation";
 import {
   deviceSaveStatus,
   editorShortcut,
@@ -66,7 +67,7 @@ import { ImageUpload } from "./image-upload";
 import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { OutlinePane } from "./outline-pane";
-import { SaveIndicator } from "./save-indicator";
+import { CollabChip, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
 import {
   ResolveAllSuggestions,
@@ -263,6 +264,9 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
     [runtime],
   );
   const comments = useDocumentComments(runtime, editor);
+  // Window-level shortcuts read the latest comment controls and history state.
+  const commentKeys = useRef({ toggle: comments.toggle, step: comments.step, history });
+  commentKeys.current = { toggle: comments.toggle, step: comments.step, history };
   const changeSuggesting = (enabled: boolean) => {
     if (!editor?.isEditable || runtime.readOnly || history) return;
     editor.view.dispatch(
@@ -312,6 +316,24 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
       ) {
         event.preventDefault();
         setHistory(true);
+      }
+      const comment = commentKeys.current;
+      const direction = commentNavigationKey(event);
+      if (direction && !comment.history) {
+        // Next / previous comment works from the document and from the comments pane.
+        event.preventDefault();
+        comment.step(direction);
+      }
+      if (
+        event.key === "]" &&
+        !comment.history &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")
+      ) {
+        event.preventDefault();
+        comment.toggle();
       }
       if (
         event.key === "[" &&
@@ -544,6 +566,9 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
                   : status
               }
             />
+            {runtime.stored && runtime.online && !runtime.readOnly && !runtime.trashed && (
+              <CollabChip />
+            )}
             {runtime.state === "failed" && !runtime.conflict && (
               <Button variant="link" onClick={() => setWhy(true)}>
                 Why?
@@ -716,6 +741,7 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
               close={closeHistory}
               naming={namingVersion}
               closeNaming={closeNamingVersion}
+              openCopy={(copy) => router.push(`/docs/d/${encodeRef(copy)}`)}
             />
           ) : (
             <DocumentSkeleton message="Syncing…" />

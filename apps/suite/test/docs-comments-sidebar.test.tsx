@@ -166,11 +166,13 @@ it("creates, highlights and persists a comment on a read-only document; replies,
   await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
   expect(button("Comments, 0 open")).toBeTruthy();
   expect(editor.view.dom.querySelector(".docs-comment-anchor")).toBeNull();
-  fireEvent.click(screen.getByLabelText("Show resolved"));
-  await screen.findByText("Resolved");
+  expect(button("Open").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("All"));
+  expect(button("All").getAttribute("aria-pressed")).toBe("true");
+  await screen.findByText("Resolved", { selector: "p" });
   fireEvent.click(screen.getAllByRole("button", { name: "Comment options" })[0] as HTMLElement);
   fireEvent.click(button("Reopen"));
-  await waitFor(() => expect(screen.queryByText("Resolved")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Resolved", { selector: "p" })).toBeNull());
   fireEvent.click(button("Close comments"));
   fireEvent.click(button("Comments, 1 open"));
   await screen.findByText("Discuss");
@@ -208,7 +210,7 @@ it("activates from highlights, follows edits, labels orphan threads, and support
   fireEvent.keyDown(screen.getByRole("heading", { name: "Comments" }), { key: "Escape" });
   expect(screen.queryByLabelText("Add comment")).toBeNull();
   await act(async () => editor.commands.deleteRange({ from: 8, to: 12 }));
-  expect(screen.getByText("Original text was deleted")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Unanchored" }).textContent).toContain("word");
   fireEvent.click(button("word"));
   fireEvent.click(button("Comment options"));
   fireEvent.keyDown(button("Edit"), { key: "Escape" });
@@ -317,7 +319,7 @@ it("renders without an editor and handles roots without anchors", async () => {
   fireEvent.click(button("Comments, 0 open"));
   expect(list).not.toHaveBeenCalled();
   view.rerender(<Harness />);
-  await screen.findByText("Original text was deleted");
+  await screen.findByRole("heading", { name: "Unanchored" });
   expect(screen.getAllByRole("article")).toHaveLength(2);
 });
 it("manages composer failure, submit, empty text, cancel and duplicate submissions", async () => {
@@ -369,6 +371,7 @@ it("supports pure sidebar replies, resolved threads by another author and menu E
     edit: vi.fn().mockResolvedValue(true),
     delete: vi.fn().mockResolvedValue(true),
     resolve: vi.fn().mockResolvedValue(true),
+    copyLink: vi.fn(),
   };
   const props = {
     threads: [{ root: { ...root, resolved: true, creator: "Bob" }, replies: [] }],
@@ -378,8 +381,8 @@ it("supports pure sidebar replies, resolved threads by another author and menu E
     reason: undefined,
     error: undefined,
     webId,
-    showResolved: true,
-    setShowResolved: vi.fn(),
+    filter: "all" as const,
+    setFilter: vi.fn(),
     select: vi.fn(),
     close: vi.fn(),
     cancel: vi.fn(),
