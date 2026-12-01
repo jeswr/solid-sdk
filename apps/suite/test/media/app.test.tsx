@@ -131,6 +131,8 @@ it("refuses an import with the explanatory toast when an entry returns 429 durin
     {
       find: async () => [],
       findAll: async () => new Map(),
+      findRegistrations: async () => [],
+      findAllRegistrations: async () => new Map(),
       register: async () => undefined,
       unregister: async () => {},
       listClasses: async () => [],
@@ -175,6 +177,8 @@ it("loads a connector WatchAction, non-RDF file and 403 item as a complete scan,
     {
       find: async () => [],
       findAll: async () => new Map(),
+      findRegistrations: async () => [],
+      findAllRegistrations: async () => new Map(),
       register: async () => undefined,
       unregister: async () => {},
       listClasses: async () => [],
@@ -229,6 +233,8 @@ it("leaves the first-load skeleton and shows the existing error copy when initia
     {
       find: async () => [],
       findAll: async () => new Map(),
+      findRegistrations: async () => [],
+      findAllRegistrations: async () => new Map(),
       register: async () => undefined,
       unregister: async () => {},
       listClasses: async () => [],

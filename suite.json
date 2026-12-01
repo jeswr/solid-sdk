@@ -24,6 +24,7 @@
     "@jeswr/auth-solid",
     "create-solid-app",
     "create-solid-demo",
+    "@jeswr/desktop-auth",
     "@jeswr/federation-client",
     "@jeswr/federation-registry",
     "@jeswr/federation-trust",
@@ -45,6 +46,7 @@
     "@jeswr/solid-chat-interop",
     "@jeswr/solid-community-feeds",
     "@jeswr/solid-components",
+    "@jeswr/solid-creative-assets",
     "@jeswr/solid-dav-bridge",
     "@jeswr/solid-docs",
     "@jeswr/solid-dpop",
@@ -88,6 +90,7 @@
     "@jeswr/agent-session-capture",
     "@jeswr/suite-vocab",
     "@jeswr/pod-connectors",
+    "@jeswr/pod-media-loader",
     "@jeswr/agent-model",
     "@jeswr/agent-channels",
     "@jeswr/agent-mandate",
@@ -129,7 +132,8 @@
     "@jeswr/pod-ask",
     "@jeswr/suite-i18n",
     "@jeswr/solid-mail",
-    "@jeswr/solid-photos"
+    "@jeswr/solid-photos",
+    "@jeswr/pod-media-store"
   ],
   "applications": [
     {

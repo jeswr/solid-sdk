@@ -102,6 +102,7 @@ function harness(options: SolidBackendOptions = {}) {
       return { retired: true };
     }),
     fetch: resourceFetch,
+    nonInteractiveFetch: vi.fn<typeof fetch>(async () => new Response("private content")),
     fetchFor: vi.fn<PodAuth["fetchFor"]>(() => resourceFetch),
     on: vi.fn<PodAuth["on"]>((type, listener) => {
       const handlers = listeners.get(type) ?? new Set();

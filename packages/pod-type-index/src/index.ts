@@ -1,15 +1,28 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { classIri, error, registration } from "./common.js";
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
+import {
+  classIri,
+  error,
+  locations,
+  registration,
+  selectSources,
+  throwIfAborted,
+} from "./common.js";
 import { lwsIndex } from "./lws.js";
 import { solidIndex } from "./solid.js";
-import type { TypeIndex, TypeIndexOptions } from "./types.js";
+import type { FoundRegistration, TypeIndex, TypeIndexOptions } from "./types.js";
 
 export type {
+  FindOptions,
+  FoundRegistration,
   RegistrationOptions,
   TypeHint,
   TypeIndex,
   TypeIndexOptions,
+  TypeIndexReadOptions,
   TypeLocation,
+  TypeSource,
 } from "./types.js";
 
 /**
@@ -23,26 +36,56 @@ export function createTypeIndex(options: TypeIndexOptions): TypeIndex {
   const solid = storage.protocol === "solid" ? solidIndex(storage, profile) : undefined;
   const lws = lwsIndex(options);
 
-  const findAll: TypeIndex["findAll"] = async (classes) => {
+  const findAllRegistrations: TypeIndex["findAllRegistrations"] = async (classes, opts) => {
     for (const iri of classes) classIri(iri);
-    return solid ? solid.findAll(classes) : lws.findAll(classes);
+    const sources = selectSources(opts);
+    const signal = opts?.signal;
+    throwIfAborted(signal, storage.root);
+    return solid ? solid.findAll(classes, sources, signal) : lws.findAll(classes, sources, signal);
   };
+  const findAll: TypeIndex["findAll"] = async (classes, opts) =>
+    new Map(
+      [...(await findAllRegistrations(classes, opts))].map(([iri, found]) => [
+        iri,
+        locations(found),
+      ]),
+    );
   return {
-    find: async (iri) => (await findAll([iri])).get(iri) as string[],
+    find: async (iri, opts) => (await findAll([iri], opts)).get(iri) as string[],
     findAll,
+    findRegistrations: async (iri, opts) =>
+      (await findAllRegistrations([iri], opts)).get(iri) as FoundRegistration[],
+    findAllRegistrations,
     async register(iri, location, opts = {}) {
       const args = registration(storage, iri, location, opts);
       if (!solid) return { links: [{ rel: "type", target: args.canonical }] };
-      await solid.mutate(args.canonical, args.target, args.container, args.index, false);
+      await solid.mutate(
+        args.canonical,
+        args.target,
+        args.container,
+        args.index,
+        false,
+        opts.signal,
+      );
       return undefined;
     },
     async unregister(iri, location, opts = {}) {
       const args = registration(storage, iri, location, opts);
-      if (solid) await solid.mutate(args.canonical, args.target, args.container, args.index, true);
+      if (solid) {
+        await solid.mutate(
+          args.canonical,
+          args.target,
+          args.container,
+          args.index,
+          true,
+          opts.signal,
+        );
+      }
     },
-    async listClasses() {
+    async listClasses(opts = {}) {
       if (solid) throw error("unsupported", storage.root);
-      return lws.listClasses();
+      throwIfAborted(opts.signal, storage.root);
+      return lws.listClasses(opts.signal);
     },
   };
 }
