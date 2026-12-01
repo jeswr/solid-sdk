@@ -767,7 +767,7 @@
     },
     {
       "id": "CORE-OUT-6",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/core/limits.ts",
         "src/gates/outbound.ts",
@@ -791,7 +791,7 @@
         "mortgage-task-budget--task-budget--baseline.json"
       ],
       "reasons": ["limit-exceeded", "round-limit", "within-limits", "budget-exceeded"],
-      "note": "Tests exercise spend, action-rate, step and round limits and the signed payment task-budget exception, and a published limits-approval check fails with budget-exceeded on the second proposal in a one-step task."
+      "note": "Tests exercise spend, action-rate, step and round limits and the signed payment task-budget exception, and a published limits-approval check fails with budget-exceeded on the second proposal in a one-step task. No published trace yet shows the signed task-budget exception rejecting an approval for another task or releasing an approved over-budget payment, so the row stays partly."
     },
     {
       "id": "CORE-OUT-7",

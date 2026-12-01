@@ -43,19 +43,21 @@ For CF-8, review of all seven trace tails found zero later stores or effect rele
 
 ## Corpus totals
 
+Before is `origin/main` at b6b7e68d9, after merging #743 and brief 60-28.
+
 | Measure | Before | After |
 |---|---:|---:|
 | Scenarios in the refusal test | 3 | 7 |
 | Refusal branches in that test | 11 | 18 |
-| Manifest paths | 314 | 325 |
-| Published traces and index rows | 309 | 320 |
-| Baseline runs | 192 | 203 |
+| Manifest paths | 316 | 327 |
+| Published traces and index rows | 311 | 322 |
+| Baseline runs | 194 | 205 |
 | Disagreements | 0 | 0 |
 | Blocked paths | 5 | 5 |
 | JSON-LD fixtures and pinned engine digests | 157 | 161 |
-| Baseline decision oracle paths | 173 | 198 |
-| Matrix rows marked `met` | 68 | 70 |
-| Matrix rows marked `partly` | 87 | 85 |
+| Baseline decision oracle paths | 189 | 200 |
+| Matrix rows marked `met` | 72 | 73 |
+| Matrix rows marked `partly` | 87 | 86 |
 | Matrix rows marked `document-only` | 64 | 64 |
 
 The two indexes contain their exact branch-base rows in their original order followed by 11 new rows each. The worktree has four new linked tables, 11 new outlines and 11 new traces. Every pre-existing trace, outline and linked table in the worktree is byte-identical. All 157 existing engine digests and all 157 existing RDF expansions are identical. The new scenario, outline and trace envelopes carry this brief's authorship marker. The linked-table format contains only its digest-keyed entries. All 82 entries in the four new tables resolve to references in the new traces. The first conversation and terms recording pass picked up two configurations inherited from the source fixture. I removed those new outputs and the inherited configuration declarations. The final recordings use the finalized baseline-only scenario files, and their outline entries match the first baseline recordings.
@@ -68,7 +70,7 @@ The two indexes contain their exact branch-base rows in their original order fol
 | CORE-M-12 | partly | Cites the unsent-reference trace and the conversation-state equality assertion. The refusal is a decision without a separate deciding check. |
 | CORE-X-1 | partly | Cites the minimal unsupported reply, invalid closing reference and closed conversation traces. Evidence for minimal peer disclosure remains incomplete across all failures. |
 | CORE-IN-1 | partly → met | Adds the failing `integrity` check with `unknown-key` to the existing proof verification evidence. |
-| CORE-OUT-6 | partly → met | Adds the failing `limits-approval` check with `budget-exceeded` and cites the task and signed payment budget tests. |
+| CORE-OUT-6 | partly | Adds the failing `limits-approval` check with `budget-exceeded` and cites the task and signed payment budget tests. Review kept it partly: no published trace yet shows the signed task-budget exception rejecting an approval for another task or releasing an approved over-budget payment. |
 | CORE-OUT-9 | partly | Describes the definite adapter result and the missing published `execution-failed` conclusion. |
 
 CORE-L-13 remains partly because its evidence needs a refusal to call a tool omitted from the signed implementation statement. The operation branch exercises the lender's inbound offer list. The matrix reason-coverage test now requires the six codes witnessed by these recordings. Five were absent from the branch-base outlines. The forged-source outlines already showed `unknown-key` at the source check, and the new recording shows it at envelope integrity. The five-code unproduced set stays unchanged.
@@ -182,7 +184,7 @@ index 1fc3c9270..25576f1b5 100644
    readonly reason: string;
  }
 @@ -207,4 +207,5 @@ function inMessageRun(run: ComparisonRun, check: TraceEvent): boolean {
- 
+
  function witnessCheck(run: ComparisonRun, decision: TraceEvent, witness: DecisionWitness) {
 +  if (witness.check === undefined) return false;
    return run.events.some(
@@ -332,7 +334,7 @@ index d2bcd0b58..5caa837e3 100644
  export const SCENARIO_CONTEXT_SHA256 =
 -  "aef0198253ce16176bccc0487e6a3f98f54dd68e80154d7b9e0547df5ae13aad";
 +  "37138225110d93287fabcf23ea30f373a433ac92b074d8f1899022f2c4af458a";
- 
+
  let storeContext: Record<string, unknown> | undefined;
 diff --git a/packages/agent-reference/vocab/context/scenario-v1.jsonld b/packages/agent-reference/vocab/context/scenario-v1.jsonld
 index 5703565ec..377713eb7 100644
@@ -359,3 +361,7 @@ index 3f251f087..409937df3 100644
  awps:mayDelegate a rdf:Property;
      rdfs:label "may delegate";
 ```
+
+## Review notes
+
+The published JSON Schema treats a branch `change` patch as opaque, so it accepts a patched `maxStepsPerTask` of 0, 0.5 or 129. The engine parses every patched scenario with the runtime schema before running it and rejects those values, so the ceiling of 128 holds at run time. The same holds for any other value set through a patch.
