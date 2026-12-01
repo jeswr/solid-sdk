@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+// AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -164,7 +165,7 @@ const formerlyUntypedPayloads = {
     className: "OfferWithdrawnRecord",
     fields: {
       conversation: iri("conversation"),
-      offer: iri("offer"),
+      offer: iri("withdrawnOffer"),
       termsDigest: text("termsDigest"),
       by: text("withdrawalBy"),
       withdrawal: iri("withdrawal"),

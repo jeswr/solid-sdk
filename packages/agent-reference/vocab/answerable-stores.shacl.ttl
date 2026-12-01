@@ -1,5 +1,6 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+# AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -605,7 +606,7 @@ awp:OfferWithdrawnRecordShape a sh:NodeShape;
     sh:targetClass awp:OfferWithdrawnRecord;
     sh:name "OfferWithdrawnRecord";
     sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
-    sh:property [ sh:path awp:offer; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:withdrawnOffer; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:termsDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:withdrawalBy; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:withdrawal; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];

@@ -1,5 +1,6 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+# AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
@@ -52,6 +53,12 @@ awp:withdrawal a rdf:Property;
     rdfs:label "Withdrawal message";
     rdfs:comment "The identifier of the signed withdrawal message.";
     rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:withdrawnOffer a rdf:Property;
+    rdfs:label "Withdrawn offer";
+    rdfs:comment "The identifier of the offer that a withdrawal record withdraws.";
+    rdfs:domain awp:OfferWithdrawnRecord;
     rdfs:range rdfs:Resource.
 
 awp:withdrawalBy a rdf:Property;
