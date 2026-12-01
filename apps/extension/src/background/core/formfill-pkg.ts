@@ -23,17 +23,28 @@
  * - Belief (`src/belief.ts`, `classifyNanopublications()`; README "Consumers acting on a
  *   fact must additionally require `validity === "Current"`"): see `qualifyingPkgAddress`.
  *
- * Stricter than pkg-memory where it is cheaper to be: this reader has no tolerant mode.
- * Any unreadable, malformed or over-budget resource throws, and the loader then fills no
- * address at all, because an unread resource may be the retraction of a fact that looks
- * current. It validates only the fields the rules above read (not evidence annotations,
- * literal parity or batch graphs), and reads each nanopublication from its own resource,
- * so one resource cannot restate another's provenance.
+ * Less tolerant than pkg-memory: there is no skip mode. Any unreadable, malformed or
+ * over-budget resource throws, and the loader then fills no address at all, because an
+ * unread resource may be the retraction of a fact that looks current.
+ *
+ * Looser in validation than pkg-memory: it checks only the fields the rules above read.
+ * It does not validate evidence annotations, literal parity, term safety, `pkg:batch` or
+ * `dcterms:identifier`, and it ignores named graphs the envelope does not link, where
+ * `NanopubStore.list()` throws "Undeclared nanopublication graph". Rejecting those would
+ * need the store's SHA-1 batch-graph names (`pkgId()` in `src/ids.ts`). None of this can
+ * occur in resources the store writes, and none makes a non-qualifying fact qualify:
+ * each nanopublication is read from its own resource and only from its linked graphs, so
+ * one resource cannot restate another's status.
+ *
+ * Not consulted: the store's ODRL policy (`private/pkg/mcp-policy.ttl`, `purposeFilter`)
+ * and personal-data categories. They govern MCP clients; form-fill acts as the owner's
+ * own agent behind per-site consent and a preview. Every nanopublication of the store is
+ * fetched and parsed in the worker, whatever its subject, because any of them may retire
+ * an address; only the chosen address leaves this module.
  */
-import { parseRdfSync, type Quad, type Term } from '@jeswr/fetch-rdf';
+import { parseRdfSync, type Quad, RdfFetchError, type Term } from '@jeswr/fetch-rdf';
 import { DataFactory } from 'n3';
 import { MAX_FORM_FILL_VALUE_LENGTH } from '../../shared/formfill-values';
-import { RESOLUTION_LIMITS } from './class-resolution-budget';
 import type { FormFillData } from './formfill-data';
 import { BUFFERED_RDF_LIMITS } from './rdf-limits';
 
@@ -64,7 +75,9 @@ const VALIDITY_STATUSES = ['Current', 'Superseded', 'Contradicted', 'Retracted',
 const PAST = new Set(['Superseded', 'Historical', 'Retracted']);
 const EXPLICIT = new Set(['SelfReportedExplicit', 'DocumentedViaSummary']);
 const NANOPUB_FILE = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.trig$/;
-const ZONED = /(?:Z|[+-]\d\d:\d\d)$/;
+// `dateTime()` in pkg-memory `src/rdf.ts`: XSD allows 24:00:00 and offsets up to ±14:00.
+const DATE_TIME =
+  /^(\d{4})-(\d\d)-(\d\d)T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?|24:00:00(?:\.0+)?)(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/;
 const CALENDAR = new Map([
   [`${XSD}date`, /^\d{4}-\d\d-\d\d$/],
   [`${XSD}gYearMonth`, /^\d{4}-\d\d$/],
@@ -76,19 +89,32 @@ const ZONE_SLACK = 14 * 3_600_000;
 const MALFORMED = 'Malformed PKG nanopublication';
 
 /**
- * One PKG read, across every storage: the class-resolution byte, quad, document and time
- * caps. Exceeding any of them fails the whole PKG read closed (no address is filled).
+ * One PKG read, across every storage. The store holds one resource per fact of any kind
+ * (about 2.5 kB each as written by `NanopubStore`), and all of them must be read, so these
+ * are this read's own caps rather than the class resolver's. Exceeding any of them fails
+ * the whole PKG read closed (no address is filled) and the preview says why.
  */
 export const PKG_LIMITS = {
-  /** Profile `pim:storage` roots probed, in code-unit order. */
-  storages: 2,
+  /** Profile `pim:storage` roots probed; more valid roots than this fails closed. */
+  storages: 4,
   /** Nanopublication resources listed; a larger store cannot be classified safely. */
-  documents: RESOLUTION_LIMITS.documents,
-  bytes: RESOLUTION_LIMITS.bytes,
-  quads: RESOLUTION_LIMITS.quads,
-  milliseconds: RESOLUTION_LIMITS.milliseconds,
-  concurrency: 6,
+  documents: 512,
+  bytes: 4 * 1024 * 1024,
+  quads: 200_000,
+  milliseconds: 10_000,
+  concurrency: 8,
 } as const;
+
+/** A `PKG_LIMITS` cap was reached, as opposed to an unreadable or malformed store. */
+export class PkgBudgetError extends Error {
+  constructor() {
+    super('PKG budget exceeded');
+    this.name = 'PkgBudgetError';
+  }
+}
+
+/** Why form-fill offers no address although a knowledge store may hold one. */
+export type PkgAddressWithheld = 'unreadable' | 'over-budget';
 
 export type PkgAddress = FormFillData['address'];
 
@@ -107,23 +133,36 @@ export class PkgBudget {
   private bytes: number = PKG_LIMITS.bytes;
   private quads: number = PKG_LIMITS.quads;
 
-  /** Whole-document parse; a syntax error or an exhausted budget throws. */
+  /** Bytes still unspent: the most a transport may read for the next document. */
+  get remainingBytes(): number {
+    return this.bytes;
+  }
+
+  /** Whole-document parse; a syntax error throws, an exhausted budget throws PkgBudgetError. */
   parse(text: string, baseIRI: string, format: 'text/turtle' | 'application/trig'): Quad[] {
+    const bytes = new TextEncoder().encode(text).byteLength;
+    if (bytes > this.bytes) throw new PkgBudgetError();
     let parsed = 0;
-    const store = parseRdfSync(text, {
-      ...BUFFERED_RDF_LIMITS,
-      baseIRI,
-      format,
-      maxBytes: this.bytes,
-      maxQuads: this.quads,
-      onQuad: () => {
-        parsed++;
-      },
-    });
-    this.bytes -= new TextEncoder().encode(text).byteLength;
+    let quads: Quad[];
+    try {
+      quads = parseRdfSync(text, {
+        ...BUFFERED_RDF_LIMITS,
+        baseIRI,
+        format,
+        maxQuads: this.quads,
+        onQuad: () => {
+          parsed++;
+        },
+        // The store drops repeated statements, so "exactly one" checks count values.
+      }).getQuads(null, null, null, null);
+    } catch (error) {
+      throw error instanceof RdfFetchError && error.code === 'PARSE_LIMIT'
+        ? new PkgBudgetError()
+        : error;
+    }
+    this.bytes -= bytes;
     this.quads -= parsed;
-    // The store has dropped repeated statements, so "exactly one" checks count values.
-    return store.getQuads(null, null, null, null);
+    return quads;
   }
 }
 
@@ -155,7 +194,7 @@ export function pkgNanopubFiles(
     )
       files.set(name, { id: `urn:uuid:${name.slice(0, -5)}`, url: q.object.value });
   }
-  if (files.size > PKG_LIMITS.documents) throw new Error('PKG document budget exceeded');
+  if (files.size > PKG_LIMITS.documents) throw new PkgBudgetError();
   return [...files.values()].sort((a, b) => compare(a.id, b.id));
 }
 
@@ -190,25 +229,60 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The instants a `schema:validFrom` / `validThrough` bound certainly covers, or null. */
+/** UTC midnight of a calendar day, or null when that day does not exist. */
+function utcDay(year: number, month: number, day: number): number | null {
+  // setUTCFullYear, unlike Date.UTC, does not read years 0-99 as 1900-1999.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.getTime() : null;
+}
+
+/** An `xsd:dateTime` lexical form, as pkg-memory's `dateTime()` accepts it; else null. */
+function dateTimeInstant(value: string): { instant: number; zoned: boolean } | null {
+  const match = DATE_TIME.exec(value);
+  const day = match && utcDay(Number(match[1]), Number(match[2]), Number(match[3]));
+  if (!match || day === null) return null;
+  const [hours, minutes, seconds] = value.slice(11, 19).split(':').map(Number);
+  const zone = match[4] ?? 'Z';
+  const offset =
+    zone === 'Z'
+      ? 0
+      : (zone.startsWith('-') ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4)));
+  const milliseconds = Math.floor(Number(`0${/\.\d+/.exec(value)?.[0] ?? ''}`) * 1000);
+  return {
+    instant: day + ((hours * 60 + minutes - offset) * 60 + seconds) * 1000 + milliseconds,
+    zoned: match[4] !== undefined,
+  };
+}
+
+/**
+ * The instants a `schema:validFrom` / `validThrough` bound certainly covers, or null.
+ * Strictly the lexical forms the template writes (`temporal()` in pkg-memory
+ * `src/templates.ts`): xsd:dateTime, and zoneless xsd:date, gYearMonth and gYear naming a
+ * real calendar day, month or year. Anything else is unreadable and rejects the address.
+ */
 function period(term: Term): { start: number; end: number; slack: number } | null {
   if (term.termType !== 'Literal') return null;
   if (term.datatype.value === `${XSD}dateTime`) {
-    const zoned = ZONED.test(term.value);
-    const instant = Date.parse(zoned ? term.value : `${term.value}Z`);
-    return Number.isFinite(instant)
-      ? { start: instant, end: instant, slack: zoned ? 0 : ZONE_SLACK }
-      : null;
+    const parsed = dateTimeInstant(term.value);
+    return (
+      parsed && {
+        start: parsed.instant,
+        end: parsed.instant,
+        slack: parsed.zoned ? 0 : ZONE_SLACK,
+      }
+    );
   }
   if (!CALENDAR.get(term.datatype.value)?.test(term.value)) return null;
   const [year, month, day] = term.value.split('-').map(Number);
-  const start = Date.UTC(year, (month ?? 1) - 1, day ?? 1);
+  const start = utcDay(year, month ?? 1, day ?? 1);
+  if (start === null) return null;
   const end =
     day !== undefined
       ? start + DAY
       : month !== undefined
-        ? Date.UTC(year, month, 1)
-        : Date.UTC(year + 1, 0, 1);
+        ? (utcDay(year + Math.floor(month / 12), (month % 12) + 1, 1) as number)
+        : (utcDay(year + 1, 1, 1) as number);
   return { start, end: end - 1, slack: ZONE_SLACK };
 }
 
@@ -275,13 +349,12 @@ export function readPkgNanopub(
   };
   const generated = one(pubinfoId, self, `${PROV}generatedAtTime`);
   // `RdfNode.oneDateTime()`: a zoned xsd:dateTime literal.
-  const generatedAt =
-    generated.termType === 'Literal' &&
-    generated.datatype.value === `${XSD}dateTime` &&
-    ZONED.test(generated.value)
-      ? Date.parse(generated.value)
-      : Number.NaN;
-  if (!Number.isFinite(generatedAt)) throw new Error(MALFORMED);
+  const published =
+    generated.termType === 'Literal' && generated.datatype.value === `${XSD}dateTime`
+      ? dateTimeInstant(generated.value)
+      : null;
+  if (!published?.zoned) throw new Error(MALFORMED);
+  const generatedAt = published.instant;
 
   const text = (node: Term, name: string): string | null => {
     const values = new Set(
@@ -354,10 +427,18 @@ export function readPkgNanopub(
  * provenance graph, and a reused identity or provenance graph throws, as
  * `NanopubStore.list()` does.
  *
- * Several qualifying addresses are ordered, and the first is used whole (parts are never
- * mixed across facts): `vcard:Home` addresses first, then the most recently published
- * nanopublication (`prov:generatedAtTime`), then the lowest nanopublication IRI, then the
- * lowest address node, both in code-unit order.
+ * Several addresses can qualify at once: every one of them is definite and Current (for
+ * example a work address beside a home one, or a new address recorded without a revision
+ * link to the old). pkg-memory does not rank them, so this order is form-fill's own. The
+ * first is used whole (parts are never mixed across facts) and the preview shows it:
+ * 1. `vcard:Home` addresses first. The template's `home` flag is the only statement in
+ *    the data about which Current address is the person's own residence, which is what a
+ *    form's address fields ask for. It therefore outranks recency: a Home address
+ *    published earlier beats a non-Home address published later.
+ * 2. Then the most recently published nanopublication (`prov:generatedAtTime`). That is
+ *    when the fact was written to the store, not when the person moved, so it is only a
+ *    tie-break.
+ * 3. Then the lowest nanopublication IRI, then the lowest address node, in code-unit order.
  */
 export function qualifyingPkgAddress(nanopubs: readonly PkgNanopub[]): PkgAddress | null {
   const byId = new Map(nanopubs.map((np) => [np.id, np]));

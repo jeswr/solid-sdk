@@ -76,7 +76,6 @@ import {
   type PendingConsent,
   validateApprovedTargets,
 } from './core/consent';
-import { fetchWithRedirects } from './core/manual-redirect';
 import {
   canonicalOrigin,
   liveOriginGrant,
@@ -102,7 +101,8 @@ import { filterResponseHeaders } from './core/response-headers';
 import { SingleFlight } from './core/single-flight';
 import { parseWebIdProfile } from './core/webid';
 import { FormFillWorker, registerFormFillMenu } from './formfill';
-import { type FormFillFetch, loadFormFillData } from './formfill-data-loader';
+import { loadFormFillData } from './formfill-data-loader';
+import { makeFormFillFetch } from './formfill-fetch';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import {
@@ -1445,63 +1445,6 @@ async function podOriginsFor(
     includeIssuerOrigin: false,
     allowInsecureLoopback: ALLOW_INSECURE_LOOPBACK,
   });
-}
-
-/** Existing form-fill discovery has its own lifecycle and redirect policy. */
-function makeFormFillFetch(
-  session: FetchSession,
-  webId: string,
-  signal = new AbortController().signal,
-  beforeRequest: (url: string, authenticated: boolean) => Promise<void> = async () => {},
-): FormFillFetch {
-  return async (url, useCredentials, accept = 'text/turtle') => {
-    try {
-      const authenticated = useCredentials && url !== webId;
-      const fetchImpl: typeof fetch = (input, init) =>
-        cancellable(signal, async () => {
-          // Validate every direct send, including the destination exposed by a redirect probe.
-          if (!safePathUrl(input.toString())) throw new Error('Ambiguous discovery path denied');
-          await beforeRequest(input.toString(), authenticated);
-          signal.throwIfAborted();
-          if (isTokenEndpoint(input.toString(), session.tokenEndpoint))
-            throw new Error('Token endpoint fetch denied');
-          return fetch(input, { ...init, credentials: 'omit', signal });
-        });
-      const result = authenticated
-        ? await authenticatedFetch(session, {
-            url,
-            method: 'GET',
-            headers: { Accept: accept },
-            body: null,
-            nonce: undefined,
-            fetchImpl,
-            signal,
-          })
-        : await fetchWithRedirects(
-            { url, method: 'GET', headers: { Accept: accept } },
-            async ({ url, ...init }) => ({
-              response: await fetchImpl(url, { ...init, redirect: 'manual' }),
-            }),
-            fetchImpl,
-            signal,
-          );
-      const { response } = result;
-      await beforeRequest(result.url, authenticated);
-      const text = response.ok ? await cancellable(signal, () => response.text()) : '';
-      await beforeRequest(result.url, authenticated);
-      signal.throwIfAborted();
-      return {
-        ok: response.ok,
-        text,
-        url: result.url,
-        // PKG reads tell an absent container from a failed read, and check the media type.
-        status: response.status,
-        contentType: response.headers.get('content-type') ?? undefined,
-      };
-    } catch {
-      return { ok: false, text: '', url };
-    }
-  };
 }
 
 /** Internal discovery bypasses the page gate and replica; each direct send rechecks authority. */

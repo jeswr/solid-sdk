@@ -61,10 +61,13 @@ IDs and placeholders. It does not read what you have typed, and it sends nothing
 while doing this.
 
 When you ask it to fill a form, the extension reads your name, email address, phone number,
-organisation and postal address from your account profile and linked address book. If your
-pod has a personal knowledge graph (a `private/pkg/` folder in your storage), it reads the
-address facts stored there and uses only an address recorded as current and definitely
-true, instead of the address in your profile. It shows
+organisation and postal address from your account profile and linked address book. If the
+storage named in your profile has a personal knowledge store (a `private/pkg/` folder), the
+extension reads every fact saved in that store, whatever it is about, because any of them
+may withdraw or replace an address. It does this inside the extension, uses only an address
+recorded as current and definitely true (instead of the address in your profile), and
+discards everything else it read. None of it is saved, shown or sent anywhere. If the store
+cannot be read in full, no address is offered and the review window says so. It shows
 them to you in an extension window first. Only the values you approve are written into the
 fields of that page, in the same tab and frame. Choosing **Fill** shares those values with
 the website straight away: the page's own scripts can read or send them before you submit,

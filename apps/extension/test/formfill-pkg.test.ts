@@ -4,6 +4,7 @@ import {
   EMPTY_PKG_ADDRESS,
   PKG_LIMITS,
   PkgBudget,
+  PkgBudgetError,
   type PkgNanopub,
   pkgNanopubFiles,
   qualifyingPkgAddress,
@@ -89,7 +90,13 @@ describe('pkgNanopubFiles', () => {
     );
     expect(() =>
       pkgNanopubFiles(container, members(PKG_LIMITS.documents + 1), new PkgBudget()),
-    ).toThrow('PKG document budget exceeded');
+    ).toThrow(PkgBudgetError);
+    // A syntax error is not a budget error.
+    try {
+      pkgNanopubFiles(container, 'not turtle', new PkgBudget());
+    } catch (error) {
+      expect(error).not.toBeInstanceOf(PkgBudgetError);
+    }
   });
 });
 
@@ -97,8 +104,10 @@ describe('PkgBudget', () => {
   it('shares one byte total across documents', () => {
     const budget = new PkgBudget();
     const comment = `# ${'x'.repeat(PKG_LIMITS.bytes / 2)}\n`;
+    expect(budget.remainingBytes).toBe(PKG_LIMITS.bytes);
     expect(budget.parse(comment, container, 'text/turtle')).toEqual([]);
-    expect(() => budget.parse(comment, container, 'text/turtle')).toThrow();
+    expect(budget.remainingBytes).toBe(PKG_LIMITS.bytes - comment.length);
+    expect(() => budget.parse(comment, container, 'text/turtle')).toThrow(PkgBudgetError);
   });
 
   it('shares one quad total across documents, counting repeated statements', () => {
@@ -111,7 +120,9 @@ describe('PkgBudget', () => {
     expect(
       budget.parse('<urn:s> <urn:p> <urn:o> . <urn:s> <urn:p> <urn:o> .', container, 'text/turtle'),
     ).toHaveLength(1);
-    expect(() => budget.parse('<urn:s> <urn:p> <urn:o> .', container, 'text/turtle')).toThrow();
+    expect(() => budget.parse('<urn:s> <urn:p> <urn:o> .', container, 'text/turtle')).toThrow(
+      PkgBudgetError,
+    );
   });
 });
 
@@ -217,6 +228,28 @@ describe('readPkgNanopub', () => {
       ['<#a> s:validThrough "2027-01"^^xsd:date .', false],
       ['<#a> s:validThrough "soon"^^xsd:dateTime .', false],
       ['<#a> s:validThrough "2027-01-01T25:00:00Z"^^xsd:dateTime .', false],
+      // Strictly the declared XSD lexical form, naming a real calendar date.
+      ['<#a> s:validThrough "Dec 25, 2030"^^xsd:dateTime .', false],
+      ['<#a> s:validThrough "2030"^^xsd:dateTime .', false],
+      ['<#a> s:validThrough "2030-01-01T00:00:00+15:00"^^xsd:dateTime .', false],
+      ['<#a> s:validThrough "2030-02-30T00:00:00Z"^^xsd:dateTime .', false],
+      ['<#a> s:validThrough "2030-02-31"^^xsd:date .', false],
+      ['<#a> s:validThrough "2030-13"^^xsd:gYearMonth .', false],
+      ['<#a> s:validThrough "2030-00"^^xsd:gYearMonth .', false],
+      ['<#a> s:validThrough "2030-01-01Z"^^xsd:date .', false],
+      ['<#a> s:validThrough "2028-02-29"^^xsd:date .', true],
+      ['<#a> s:validThrough "2026-12"^^xsd:gYearMonth .', true],
+      ['<#a> s:validFrom "0099"^^xsd:gYear .', true],
+      ['<#a> s:validThrough "0099"^^xsd:gYear .', false],
+      // 24:00:00 is the following midnight; fractions and offsets are exact.
+      ['<#a> s:validThrough "2026-10-31T24:00:00Z"^^xsd:dateTime .', false],
+      ['<#a> s:validThrough "2026-11-01T24:00:00.0Z"^^xsd:dateTime .', true],
+      ['<#a> s:validFrom "2026-11-01T12:00:00.000Z"^^xsd:dateTime .', true],
+      ['<#a> s:validFrom "2026-11-01T12:00:00.001Z"^^xsd:dateTime .', false],
+      ['<#a> s:validFrom "2026-11-01T07:00:00-05:00"^^xsd:dateTime .', true],
+      ['<#a> s:validFrom "2026-11-01T07:00:01-05:00"^^xsd:dateTime .', false],
+      ['<#a> s:validFrom "2026-11-02T02:00:00+14:00"^^xsd:dateTime .', true],
+      ['<#a> s:validFrom "2026-11-02T02:00:01+14:00"^^xsd:dateTime .', false],
       ['<#a> s:validFrom <urn:not-a-literal> .', false],
     ];
     for (const [body, usable] of cases)
@@ -295,6 +328,12 @@ describe('readPkgNanopub', () => {
         pubinfo: `<${id}> prov:generatedAtTime "2026-13-01T12:00:00Z"^^xsd:dateTime .`,
       },
       'IRI publication time': { pubinfo: `<${id}> prov:generatedAtTime <urn:time> .` },
+      'date publication time': {
+        pubinfo: `<${id}> prov:generatedAtTime "2026-10-01"^^xsd:date .`,
+      },
+      'lenient publication time': {
+        pubinfo: `<${id}> prov:generatedAtTime "Oct 1, 2026 12:00 Z"^^xsd:dateTime .`,
+      },
     };
     for (const [name, parts] of Object.entries(malformed))
       expect(() => read(1, parts), name).toThrow();

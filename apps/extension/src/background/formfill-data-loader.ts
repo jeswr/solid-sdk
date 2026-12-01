@@ -8,7 +8,9 @@ import {
   EMPTY_PKG_ADDRESS,
   PKG_LIMITS,
   type PkgAddress,
+  type PkgAddressWithheld,
   PkgBudget,
+  PkgBudgetError,
   type PkgNanopub,
   pkgNanopubFiles,
   qualifyingPkgAddress,
@@ -40,24 +42,45 @@ const TURTLE = 'text/turtle';
 const TRIG = 'application/trig, application/octet-stream;q=0.9';
 const TRIG_TYPES = new Set(['application/trig', 'application/octet-stream']);
 
+export interface FormFillFetchOptions {
+  /** Defaults to Turtle. */
+  readonly accept?: string;
+  /** Aborts the request and its body read. */
+  readonly signal?: AbortSignal;
+  /** Stop reading, and answer `limited`, once the body exceeds this many bytes. */
+  readonly maxBytes?: number;
+}
+
 /**
- * `accept` defaults to Turtle. `status` and `contentType` are needed only for PKG reads:
- * without a status a failed read cannot be told from an absent PKG, so it fails closed.
+ * `status` and `contentType` are needed only for PKG reads: without a status a failed
+ * read cannot be told from an absent PKG, so it fails closed.
  */
 export type FormFillFetch = (
   url: string,
   authenticated: boolean,
-  accept?: string,
-) => Promise<{ ok: boolean; text: string; url: string; status?: number; contentType?: string }>;
+  options?: FormFillFetchOptions,
+) => Promise<{
+  ok: boolean;
+  text: string;
+  url: string;
+  status?: number;
+  contentType?: string;
+  /** The body was cut off at `maxBytes`; `text` is empty. */
+  limited?: boolean;
+}>;
 
-/** The profile's own `pim:storage` roots on pod origins; anything else is never contacted. */
+/**
+ * The profile's own `pim:storage` roots on pod origins; anything else is never contacted.
+ * A value that is not a usable storage URL is ignored, so it can never break contact fill.
+ */
 function pkgStorages(webId: string, quads: Quad[], podOrigins: ReadonlySet<string>): string[] {
   const storages = new Set<string>();
   for (const q of quads) {
     if (
       q.subject.value !== webId ||
       q.predicate.value !== PIM_STORAGE ||
-      q.object.termType !== 'NamedNode'
+      q.object.termType !== 'NamedNode' ||
+      !URL.canParse(q.object.value)
     )
       continue;
     const url = new URL(q.object.value);
@@ -72,59 +95,76 @@ function pkgStorages(webId: string, quads: Quad[], podOrigins: ReadonlySet<strin
     )
       storages.add(url.href);
   }
-  return [...storages].sort().slice(0, PKG_LIMITS.storages);
+  return [...storages].sort();
+}
+
+interface PkgResult {
+  readonly address: PkgAddress;
+  readonly withheld?: PkgAddressWithheld;
 }
 
 /**
  * Read the personal knowledge graph under `<storage>private/pkg/` (design D5).
  *
- * - `undefined`: no storage has a PKG (the container answers 403, 404 or 410, or the
- *   profile names no storage on a pod origin). Address then comes from vCard as before.
- * - Otherwise a PKG exists and is the ONLY source of address: the one qualifying fact
- *   (`qualifyingPkgAddress`), or an empty address when none qualifies. There is no vCard
- *   fallback in that case, because the profile may still carry the address a PKG fact
- *   was retracted or superseded to replace.
- * - Fail closed: if the PKG's existence or any of its resources cannot be established
- *   (another status, a network error, a redirect, an unexpected media type, malformed
- *   RDF, a broken envelope, or the document, byte, quad or time budget of `PKG_LIMITS`),
- *   the address is empty too. An unread resource may retract a fact that looks current.
+ * - `undefined`: no storage has a PKG. Only a non-redirected 404 or 410 on the container
+ *   says so (or a profile that names no storage on a pod origin, which is a documented
+ *   limit: such a pod's PKG is not discovered). Address then comes from vCard as before.
+ * - Otherwise a PKG exists, or may exist, and is the ONLY source of address: the one
+ *   qualifying fact (`qualifyingPkgAddress`), or an empty address when none qualifies.
+ *   There is no vCard fallback, because the profile may still carry the address a PKG
+ *   fact was retracted or superseded to replace.
+ * - Fail closed, with a reason for the preview: if the PKG's existence or any of its
+ *   resources cannot be established, the address is empty. `unreadable`: any other
+ *   status (403 and 401 included: "may not read" is not "does not exist"), a network
+ *   error, a redirect, an unexpected media type, malformed RDF, a broken envelope, or
+ *   more valid storages than `PKG_LIMITS.storages`. `over-budget`: the document, byte,
+ *   quad or time cap of `PKG_LIMITS`. An unread resource may retract a fact that looks
+ *   current.
  *
  * Every request is an authenticated GET to a URL built here from a storage root on a pod
- * origin: the two containers and their immediate `<uuid>.trig` members. Contact fields
- * are never affected.
+ * origin: the two containers and their immediate `<uuid>.trig` members. Every member is
+ * read, whatever it is about. Bodies are cut off at the remaining byte budget while
+ * streaming (concurrent reads may each use what remains; the parse then enforces the
+ * total), and the deadline aborts requests in flight. Contact fields are never affected.
  */
 async function loadPkgAddress(
   webId: string,
   storages: readonly string[],
   fetchDocument: FormFillFetch,
   now: () => number,
-): Promise<PkgAddress | undefined> {
+): Promise<PkgResult | undefined> {
   if (!storages.length) return undefined;
   const budget = new PkgBudget();
-  let expired = false;
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      expired = true;
-      reject(new Error('PKG time budget exceeded'));
+      reject(new PkgBudgetError());
+      // In-flight requests and body reads stop; late completions start nothing further.
+      controller.abort();
     }, PKG_LIMITS.milliseconds);
   });
   const get = async (url: string, accept: string) => {
-    // A late completion starts no further request and its result is discarded.
-    if (expired) throw new Error('PKG time budget exceeded');
-    const result = await fetchDocument(url, true, accept);
-    // A redirected read is not the resource this reader chose.
-    if (result.ok && result.url.split('#')[0] !== url) throw new Error('PKG read redirected');
+    if (controller.signal.aborted) throw new PkgBudgetError();
+    const result = await fetchDocument(url, true, {
+      accept,
+      signal: controller.signal,
+      maxBytes: budget.remainingBytes,
+    });
+    if (result.limited) throw new PkgBudgetError();
+    // A redirected answer, whatever its status, is not about the resource this reader chose.
+    if (result.url.split('#')[0] !== url) throw new Error('PKG read redirected');
     return result;
   };
-  const read = async (): Promise<PkgAddress | undefined> => {
+  const read = async (): Promise<PkgResult | undefined> => {
+    // Dropping the tail could skip the storage that holds a retraction.
+    if (storages.length > PKG_LIMITS.storages) throw new Error('Too many storages');
     const nanopubs: PkgNanopub[] = [];
     let present = false;
     for (const storage of storages) {
       const root = new URL('private/pkg/', storage).href;
       const probe = await get(root, TURTLE);
-      if (!probe.ok && (probe.status === 403 || probe.status === 404 || probe.status === 410))
-        continue;
+      if (!probe.ok && (probe.status === 404 || probe.status === 410)) continue;
       if (!probe.ok) throw new Error('PKG is unreadable');
       present = true;
       // `NanopubStore.container`. A PKG without it holds no facts.
@@ -133,8 +173,7 @@ async function loadPkgAddress(
       if (!listing.ok && listing.status === 404) continue;
       if (!listing.ok) throw new Error('PKG is unreadable');
       const files = pkgNanopubFiles(container, listing.text, budget);
-      if (nanopubs.length + files.length > PKG_LIMITS.documents)
-        throw new Error('PKG document budget exceeded');
+      if (nanopubs.length + files.length > PKG_LIMITS.documents) throw new PkgBudgetError();
       for (let i = 0; i < files.length; i += PKG_LIMITS.concurrency) {
         const documents = await Promise.all(
           files.slice(i, i + PKG_LIMITS.concurrency).map(async (file) => {
@@ -149,14 +188,19 @@ async function loadPkgAddress(
           nanopubs.push(readPkgNanopub(file, text, webId, now(), budget));
       }
     }
-    return present ? (qualifyingPkgAddress(nanopubs) ?? EMPTY_PKG_ADDRESS) : undefined;
+    return present ? { address: qualifyingPkgAddress(nanopubs) ?? EMPTY_PKG_ADDRESS } : undefined;
   };
   try {
     return await Promise.race([read(), deadline]);
-  } catch {
-    return EMPTY_PKG_ADDRESS;
+  } catch (error) {
+    return {
+      address: EMPTY_PKG_ADDRESS,
+      withheld: error instanceof PkgBudgetError ? 'over-budget' : 'unreadable',
+    };
   } finally {
     clearTimeout(timer);
+    // Also stops sibling reads of a batch whose first failure ended the read.
+    controller.abort();
   }
 }
 
@@ -190,6 +234,8 @@ export async function loadFormFillData(
       q.object.termType !== 'NamedNode'
     )
       continue;
+    // An unparseable link is ignored like any other unusable one.
+    if (!URL.canParse(q.object.value)) continue;
     const url = new URL(q.object.value);
     url.hash = '';
     const profileUrl = new URL(webId);
@@ -214,6 +260,11 @@ export async function loadFormFillData(
     writer.end((error, result) => (error ? reject(error) : resolve(result)));
   });
   const data = readFormFillData(webId, turtle, publicDocument.url.split('#')[0]);
-  const pkgAddress = await loadPkgAddress(webId, storages, fetchDocument, now);
-  return pkgAddress ? { contact: data.contact, address: pkgAddress } : data;
+  const pkg = await loadPkgAddress(webId, storages, fetchDocument, now);
+  if (!pkg) return data;
+  return {
+    contact: data.contact,
+    address: pkg.address,
+    ...(pkg.withheld ? { addressWithheld: pkg.withheld } : {}),
+  };
 }

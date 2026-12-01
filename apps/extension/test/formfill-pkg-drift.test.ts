@@ -33,7 +33,13 @@ const profile = `<${webId}> <${VCARD}fn> "Avery Example" ;
   <${VCARD}hasAddress> <#profile-address> .
 <#profile-address> <${VCARD}locality> "Profileville" .`;
 
-type AddressClaim = Omit<Claim, 'assertion' | 'id'> & { id: string; home?: boolean };
+type Bound = { value: string; datatype: 'date' | 'dateTime' | 'gYearMonth' | 'gYear' };
+type AddressClaim = Omit<Claim, 'assertion' | 'id'> & {
+  id: string;
+  home?: boolean;
+  validFrom?: Bound;
+  validThrough?: Bound;
+};
 
 function setup() {
   const pod = {
@@ -50,7 +56,7 @@ function setup() {
         batch_id: batch,
         worker: { agent_id: 'https://client.example/app', agent_label: 'Drift fixture' },
         sources: [{ id: 'doc', kind: 'document', url: `https://pod.example/documents/${batch}` }],
-        claims: claims.map(({ home, ...claim }) => ({
+        claims: claims.map(({ home, validFrom, validThrough, ...claim }) => ({
           ...claim,
           assertion: createFactAssertion(webId, {
             template: 'address',
@@ -61,6 +67,8 @@ function setup() {
               street: `1 ${claim.id} Street`,
               postalCode: 'EX1 1EX',
               home,
+              validFrom,
+              validThrough,
             },
           }),
         })),
@@ -72,7 +80,7 @@ function setup() {
   };
   const text = async (url: string) => new TextDecoder().decode((await pod.read(url)).body);
   /** The extension's transport over the same pod: a Turtle listing and stored bytes. */
-  const fetch: FormFillFetch = async (url, _authenticated, accept) => {
+  const fetch: FormFillFetch = async (url, _authenticated, options) => {
     if (url === webId) return { ok: true, status: 200, url, text: profile };
     if (url.endsWith('/')) {
       const members = await pod.list(url);
@@ -84,7 +92,7 @@ function setup() {
         text: members.map((m) => `<${url}> <${LDP}contains> <${m.url}> .`).join('\n'),
       };
     }
-    expect(accept).toContain('application/trig');
+    expect(options?.accept).toContain('application/trig');
     const stored = await pod.read(url);
     return {
       ok: true,
@@ -111,10 +119,47 @@ function setup() {
       )
       .sort();
   };
-  const filled = async () =>
-    (await loadFormFillData(webId, new Set(['https://pod.example']), fetch, () => NOW)).address;
-  return { pod, store, put, text, fetch, oracle, filled };
+  const filled = async (now = NOW) =>
+    (await loadFormFillData(webId, new Set(['https://pod.example']), fetch, () => now)).address;
+  /** Every locality the vendored reader lets qualify, not only the one it would choose. */
+  const qualifying = async (now = NOW) => {
+    const budget = new PkgBudget();
+    const listing = (await pod.list(container))
+      .map((m) => `<${container}> <${LDP}contains> <${m.url}> .`)
+      .join('\n');
+    let pool = await Promise.all(
+      pkgNanopubFiles(container, listing, budget).map(async (file) =>
+        readPkgNanopub(file, await text(file.url), webId, now, budget),
+      ),
+    );
+    const localities: string[] = [];
+    // Removing a chosen address never changes how the envelopes classify.
+    for (let next = qualifyingPkgAddress(pool); next; next = qualifyingPkgAddress(pool)) {
+      localities.push(next.locality as string);
+      pool = pool.map((np) => ({
+        ...np,
+        addresses: np.addresses.filter((candidate) => candidate.address !== next),
+      }));
+    }
+    return localities;
+  };
+  return { pod, store, put, text, fetch, oracle, filled, qualifying };
 }
+
+/** The address form-fill must choose in each scenario below; null fills no address. */
+const CHOSEN: Record<string, string | null> = {
+  'every epistemic status': null,
+  'every non-current validity': null,
+  'a revision in the same batch': 'After',
+  'a revision with dated evidence invalidates its target': null,
+  'an unresolved contradiction between explicit facts': null,
+  'a documented fact survives a contradiction': 'Documented',
+  'a retired contradiction does not block': 'Kept',
+  'a store retraction': null,
+  'a retraction of one of two copies': 'Shared',
+  'a later batch after a retraction': 'Second',
+  'two current facts, the earlier one a home address': 'House',
+};
 
 describe('vendored PKG reader against @jeswr/pkg-memory', () => {
   it('reads the same envelope metadata as the real parser', async () => {
@@ -229,6 +274,13 @@ describe('vendored PKG reader against @jeswr/pkg-memory', () => {
         },
       ]);
     },
+    'two current facts, the earlier one a home address': async ({ put }) => {
+      await put('one', [{ id: 'House', epistemic: 'Documented', home: true }]);
+      await put('two', [
+        { id: 'Flat', epistemic: 'SelfReportedExplicit' },
+        { id: 'Guess', epistemic: 'Inferred', home: true },
+      ]);
+    },
     'a store retraction': async ({ put, store }) => {
       const [np] = await put('one', [{ id: 'Gone', epistemic: 'Documented' }]);
       await store.retract(np.id, {
@@ -261,21 +313,59 @@ describe('vendored PKG reader against @jeswr/pkg-memory', () => {
       const s = setup();
       await arrange(s);
       const expected = await s.oracle();
+      // The whole qualifying set, so a wrongly qualifying fact cannot hide behind a right one.
+      expect((await s.qualifying()).sort()).toEqual(expected);
       const address = await s.filled();
       // A PKG exists, so the profile's own vCard address is never used.
       expect(address.locality).not.toBe('Profileville');
-      if (expected.length === 0) expect(address.locality).toBeNull();
-      else expect(expected).toContain(address.locality);
+      expect(address.locality).toBe(CHOSEN[name]);
     });
 
-  it('covers both outcomes across the scenarios', async () => {
-    const outcomes = new Set<boolean>();
-    for (const arrange of Object.values(scenarios)) {
-      const s = setup();
-      await arrange(s);
-      outcomes.add((await s.oracle()).length > 0);
-    }
-    expect([...outcomes].sort()).toEqual([false, true]);
+  it('covers both outcomes across the scenarios', () => {
+    expect(Object.keys(CHOSEN).sort()).toEqual(Object.keys(scenarios).sort());
+    expect(new Set(Object.values(CHOSEN).map((chosen) => chosen === null))).toEqual(
+      new Set([true, false]),
+    );
+  });
+
+  it('reads the period literals the template writes', async () => {
+    const s = setup();
+    await s.put('one', [
+      {
+        id: 'Past',
+        epistemic: 'Documented',
+        validFrom: { value: '2010', datatype: 'gYear' },
+        validThrough: { value: '2020-06-30', datatype: 'date' },
+      },
+      {
+        id: 'Present',
+        epistemic: 'Documented',
+        validFrom: { value: '2026-01', datatype: 'gYearMonth' },
+        // The template keeps a zoneless dateTime zoneless (`dateTime(value, false)`).
+        validThrough: { value: '2027-01-01T00:00:00', datatype: 'dateTime' },
+      },
+      {
+        id: 'Future',
+        epistemic: 'Documented',
+        validFrom: { value: '2030-01-01T00:00:00.5Z', datatype: 'dateTime' },
+        validThrough: { value: '2031-12', datatype: 'gYearMonth' },
+      },
+    ]);
+    // pkg-memory does not classify by period: all three are definite and Current to it.
+    expect(await s.oracle()).toEqual(['Future', 'Past', 'Present']);
+    const at = (iso: string) => s.qualifying(Date.parse(iso));
+    expect(await at('2026-11-01T00:00:00Z')).toEqual(['Present']);
+    expect(await at('2015-06-01T00:00:00Z')).toEqual(['Past']);
+    expect(await at('2020-06-30T09:59:59Z')).toEqual(['Past']);
+    expect(await at('2020-06-30T10:00:00Z')).toEqual([]);
+    expect(await at('2026-12-31T09:59:59Z')).toEqual(['Present']);
+    expect(await at('2026-12-31T10:00:01Z')).toEqual([]);
+    expect(await at('2030-01-01T00:00:00.499Z')).toEqual([]);
+    expect(await at('2030-01-01T00:00:00.500Z')).toEqual(['Future']);
+    expect(await at('2031-12-31T09:59:59Z')).toEqual(['Future']);
+    expect(await at('2032-01-01T00:00:00Z')).toEqual([]);
+    expect((await s.filled()).locality).toBe('Present');
+    expect((await s.filled(Date.parse('2025-01-01T00:00:00Z'))).locality).toBeNull();
   });
 
   it('classifies the pooled store exactly as pkg-memory does', async () => {
