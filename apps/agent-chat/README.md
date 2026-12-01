@@ -78,8 +78,10 @@ key. **Accounts** at `?preview=accounts` shows fictional example sign-ins.
 
 Both the built-in script and a live model in a host with the `sample` capability propose
 actions through the same tools. The app paints its shell before opening the engine in a
-dedicated module Web Worker. The worker runs the fictional counterparties, drives the
-reference engine, and publishes checked results after checkpointing them in IndexedDB.
+dedicated module Web Worker. The window and worker communicate only through messages.
+The gates protect actions only while model output stays data and never runs as code.
+The worker runs the fictional counterparties, drives the reference engine, and publishes
+checked results after checkpointing them in IndexedDB.
 It owns the Web Lock and tab coordination. The window runs the verification sheet and
 WebAuthn ceremony, holds the live-model capability, and handles downloads and explorer
 handover. Browsers without Worker support open the engine in the window after the shell
@@ -87,6 +89,9 @@ paints. Hosted pages load the worker from a same-origin asset. The single-HTML a
 starts it from a blob. The router uses the verified payee when applying
 per-purchase and monthly limits. Stride is pinned, Peak is admitted through the retail
 register, and Fleet needs a trust decision.
+
+A browser cannot detect when a whole saved session has been rolled back to an older
+version. Detecting a whole-session rollback requires a counter outside browser storage.
 
 ## Commands
 

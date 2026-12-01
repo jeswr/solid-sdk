@@ -23,6 +23,7 @@ export class Session {
     signal: AbortSignal,
     task: (tools: ReturnType<Engine["tools"]>) => Promise<unknown>,
     takeInstruction?: () => string | undefined,
+    live = false,
   ): Promise<void> {
     const { engine } = this;
     const run = this.#queue.then(async () => {
@@ -30,7 +31,7 @@ export class Session {
       const state = engine.getState();
       if (signal.aborted || state.readOnly || state.stopped || state.needsSetup || state.pending)
         return;
-      engine.setWorking(true);
+      if (!engine.beginTurn(live)) return;
       try {
         let complete!: () => void;
         const stopped = new Promise<void>((resolve) => {
@@ -38,14 +39,16 @@ export class Session {
         });
         signal.addEventListener("abort", complete, { once: true });
         try {
-          await Promise.race([task(engine.tools(chatId, signal, takeInstruction)), stopped]);
+          // Let the core apply each tool result before yielding to IndexedDB. The turn
+          // drains persistence below, and the handover can flush the whole projection.
+          await Promise.race([task(engine.tools(chatId, signal, takeInstruction, false)), stopped]);
         } finally {
           signal.removeEventListener("abort", complete);
         }
       } catch (error) {
         if (!signal.aborted && !(error instanceof StoppedError)) engine.reportError(error);
       } finally {
-        if (!signal.aborted) engine.setWorking(false);
+        engine.endTurn(signal);
         await engine.flushPersistence();
       }
     });
@@ -53,7 +56,7 @@ export class Session {
     return run;
   }
 
-  async send(input: string): Promise<void> {
+  async send(input: string, onAccepted?: () => void): Promise<void> {
     const text = input.trim();
     if (!text) return;
     const { engine } = this;
@@ -86,9 +89,10 @@ export class Session {
           )
           .slice(-12);
         if (live) await engine.markLiveUsed();
-        if (signal.aborted) return;
-        engine.push(activeChat, { type: "text", role: "user", text });
+        if (signal.aborted || !engine.push(activeChat, { type: "text", role: "user", text }))
+          return;
         engine.rename(activeChat, text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text);
+        onAccepted?.();
         const plan = live ?? scriptedCore;
         await plan(
           {
@@ -107,6 +111,7 @@ export class Session {
           await engine.recordInstruction(instruction);
       },
       takeInstruction,
+      !!live,
     );
   }
 

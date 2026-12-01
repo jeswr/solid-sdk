@@ -4,10 +4,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 
 import {
@@ -136,9 +140,11 @@ import { assessSourceAuthority, type Resolution, type SourceAssessor } from "../
 import {
   type AdmittedFact,
   alternativeInstalled,
+  type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
   checkRefs,
   claimRequest,
+  contentScopesOf,
   defaultName,
   type GateContext,
   type GateMemory,
@@ -310,6 +316,10 @@ export class InboundGate {
   private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
 
   constructor(private readonly deps: InboundDeps) {}
+
+  statementFitness(quality: StatementQualityNode, at: string) {
+    return fitnessOf(quality, this.deps.gate.reliance, at);
+  }
 
   private organizations(): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
@@ -1211,7 +1221,10 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
-  resolvePrecedence(purpose: string | undefined): string | undefined {
+  resolvePrecedence(
+    purpose: string | undefined,
+    task = this.deps.gate.taskId ?? "*",
+  ): string | undefined {
     for (const rule of this.deps.gate.reliance?.rules ?? []) {
       if (!rule.precedence) continue;
       const facts = [...this.deps.memory.facts.values()].filter(
@@ -1274,13 +1287,8 @@ export class InboundGate {
         if (!winner) {
           const ids = group.map((f) => f.id);
           for (const fact of group) {
-            this.deps.memory.facts.delete(fact.id);
-            this.deps.memory.precedenceHolds[fact.id] = { ...fact, disputedWith: ids };
+            this.deps.memory.holdForPrecedence(fact, { disputedWith: ids }, task);
             this.deps.memory.refusals[`statement:${fact.id}`] = "completeness-not-established";
-            for (const [scope, items] of Object.entries(this.deps.memory.contexts))
-              this.deps.memory.contexts[scope] = items.map((i) =>
-                i.id === fact.id ? { ...i, accepted: false, disputedWith: ids } : i,
-              );
           }
           const detail = `Conflicting statements require an order: ${group.map((f) => `${f.id} from ${f.source}`).join("; ")}.`;
           const record = { type: "precedence-unresolved", statements: ids, purpose };
@@ -1292,13 +1300,21 @@ export class InboundGate {
         }
         for (const fact of group) {
           if (fact.id === winner.id || digestOf(value(fact)) === digestOf(value(winner))) continue;
-          this.deps.memory.facts.delete(fact.id);
-          this.deps.memory.precedenceHolds[fact.id] = { ...fact, supersededBy: winner.id };
+          this.deps.memory.holdForPrecedence(
+            fact,
+            {
+              supersededBy: winner.id,
+              ...(fact.admittingDelivery &&
+                winner.digest && {
+                  supersedingRevision: {
+                    digest: winner.digest,
+                    ...(winner.admittingDelivery && { receipt: winner.admittingDelivery.receipt }),
+                  },
+                }),
+            },
+            task,
+          );
           this.deps.memory.refusals[`statement:${fact.id}`] = "superseded-by-better-source";
-          for (const [scope, items] of Object.entries(this.deps.memory.contexts))
-            this.deps.memory.contexts[scope] = items.map((i) =>
-              i.id === fact.id ? { ...i, accepted: false, supersededBy: winner.id } : i,
-            );
           const record = {
             type: "statement-superseded",
             statement: fact.id,
@@ -1407,7 +1423,7 @@ export class InboundGate {
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
-    requiredRole?: "party",
+    subjectOfOrRequiredRole?: ((claim: Claim) => Iri | undefined) | "party",
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1419,6 +1435,9 @@ export class InboundGate {
     resolution?: Resolution;
     rule?: { id: string; text: string };
   }> {
+    const subjectOf =
+      typeof subjectOfOrRequiredRole === "function" ? subjectOfOrRequiredRole : undefined;
+    const requiredRole = subjectOfOrRequiredRole === "party" ? subjectOfOrRequiredRole : undefined;
     const at = this.deps.now();
     if (item.format === "origin-hosted") {
       const node = await this.deps.gate.originHosted?.verify(
@@ -1561,7 +1580,7 @@ export class InboundGate {
         claim: s,
         signerParty: check.signer.role === "actor" ? check.signer.party : undefined,
       };
-    const about = sourceSubject ?? subject;
+    const about = sourceSubject ?? (subjectOf ? subjectOf(s) : subject);
     const input = {
       evaluator: this.deps.identity.actor,
       source: issuer,
@@ -1974,6 +1993,8 @@ export class InboundGate {
       jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
+      /** The task a content statement admitted without a task id may later be relayed in. */
+      contentTask?: string;
     },
     phase: "source" | "terms" | "fitness",
     cache: Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>,
@@ -2494,7 +2515,7 @@ export class InboundGate {
       ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
       : certified
         ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
-        : fitnessOf(quality, this.deps.gate.reliance, at);
+        : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
@@ -2681,6 +2702,9 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
+      ...(typeof c.contentDigest === "string" && {
+        contentAdmission: { scopes: this.contentScopes(c, subject, need) },
+      }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
       id: c.id ?? digestOf(c),
@@ -2708,6 +2732,28 @@ export class InboundGate {
       `${this.deps.gate.taskId ?? need.taskId ?? need.task}|${fact.id}`
     ];
     return true;
+  }
+
+  /**
+   * The scopes a content statement may be relayed under: one per real admission, never a
+   * wildcard. A re-admission of the same statement bytes adds its own scope and keeps the
+   * earlier ones; an admission with no task (a host admission without a task id) adds none.
+   */
+  private contentScopes(
+    c: Claim,
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string; contentTask?: string },
+  ): ContentAdmissionScope[] {
+    const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const scopes = prior?.digest === digestOf(c) ? [...contentScopesOf(prior)] : [];
+    const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
+    if (!task) return scopes;
+    const scope: ContentAdmissionScope = {
+      task,
+      ...(need.purpose ? { purpose: need.purpose } : {}),
+      ...(!c.subject && subject ? { sourceSubject: subject } : {}),
+    };
+    return scopes.some((s) => digestOf(s) === digestOf(scope)) ? scopes : [...scopes, scope];
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
@@ -2771,6 +2817,7 @@ export class InboundGate {
       readonly taskId?: Iri;
       readonly operation?: Iri;
       readonly policyMetadata?: boolean;
+      readonly contentTask?: Iri;
       readonly reference?: {
         pointer: AccessPointer;
         conversation: string;
@@ -3036,7 +3083,10 @@ export class InboundGate {
       }
       admitted++;
     }
-    const conflict = this.resolvePrecedence(opts.purpose);
+    const conflict = this.resolvePrecedence(
+      opts.purpose,
+      this.deps.gate.taskId ?? opts.taskId ?? "*",
+    );
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     return { admitted, refused };
   }
@@ -3778,7 +3828,7 @@ export class Admission {
         };
       }
     }
-    const conflict = this.gate.resolvePrecedence(need.purpose);
+    const conflict = this.gate.resolvePrecedence(need.purpose, task);
     if (conflict) {
       this.outcome = "ask-more";
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");

@@ -17571,6 +17571,445 @@
         "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
         "notice": "Research-grade and unaudited."
       }
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-envelope-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "wrong-audience",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "wrong-audience",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "wrong-audience"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--wrong-audience--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "expired",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends a signed application whose validity window has already ended.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "expired",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "expired"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--expired--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "not-yet-valid",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "not-yet-valid",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "not-yet-valid"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--not-yet-valid--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "lifetime-too-long",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends an application valid for two days.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "lifetime-too-long",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "lifetime-too-long"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--lifetime-too-long--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "malformed",
+      "settlement": "rdf-order",
+      "what": "The application’s JSON-LD bytes are truncated in transit.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "malformed",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "malformed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--malformed--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "too-many-items",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends an application with seventeen evidence items.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "bounds-exceeded",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "bounds-exceeded"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--too-many-items--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 40,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 63,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 81,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 97,
+          "agent": "sams-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 129,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 137,
+          "agent": "payment-provider-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 145,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 153,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 162,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "agreement-expired",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "expired",
+        "check": "P1"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "expired"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--agreement-expired--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "order-repeated",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "replay-conflict",
+        "check": "P7"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "replay-conflict"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--order-repeated--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "receipt-differs",
+      "settlement": "rdf-order",
+      "what": "The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "receipt-mismatch",
+        "check": "receipt"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "receipt-mismatch"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 137,
+          "agent": "payment-provider-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 145,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 153,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--receipt-differs--baseline.json"
+    },
+    {
+      "scenario": "mortgage-authority-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-authority-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-authority-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "mandate-invalid",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "mandate-invalid",
+        "check": "mandate"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "mandate-invalid"
+      },
+      "consequences": [],
+      "trace": "mortgage-authority-refusals--mandate-invalid--baseline.json"
+    },
+    {
+      "scenario": "mortgage-authority-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "representation-expired",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "representation-expired",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "representation-expired"
+      },
+      "consequences": [
+        {
+          "seq": 22,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-authority-refusals--representation-expired--baseline.json"
     }
   ]
 }

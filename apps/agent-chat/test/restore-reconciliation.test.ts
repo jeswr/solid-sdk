@@ -2,11 +2,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { type Authorize, Engine } from "../src/engine/engine.js";
 import { EngineHost } from "../src/engine/host/host.js";
-import {
-  type EngineStorage,
-  indexedDbEngineStorage,
-  type SavedChat,
-} from "../src/engine/storage.js";
+import type { EngineStorage, SavedChat } from "../src/engine/storage.js";
+import { sessionStorage } from "./helpers/session-storage.js";
 
 const verified: Authorize = async (_bytes, _kind, challenge) => ({ status: "verified", challenge });
 const engines: Engine[] = [];
@@ -21,8 +18,8 @@ afterEach(async () => {
 async function fixture(legacy = false) {
   let at = Date.now();
   const now = () => new Date(at);
-  // Node has no IndexedDB: this opens a real host with an in-memory session.
-  const host = await EngineHost.open({ demoMode: true, commit: "restore-test", now });
+  const storage = sessionStorage();
+  const host = await EngineHost.open({ demoMode: true, commit: "restore-test", now, storage });
   hosts.push(host);
   await host.setMandate(await host.mandateDraft(), verified);
   await host.tools.buyProduct("p:socks", undefined, "saved-chat");
@@ -63,7 +60,7 @@ async function fixture(legacy = false) {
       now,
       openHost: async () => host,
       storage: {
-        ...indexedDbEngineStorage(true),
+        ...storage,
         loadChat: async () => structuredClone(saved),
         saveChat,
       },
@@ -83,6 +80,14 @@ async function fixture(legacy = false) {
   };
 }
 
+const unverifiedChats = (saved: SavedChat) =>
+  saved.chats.map((chat) => ({
+    ...chat,
+    messages: chat.messages.map((message) =>
+      message.type === "approval" ? { ...message, savedHistory: true } : message,
+    ),
+  }));
+
 it.each([false, true])("preserves a secondary host's saved cards (legacy=%s)", async (legacy) => {
   const { host, open, saved, saveChat } = await fixture(legacy);
   vi.spyOn(host, "readOnly", "get").mockReturnValue(true);
@@ -91,7 +96,7 @@ it.each([false, true])("preserves a secondary host's saved cards (legacy=%s)", a
   await engine.ready;
   expect(engine.getState().startupError).toBeUndefined();
   expect(engine.getState().readOnly).toBe(true);
-  expect(engine.getState().chats).toEqual(saved.chats);
+  expect(engine.getState().chats).toEqual(unverifiedChats(saved));
   expect(saveChat).not.toHaveBeenCalled();
   pending.mockRestore();
   expect(host.pending()).toHaveLength(1);
@@ -181,5 +186,5 @@ it("does not publish reconciled cards if the host becomes read-only during the s
   await engine.ready;
   expect(saveChat).toHaveBeenCalledOnce();
   expect(engine.getState().readOnly).toBe(true);
-  expect(engine.getState().chats).toEqual(saved.chats);
+  expect(engine.getState().chats).toEqual(unverifiedChats(saved));
 });

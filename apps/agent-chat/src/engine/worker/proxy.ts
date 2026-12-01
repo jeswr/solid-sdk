@@ -32,9 +32,15 @@ export class WorkerHost {
   #calls = new Map<number, PendingCall>();
   #listeners = new Set<() => void>();
   #id = 0;
+  #sequence = 0;
   #view!: HostView;
   #catalogue!: Catalogue;
   #failure?: Error;
+  #flushBeforeYield?: (signal: AbortSignal) => Promise<void>;
+  #confirmBeforeYield?: (signal: AbortSignal) => boolean;
+  #chatFlush?: { id: number; through: number; controller: AbortController };
+  #visibleVerification = false;
+  #presenceRevision = 0;
 
   private constructor(
     private readonly endpoint: ClientEndpoint,
@@ -63,7 +69,7 @@ export class WorkerHost {
     }
   }
 
-  #request<T>(message: ToHost, authorize?: Authorize): Promise<T> {
+  #request<T>(message: Extract<ToHost, { id: number }>, authorize?: Authorize): Promise<T> {
     if (this.#failure) return Promise.reject(this.#failure);
     return new Promise((resolve, reject) => {
       const { id } = message;
@@ -89,15 +95,70 @@ export class WorkerHost {
       command,
       args,
       verify: !!authorize,
-    } as ToHost;
+    } as Extract<ToHost, { type: "call" }>;
     return this.#request(message, authorize);
   }
 
   async #receive(message: FromHost) {
-    if (this.#failure) return;
+    if (this.#failure || message === null || typeof message !== "object") return;
+    if (message.type === "diagnostic") {
+      console.error(
+        message.diagnostic,
+        message.effectiveDirective,
+        message.blockedURI,
+        message.disposition,
+      );
+      return;
+    }
+    if ("sequence" in message) this.#sequence = message.sequence;
     if (message.type === "state") {
       this.#view = message.view;
       this.#notify();
+      return;
+    }
+    if (message.type === "flush-chat") {
+      this.#chatFlush?.controller.abort();
+      const controller = new AbortController();
+      this.#chatFlush = { id: message.id, through: message.through, controller };
+      const ok = await Promise.resolve()
+        .then(async () => {
+          if (this.#sequence !== message.through) return false;
+          // FIFO delivery lets preceding command continuations enqueue their projections
+          // before this handler. The window drains those writes before acknowledging.
+          await this.#flushBeforeYield?.(controller.signal);
+          return this.#sequence === message.through;
+        })
+        .catch(() => false);
+      if (!controller.signal.aborted)
+        this.endpoint.postMessage({ type: "chat-flushed", id: message.id, ok });
+      return;
+    }
+    if (message.type === "confirm-chat-flush") {
+      const flush = this.#chatFlush;
+      if (flush?.id !== message.id) return;
+      const { signal } = flush.controller;
+      const revision = this.#presenceRevision;
+      let status: Extract<ToHost, { type: "chat-confirmed" }>["status"] = "busy";
+      try {
+        if (
+          this.#sequence === flush.through &&
+          !this.#visibleVerification &&
+          this.#confirmBeforeYield?.(signal) !== false &&
+          this.#presenceRevision === revision
+        )
+          status = "ready";
+      } catch {
+        status = "failed";
+      }
+      if (!signal.aborted)
+        this.endpoint.postMessage({ type: "chat-confirmed", id: message.id, status });
+      return;
+    }
+    if (message.type === "flush-chat-done") {
+      if (this.#chatFlush?.id === message.id) {
+        this.#chatFlush.controller.abort();
+        this.#chatFlush = undefined;
+      }
       return;
     }
     if (message.type === "verify") {
@@ -130,6 +191,7 @@ export class WorkerHost {
   #disconnect(error: Error) {
     if (this.#failure) return;
     this.#failure = error;
+    this.#chatFlush?.controller.abort();
     this.endpoint.terminate();
     for (const call of this.#calls.values()) call.reject(error);
     this.#calls.clear();
@@ -139,6 +201,10 @@ export class WorkerHost {
 
   get deviceKid() {
     return this.#view.deviceKid;
+  }
+
+  get ownerGeneration() {
+    return this.#view.ownerGeneration;
   }
 
   get hasMandate() {
@@ -248,6 +314,14 @@ export class WorkerHost {
     return this.#call("exportRecords", []);
   }
 
+  verifyRecords(...args: CommandArgs<"verifyRecords">) {
+    return this.#call("verifyRecords", args);
+  }
+
+  archivedReceipts(...args: CommandArgs<"archivedReceipts">) {
+    return this.#call("archivedReceipts", args);
+  }
+
   compactTrace() {
     return this.#call("compactTrace", []);
   }
@@ -264,8 +338,26 @@ export class WorkerHost {
     return this.#call("startOver", [restart]);
   }
 
-  stop() {
-    return this.#call("stop", []);
+  stop(readOnly = false) {
+    return this.#call("stop", [readOnly]);
+  }
+
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
+    const visibleVerification = !hidden && verificationOpen;
+    if (visibleVerification !== this.#visibleVerification) {
+      this.#visibleVerification = visibleVerification;
+      this.#presenceRevision++;
+    }
+    if (!this.#failure)
+      this.endpoint.postMessage({ type: "tab", hidden, verificationOpen, takeOver });
+  }
+
+  beforeTabHandover(
+    flush: (signal: AbortSignal) => Promise<void>,
+    confirm?: (signal: AbortSignal) => boolean,
+  ): void {
+    this.#flushBeforeYield = flush;
+    this.#confirmBeforeYield = confirm;
   }
 
   resume(authorize = this.authorize) {

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -24,7 +24,7 @@
       "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--trust-federation.json"],
       "reasons": [],
-      "note": "Executed checks include explicit not-applicable reasons, but layer references generally omit the layer clauses they applied."
+      "note": "Every published check, including each not-applicable one, carries a reason code, but layer references cite a core clause or no clause instead of the layer clause they applied."
     },
     {
       "id": "CF-3",
@@ -143,10 +143,10 @@
       "id": "CF-10",
       "status": "partly",
       "code": ["src/profile/description.ts", "src/runtime/agent.ts"],
-      "tests": ["test/transport-bindings.test.ts"],
-      "traces": ["mortgage-main--transport-email.json"],
+      "tests": ["test/conformance-claim.test.ts"],
+      "traces": [],
       "reasons": [],
-      "note": "The claim schema has free-form claim and evidence fields and its own level enum, but omits structured configuration, version, scenarios, evidence level zero through three and commit."
+      "note": "The claim schema requires a versioned configuration, unique scenarios, a level from zero to three and a commit, and tests pin each field, but no committed trace carries a claim because every published description lists none."
     },
     {
       "id": "CF-11",
@@ -156,10 +156,15 @@
         "src/runtime/agent.ts",
         "src/bindings/email-footer.ts"
       ],
-      "tests": ["test/transport-bindings.test.ts"],
-      "traces": ["mortgage-main--transport-email.json"],
+      "tests": [
+        "test/conformance-claim.test.ts",
+        "test/implementation-statement.test.ts",
+        "test/email-footer.test.ts",
+        "test/transport-bindings.test.ts"
+      ],
+      "traces": [],
       "reasons": [],
-      "note": "Signed descriptions can carry host-supplied claims, but no conforming claim is tied to the signed statement of what runs."
+      "note": "Startup signs each validated claim into the implementation statement and the description, and a receiver uses a claim for named footer wording only when it parses and matches the message configuration, but no committed trace carries a claim."
     },
     {
       "id": "CF-13",
@@ -214,8 +219,14 @@
     {
       "id": "CF-12",
       "status": "partly",
-      "code": ["src/engine/run.ts", "src/engine/publication.ts", "src/profile/description.ts"],
+      "code": [
+        "src/profile/description.ts",
+        "src/runtime/agent.ts",
+        "src/engine/run.ts",
+        "src/engine/publication.ts"
+      ],
       "tests": [
+        "test/conformance-claim.test.ts",
         "test/engine.test.ts",
         "test/configuration-matrix.test.ts",
         "test/runtime-graph-ingress.test.ts",
@@ -234,7 +245,8 @@
         "mortgage-replay--baseline.json"
       ],
       "reasons": [],
-      "note": "All nine required baseline scenarios have published evidence. The runtime still accepts host-supplied claims without checking required scenario completion."
+      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest supports the baseline claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is.",
+      "bead": "sst-ans.96"
     }
   ]
 }
