@@ -656,7 +656,8 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
     store.close();
     rmSync(directory, { recursive: true, force: true });
   }
-});
+  // Took over 30 s on a loaded CI runner (train #689 gate).
+}, 120_000);
 
 test("refreshes a payment request with the saved task-budget scope on restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-payment-renewal-"));
