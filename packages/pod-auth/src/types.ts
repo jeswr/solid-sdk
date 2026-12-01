@@ -95,8 +95,10 @@ export interface Identity {
  * document was reached through any redirect, same-origin included, or one the platform hid),
  * `storage-unconfirmed` (the server's evidence was ambiguous or contradicted itself, e.g. the
  * profile response carries several or a cross-origin storage description link, a claimed
- * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a transient failure: network error, 5xx
- * or 429; the next login or restore tries again), `storage-ineligible` (declared storages failed
+ * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a transient failure: 5xx,
+ * 429, or a probe that timed out or was aborted by the platform; the next login or restore tries
+ * again), `fetch-refused` (the host fetch rejected a probe: see {@link StorageDiscoveryRefused};
+ * show `origin` and ask the person to admit it, or add `pim:storage` / `boundary.roots`), `storage-ineligible` (declared storages failed
  * the scheme or `boundary.eligible` policy; `declaredBy` says whether the profile or the server
  * declared them). `none` means no automatic root: requests outside the configured
  * `boundary.roots` go out anonymous. Absent when no WebID was learned or `boundary.automatic` is
@@ -113,7 +115,29 @@ export type StorageDiscovery =
         | "storage-unconfirmed"
         | "discovery-failed";
     }
-  | { source: "none"; reason: "storage-ineligible"; declaredBy: "profile" | "server" };
+  | { source: "none"; reason: "storage-ineligible"; declaredBy: "profile" | "server" }
+  | StorageDiscoveryRefused;
+
+/**
+ * Discovery learned nothing because the host `fetch` itself rejected a credential-free probe
+ * (the storage description GET, or a HEAD of an ancestor container) instead of answering. A host
+ * that admits origins (a Tauri app, an extension) refuses requests to origins it has not
+ * admitted this way; an unreachable server also rejects, and the platform cannot tell them apart.
+ * `url` is the probed URL, `origin` its origin (what a host would admit), and `cause` the host's
+ * own thrown value, untouched (any type, possibly `undefined`; it is never logged by pod-auth).
+ * No root was learned, so pod requests go out anonymous as for any `source: "none"`; sign-in is
+ * unaffected and the probe is not retried until the next login or restore. HTTP error statuses
+ * are never refusals (`discovery-failed`/`storage-unconfirmed`), nor are caller aborts, which
+ * reject the sign-in as before, nor an `AbortError` or `TimeoutError` rejection
+ * (`discovery-failed`).
+ */
+export interface StorageDiscoveryRefused {
+  source: "none";
+  reason: "fetch-refused";
+  url: string;
+  origin: string;
+  cause: unknown;
+}
 
 /** Credential-free ownership snapshot from a pod-auth Identity. Missing identifiers fail closed. */
 export type GrantOwner = Pick<Identity, "webId" | "issuer" | "grantId">;

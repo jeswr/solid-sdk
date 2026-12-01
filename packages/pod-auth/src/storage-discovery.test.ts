@@ -188,13 +188,6 @@ test.each([
   ["a not-found", () => new Response(null, { status: 404 }), "storage-unconfirmed"],
   ["a server error", () => new Response(null, { status: 500 }), "discovery-failed"],
   ["a rate limit", () => new Response(null, { status: 429 }), "discovery-failed"],
-  [
-    "a network failure",
-    () => {
-      throw new TypeError("offline");
-    },
-    "discovery-failed",
-  ],
 ] as const)("a root answering with %s does not confirm the description", async (_name, answer, reason) => {
   const { boundary } = await learn((request) => (request.url === root ? answer() : css(request)));
   expect(boundary.storages()).toEqual([]);

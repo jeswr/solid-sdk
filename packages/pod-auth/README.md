@@ -218,12 +218,28 @@ configuration, which can nest storages (CSS `default.json` does): hence the near
 stop-at-unreadable and no-claim-past-a-passed-container rules. `Identity.storageDiscovery` reports where the automatic roots came from:
 `{ source: "profile" }`, `{ source: "storage-description" | "storage-type", root }`, or
 `{ source: "none", reason }` with `reason` one of `"no-storage-declared"`, `"profile-redirected"`,
-`"storage-unconfirmed"`, `"discovery-failed"` (transient; the next login or restore tries again) or
-`"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
+`"storage-unconfirmed"`, `"discovery-failed"` (a 5xx or 429, or a platform `AbortError`/`TimeoutError`
+rejection; the next login or restore tries again), `"fetch-refused"` (the host `fetch` itself rejected
+a probe, see below) or `"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
 value also has `declaredBy: "profile" | "server"`). It is absent without a WebID or with
 `automatic: false`. `source: "none"` means no automatic root: requests outside configured
 `boundary.roots` go out anonymous, so a private pod looks unreadable. Tell the user to add
 `pim:storage` to their profile, or configure `boundary.roots`.
+
+**Host fetch refusals.** A host that admits origins (a Tauri app, an extension) rejects `fetch` for
+an origin it has not admitted instead of answering. When that happens to the storage description
+GET or to an ancestor container HEAD, discovery learns nothing and reports
+`{ source: "none", reason: "fetch-refused", url, origin, cause }`: `url` is the probed URL, `origin`
+the origin to admit, and `cause` the host's own thrown value, by identity (any type, even
+`undefined`). Sign-in still resolves, no root is learned, pod requests go out anonymous, and the
+probe is not retried until the next login or restore. An app should tell the person that the app
+blocked the request to `origin` and offer to admit it (then sign in again), or add `pim:storage`
+to the profile / configure `boundary.roots`. The platform cannot tell a refused origin from an
+unreachable server (both reject, usually with a `TypeError`), nor from a redirect refused by
+`redirect: "error"`, so word it as "could not reach". HTTP statuses are never refusals (5xx/429 are
+`discovery-failed`, 404 `storage-unconfirmed`); neither are a caller abort (the login rejects as
+before) or an `AbortError`/`TimeoutError` rejection (`discovery-failed`). The WebID document fetch
+is not part of this: its failure already rejects the login.
 
 Apart from that login-time WebID-document fallback, a target's `Link` headers, `pim:Storage` type,
 ancestor responses, storage description, or `WWW-Authenticate` challenge never adds a credential root. UMA authorization servers must be on the

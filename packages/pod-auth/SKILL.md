@@ -178,8 +178,11 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   sibling, a descendant, or a readable
   container that does not self-identify. Report the outcome in `Identity.storageDiscovery`
   (`profile`, `storage-description`, `storage-type`, or `none` with `no-storage-declared`,
-  `profile-redirected`, `storage-unconfirmed`, `discovery-failed` or `storage-ineligible` plus
-  `declaredBy`) so apps can explain anonymous pod access; `none` means no automatic root (configured
+  `profile-redirected`, `storage-unconfirmed`, `discovery-failed` (5xx/429/platform timeout),
+  `fetch-refused` (the host fetch rejected the description GET or a container HEAD: the result also
+  carries `url`, `origin` and the host's own thrown `cause`; show "the app blocked the request to
+  `origin`" and offer to admit it; no retry, sign-in unaffected, nothing learned) or
+  `storage-ineligible` plus `declaredBy`) so apps can explain anonymous pod access; `none` means no automatic root (configured
   `boundary.roots` still apply).
   Never use `AutomaticCredentialBoundary` to authorize response-asserted roots: a target's type Link,
   storage Link/description, ancestor HEADs, challenge realm/AS or redirect destination is not a grant.
