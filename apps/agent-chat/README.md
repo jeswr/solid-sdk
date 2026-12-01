@@ -56,6 +56,7 @@ is required. Web Locks guard the writing tab while other tabs can send Stop.
 ## Session traces
 
 Activity and chat cards show the reference engine's check verdicts, reasons and captions.
+Progress cards saved before this change keep their saved state.
 **Download this session as a trace** saves an `agent-trace/0.2` file. The explorer
 verifies and expands the file's content-addressed records when it opens the trace
 ([CF-13 to CF-17](../../docs/specs/agent/40-conformance.md#11-the-compact-form-agent-trace02)).

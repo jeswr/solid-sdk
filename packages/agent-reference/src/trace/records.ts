@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { Buffer } from "../platform/index.js";
@@ -48,22 +49,22 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function isJsonData(value: unknown, onUndefinedMember?: () => void): boolean {
+export function isJsonData(value: unknown, onUndefined?: () => void): boolean {
+  if (value === undefined && onUndefined) {
+    onUndefined();
+    return true;
+  }
   if (value === null || typeof value === "string" || typeof value === "boolean") return true;
   if (typeof value === "number") return Number.isFinite(value);
   if (Array.isArray(value)) {
-    for (const item of value) if (!isJsonData(item, onUndefinedMember)) return false;
+    for (const item of value) if (!isJsonData(item, onUndefined)) return false;
     return true;
   }
   if (!isObject(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return (
     (prototype === null || Object.getPrototypeOf(prototype) === null) &&
-    Object.values(value).every((item) => {
-      if (item !== undefined || !onUndefinedMember) return isJsonData(item, onUndefinedMember);
-      onUndefinedMember();
-      return true;
-    })
+    Object.values(value).every((item) => isJsonData(item, onUndefined))
   );
 }
 
@@ -111,24 +112,25 @@ export function measureTraceStructure(
 ) {
   let nodes = 0;
   let depth = 0;
-  const stack: Iterator<unknown>[] = [];
+  const stack: { children: Iterator<unknown>; array: boolean }[] = [];
   function visit(item: unknown) {
     if (++nodes > maxNodes)
       throw new TraceRecordError(path, "Expanded trace exceeds the node limit");
     if (item === null || typeof item !== "object") return;
     if (stack.length >= maxDepth) throw new TraceRecordError("$", "Too many nested JSON levels");
     depth = Math.max(depth, stack.length + 1);
-    if (Array.isArray(item)) stack.push(item.values());
+    if (Array.isArray(item)) stack.push({ children: item.values(), array: true });
     else {
       const children = Object.values(item);
-      if (children.length) stack.push(children.values());
+      if (children.length) stack.push({ children: children.values(), array: false });
     }
   }
   visit(value);
   for (let parent = stack.at(-1); parent; parent = stack.at(-1)) {
-    const child = parent.next();
+    const child = parent.children.next();
     if (child.done) stack.pop();
-    else visit(child.value);
+    // JSON.stringify omits undefined members but writes null for undefined array elements.
+    else if (parent.array || child.value !== undefined) visit(child.value);
   }
   return { nodes, depth };
 }

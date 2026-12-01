@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -85,7 +86,7 @@ import type {
   PurchaseProgress,
   ShoppingTools,
 } from "./tools.js";
-import { stepsForExport, traceForExport } from "./trace.js";
+import { compactTrace, stepsForExport, traceForExport } from "./trace.js";
 import {
   actorPeer,
   CATALOGUE,
@@ -1329,6 +1330,10 @@ export class EngineHost {
 
   get savedTraceThrough(): number {
     return this.#savedTraceThrough;
+  }
+
+  async compactTrace() {
+    return compactTrace(await this.trace(true));
   }
 
   trace(forExport = false): Promise<TraceFile & { readonly droppedEvents: number }> {

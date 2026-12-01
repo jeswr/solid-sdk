@@ -195,7 +195,7 @@
     items.forEach(function (body) {
       var inner = blocks(body, ctx);
       if (!loose) inner = inner.replace(/^<p>([\s\S]*?)<\/p>/, '$1');
-      var clause = !ordered && baseIndent === 0 && /^\*\*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+)\./.exec(body[0]);
+      var clause = !ordered && baseIndent === 0 && /^\*\*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[a-zA-Z]*)\./.exec(body[0]);
       var id = clause && clause[1].toLowerCase();
       var attr = '';
       if (id && !ctx.ids[id]) {

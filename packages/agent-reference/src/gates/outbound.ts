@@ -2,6 +2,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 
 import {
   accessRequests,
@@ -54,6 +57,7 @@ import { canonicalJson, digestOf } from "../core/canonical.js";
 import type {
   ActionIntent,
   AnyMessage,
+  AudienceRef,
   AuthorisationDecision,
   EvidenceItem,
   Iri,
@@ -88,6 +92,7 @@ import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
+import type { Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
@@ -569,9 +574,34 @@ export class OutboundGate {
       const { session, rule, method } = contributionSession;
       const roster = session.roster as JsonObject[];
       const slot = roster.find(({ party }) => party === this.deps.identity.party);
+      const subjectMatches =
+        slot?.computeOnly === true ||
+        input.inputs.every(
+          (id) =>
+            this.deps.memory.facts.get(id)?.statement?.subject ===
+            contributionSession.question.subject,
+        );
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        subjectMatches ? "pass" : "fail",
+        "Each input is a statement about the subject fixed in the question.",
+        {
+          reason: subjectMatches ? "terms-allow" : "prohibited",
+          rule: { id: "DA-8", text: "Only commit inputs about the subject fixed in the question." },
+        },
+      );
+      if (!subjectMatches) {
+        this.decide("stop", "The contribution stays with its holder.", "prohibited");
+        return false;
+      }
       const minimum = this.deps.gate.acceptedJoint?.find(
         (entry) =>
-          entry.rule === rule && entry.method === method && entry.purposes.includes(input.purpose),
+          entry.rule === rule &&
+          entry.method === method &&
+          entry.purposes.includes(input.purpose) &&
+          entry.item === contributionSession.question.item,
       )?.minimumContributors;
       const belowMinimum =
         minimum === undefined
@@ -1763,7 +1793,7 @@ export class OutboundGate {
       !this.recipient(
         verdicts,
         subject,
-        scope.recipient,
+        { party: scope.recipient },
         scope.operation,
         scope.conversation,
         scope.purpose,
@@ -2205,17 +2235,53 @@ export class OutboundGate {
     return { outcome: "go", verdicts, decision };
   }
 
+  /**
+   * CORE-K-3: the own-list block of a recipient named by party, by actor, or both. A named
+   * party is the selected binding; an actor-only address with several bound parties, one of
+   * them blocked, is refused as ambiguous (see `TrustResolver.resolveAddressBlock`).
+   */
+  private recipientBlock(
+    address: Partial<AudienceRef> | undefined,
+  ): { party: Iri; resolution: Resolution } | undefined {
+    const party = address?.party;
+    const actor = address?.actor;
+    const resolver = this.deps.gate.resolver;
+    const label = party ?? actor;
+    if (!resolver || !label) return undefined;
+    const resolution = resolver.resolveAddressBlock({
+      ...(party ? { party } : {}),
+      ...(actor ? { actor } : {}),
+      at: this.deps.now(),
+    });
+    return resolution ? { party: label, resolution } : undefined;
+  }
+
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */
   private recipient(
     verdicts: CheckVerdict[],
     subject: string,
-    party: Iri | undefined,
+    address: Partial<AudienceRef> | undefined,
     task: Iri | undefined,
     conversation?: Iri,
     purpose?: Iri,
   ): boolean {
     const gate = this.deps.gate;
     const resolver = gate.resolver;
+    const party = address?.party ?? address?.actor;
+    // CORE-K-3: the principal's block is read first, also when no task is known and the
+    // recipient would otherwise pass on its introduced key alone.
+    const block = this.recipientBlock(address);
+    if (party && block) {
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        "fail",
+        `${this.name(party)}: ${block.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(block.resolution, gate) },
+      );
+      return false;
+    }
     const needsRegistration =
       !!party && !!this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose);
     if (needsRegistration && (!gate.trust?.levels.includes("register") || !resolver || !task)) {
@@ -3096,6 +3162,26 @@ export class OutboundGate {
       this.decide("stop", "The public read header contains unapproved text.", "context-not-clear");
       return finish("stop", "context-not-clear");
     }
+    // CORE-K-3: the release boundary reads the principal's block before the registration
+    // check and before the shortcut that skips the recipient check for a matching intent. An
+    // address that names only the actor is checked against the party its key is bound to.
+    const releaseBlock = this.recipientBlock(envelope.to);
+    if (releaseBlock) {
+      this.verdict(
+        verdicts,
+        digest,
+        "recipient",
+        "fail",
+        `${this.name(releaseBlock.party)}: ${releaseBlock.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(releaseBlock.resolution, this.deps.gate) },
+      );
+      this.decide(
+        "stop",
+        "The principal blocked this recipient; nothing leaves.",
+        "not-authorised",
+      );
+      return finish("stop", "not-authorised");
+    }
     if (
       this.deps.recipientPinned &&
       envelope.to &&
@@ -3216,7 +3302,7 @@ export class OutboundGate {
         !this.recipient(
           verdicts,
           digest,
-          intent.recipient,
+          envelope.to,
           opts.operation,
           envelope.conversationId,
           purpose,
@@ -3232,7 +3318,8 @@ export class OutboundGate {
       !this.recipient(
         verdicts,
         digest,
-        intent.recipient,
+        // The intent's authorised party, with the envelope's actor for the block check.
+        { party: intent.recipient, actor: envelope.to?.actor },
         opts.operation,
         envelope.conversationId,
         purpose,
@@ -3949,6 +4036,7 @@ export class OutboundGate {
             name: this.name,
             vocabulary: opts.vocabulary ?? this.deps.gate.vocabulary,
             known: opts.known,
+            jointPolicy: this.deps.gate,
           }),
           ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
           caption: `${this.name(envelope.participant.actor)} sends ${article(envelope.messageKind)} ${envelope.messageKind} message to ${this.name(envelope.to?.actor)}.`,
