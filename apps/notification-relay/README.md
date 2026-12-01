@@ -1,9 +1,20 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Notification relay
 
-> **Experimental — AI-agent-generated.** Node 24 LWS webhooks → browser SSE (T-043).
+> **Experimental — AI-agent-generated.** Node 24 LWS webhooks → browser SSE (T-043) and
+> encrypted mobile push (MOB-P2a, MOB-P2b).
+
+What is implemented:
+
+| Part | Scope | Source |
+| --- | --- | --- |
+| SSE relay (ADR-005) | `/register`, signed `/inbox/:id`, `/stream/:id` | `relay.ts`, `signatures.ts`, `auth.ts` |
+| MOB-P2a | Solid-OIDC resource verification, route policies, installations, device proofs, registrations, activation | `push.ts`, `resource-auth.ts`, `device-proof.ts`, `push-validation.ts`, `push-state.ts` |
+| MOB-P2b | secret inbox `POST /inbox/:id/:secret` with P6 delivery binding, RFC 8291 encryption, FCM and APNs transports, rate limits, retries and invalidation | `push-inbox.ts`, `push-crypto.ts`, `push-payload.ts`, `push-delivery.ts`, `fcm.ts`, `apns.ts`, `push-config.ts` |
+| Shared state | `RelayStore`: `InMemoryRelayStore` (default) and `RedisRelayStore` | `store.ts`, `redis-store.ts`, `store-config.ts` |
 
 Run a single instance on the AWS host behind TLS, or use the included Vercel Node function
 entry (`api/index.ts`, rewrite configuration included). No runtime pod-package dependency.
@@ -118,23 +129,120 @@ then from stored state. Device replay reservations are shared for 120 seconds pl
 A device proof authorizes attachment and cleanup; every creation, refresh or change also
 requires P2. The two DELETE routes work after offline sign-out without a token.
 
-Inject `pushSink: { send(installation, payload) }` into `createRelay` or
-`configuredRelay(env, { outboundFetch, store, pushSink })`. Installation creation and challenge
-retries return 503 without a sink. This part sends only plaintext challenge payloads
-`{ v: 1, id, kind: "challenge", nonce, sentAt }` to that interface. Nonces are random 128-bit
-values and only their hashes are stored. No other push is sent to an inactive installation.
-**P2b adds RFC 8291 encryption before transport and real FCM/APNs sinks.** The secret inbox
-POST/P6 webhook binding and delivery are also P2b; they are not implemented here. Inbox URLs
-use random 256-bit secrets, returned only at creation or rotation, with only SHA-256 hashes
-stored and a constant-time hash comparison helper for P6. Keep inbox URLs out of access logs.
+### Push sink and delivery (MOB-P2b)
 
-The exported `webhookSenderPolicy` checks the verified WebID against a stored sender without
-the mobile-client rule; P6 connects it to webhook deliveries. The shared async `RelayStore`
-holds replay reservations and transactional push state. Transactions are synchronous, pure
-callbacks on isolated snapshots; exceptions roll back. A Redis backend can WATCH a versioned
-snapshot and use MULTI/EXEC with conflict retries, or use equivalent Lua operations; replay
-reservations require SET NX PX. `InMemoryRelayStore` can be shared by relay objects, but separate
-processes need that shared backend. Existing SSE state stays local.
+The relay hands every push to `pushSink: { send(installation, payload) }` as a plaintext
+payload: `{ v: 1, id, kind: "challenge", nonce, sentAt }` for activation, or
+`{ v: 1, id, kind: "inbox" | "chat", registrationId, topicIndex, sentAt }` for an accepted
+webhook (`kind` and `topicIndex` come from the stored topic, never from the webhook body).
+Challenge nonces are random 128-bit values and only their hashes are stored. No activity push
+is sent to an inactive installation. Without a sink, installation creation and challenge
+retries return 503.
+
+The delivery sink (`createDeliverySink`) encrypts each payload to the installation's device key
+with RFC 8291 (`aes128gcm`) and sends it through FCM HTTP v1 or token-authenticated APNs over
+HTTP/2, both with a 24-hour TTL. It applies the per-registration limits (10 a minute, 60 an
+hour, then coalescing to the latest activity per topic), retries 429/5xx and network failures
+with exponential backoff (at most six attempts, `Retry-After` as a minimum), drops permanent
+payload errors, pauses a platform on provider auth errors, and reports dead tokens to
+`invalidatePush`, which removes the installation only if its `tokenVersion` (and, for APNs,
+the provider timestamp) still matches. Outcome logs hold ids, kinds and outcomes only.
+
+`configuredRelay` builds that sink when provider variables are present; a partly configured
+provider refuses startup:
+
+- FCM: `RELAY_FCM_PROJECT_ID`, `RELAY_FCM_SERVICE_ACCOUNT` (the service-account JSON).
+- APNs: `RELAY_APNS_KEY` (the `.p8` contents), `RELAY_APNS_KEY_ID`, `RELAY_APNS_TEAM_ID`,
+  `RELAY_APNS_BUNDLE_ID`, and optionally `RELAY_APNS_SANDBOX=1`.
+
+`POST /inbox/:id/:secret` is the push webhook endpoint (distinct from the SSE `/inbox/:id`).
+Inbox URLs use random 256-bit secrets, returned only at creation or rotation; only SHA-256
+hashes are stored and compared in constant time. The stored protocol selects the P6 rule:
+a Solid delivery needs the secret plus, when the topic stores a `sender`, a Solid-OIDC token
+for that WebID (`webhookSenderPolicy`, no mobile-client rule); an LWS delivery needs an
+RFC 9421 signature whose `keyid` belongs to the stored storage. Signed deliveries are
+deduplicated through the shared store. Keep inbox URLs out of access logs.
+
+### Running with fake sinks
+
+No Firebase project or APNs key is needed locally. Either inject your own `pushSink` to see
+plaintext payloads, or put fake provider transports behind the real delivery sink so
+encryption, limits and retries still run (`test/fake-sinks.ts` records the wire messages;
+`test/delivery-fixtures.ts` decrypts them):
+
+```ts
+import { configuredRelay } from "./src/config.js";
+import { createRelayOutboundFetch } from "./src/outbound.js";
+import { createDeliverySink } from "./src/push-delivery.js";
+import { createFakeSinks } from "./test/fake-sinks.js";
+
+const fake = createFakeSinks(); // fake.android / fake.ios collect encrypted messages
+const sink = createDeliverySink({ ...fake, bundleId: "org.example.app" });
+const relay = configuredRelay(
+  { ...process.env, RELAY_PUBLIC_URL: "http://127.0.0.1:3000" },
+  { pushSink: sink, outboundFetch: createRelayOutboundFetch({ allowLoopbackForTests: true }) },
+);
+sink.options.onInvalid = relay.invalidatePush;
+```
+
+Serve `relay.handler` with `node:http`. This path is for local harnesses only: the deployment
+entries (`src/server.ts`, `api/index.ts`) call `productionRelay`, which refuses an injected
+transport.
+
+### Shared state: `RelayStore`
+
+The async `RelayStore` holds what every relay instance must agree on: replay reservations
+(`insertIfAbsent`: DPoP `jti` for five minutes, device proofs for 120 seconds plus 1 ms,
+signed webhook deliveries until their signature expires) and push state (`transaction`: installations and registrations).
+A transaction callback is synchronous and pure, runs on an isolated snapshot, may be rerun,
+and rolls back by throwing. Activation, registration compare-and-set, the challenge budget
+(`challengeAttempts`), `tokenVersion` checks and last-registration cleanup are all transactions.
+
+- **`InMemoryRelayStore`** (default). Atomic within one process; holds at most 100,000 live
+  reservations and fails closed beyond that. Relay objects in one process may share an
+  instance. State is lost on restart and is not visible to other processes.
+- **`RedisRelayStore`** for more than one relay process. A reservation is one
+  `SET key 1 NX PX <ms>`. Push state is one versioned JSON snapshot in a hash: a transaction
+  reads version and snapshot with one `HMGET`, runs the callback, and commits with a Lua
+  compare-and-set script (`COMMIT_SCRIPT`) that Redis executes as one step. A writer that lost
+  the race reruns on the newer snapshot, up to 32 attempts, then fails with a contention
+  error; unchanged snapshots are not written. Transactions of one process queue locally, so
+  only other processes cause retries. There is no get-then-set path. Every Redis error,
+  unexpected reply or unreadable snapshot rejects the operation; nothing falls back to memory.
+
+`RELAY_REDIS_URL=redis://…` or `rediss://…` selects the Redis store. The store is written
+against a one-method interface (`RedisCommands.send(command)`), and **no Redis client package
+is bundled yet**, so the embedding process supplies the connection:
+
+```ts
+import Redis from "ioredis";
+const relay = configuredRelay(process.env, {
+  redis(url) {
+    const client = new Redis(url.href, { commandTimeout: 5_000, maxRetriesPerRequest: 1 });
+    client.on("error", () => {});
+    return { send: ([name, ...args]) => client.call(name, ...args), close: () => client.disconnect() };
+  },
+});
+await relay.checkStore(); // rejects unless Redis answers PING
+```
+
+Once `RELAY_REDIS_URL` is set the relay uses Redis or does not start: a malformed URL, a
+missing client (which today includes `pnpm start` and the Vercel entry, since neither bundles
+one), a client that cannot be constructed, or an injected `store` alongside the variable all
+throw, and startup errors never print the URL. `src/server.ts` awaits `checkStore()` before
+listening. An outage after startup makes replay checks and push routes fail, never pass.
+
+Operating Redis for this store: use `maxmemory-policy noeviction` (an evicted reservation
+reopens its replay window; an evicted snapshot drops every registration), prefer `rediss://`
+with authentication because the snapshot holds push tokens and device keys, and enable
+persistence if registrations should survive a Redis restart. Expiry follows the Redis clock.
+The snapshot is rewritten whole on each change, which suits the current limits (10,000
+installations) but not much larger deployments.
+
+Not shared, even with Redis: SSE registrations, streams and replay buffers; the push delivery
+queue and its rate-limit history (so the 10/minute and 60/hour limits apply per process);
+provider auth pauses.
+
 `createRelayOutboundFetch({ allowLoopbackForTests: true })` is only for test harnesses.
 Both deployment entries require `NODE_ENV=production` and reject transport overrides;
 they always build the production guard themselves. No environment setting enables loopback.
@@ -146,14 +254,18 @@ registrations and four streams per registration. Signature fingerprints are reta
 their acceptance window ends; exhaustion at 10,000 live fingerprints returns 429. Replay
 buffer eviction/restart can lose hints, so SDK consumers must reconcile on `resync`.
 
-**Deployment constraint:** all state is in memory. Use one AWS process, or route every
-request for a registration to the same warm Vercel instance. Ordinary multi-instance
-Vercel routing/cold starts do not preserve registrations; function duration limits also
-end SSE connections. The adapter is deployable, but durable multi-instance operation needs
-a shared store (not included). The SDK rediscover/register/subscribe path recovers from
-terminal stream failures; native EventSource retries retain Last-Event-ID while the same
-registration survives.
+**Deployment constraint:** by default all state is in memory, and SSE state always is. Use
+one AWS process, or route every request for a registration to the same warm Vercel instance.
+Ordinary multi-instance Vercel routing/cold starts do not preserve SSE registrations; function
+duration limits also end SSE connections. With the Redis store, replay protection and push
+state are shared across processes; SSE still needs sticky routing. The SDK
+rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
+retries retain Last-Event-ID while the same registration survives.
 
 Validate with `pnpm --filter @jeswr/app-notification-relay test` (100% coverage) and the
 repository gate. The integration test drives a memory LWS change through a signed webhook,
 a local HTTP listener and Node's native EventSource into a normalized ChangeEvent.
+`test/store-contract.ts` is one `RelayStore` contract run against the in-memory store, against
+two `RedisRelayStore` instances over an in-process fake Redis (`test/fake-redis.ts`), and,
+when a `redis-server` binary is on `PATH`, against two connections to a real throwaway Redis
+(`src/redis-live.test.ts`; skipped otherwise).

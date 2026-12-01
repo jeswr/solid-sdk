@@ -4,6 +4,7 @@ description: Maintain relay ID-token and Solid-OIDC authentication, route polici
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 Read the repository charter and SDK core ADR-005 before changing protocol behavior.
 The app has no runtime pod-package dependencies. `jose` verifies JWTs; `fetch-rdf`
@@ -17,7 +18,7 @@ discover the issuer, require matching metadata, verify a Solid-audience access t
 check its WebID's RDF `solid:oidcIssuer` assertions, then enforce every DPoP binding.
 Never bypass the profile assertion or use token claims to choose a route policy.
 `mobileClientPolicy` checks the configured Client ID Document; `webhookSenderPolicy`
-checks the stored sender without a client rule. P6 wiring is still pending.
+checks the stored sender without a client rule; push-inbox.ts applies it to P6 deliveries.
 
 Push mutations require DPoP plus `RELAY_MOBILE_CLIENT_ID`; installation mutations and
 registration attachment also require `Installation-Proof` (ES256 compact JWS, strict
@@ -31,18 +32,24 @@ with `WWW-Authenticate: DPoP`; validation/size failures return 400/413.
 
 `RelayStore.insertIfAbsent` atomically reserves DPoP replay keys for five minutes and device
 proofs for 120 seconds plus the inclusive-boundary millisecond. Share one store between
-relay instances; Redis replay storage must use SET NX PX. `transaction` callbacks are pure,
-synchronous and rerunnable, using isolated snapshots; exceptions roll back. Redis can use
-WATCH/version + MULTI/EXEC retry or equivalent Lua. Deletion, moves, expiry and last-registration
+relay instances. `transaction` callbacks are pure, synchronous and rerunnable, using isolated
+snapshots; exceptions roll back. `RedisRelayStore` (redis-store.ts) reserves with one
+SET NX PX and commits a versioned snapshot with a Lua compare-and-set, rerunning the callback
+on conflict; never add a get-then-set path, and keep every Redis failure a rejection.
+`RELAY_REDIS_URL` selects it through an injected client (store-config.ts) and must never fall
+back to memory. Any store change must pass test/store-contract.ts for both backends; keep
+test/fake-redis.ts line-for-line with the Lua script. Deletion, moves, expiry and last-registration
 installation cleanup are atomic. Limits: four registrations/installation, sixteen topics,
 thirty days from last PUT. A minute sweep and request-time pruning handle expiry.
 
-Inject `PushSink` through createRelay/configuredRelay. Only challenge payloads are sent here,
-with plaintext nonce passed to the sink; P2b supplies RFC 8291 encryption and FCM/APNs.
+Inject `PushSink` through createRelay/configuredRelay. The relay passes plaintext challenge and
+activity payloads to the sink; the delivery sink (push-delivery.ts, configured from provider
+variables in push-config.ts) applies RFC 8291 encryption and sends through FCM/APNs.
 Keep installations inactive until the latest 128-bit nonce and both proofs succeed; token/key
 changes reset activation. Challenges are capped at three attempts/hour. Secret inbox URLs
-have 256 random bits, returned only on create/rotate and stored only as hashes. P6 secret-inbox
-POST binding/delivery is deferred. Never route these URLs through legacy SSE inbox handling.
+have 256 random bits, returned only on create/rotate and stored only as hashes. The P6
+secret-inbox POST binding and delivery live in push-inbox.ts. Never route these URLs through
+legacy SSE inbox handling.
 The memory store does not persist across processes/restarts. JSON bodies are strict UTF-8,
 bounded to 64 KiB with unknown fields refused; signing JWKs are public P-256 keys only.
 
