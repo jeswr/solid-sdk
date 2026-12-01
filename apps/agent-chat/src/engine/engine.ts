@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -13,7 +14,7 @@ import type {
   SpendingLimit,
   SpendingMeter,
 } from "./host/tools.js";
-import { compactTrace, traceChecks } from "./host/trace.js";
+import { traceChecks } from "./host/trace-checks.js";
 import { type EngineStorage, indexedDbEngineStorage, type SavedChat } from "./storage.js";
 import type {
   ActivityChecks,
@@ -187,14 +188,56 @@ export class Engine {
         ? { ...entry, authority: "Simulated face check" }
         : entry,
     );
-    const chat = { ...saved, activity, usedLive: host.usedLive || saved.usedLive === true };
+    // Only the writer restores pending requests. A secondary host's empty snapshot
+    // says nothing about whether the saved cards are still waiting in the writer.
+    const pending =
+      !readOnly && !host.readOnly
+        ? new Set(host.pending().map((ask) => ask.actionDigest))
+        : undefined;
+    let reconciled = false;
+    const at = this.#now();
+    const chats = saved.chats.map((chat: Chat) => {
+      if (!pending) return chat;
+      return {
+        ...chat,
+        messages: chat.messages.map((message): ChatMessage => {
+          // Legacy progress has no request association; preserve its saved state.
+          if (message.type === "progress" && !message.requestId) return message;
+          if (
+            (message.type !== "approval" && message.type !== "progress") ||
+            (message.requestId && pending.has(message.requestId))
+          )
+            return message;
+          if (message.type === "approval" && message.state === "pending") {
+            reconciled = true;
+            return { ...message, state: host.stopped ? "cancelled" : "expired", resolvedAt: at };
+          }
+          if (message.type === "progress" && message.steps.some((step) => step.state === "asked")) {
+            reconciled = true;
+            return {
+              ...message,
+              requestId: undefined,
+              steps: message.steps.map((step) =>
+                step.state === "asked" ? { ...step, state: "stopped" } : step,
+              ),
+            };
+          }
+          return message;
+        }),
+      };
+    });
+    const chat = { ...saved, chats, activity, usedLive: host.usedLive || saved.usedLive === true };
     if (
-      activity.some((entry, index) => entry !== saved.activity[index]) &&
+      (reconciled || activity.some((entry, index) => entry !== saved.activity[index])) &&
       kid &&
       !readOnly &&
       !host.readOnly
     )
-      await this.#saveChat(() => chat, undefined, kid);
+      await this.#saveChat(
+        () => ({ ...chat, chats: host.readOnly ? saved.chats : chats }),
+        () => (host.readOnly ? { chats: saved.chats } : undefined),
+        kid,
+      );
     else this.#update(chat);
   }
 
@@ -413,7 +456,12 @@ export class Engine {
         } else {
           const result = await host.answerApproval(ask, "approve", authorize);
           if (result.signedDecision === "approve")
-            this.#resolve(chatId, requestId, "approved-once");
+            this.#resolve(
+              chatId,
+              requestId,
+              "approved-once",
+              result.purchase?.status === "blocked" || result.mortgage?.status === "blocked",
+            );
           if (result.purchase) this.#purchase(chatId, result.purchase);
           if (result.mortgage) this.#mortgage(chatId, result.mortgage, ask.actionDigest);
         }
@@ -444,7 +492,7 @@ export class Engine {
         const installed = host.meters().some(({ store }) => store === response.limit.store);
         const draft = await host.mandateDraft(response.limit, ask);
         const progress = await host.setMandate(draft, authorize);
-        this.#resolve(chatId, requestId, "standing-set");
+        this.#resolve(chatId, requestId, "standing-set", progress?.status === "blocked");
         this.#ruleChange(chatId, response.limit.store, installed ? "raised" : "created");
         if (progress) this.#purchase(chatId, progress);
         break;
@@ -459,13 +507,29 @@ export class Engine {
     chatId: string,
     id: string,
     state: "approved-once" | "denied" | "standing-set" | "cancelled" | "expired",
+    blocked = false,
   ) {
     const at = this.#now();
+    const next =
+      this.#current?.chatId === chatId && this.#current.ask.actionDigest !== id
+        ? this.#current.ask.actionDigest
+        : undefined;
+    const progressState = next
+      ? "asked"
+      : !blocked && (state === "approved-once" || state === "standing-set")
+        ? "done"
+        : "stopped";
     this.#messages(chatId, (chat) =>
       chat.messages.map((message) =>
         message.type === "approval" && message.requestId === id && message.state === "pending"
           ? { ...message, state, resolvedAt: at }
-          : message,
+          : message.type === "progress" && message.requestId === id
+            ? {
+                ...message,
+                requestId: next,
+                steps: message.steps.map((step) => ({ ...step, state: progressState })),
+              }
+            : message,
       ),
     );
   }
@@ -581,9 +645,7 @@ export class Engine {
     if (!this.#canExportTrace()) return;
     const kid = this.#sessionKid;
     const host = this.#getHost();
-    const trace = await ("compactTrace" in host
-      ? host.compactTrace()
-      : compactTrace(await host.trace()));
+    const trace = await host.compactTrace();
     if (kid !== this.#sessionKid || !this.#canExportTrace()) return;
     return trace;
   }
@@ -829,6 +891,7 @@ export class Engine {
     const show = (state: "running" | "done" | "asked" | "stopped") => ({
       type: "progress" as const,
       title,
+      requestId: state === "asked" ? this.#current?.ask.actionDigest : undefined,
       steps: [{ id, label: title, state }],
     });
     this.push(chatId, { ...show("running"), id });

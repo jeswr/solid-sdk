@@ -1,13 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 export type { CliHost, CliHostOptions, CliIo } from "./cli.js";
 export { configureCli, createCliHost, runCli, runConfiguredCli } from "./cli.js";
 export type { A2aRequest, CloudComposition, CloudContext, CloudFactory } from "./cloud.js";
 export { configureCloud, runCloud, runConfiguredCloud } from "./cloud.js";
-export { createGateReceiver } from "./cloud-receivers.js";
+export { createCarriageReplies, createGateReceiver } from "./cloud-receivers.js";
 export { composeDaemon, createDaemon, HEARTBEAT_MS, POLL_MS, pollInterval } from "./daemon.js";
 export {
   createInboundGate,

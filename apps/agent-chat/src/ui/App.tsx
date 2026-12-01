@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -52,6 +53,12 @@ export function App({
   const go = (v: View) => {
     setView(v);
     if (v !== "activity") setRecord(undefined);
+  };
+  const openApproval = () => {
+    if (!pending) return;
+    engine.openChat(pending.chatId);
+    setHiddenRequest(undefined);
+    go("chat");
   };
   const title =
     view === "chat" ? (chat?.title ?? "New chat") : NAV.find((n) => n.id === view)?.label;
@@ -131,7 +138,7 @@ export function App({
         </button>
         <div className="title">{title}</div>
         {engine.demoMode && <span className="demo-label">Demo: Face ID simulated</span>}
-        {demoHref && (
+        {demoHref && !(state.needsSetup && view === "chat") && (
           <a className="demo-label" href={demoHref}>
             Try with simulated Face ID
           </a>
@@ -139,6 +146,7 @@ export function App({
         <button
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
+          data-dialog-stop
           onClick={() => void engine.stop()}
           disabled={!ready || state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
@@ -213,7 +221,7 @@ export function App({
               session={session}
               state={state}
               onWhy={openRecord}
-              onOpenApproval={() => setHiddenRequest(undefined)}
+              onOpenApproval={openApproval}
             />
             <Composer session={session} state={state} starting={!ready} />
           </>
@@ -245,7 +253,7 @@ export function App({
       </nav>
 
       {resume.dialog}
-      {state.needsSetup && view === "chat" && <SetupSheet engine={engine} />}
+      {state.needsSetup && view === "chat" && <SetupSheet engine={engine} demoHref={demoHref} />}
       {showSheet && pending && (
         <ApprovalSheet
           key={pending.request.id}

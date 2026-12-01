@@ -7,6 +7,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Claude Opus 5.5 (demo fixtures)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 import { type Money, money } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
@@ -1107,7 +1108,22 @@ export async function createWorld(
   async function publishPage(product: (typeof PRODUCTS)[number]) {
     if (!product.pageText || product.store !== "store:stride") return undefined;
     const { runtime: publisher } = party(PAGE_PUBLISHER);
-    const { part, claim } = await pageContent(source(PAGE_PUBLISHER), product.pageText, now());
+    const prior = publisher
+      .admittedStatements()
+      .filter(({ issuer, claimType }) => issuer === PAGE_PUBLISHER && claimType === PAGE_CLAIM);
+    // Older demo profiles used random IDs and omitted the subject for the Roadrunner page.
+    const previous =
+      prior.find(({ subject }) => subject === product.id) ??
+      prior.find(({ subject }) => product.id === "p:roadrunner" && subject === undefined);
+    const claimId =
+      typeof previous?.id === "string" ? previous.id : `${PAGE_PUBLISHER}:page:${product.id}`;
+    const { part, claim } = await pageContent(
+      source(PAGE_PUBLISHER),
+      claimId,
+      product.id,
+      product.pageText,
+      now(),
+    );
     const admission = await publisher.admitStatements([{ jws: claim.value }], {
       task: PURPOSE,
       taskId: PURPOSE,
@@ -1478,17 +1494,17 @@ function lenderHandler(lender: string, key: SigningKey, now: () => Date): Operat
   };
 }
 
-async function pageContent(key: SigningKey, text: string, at: Date) {
+async function pageContent(key: SigningKey, id: string, product: string, text: string, at: Date) {
   const part = {
     id: newUrn(),
     mediaType: "text/html",
     bytes: text,
     digest: digestContent(text),
   };
-  const id = newUrn();
   const claim = await sourceClaim(key, {
     id,
     issuer: PAGE_PUBLISHER,
+    subject: product,
     claimType: PAGE_CLAIM,
     method: "recorded-by-authority",
     issuedAt: at.toISOString(),

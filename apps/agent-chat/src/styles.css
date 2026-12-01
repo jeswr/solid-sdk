@@ -1,3 +1,4 @@
+/* AUTHORED-BY Codex GPT-6.1 Sol */
 /* AUTHORED-BY Claude Opus 5.5 */
 /* Errand design tokens (consumer-agent/design.md section 7). */
 :root {
@@ -167,8 +168,8 @@ a {
   background: var(--bg);
   position: sticky;
   top: 0;
-  /* Above the approval scrim: Stop stays reachable while a sheet is open. */
-  z-index: 22;
+  /* Above approval and verification scrims so Stop stays reachable. */
+  z-index: 41;
 }
 .topbar .demo-label {
   color: var(--text-2);
@@ -671,7 +672,7 @@ a {
 
 .facts {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 8px 16px;
   margin: 0;
   font-size: 15px;
@@ -680,6 +681,8 @@ a {
   color: var(--text-2);
 }
 .facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   text-align: right;
   font-variant-numeric: tabular-nums;

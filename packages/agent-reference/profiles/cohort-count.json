@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "schema": "agent-profile/0.2",
   "id": "cohort-count",
   "parties": {
@@ -77,12 +77,31 @@
       ],
       "methods": ["recorded-by-authority"],
       "maxAgeDays": 30
+    },
+    {
+      "kind": "joint.input-attestation",
+      "sources": [
+        "urn:fictional:cohort-count:contributor-1",
+        "urn:fictional:cohort-count:contributor-2",
+        "urn:fictional:cohort-count:contributor-3",
+        "urn:fictional:cohort-count:contributor-4",
+        "urn:fictional:cohort-count:contributor-5"
+      ],
+      "methods": ["recorded-by-authority"],
+      "maxAgeDays": 31
     }
   ],
   "purposes": [
     {
       "id": "urn:purpose:cohort-count",
-      "claims": ["joint.message", "joint.count", "joint.sum", "cohort-count.total", "joint.keys"]
+      "claims": [
+        "joint.message",
+        "joint.count",
+        "joint.sum",
+        "cohort-count.total",
+        "joint.keys",
+        "joint.input-attestation"
+      ]
     }
   ],
   "rules": [
@@ -113,7 +132,8 @@
       "rule": "urn:rule:cohort-count:aggregate",
       "method": "sparq-aggregate/1",
       "minimumContributors": 3,
-      "purposes": ["urn:purpose:cohort-count"]
+      "purposes": ["urn:purpose:cohort-count"],
+      "item": "joint.count"
     }
   ],
   "decisionsForPerson": [],
