@@ -105,7 +105,7 @@
     "@jeswr/solid-mcp": "workspace:*",
     "@jeswr/solid-odrl": "workspace:*",
     "@jeswr/solid-vc": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "@solid/object": "^0.6.0",
     "canonicalize": "^1.0.8",
     "express": "^5.2.1",
