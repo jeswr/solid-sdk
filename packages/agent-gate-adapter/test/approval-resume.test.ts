@@ -656,7 +656,8 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
     store.close();
     rmSync(directory, { recursive: true, force: true });
   }
-  // Spawns CLI processes; shared CI runners have exceeded the 30 s default under load.
+  // Two runtimes (one loaded from source by the shared fixture) and a payment
+  // fixture: about 7 s locally and 30 s on loaded CI runners, past the 30 s default.
 }, 120_000);
 
 test("refreshes a payment request with the saved task-budget scope on restart", async () => {

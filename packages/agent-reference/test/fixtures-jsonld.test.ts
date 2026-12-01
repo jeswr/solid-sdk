@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
+// AUTHORED-BY Codex GPT-6 (Brief 60-38f)
 import { parseRdfSync, type Term } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
@@ -29,7 +31,7 @@ const xsdString = "http://www.w3.org/2001/XMLSchema#string";
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 it("checks migration and the pre-migration engine-object digests", () => {
-  expect(checkMigration()).toBe(161);
+  expect(checkMigration()).toBe(163);
 });
 
 it("detects reordering steps appended by a keyed branch patch", async () => {

@@ -23,6 +23,7 @@ export function WorkbookServiceProvider({
         webId: session.webId,
         ...(session.mode === "solid" &&
           session.grantResource && { grantResource: session.grantResource }),
+        subscribe: session.subscribe,
       }),
     [session],
   );
