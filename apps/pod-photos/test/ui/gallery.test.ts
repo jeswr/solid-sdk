@@ -128,6 +128,53 @@ describe('listGallery', () => {
     expect(listing.photos.map((p) => p.photo.name)).toEqual(['Aurora']);
   });
 
+  it('reads and offers only direct children of the listed container', async () => {
+    // A container the user can read but does not control may list anything.
+    const foreign = [
+      'https://other.example/x.ttl',
+      'https://other.example/album/',
+      'https://pod.example/private/secret.ttl',
+      'https://pod.example/photos/2026/deep.ttl',
+      'https://pod.example/photos/../private/secret.ttl',
+      'https://pod.example/photos/..',
+      'https://pod.example/photos/./',
+      'https://pod.example/photos/a%2Fb.ttl',
+      'https://pod.example/photos/%2e%2e/private/',
+      'https://pod.example/photos/q.ttl?x=1',
+      'https://pod.example/photos-evil/x.ttl',
+    ];
+    const listing = `
+@prefix ldp: <http://www.w3.org/ns/ldp#> .
+<https://pod.example/photos/> a ldp:Container ;
+  ldp:contains <https://pod.example/photos/2026/>, <https://pod.example/photos/aurora.ttl>,
+    ${foreign.map((url) => `<${url}>`).join(', ')} .
+<https://pod.example/photos/2026/> a ldp:Container .
+<https://other.example/album/> a ldp:Container .
+<https://pod.example/photos/%2e%2e/private/> a ldp:Container .
+<https://pod.example/photos/./> a ldp:Container .
+`;
+    const requested: string[] = [];
+    const inner = routerFetch({
+      'https://pod.example/photos/': listing,
+      'https://pod.example/photos/aurora.ttl': AURORA,
+      // Every foreign URL would answer with a photo if it were ever requested.
+      ...Object.fromEntries(foreign.map((url) => [url, AURORA])),
+    });
+    const fetch = (async (input: string | URL | Request) => {
+      requested.push(String(input));
+      return inner(input);
+    }) as unknown as typeof globalThis.fetch;
+
+    const result = await listGallery('https://pod.example/photos/', { fetch });
+
+    expect(requested).toEqual([
+      'https://pod.example/photos/',
+      'https://pod.example/photos/aurora.ttl',
+    ]);
+    expect(result.folders).toEqual([{ url: 'https://pod.example/photos/2026/', name: '2026' }]);
+    expect(result.photos.map((p) => p.url)).toEqual(['https://pod.example/photos/aurora.ttl']);
+  });
+
   it('returns an empty listing for a container with no children', async () => {
     const fetch = routerFetch({ 'https://pod.example/photos/empty/': EMPTY });
     const listing = await listGallery('https://pod.example/photos/empty/', { fetch });

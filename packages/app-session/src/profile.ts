@@ -22,6 +22,13 @@ export interface Profile {
   oidcIssuers: string[];
 }
 
+/** The avatar becomes an `<img src>`: accept only an absolute HTTPS URL without credentials. */
+function httpsUrl(value: string | null | undefined): string | undefined {
+  if (!value || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+}
+
 /**
  * Read a Solid WebID profile into a plain {@link Profile}.
  *
@@ -38,7 +45,7 @@ export async function readProfile(
   return {
     webId,
     name: agent.name ?? webId,
-    avatarUrl: agent.photoUrl ?? undefined,
+    avatarUrl: httpsUrl(agent.photoUrl),
     storages: [...agent.pimStorage],
     oidcIssuers: [...agent.oidcIssuer],
   };

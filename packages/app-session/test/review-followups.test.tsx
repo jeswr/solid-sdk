@@ -1,0 +1,380 @@
+// AUTHORED-BY Claude Fable 5.2
+// Pins the sign-in batch review follow-ups: account-pinned fetch, link-suggested account label,
+// verified pod root, same-account identity snapshots, account switch, timed cross-tab re-check.
+import type { Identity } from "@jeswr/pod-auth";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { publicFetch } from "../src/pod-auth";
+import type { Profile } from "../src/profile";
+import { SessionGate } from "../src/SessionGate";
+import {
+  IDENTITY_RECHECK_MS,
+  LINK_SUGGESTED_ACCOUNT_NAME,
+  type SessionContextValue,
+  SessionProvider,
+  useSession,
+} from "../src/SessionProvider";
+import { deferred, fakePodAuth, ISSUER, identity, POD_ROOT, WEB_ID } from "../src/testing";
+
+const BOB = "https://bob.example/profile/card#me";
+const BOB_ROOT = "https://storage.example/bob/";
+const bob: Identity = { ...identity, webId: BOB, subject: BOB, storages: [BOB_ROOT] };
+const profileOf = (webId: string, storages: string[]): Profile => ({
+  webId,
+  name: webId === WEB_ID ? "Alice" : "Bob",
+  storages,
+  oidcIssuers: [],
+});
+
+let value: SessionContextValue;
+function Observer() {
+  value = useSession();
+  return null;
+}
+const lifecycle = vi.fn();
+function Content({ webId, podRoot }: { webId: string; podRoot: string }) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: records the mount identity only.
+  useEffect(() => {
+    lifecycle("mount", webId);
+    return () => lifecycle("unmount", webId);
+  }, []);
+  return (
+    <p data-testid="content">
+      {webId} {podRoot}
+    </p>
+  );
+}
+type Reader = (webId: string, fetchImpl: typeof fetch, signal?: AbortSignal) => Promise<Profile>;
+function mount(
+  fake = fakePodAuth(),
+  options: { restored?: Identity | null; readProfile?: Reader; recheck?: number } = {},
+) {
+  fake.auth.restore.mockResolvedValue(options.restored === undefined ? identity : options.restored);
+  const view = render(
+    <SessionProvider
+      getPodAuth={async () => fake.auth}
+      appName="T"
+      auth={fake.auth}
+      readProfile={
+        options.readProfile ??
+        (async (webId) => profileOf(webId, [webId === WEB_ID ? POD_ROOT : BOB_ROOT]))
+      }
+      identityRecheckMs={options.recheck}
+    >
+      <Observer />
+      <SessionGate appName="T" login={<p>Sign in</p>}>
+        {({ webId, session }) => <Content webId={webId} podRoot={session.podRoot} />}
+      </SessionGate>
+    </SessionProvider>,
+  );
+  return { ...view, ...fake };
+}
+const signedIn = (webId = WEB_ID) => waitFor(() => expect(value.session?.webId).toBe(webId));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  lifecycle.mockClear();
+  history.replaceState(null, "", "/");
+});
+
+describe("account-pinned fetch", () => {
+  it("is the public fetch while signed out and never asks the core for a handle", async () => {
+    const fake = mount(fakePodAuth(), { restored: null });
+    await waitFor(() => expect(value.ready).toBe(true));
+    expect(value.accountFetch).toBe(publicFetch);
+    expect(fake.auth.fetchFor).not.toHaveBeenCalled();
+  });
+
+  it("sends each request through pod-auth's handle for the account signed in at that render", async () => {
+    const fake = fakePodAuth();
+    const forAlice = vi.fn<typeof fetch>(async () => new Response("alice"));
+    const forBob = vi.fn<typeof fetch>(async () => new Response("bob"));
+    fake.auth.fetchFor.mockImplementation((account) => (account.webId === BOB ? forBob : forAlice));
+    mount(fake);
+    await signedIn();
+    const pinnedToAlice = value.accountFetch;
+    expect(pinnedToAlice).not.toBe(fake.auth.fetch);
+    const init = { method: "PUT", body: "x" };
+    expect(await (await pinnedToAlice(`${POD_ROOT}a`, init)).text()).toBe("alice");
+    expect(fake.auth.fetchFor).toHaveBeenLastCalledWith({ webId: WEB_ID, issuer: ISSUER });
+    expect(forAlice).toHaveBeenCalledWith(`${POD_ROOT}a`, init);
+    // The unpinned fetch is unchanged for existing hosts and was not used.
+    expect(value.fetch).toBe(fake.auth.fetch);
+    expect(fake.auth.fetch).not.toHaveBeenCalled();
+
+    await act(async () => fake.emit("login", bob));
+    await signedIn(BOB);
+    expect(value.accountFetch).not.toBe(pinnedToAlice);
+    expect(await (await value.accountFetch(`${BOB_ROOT}b`)).text()).toBe("bob");
+    expect(fake.auth.fetchFor).toHaveBeenLastCalledWith({ webId: BOB, issuer: ISSUER });
+    // The handle captured under Alice still asks for Alice: it never follows the new account.
+    await pinnedToAlice(`${POD_ROOT}c`);
+    expect(fake.auth.fetchFor).toHaveBeenLastCalledWith({ webId: WEB_ID, issuer: ISSUER });
+  });
+
+  it("rejects, without any request, once pod-auth no longer holds that account", async () => {
+    const fake = fakePodAuth();
+    mount(fake);
+    await signedIn();
+    const pinnedToAlice = value.accountFetch;
+    // pod-auth's real `fetchFor` throws for an account that is not the current one.
+    fake.auth.fetchFor.mockImplementation(() => {
+      throw new Error("Account session is unavailable");
+    });
+    await act(async () => fake.emit("login", bob));
+    await signedIn(BOB);
+    await expect(pinnedToAlice(`${POD_ROOT}private`, { method: "PUT" })).rejects.toThrow(
+      "Account session is unavailable",
+    );
+    await act(async () => value.logout());
+    await expect(pinnedToAlice(`${POD_ROOT}private`)).rejects.toThrow(
+      "Account session is unavailable",
+    );
+    expect(fake.auth.fetch).not.toHaveBeenCalled();
+  });
+
+  it("stays the same function across identity snapshots of the same account", async () => {
+    const fake = mount();
+    await signedIn();
+    const before = value.accountFetch;
+    await act(async () => fake.emit("login", { ...identity, grantId: "next" }));
+    expect(value.accountFetch).toBe(before);
+    await act(async () => fake.emit("login", { ...identity, issuer: "https://other.example/" }));
+    expect(value.accountFetch).not.toBe(before);
+  });
+
+  it("returns to the public fetch after sign-out", async () => {
+    mount();
+    await signedIn();
+    expect(value.accountFetch).not.toBe(publicFetch);
+    await act(async () => value.logout());
+    expect(value.accountFetch).toBe(publicFetch);
+  });
+
+  it("pins an identity that has no WebID by its issuer", async () => {
+    const fake = fakePodAuth();
+    mount(fake, { restored: { ...identity, webId: null } });
+    await waitFor(() => expect(value.ready).toBe(true));
+    expect(value.accountFetch).not.toBe(publicFetch);
+    await value.accountFetch(`${POD_ROOT}x`);
+    expect(fake.auth.fetchFor).toHaveBeenLastCalledWith({ webId: null, issuer: ISSUER });
+  });
+});
+
+describe("link-suggested accounts", () => {
+  it("labels an account that came from an inbound link", async () => {
+    history.replaceState(null, "", `/#autologin/${encodeURIComponent(BOB)}`);
+    const fake = fakePodAuth();
+    fake.auth.remembered.mockResolvedValue([{ webId: WEB_ID, issuer: ISSUER, displayName: "Al" }]);
+    mount(fake, { restored: null });
+    await waitFor(() => expect(value.ready).toBe(true));
+    expect(value.recentAccounts).toEqual([
+      { webId: WEB_ID, name: "Al", photoUrl: undefined },
+      { webId: BOB, name: LINK_SUGGESTED_ACCOUNT_NAME },
+    ]);
+    expect(LINK_SUGGESTED_ACCOUNT_NAME).toBe("Suggested by the link you opened");
+    expect(fake.auth.login).not.toHaveBeenCalled();
+  });
+
+  it("does not relabel an account this browser already remembers", async () => {
+    history.replaceState(null, "", `/#autologin/${encodeURIComponent(WEB_ID)}`);
+    const fake = fakePodAuth();
+    fake.auth.remembered.mockResolvedValue([{ webId: WEB_ID, issuer: ISSUER, displayName: "Al" }]);
+    mount(fake, { restored: null });
+    await waitFor(() => expect(value.ready).toBe(true));
+    expect(value.recentAccounts).toEqual([{ webId: WEB_ID, name: "Al", photoUrl: undefined }]);
+  });
+
+  it("keeps the label when the list is rebuilt after sign-out", async () => {
+    history.replaceState(null, "", `/#autologin/${encodeURIComponent(BOB)}`);
+    const fake = mount();
+    await signedIn();
+    await act(async () => fake.emit("logout", null));
+    expect(value.recentAccounts).toEqual([{ webId: BOB, name: LINK_SUGGESTED_ACCOUNT_NAME }]);
+  });
+});
+
+describe("pod root comes from the verified storages", () => {
+  it("ignores an unverified root the public profile lists first", async () => {
+    mount(fakePodAuth(), {
+      readProfile: async (webId) => profileOf(webId, ["https://evil.example/", POD_ROOT]),
+    });
+    await signedIn();
+    expect(value.session).toMatchObject({
+      podRoot: POD_ROOT,
+      podRootIsFallback: false,
+      displayName: "Alice",
+    });
+  });
+
+  it("uses the profile's storages only when the core verified none", async () => {
+    mount(fakePodAuth(), {
+      restored: { ...identity, storages: [] },
+      readProfile: async (webId) => profileOf(webId, ["https://public.example/alice"]),
+    });
+    await signedIn();
+    expect(value.session).toMatchObject({
+      podRoot: "https://public.example/alice/",
+      podRootIsFallback: false,
+    });
+  });
+
+  it("falls back to the WebID origin when the read fails and nothing is verified", async () => {
+    mount(fakePodAuth(), {
+      restored: { ...identity, storages: [] },
+      readProfile: async () => {
+        throw new Error("offline");
+      },
+    });
+    await signedIn();
+    expect(value.session).toMatchObject({
+      podRoot: "https://alice.example/",
+      podRootIsFallback: true,
+    });
+  });
+});
+
+describe("identity snapshots and account switches", () => {
+  it("unmounts the first account's content and mounts fresh content for the second", async () => {
+    // Hold Bob's profile: Alice's tree must already be gone while it is pending.
+    const profile = deferred<Profile>();
+    const reads: string[] = [];
+    const second = mount(fakePodAuth(), {
+      readProfile: async (webId) => {
+        reads.push(webId);
+        return webId === BOB ? profile.promise : profileOf(webId, [POD_ROOT]);
+      },
+    });
+    await screen.findByTestId("content");
+    await act(async () => second.emit("login", bob));
+    expect(screen.queryByTestId("content")).toBeNull();
+    expect(value.session).toBeNull();
+    expect(lifecycle.mock.calls).toEqual([
+      ["mount", WEB_ID],
+      ["unmount", WEB_ID],
+    ]);
+    await act(async () => profile.resolve(profileOf(BOB, [BOB_ROOT])));
+    expect(screen.getByTestId("content")).toHaveTextContent(`${BOB} ${BOB_ROOT}`);
+    expect(lifecycle.mock.calls.at(-1)).toEqual(["mount", BOB]);
+    expect(reads).toEqual([WEB_ID, BOB]);
+  });
+
+  it("keeps the signed-in tree mounted for a second snapshot of the same account", async () => {
+    const reader = vi.fn<Reader>(async (webId) => profileOf(webId, [POD_ROOT]));
+    const fake = mount(fakePodAuth(), { readProfile: reader });
+    await screen.findByTestId("content");
+    const before = value.session;
+    await act(async () => fake.emit("login", { ...identity, storages: [...identity.storages] }));
+    expect(value.session).toBe(before);
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(lifecycle.mock.calls).toEqual([["mount", WEB_ID]]);
+  });
+
+  it("re-derives without unmounting when the same account's verified storages change", async () => {
+    const next = deferred<Profile>();
+    const reader = vi
+      .fn<Reader>()
+      .mockResolvedValueOnce(profileOf(WEB_ID, [POD_ROOT]))
+      .mockReturnValueOnce(next.promise);
+    const fake = mount(fakePodAuth(), { readProfile: reader });
+    await screen.findByTestId("content");
+    const moved = "https://storage.example/alice-2/";
+    await act(async () => fake.emit("login", { ...identity, storages: [moved] }));
+    // Still Alice's session while the re-read is pending: the tree stays.
+    expect(value.session?.podRoot).toBe(POD_ROOT);
+    expect(lifecycle.mock.calls).toEqual([["mount", WEB_ID]]);
+    await act(async () => next.resolve(profileOf(WEB_ID, [POD_ROOT])));
+    expect(value.session?.podRoot).toBe(moved);
+    expect(lifecycle.mock.calls).toEqual([["mount", WEB_ID]]);
+  });
+
+  it("explains an expired session instead of dropping to sign-in silently", async () => {
+    const fake = mount();
+    await signedIn();
+    await act(async () => fake.emit("expired", null));
+    expect(value.webId).toBeNull();
+    expect(value.error).toBe("Your session ended. Sign in again.");
+    // An ordinary sign-out carries no such message.
+    await act(async () => fake.emit("login", identity));
+    await act(async () => value.logout());
+    expect(value.error).toBeNull();
+  });
+});
+
+describe("timed cross-tab re-check", () => {
+  const visible = (state: "visible" | "hidden") =>
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+
+  it("re-asks the core on a timer while visible, with no focus or storage event", async () => {
+    expect(IDENTITY_RECHECK_MS).toBe(30_000);
+    const fake = mount(fakePodAuth(), { recheck: 20 });
+    await signedIn();
+    visible("visible");
+    fake.auth.identity.mockResolvedValue(null);
+    await waitFor(() => expect(value.webId).toBeNull());
+    expect(value.session).toBeNull();
+    // Signed out: the timer is gone.
+    const calls = fake.auth.identity.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(fake.auth.identity).toHaveBeenCalledTimes(calls);
+  });
+
+  it("does not poll while the tab is hidden", async () => {
+    const fake = mount(fakePodAuth(), { recheck: 10 });
+    await signedIn();
+    visible("hidden");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(fake.auth.identity).not.toHaveBeenCalled();
+    expect(value.webId).toBe(WEB_ID);
+  });
+
+  it("refreshes the remembered accounts after another tab switched account", async () => {
+    const fake = mount();
+    await signedIn();
+    expect(value.recentAccounts).toEqual([]);
+    fake.auth.identity.mockResolvedValue(bob);
+    fake.auth.remembered.mockResolvedValue([{ webId: BOB, issuer: ISSUER, displayName: "Bob" }]);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await signedIn(BOB);
+    await waitFor(() =>
+      expect(value.recentAccounts).toEqual([{ webId: BOB, name: "Bob", photoUrl: undefined }]),
+    );
+  });
+
+  it("refreshes the remembered accounts after another tab signed out", async () => {
+    const fake = fakePodAuth();
+    fake.auth.remembered.mockResolvedValue([{ webId: WEB_ID, issuer: ISSUER }]);
+    mount(fake);
+    await signedIn();
+    await waitFor(() => expect(value.recentAccounts).toHaveLength(1));
+    fake.auth.identity.mockResolvedValue(null);
+    fake.auth.remembered.mockResolvedValue([]);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(value.webId).toBeNull());
+    await waitFor(() => expect(value.recentAccounts).toEqual([]));
+  });
+
+  it("keeps the session change when the remembered list cannot be read, or resolves late", async () => {
+    const fake = mount();
+    await signedIn();
+    fake.auth.identity.mockResolvedValue(null);
+    fake.auth.remembered.mockRejectedValue(new Error("denied"));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(value.webId).toBeNull());
+    expect(value.recentAccounts).toEqual([]);
+
+    await act(async () => fake.emit("login", identity));
+    await signedIn();
+    const late = deferred<{ webId: string; issuer: string }[]>();
+    fake.auth.identity.mockResolvedValue(bob);
+    fake.auth.remembered.mockReturnValue(late.promise);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await signedIn(BOB);
+    // Bob's identity replaced the effect that asked; its late answer is dropped.
+    await act(async () => late.resolve([{ webId: "https://late.example/#me", issuer: ISSUER }]));
+    expect(value.recentAccounts).toEqual([]);
+  });
+});

@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2 (review follow-ups: pinned fetch, verified roots, cross-tab re-check)
 import type { Identity, LoginHint, PodAuth } from "@jeswr/pod-auth";
 import { createRecentProvidersStore, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import { sameIssuer } from "@jeswr/reactive-authentication";
@@ -28,6 +29,13 @@ export interface SessionContextValue {
   webId: string | null;
   session: DerivedSession | null;
   fetch: typeof fetch;
+  /**
+   * `fetch` pinned to the account signed in at this render (each request goes through pod-auth's
+   * `fetchFor` for that account). It rejects once that account signs out or another replaces it,
+   * so a multi-step operation never continues under a different account. It is stable while the
+   * same account stays signed in. Signed out, it is the public fetch.
+   */
+  accountFetch: typeof fetch;
   logout(): Promise<void>;
   restoringSession: boolean;
   error: string | null;
@@ -57,6 +65,30 @@ export const LOOKUP_TIMEOUT_MS = 15_000;
 /** The post-login profile read gives up after this long and falls back to the verified storages. */
 export const PROFILE_TIMEOUT_MS = 10_000;
 
+/** While signed in, the tab re-asks pod-auth who is signed in this often (cross-tab sign-out). */
+export const IDENTITY_RECHECK_MS = 30_000;
+
+/** Shown as the name of an account row that came from an inbound link, not from this browser. */
+export const LINK_SUGGESTED_ACCOUNT_NAME = "Suggested by the link you opened";
+
+const SIGN_OUT_FAILED =
+  "We couldn't finish signing you out. This device may still hold your session: reload, then sign out again.";
+
+function rememberedAccounts(
+  remembered: Awaited<ReturnType<PodAuth["remembered"]>>,
+  suggested: SignInRecentAccount[],
+): SignInRecentAccount[] {
+  const accounts: SignInRecentAccount[] = remembered.map((account) => ({
+    webId: account.webId,
+    name: account.displayName,
+    photoUrl: account.avatar,
+  }));
+  for (const account of suggested) {
+    if (!accounts.some((existing) => existing.webId === account.webId)) accounts.push(account);
+  }
+  return accounts;
+}
+
 export function useSession(): SessionContextValue {
   const value = useContext(SessionContext);
   if (!value) throw new Error("useSession must be used inside <SessionProvider>");
@@ -80,6 +112,8 @@ export interface SessionProviderProps {
   auth?: PodAuth;
   lookupTimeoutMs?: number;
   profileTimeoutMs?: number;
+  /** Interval of the signed-in identity re-check; defaults to {@link IDENTITY_RECHECK_MS}. */
+  identityRecheckMs?: number;
   readProfile?: typeof readProfile;
 }
 
@@ -93,6 +127,7 @@ export function SessionProvider({
   auth: suppliedAuth,
   lookupTimeoutMs = LOOKUP_TIMEOUT_MS,
   profileTimeoutMs = PROFILE_TIMEOUT_MS,
+  identityRecheckMs = IDENTITY_RECHECK_MS,
   readProfile: profileReader = readProfile,
 }: SessionProviderProps) {
   const flowRef = useRef<AuthorizationCodeFlow>(null);
@@ -103,6 +138,12 @@ export function SessionProvider({
   const activeLogin = useRef<symbol | null>(null);
   const loginController = useRef<AbortController | null>(null);
   const deepLink = useRef<string | null | undefined>(undefined);
+  // Label the row: the WebID came from whoever wrote the link, not from this browser's history.
+  const suggestedAccounts = useCallback(
+    (): SignInRecentAccount[] =>
+      deepLink.current ? [{ webId: deepLink.current, name: LINK_SUGGESTED_ACCOUNT_NAME }] : [],
+    [],
+  );
   // Remembered issuers, so an account row never needs to choose among several issuers again.
   const accountIssuers = useRef(new Map<string, string>());
   const [attempt, setAttempt] = useState(0);
@@ -132,8 +173,6 @@ export function SessionProvider({
       deepLink.current = consumeAutologinAccount(dev);
       clearLegacyCredentials(legacyCredentials);
     }
-    const suggestedAccounts = (): SignInRecentAccount[] =>
-      deepLink.current ? [{ webId: deepLink.current }] : [];
 
     void (async () => {
       const core = suppliedAuth ?? (await getPodAuth());
@@ -147,6 +186,8 @@ export function SessionProvider({
             if (disposed) return;
             changed = true;
             setIdentity(event.identity);
+            // Say why the app returned to sign-in instead of dropping there silently.
+            if (type === "expired") setError("Your session ended. Sign in again.");
             if (event.identity === null) {
               ++generation.current;
               activeLogin.current = null;
@@ -174,15 +215,7 @@ export function SessionProvider({
       const remembered = await core.remembered().catch(() => []);
       if (disposed) return;
       for (const account of remembered) accountIssuers.current.set(account.webId, account.issuer);
-      const accounts: SignInRecentAccount[] = remembered.map((account) => ({
-        webId: account.webId,
-        name: account.displayName,
-        photoUrl: account.avatar,
-      }));
-      for (const account of suggestedAccounts()) {
-        if (!accounts.some((existing) => existing.webId === account.webId)) accounts.push(account);
-      }
-      setRecentAccounts(accounts);
+      setRecentAccounts(rememberedAccounts(remembered, suggestedAccounts()));
       setReady(true);
     })().catch(() => {
       if (!disposed) {
@@ -203,14 +236,21 @@ export function SessionProvider({
     };
   }, [suppliedAuth, getPodAuth, attempt]);
 
+  // pod-auth hands out a fresh identity snapshot per event; key on what the session derives from,
+  // so a second snapshot of the same account does not unmount the signed-in tree.
+  const identityWebId = identity?.webId ?? null;
+  const verifiedStorages = identity?.storages.join("\n") ?? "";
   useEffect(() => {
     let disposed = false;
-    if (!identity?.webId) {
+    if (!identityWebId) {
       setSession(null);
       return;
     }
-    const webId = identity.webId;
-    setSession(null);
+    const webId = identityWebId;
+    // The core's verified roots: the only places credentials attach.
+    const verified = verifiedStorages ? verifiedStorages.split("\n") : [];
+    // Another account's session never survives; the same account keeps its tree while re-read.
+    setSession((previous) => (previous?.webId === webId ? previous : null));
     // A stalled WebID host must not hold the gate on "Loading" for ever; abort also on cleanup.
     const controller = new AbortController();
     const { signal } = controller;
@@ -223,16 +263,12 @@ export function SessionProvider({
       profileReader(webId, publicFetch, signal).then(resolve, reject);
     });
     void read
-      .then(deriveSession)
-      .catch(() =>
-        deriveSession({
-          webId,
-          name: webId,
-          // These are the core's verified roots if the public profile is temporarily unavailable.
-          storages: [...identity.storages],
-          oidcIssuers: [],
-        }),
+      // The public profile supplies the name and avatar; its storages are used only when the core
+      // verified none, so the pod root is always inside the credential boundary when one exists.
+      .then((profile) =>
+        deriveSession(verified.length ? { ...profile, storages: verified } : profile),
       )
+      .catch(() => deriveSession({ webId, name: webId, storages: verified, oidcIssuers: [] }))
       .then((derived) => {
         clearTimeout(timer);
         if (!disposed) setSession(derived);
@@ -242,7 +278,7 @@ export function SessionProvider({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [identity, profileReader, profileTimeoutMs]);
+  }, [identityWebId, verifiedStorages, profileReader, profileTimeoutMs]);
 
   // pod-auth emits `logout` only in the tab that signed out; another tab's sign-out or account
   // switch surfaces only through `auth.identity()` (which consults the cross-tab fence). Re-ask
@@ -259,15 +295,23 @@ export function SessionProvider({
         .identity()
         .then((current) => {
           if (disposed || activeLogin.current) return;
+          if (current?.webId === webId) return;
           if (current === null) {
             ++generation.current;
             activeLogin.current = null;
             setPending(null);
             setSession(null);
             setIdentity(null);
-          } else if (current.webId !== webId) {
+          } else {
             setIdentity(current);
           }
+          // The other tab changed the remembered account too; show the list as it is now.
+          return auth.remembered().then((remembered) => {
+            if (disposed) return;
+            for (const account of remembered)
+              accountIssuers.current.set(account.webId, account.issuer);
+            setRecentAccounts(rememberedAccounts(remembered, suggestedAccounts()));
+          });
         })
         .catch(() => undefined)
         .finally(() => {
@@ -280,13 +324,17 @@ export function SessionProvider({
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", check);
     window.addEventListener("storage", check);
+    // A tab that stays visible and focused gets none of the events above, and the core's cross-tab
+    // fence is not guaranteed to raise `storage`; ask on a timer too (no network, no credentials).
+    const timer = setInterval(onVisible, identityRecheckMs);
     return () => {
       disposed = true;
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", check);
       window.removeEventListener("storage", check);
     };
-  }, [auth, identity]);
+  }, [auth, identity, identityRecheckMs, suggestedAccounts]);
 
   const runLogin = useCallback(
     async (
@@ -379,9 +427,27 @@ export function SessionProvider({
     try {
       await authRef.current?.logout();
     } catch {
-      if (mounted.current) setError("We couldn't sign you out. Try again.");
+      // The sign-in screen has no sign-out control to "try again" with, so retry once here.
+      try {
+        await authRef.current?.logout();
+      } catch {
+        if (mounted.current) setError(SIGN_OUT_FAILED);
+      }
     }
   }, []);
+
+  // Pinned to the ACCOUNT, not to one identity snapshot: the function keeps its identity while
+  // the same account stays signed in (pod-auth hands out a fresh snapshot per event), and every
+  // request asks pod-auth for that account's handle, which it refuses once the account signed
+  // out or another replaced it. It never falls back to `auth.fetch` or the public fetch.
+  const signedIn = identity !== null;
+  const accountWebId = identity?.webId ?? null;
+  const accountIssuer = identity?.issuer ?? "";
+  const accountFetch = useMemo<typeof fetch>(() => {
+    if (!auth || !signedIn) return publicFetch;
+    const account = { webId: accountWebId, issuer: accountIssuer };
+    return async (input, init) => auth.fetchFor(account)(input, init);
+  }, [auth, signedIn, accountWebId, accountIssuer]);
 
   const retry = useCallback(() => {
     setError(null);
@@ -395,6 +461,7 @@ export function SessionProvider({
     webId: identity?.webId ?? null,
     session: session?.webId === identity?.webId ? session : null,
     fetch: auth?.fetch ?? publicFetch,
+    accountFetch,
     logout,
     restoringSession,
     error,
