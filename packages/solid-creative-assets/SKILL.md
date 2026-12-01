@@ -19,9 +19,12 @@ Use the facade, never triples:
   for an image, video or 3D asset with its optional thumbnail and generation (run, prompt,
   model, settings).
 - `editAssetDocument(url, body, contentType, patch)` changes `name` and/or `thumbnail` of an
-  existing document and keeps every other quad (foreign triples, other subjects, blank nodes,
-  external links). `undefined` result: not our document, or no change. Use it, never
-  parse-then-rebuild, to edit a document another tool may have written.
+  existing document and keeps every other quad (checked by a quad diff; no alias migration).
+  `undefined` result: not our document, or no change. Output is always Turtle: PUT it as
+  `text/turtle`. `TypeError` = invalid patch value; `AssetEditRefusedError` (`reason`:
+  `legacy-aliases | ambiguous-name | ambiguous-thumbnail | foreign-thumbnail | too-large |
+  unserialisable | invariant`) = this description cannot be edited safely. Never edit by
+  parse-then-rebuild.
 - `buildProjectDocument`, `buildCollection` and their `parse…` / `serialize…` forms.
 - `documentUrl(url)` is a normalised http(s) URL (`new URL(x).href === x`) with no userinfo or
   fragment. The asset is always `<doc#it>`; the other nodes are `#run`, `#prompt`, `#model`,

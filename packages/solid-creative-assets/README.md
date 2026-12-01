@@ -168,33 +168,55 @@ document use `editAssetDocument` (next section) instead.
 ### Preserving edits
 
 ```ts
-const turtle = await editAssetDocument(url, body, "text/turtle", {
-  name: "New name", // string sets, null removes, undefined leaves alone
-  thumbnail: { contentUrl: "https://pod.example/t.webp", encodingFormat: "image/webp" },
-});
-if (turtle !== undefined) await put(url, turtle); // undefined: not ours, or nothing changed
+try {
+  const turtle = await editAssetDocument(url, body, "text/turtle", {
+    name: "New name", // non-blank string sets, null removes, undefined leaves alone
+    thumbnail: { contentUrl: "https://pod.example/t.webp", encodingFormat: "image/webp" },
+  });
+  if (turtle !== undefined) await put(url, turtle, "text/turtle"); // undefined: not ours, or no change
+} catch (e) {
+  if (e instanceof AssetEditRefusedError) showCannotEditSafely(e.reason);
+  else throw e; // TypeError: an invalid patch value or document URL
+}
 ```
 
 `editAssetDocument(url, body, contentType, patch)` parses `body` exactly as
-`parseAssetDocumentTtl` does, applies `patch` to the asset through the generated wrapper and
-entity builders, and reserialises the rest of the dataset untouched: foreign predicates on
-`<doc#it>`, other subjects, incoming links, links that leave the document and blank-node
-structures all survive. It returns `undefined` when the document is not one of our asset
-documents (same admission as the parser) or the patch changes nothing, so a second identical
-patch returns `undefined`. Values get the builder's normalisation (control characters
-stripped, IRI checks on `contentUrl`); an invalid value, an unknown patch key or a non-object
-patch throws `TypeError` and writes nothing. The package sets no name length limit and does
-not strip bidi characters; neither does the builder.
+`parseAssetDocumentTtl` does, applies `patch` through the generated wrapper and entity
+builders, and returns Turtle in which every quad outside the patched fields is as it was:
+foreign predicates on `<doc#it>`, other subjects, incoming links, links that leave the
+document, blank nodes, and legacy `http://schema.org/` terms elsewhere (nothing is migrated).
+Before returning, it checks that the removed and added quads are only `<doc#it>`'s
+`schema:name` and `schema:thumbnail`, and the thumbnail node's `contentUrl`, `encodingFormat`,
+`width`, `height` and class, and that the model reads back as the original plus the patch.
+It returns `undefined` when the document is not one of our asset documents or the patch
+changes nothing, so a second identical patch returns `undefined`.
 
-- `thumbnail` replaces only the model's own `<doc#thumbnail>` node (its `contentUrl`,
-  `encodingFormat`, `width`, `height` and class; foreign triples on that node stay). The node
-  is set to exactly the given `contentUrl` and `encodingFormat` (omitted clears it), and
-  `width` and `height` are kept only when `contentUrl` is unchanged.
-- A foreign thumbnail (a `schema:thumbnail` pointing anywhere but `<doc#thumbnail>`, or a
-  blank node) is not the model's: setting a thumbnail replaces that link with ours, and the
-  foreign node's own triples stay; `thumbnail: null` leaves a foreign link alone.
-- Turtle prefixes in the input are not carried over; the output uses this model's prefixes
-  and writes foreign namespaces as full IRIs. The same quads are preserved.
+- **Output is always Turtle**, even for a JSON-LD body: write it back as `text/turtle`. Input
+  prefixes are not carried over (the output uses `schema:`, `prov:`, `rdf:`, `xsd:`). A body
+  with named graphs (TriG, N-Quads, JSON-LD `@graph`) rejects with the RDF parser's error,
+  as `parseAssetDocumentTtl` does.
+- **Invalid patch values throw `TypeError`** and write nothing: non-object patch, unknown or
+  non-string fields, a blank `name`, a blank `encodingFormat`, an unusable `contentUrl`.
+  Values get the builder's normalisation (control characters stripped, `contentUrl` and
+  format normalised, no name length limit, no bidi stripping). Only own enumerable
+  `name` and `thumbnail` keys are read.
+- **`AssetEditRefusedError`** (`reason` is one of `AssetEditRefusal`) means this description
+  cannot be edited safely; nothing is written:
+  `legacy-aliases` (`<doc#it>` or the thumbnail node carries a legacy `http://schema.org/` class,
+  which a write would migrate), `ambiguous-name` (several `schema:name` values, or one that is
+  not a plain string literal; asked only when `name` is patched), `ambiguous-thumbnail`
+  (several `schema:thumbnail` values), `foreign-thumbnail` (see below), `too-large` (over the
+  model's read budget), `unserialisable` and `invariant` (the output could not be written
+  safely, or the quad diff left the allowed set).
+- **Thumbnail.** Only a `schema:thumbnail` link from `<doc#it>` to `<doc#thumbnail>` is the
+  model's. Setting replaces that node's four fields and class (it is set to exactly the given
+  `contentUrl` and `encodingFormat`; an omitted format clears it; `width` and `height` are
+  kept while the normalised `contentUrl` is unchanged) and leaves every other triple on the
+  node. `null` removes the link and the four fields and class, including for an invalid own
+  node. A foreign thumbnail (a link to another IRI or a blank node) is never replaced or
+  removed: setting is refused (`foreign-thumbnail`), `null` is a no-op (`undefined`). A
+  `<doc#thumbnail>` that `<doc#it>` does not link is not ours: it is never touched, and setting a
+  thumbnail while it exists is refused (`foreign-thumbnail`).
 
 Reading with legacy `http://schema.org/` class IRIs works; serialising writes the canonical
 `https://schema.org/` class. Legacy `http://schema.org/` **predicates** are not read, only

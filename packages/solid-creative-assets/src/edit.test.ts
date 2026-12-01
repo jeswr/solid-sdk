@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Sonnet 5.5
+import { isDeepStrictEqual } from "node:util";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
 import { DOC, fullImage, graphOf, mesh, video } from "../test/fixtures.js";
 import type { AssetDescription } from "./assets.js";
 import { parseAssetDocumentTtl, serializeAssetDocument } from "./documents.js";
-import { editAssetDocument } from "./edit.js";
+import { AssetEditRefusedError, editAssetDocument } from "./edit.js";
 
 const TTL = "text/turtle";
 const FOREIGN = "https://other.example/ns#";
@@ -90,9 +91,7 @@ describe("editAssetDocument name", () => {
     const set = (await editAssetDocument(DOC, await asTurtle(bare), TTL, {
       name: " Fox\u0000 ",
     })) as string;
-    expect((await parsed(set))?.asset.name).toBe(
-      " Fox ".trim() === "Fox" ? (await parsed(set))?.asset.name : "",
-    );
+    expect((await parsed(set))?.asset.name).toBe(" Fox ");
     const changed = (await editAssetDocument(DOC, set, TTL, { name: "Wolf" })) as string;
     expect((await parsed(changed))?.asset.name).toBe("Wolf");
     const removed = (await editAssetDocument(DOC, changed, TTL, { name: null })) as string;
@@ -159,29 +158,6 @@ describe("editAssetDocument thumbnail", () => {
     expect((await parsed(out))?.thumbnail).toBeUndefined();
     expect(out).not.toContain("sunset-thumb");
   });
-
-  it("replaces a foreign thumbnail link; removal leaves it alone", async () => {
-    const withForeign = plus(
-      await asTurtle(bare),
-      `<#it> schema:thumbnail <https://elsewhere.example/thumb.png> .
-       <https://elsewhere.example/thumb.png> o:fromOther true .`,
-    );
-    expect(await editAssetDocument(DOC, withForeign, TTL, { thumbnail: null })).toBeUndefined();
-    const out = (await editAssetDocument(DOC, withForeign, TTL, {
-      thumbnail: { contentUrl: "https://pod.example/mine.png" },
-    })) as string;
-    expect((await parsed(out))?.thumbnail?.contentUrl).toBe("https://pod.example/mine.png");
-    expect(out).toContain("fromOther");
-    expect(out).not.toMatch(/schema:thumbnail\s+<https:\/\/elsewhere/);
-  });
-
-  it("replaces a blank-node thumbnail link", async () => {
-    const body = plus(await asTurtle(bare), `<#it> schema:thumbnail [ o:x 1 ] .`);
-    const out = (await editAssetDocument(DOC, body, TTL, {
-      thumbnail: { contentUrl: "https://pod.example/mine.png" },
-    })) as string;
-    expect((await parsed(out))?.thumbnail?.contentUrl).toBe("https://pod.example/mine.png");
-  });
 });
 
 describe("editAssetDocument hostile input", () => {
@@ -238,9 +214,8 @@ describe("editAssetDocument hostile input", () => {
       (_, i) => `<#setting-${i + 1}> a schema:PropertyValue .`,
     );
     const huge = plus(await base(), settings.join("\n"));
-    // A body the parser cannot read completely is not ours to edit, or still edits safely.
-    const out = await editAssetDocument(DOC, huge, TTL, { name: "x" });
-    if (out !== undefined) expect((await parsed(out))?.asset.name).toBe("x");
+    const out = (await editAssetDocument(DOC, huge, TTL, { name: "x" })) as string;
+    expect((await parsed(out))?.asset.name).toBe("x");
     await expect(editAssetDocument(DOC, "<<< not turtle", TTL, { name: "x" })).rejects.toThrow();
   });
 });
@@ -273,15 +248,231 @@ describe("editAssetDocument round-trip property", () => {
             if (!("encodingFormat" in thumbnail))
               delete (expected.thumbnail as { encodingFormat?: string }).encodingFormat;
           }
-          if (out === undefined) {
-            expect(await parsed(body)).toEqual(expected);
-            continue;
-          }
+          const noop = isDeepStrictEqual(expected, await parsed(body));
+          expect(out === undefined).toBe(noop);
+          if (out === undefined) continue;
           expect(await parsed(out)).toEqual(expected);
           expect(out).toContain("keep me");
           expect(await editAssetDocument(DOC, out, TTL, patch)).toBeUndefined();
         }
       }
     }
+  });
+});
+
+const mask = (ls: string[]) => ls.map((l) => l.replace(/BlankNode:\S+/g, "_:b")).sort();
+/** Full quad-set difference between input and output; no predicate filtering. */
+async function delta(input: string, output: string) {
+  const a = mask(await quadsOf(input));
+  const b = mask(await quadsOf(output));
+  const minus = (x: string[], y: string[]) => {
+    const rest = [...y];
+    return x.filter((l) => {
+      const i = rest.indexOf(l);
+      if (i < 0) return true;
+      rest.splice(i, 1);
+      return false;
+    });
+  };
+  return { removed: minus(a, b), added: minus(b, a) };
+}
+const it0 = `${DOC}#it`;
+const refused = (p: Promise<unknown>, reason: string) =>
+  p.then(
+    () => {
+      throw new Error("expected a refusal");
+    },
+    (e) => {
+      expect(e).toBeInstanceOf(AssetEditRefusedError);
+      expect((e as AssetEditRefusedError).reason).toBe(reason);
+    },
+  );
+
+describe("review findings", () => {
+  const bare: AssetDescription = {
+    kind: "image",
+    asset: { contentUrl: "https://pod.example/f.png" },
+  };
+
+  it("F1: only the four thumbnail fields and class are replaced; foreign triples stay", async () => {
+    const body = plus(
+      await asTurtle(fullImage),
+      `<#thumbnail> schema:name "T" ; schema:description "d" ; schema:keywords "k" ;
+        schema:creator <https://x.example/c> ; o:n [ o:deep 1 ] ; schema:thumbnail [ o:inner 2 ] .`,
+    );
+    const out = (await editAssetDocument(DOC, body, TTL, {
+      thumbnail: {
+        contentUrl: fullImage.thumbnail?.contentUrl as string,
+        encodingFormat: "image/avif",
+      },
+    })) as string;
+    const d = await delta(body, out);
+    expect(d.removed).toHaveLength(1);
+    expect(d.removed[0]).toContain("image/webp");
+    expect(d.added).toHaveLength(1);
+    expect(d.added[0]).toContain("image/avif");
+    const gone = (await editAssetDocument(DOC, body, TTL, { thumbnail: null })) as string;
+    const g = await delta(body, gone);
+    expect(g.removed).toHaveLength(6); // link, class, contentUrl, encodingFormat, width, height
+    expect(g.added).toEqual([]);
+  });
+
+  it("F1: an unlinked #thumbnail node is never touched; setting over it is refused", async () => {
+    const body = plus(
+      await asTurtle(bare),
+      `<#thumbnail> a schema:ImageObject ; schema:contentUrl <https://x.example/a.png> ; schema:name "mine" .`,
+    );
+    expect(await editAssetDocument(DOC, body, TTL, { thumbnail: null })).toBeUndefined();
+    await refused(
+      editAssetDocument(DOC, body, TTL, { thumbnail: { contentUrl: "https://pod.example/n.png" } }),
+      "foreign-thumbnail",
+    );
+  });
+
+  it("F1: a foreign thumbnail link is not replaced; removal leaves it alone", async () => {
+    for (const link of ["<https://elsewhere.example/t.png>", "[ o:x 1 ]"]) {
+      const body = plus(await asTurtle(bare), `<#it> schema:thumbnail ${link} .`);
+      expect(await editAssetDocument(DOC, body, TTL, { thumbnail: null })).toBeUndefined();
+      await refused(
+        editAssetDocument(DOC, body, TTL, {
+          thumbnail: { contentUrl: "https://pod.example/n.png" },
+        }),
+        "foreign-thumbnail",
+      );
+    }
+    const two = plus(
+      await asTurtle(fullImage),
+      `<#it> schema:thumbnail <https://elsewhere.example/t.png> .`,
+    );
+    await refused(
+      editAssetDocument(DOC, two, TTL, { thumbnail: { contentUrl: "https://pod.example/n.png" } }),
+      "ambiguous-thumbnail",
+    );
+  });
+
+  it("F2: foreign legacy-typed subjects and legacy predicates are untouched", async () => {
+    const body = plus(
+      await asTurtle(fullImage),
+      `<https://elsewhere.example/x> a <http://schema.org/ImageObject> .
+       <#q> a <http://schema.org/PropertyValue> ; <http://schema.org/author> "x" .`,
+    );
+    const out = (await editAssetDocument(DOC, body, TTL, { name: "N" })) as string;
+    const d = await delta(body, out);
+    expect(d.removed).toHaveLength(1);
+    expect(d.added).toHaveLength(1);
+    expect(out).toContain("http://schema.org/ImageObject");
+  });
+
+  it("F2: a legacy class on #it or #thumbnail is refused, not migrated", async () => {
+    const legacy = (await asTurtle(fullImage)).replace(
+      /(<[^>]*#it>) a schema:ImageObject/,
+      "$1 a <http://schema.org/ImageObject>",
+    );
+    expect(legacy).toContain("<http://schema.org/ImageObject>");
+    await refused(editAssetDocument(DOC, legacy, TTL, { name: "N" }), "legacy-aliases");
+    expect(
+      await editAssetDocument(DOC, legacy, TTL, { name: fullImage.asset.name }),
+    ).toBeUndefined();
+  });
+
+  it("F4: several or non-plain names are refused, not collapsed", async () => {
+    for (const extra of [`"Renard"@fr`, `"x"`, `5`, `<https://x.example/n>`]) {
+      const body = plus(await asTurtle(fullImage), `<#it> schema:name ${extra} .`);
+      await refused(
+        editAssetDocument(DOC, body, TTL, { name: fullImage.asset.name }),
+        "ambiguous-name",
+      );
+      await refused(editAssetDocument(DOC, body, TTL, { name: null }), "ambiguous-name");
+      expect(await editAssetDocument(DOC, body, TTL, {})).toBeUndefined();
+    }
+  });
+
+  it("F5: unnormalised thumbnail values are normalised, not rejected", async () => {
+    const body = await asTurtle(fullImage);
+    for (const contentUrl of [
+      "https://pod.example",
+      "HTTPS://POD.example/x.png",
+      "https://pod.example/a b.png",
+    ]) {
+      const out = (await editAssetDocument(DOC, body, TTL, {
+        thumbnail: { contentUrl },
+      })) as string;
+      expect((await parsed(out))?.thumbnail?.contentUrl).toBe(new URL(contentUrl).href);
+    }
+    const same = (await editAssetDocument(DOC, body, TTL, {
+      thumbnail: {
+        contentUrl: "HTTPS://POD.example/creative/files/sunset-thumb.webp",
+        encodingFormat: " image/avif ",
+      },
+    })) as string;
+    expect((await parsed(same))?.thumbnail).toMatchObject({ width: 128, height: 96 });
+  });
+
+  it("F6/F7: legacy predicates elsewhere do not block an edit; a huge document is a typed refusal", async () => {
+    const body = plus(await asTurtle(fullImage), `<#u> <http://schema.org/author> "x" .`);
+    expect(await editAssetDocument(DOC, body, TTL, { name: "N" })).toBeDefined();
+    const kw = Array.from({ length: 5000 }, (_, i) => `"k${i}"`).join(", ");
+    const big = plus(await asTurtle(fullImage), `<#it> schema:keywords ${kw} .`);
+    const outcome = await editAssetDocument(DOC, big, TTL, { name: "N" }).then(
+      () => "ok",
+      (e) => (e instanceof AssetEditRefusedError ? e.reason : `other:${e}`),
+    );
+    expect(outcome).toBe("too-large");
+  });
+
+  it("F8: blank names and formats are invalid patch values", async () => {
+    const body = await asTurtle(fullImage);
+    for (const patch of [
+      { name: "" },
+      { name: "   " },
+      { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "" } },
+      { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "  " } },
+    ]) {
+      await expect(editAssetDocument(DOC, body, TTL, patch)).rejects.toThrow(TypeError);
+    }
+  });
+
+  it("F9: inherited patch keys are ignored", async () => {
+    const body = await asTurtle(fullImage);
+    expect(await editAssetDocument(DOC, body, TTL, Object.create({ name: "x" }))).toBeUndefined();
+    const inner = Object.create({ contentUrl: "https://x.example/a.png" });
+    await expect(editAssetDocument(DOC, body, TTL, { thumbnail: inner })).rejects.toThrow(
+      TypeError,
+    );
+  });
+
+  it("F10: null removes the link to an invalid own thumbnail node", async () => {
+    const body = (await asTurtle(fullImage)).replace(
+      /schema:contentUrl <[^>]*sunset-thumb[^>]*>/,
+      "schema:contentUrl 5",
+    );
+    expect((await parsed(body))?.thumbnail).toBeUndefined();
+    const out = (await editAssetDocument(DOC, body, TTL, { thumbnail: null })) as string;
+    expect(out).not.toContain("#thumbnail");
+    const d = await delta(body, out);
+    expect(d.added).toEqual([]);
+    expect(d.removed.some((l) => l.includes(it0) && l.includes("thumbnail"))).toBe(true);
+  });
+
+  it("F11: output is Turtle even for JSON-LD input; named graphs are rejected by the parser", async () => {
+    const jsonld = JSON.stringify({
+      "@context": { schema: "https://schema.org/" },
+      "@id": it0,
+      "@type": "schema:ImageObject",
+      "schema:contentUrl": { "@id": "https://pod.example/f.png" },
+    });
+    const out = (await editAssetDocument(DOC, jsonld, "application/ld+json", {
+      name: "J",
+    })) as string;
+    expect(out).toMatch(/^@prefix/);
+    expect((await parsed(out))?.asset.name).toBe("J");
+    await expect(
+      editAssetDocument(
+        DOC,
+        `<${it0}> a <https://schema.org/ImageObject> <https://g.example/g> .`,
+        "application/n-quads",
+        { name: "x" },
+      ),
+    ).rejects.toThrow();
   });
 });
