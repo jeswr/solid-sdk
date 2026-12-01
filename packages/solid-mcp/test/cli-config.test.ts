@@ -106,6 +106,46 @@ describe("CLI config", () => {
   ])("fails closed on invalid environment %j", async (env) => {
     await expect(loadCliConfig({ SOLID_MCP_POD_ROOT: POD, ...env }, home)).rejects.toThrow();
   });
+  it("reads an explicit client IRI and never derives one from the client id", async () => {
+    await file({ podRoot: POD, clientIri: "https://client.example/file" });
+    expect((await loadCliConfig({}, home)).clientIri).toBe("https://client.example/file");
+    expect(
+      (await loadCliConfig({ SOLID_MCP_CLIENT_IRI: "http://localhost:3000/client#id" }, home))
+        .clientIri,
+    ).toBe("http://localhost:3000/client#id");
+    await file({ podRoot: POD });
+    expect(
+      await loadCliConfig(
+        {
+          SOLID_MCP_CLIENT_ID: "https://client.example/id",
+          SOLID_MCP_CLIENT_SECRET: "fixture",
+          SOLID_MCP_OIDC_ISSUER: "https://issuer.example/",
+        },
+        home,
+      ),
+    ).not.toHaveProperty("clientIri");
+  });
+  it.each([
+    "",
+    "not-an-iri",
+    "urn:uuid:00000000-0000-4000-8000-000000000000",
+    "file:///tmp/client",
+    "javascript:alert(1)",
+    "https://user:fixture-secret@client.example/",
+    "https://client.example/a b",
+    " https://client.example/",
+    "https://client.example/<x>",
+  ])("refuses client IRI %j without echoing it", async (clientIri) => {
+    const failure = await loadCliConfig(
+      { SOLID_MCP_POD_ROOT: POD, SOLID_MCP_CLIENT_IRI: clientIri },
+      home,
+    ).catch((error: Error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/SOLID_MCP_CLIENT_IRI/);
+    if (clientIri.trim()) expect((failure as Error).message).not.toContain(clientIri.trim());
+    await file({ podRoot: POD, clientIri: clientIri || 3 });
+    await expect(loadCliConfig({}, home)).rejects.toThrow(/SOLID_MCP_CLIENT_IRI/);
+  });
   it("accepts token URL without an issuer and HTTP loopback development", async () => {
     expect(
       await loadCliConfig(

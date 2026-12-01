@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DataFactory as df, Parser } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
+import { CLIENT_IRI_REQUIRED, POLICY_MISSING } from "../src/output.js";
 import { temporalRange } from "../src/personal-tools.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
@@ -352,8 +353,26 @@ it.each([
   await new NanopubStore(pod).writeDefaultPolicy();
   for (const info of [undefined, { clientId: "not an IRI" }]) {
     const tool = createPodToolRegistry(pod, false, info).find((tool) => tool.name === name);
-    expect((await tool?.handler({ purpose, kind: "conditions" }))?.isError).toBe(true);
+    const result = await tool?.handler({ purpose, kind: "conditions" });
+    expect(result?.isError).toBe(true);
+    // The fixed refusal names the missing configuration and echoes no supplied value.
+    expect(result && text(result)).toBe(CLIENT_IRI_REQUIRED);
   }
+});
+
+it.each([
+  ["profile_get", true],
+  ["address_get", true],
+  ["health_query", true],
+  ["profile_get", false],
+])("names the missing policy document for %s (server readOnly: %s)", async (name, readOnly) => {
+  const pod = fixture();
+  const write = vi.spyOn(pod, "write");
+  const result = await run(pod, readOnly)(name, { purpose, kind: "conditions" });
+  expect(result.isError).toBe(true);
+  expect(text(result)).toBe(POLICY_MISSING);
+  // Still fail closed: personal reads never create the policy.
+  expect(write).not.toHaveBeenCalled();
 });
 
 it("rechecks owner policy edits and purpose/client constraints on every call", async () => {

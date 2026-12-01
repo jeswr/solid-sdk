@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { safeIri } from "@jeswr/rdf-serialize";
 import { normalizeChatAccount } from "@jeswr/solid-chat-interop";
 import { assertEndpointTransport, assertIssuerTransport } from "@jeswr/solid-dpop";
 import { normalizePodRoot } from "./auth.js";
@@ -13,6 +14,11 @@ export interface CliConfig {
   webId?: string;
   readOnly: boolean;
   clientId?: string;
+  /**
+   * Operator-configured http(s) IRI identifying this local MCP client for personal-tool
+   * policy and provenance. Not a credential; without it the personal tools refuse.
+   */
+  clientIri?: string;
   clientSecret?: string;
   oidcIssuer?: string;
   tokenUrl?: string;
@@ -56,6 +62,21 @@ function stringValue(value: unknown, name: string): string | undefined {
   return value;
 }
 
+/** An absolute http(s) IRI that the RDF layer accepts unchanged, without credentials. */
+function isClientIri(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      safeIri(value) === value
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Read configuration without exposing values in diagnostics. */
 export async function loadCliConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -78,6 +99,12 @@ export async function loadCliConfig(
     "SOLID_MCP_OIDC_ISSUER",
   );
   const tokenUrl = stringValue(env.SOLID_MCP_TOKEN_URL ?? file.tokenUrl, "SOLID_MCP_TOKEN_URL");
+  // Never derived from the secret client-credentials id: this IRI is written to pod provenance.
+  const clientIri = stringValue(env.SOLID_MCP_CLIENT_IRI ?? file.clientIri, "SOLID_MCP_CLIENT_IRI");
+  if (clientIri && !isClientIri(clientIri))
+    throw new Error(
+      "SOLID_MCP_CLIENT_IRI (or config clientIri) must be an absolute http(s) IRI without credentials.",
+    );
   let readOnly = file.readOnly === undefined ? true : file.readOnly;
   if (env.SOLID_MCP_READONLY !== undefined) {
     const value = env.SOLID_MCP_READONLY.toLowerCase();
@@ -116,6 +143,7 @@ export async function loadCliConfig(
     clientSecret,
     oidcIssuer,
     tokenUrl,
+    ...(clientIri === undefined ? {} : { clientIri }),
     ...(account === undefined ? {} : { account }),
   };
 }

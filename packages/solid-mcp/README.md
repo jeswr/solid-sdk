@@ -78,6 +78,7 @@ Environment variables override individual JSON fields:
 | `SOLID_MCP_WEBID` | `webId` | Optional owner WebID for Type Index discovery |
 | `SOLID_MCP_READONLY` | `readOnly` | Defaults to `true`; explicit `false` enables writes |
 | `SOLID_MCP_CLIENT_ID` | `clientId` | CSS client-credentials token id |
+| `SOLID_MCP_CLIENT_IRI` | `clientIri` | Optional http(s) IRI identifying this MCP client to the memory, profile, address and health tools |
 | `SOLID_MCP_CLIENT_SECRET` | `clientSecret` | CSS client-credentials token secret |
 | `SOLID_MCP_OIDC_ISSUER` | `oidcIssuer` | Issuer used for OIDC discovery |
 | `SOLID_MCP_TOKEN_URL` | `tokenUrl` | Explicit token endpoint; overrides discovery |
@@ -89,6 +90,12 @@ failure. With no auth settings, public-pod access remains available. Authenticat
 pod/auth endpoints require HTTPS, with HTTP allowed for loopback development.
 Credentials are only attached within the configured pod scope; off-pod profile
 discovery is anonymous. Diagnostics go to stderr; stdout carries MCP messages only.
+
+The CLI passes `clientIri` as the trusted `clientInfo.clientId` of the personal tools:
+the owner policy names it as assignee and memory provenance records it. It must be an
+absolute `http(s)` IRI without credentials; any other value stops startup. It is not a
+credential and is never derived from the secret `clientId`. Without it, memory, profile,
+address and health tools refuse with a fixed message that names the setting.
 
 ### Claude Desktop
 
@@ -454,7 +461,10 @@ Recall evaluates the owner-editable `private/pkg/mcp-policy.ttl` for this client
 every call. Health and finance are denied by default. Denials expose category names
 only. The first memory write creates the default policy; recall always requires an
 existing policy and never creates one. Existing owner policies are preserved, and
-unreadable or malformed policies fail closed.
+unreadable or malformed policies fail closed. When the policy document does not exist,
+recall and the profile, address and health tools fail with the fixed diagnostic
+`Personal data policy missing: private/pkg/mcp-policy.ttl does not exist …`, which names
+the fix: one `memory_remember` call on a writable server (`readOnly: false`).
 
 ## Profile, address and health tools
 
@@ -518,7 +528,9 @@ and address reads remain available on a read-only server when permitted.
 All four tools use `@jeswr/solid-chat-interop`'s reusable `ChatWriter` and require
 `webId` to identify the owner. `chat_save` provisions owner-only WAC ACLs through a
 narrow path confined to server-advertised ACLs inside `private/chats/`. Generic
-mutation tools continue to refuse those ACLs.
+mutation tools continue to refuse those ACLs. ACP is not supported for chats: when
+the pod advertises an ACP access-control resource, `chat_save` writes nothing and
+fails with `Chat protection unavailable: ACP pods are not supported for chats yet`.
 
 - `chat_save({provider, conversationId, account?, title, messages})` requires `readOnly:false`,
   returns `{url, saved, skipped}` and saves redacted, owner-only chats with ACLs provisioned

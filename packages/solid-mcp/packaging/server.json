@@ -38,6 +38,12 @@
           "isSecret": false
         },
         {
+          "name": "SOLID_MCP_CLIENT_IRI",
+          "description": "Optional http(s) IRI identifying this MCP client; required by memory, profile, address and health tools.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "SOLID_MCP_READONLY",
           "description": "Defaults to true. Set false explicitly to enable writes.",
           "isRequired": false,

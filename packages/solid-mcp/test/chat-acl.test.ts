@@ -4,6 +4,7 @@ import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { chatAclAccess } from "../src/chat-acl.js";
+import { CHAT_ACP_UNSUPPORTED } from "../src/output.js";
 import type { PodHeadResult, PodPort, PodReadResult } from "../src/pod-port.js";
 
 const ROOT = "https://pod.example/";
@@ -53,6 +54,17 @@ describe("narrow chat ACL capability", () => {
     expect(await f.access.write(ACL, body, "text/turtle", {})).toEqual({ etag: '"saved"' });
     expect(f.write).toHaveBeenCalledExactlyOnceWith(ACL, body, "text/turtle", { ifNoneMatch: "*" });
     expect(f.head).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ acr: [`${TARGET}.acr`], auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNSUPPORTED],
+    [{ acr: [], auxiliaryResources: [] }, "Chat protection unavailable"],
+    [{}, "Chat protection unavailable"],
+  ])("names ACP only when an access-control resource was advertised: %j", async (metadata, message) => {
+    const f = fixture();
+    f.head.mockResolvedValue(metadata);
+    await expect(f.access.discover(TARGET)).rejects.toThrow(new Error(message));
+    expect(f.write).not.toHaveBeenCalled();
   });
 
   it("has no authority over an undiscovered ACL", async () => {
