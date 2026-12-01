@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
 import { instantAtOrBefore } from "../core/schema.js";
@@ -125,6 +126,7 @@ export interface DerivationStep {
   ok: boolean;
   reason: string;
   text: string;
+  resolution?: import("../trust/resolver.js").Resolution;
 }
 function checkedJointQuality(
   gate: GateContext,
@@ -296,6 +298,8 @@ export function proofPolicy(
 }
 export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
+  /** Party bound to the authenticated actor key for this statement. */
+  signerParty?: string;
   gate: GateContext;
   purpose: string;
   /** The receiver's current time, for the completeness reference's fitness (DER-14c). */
@@ -383,6 +387,26 @@ export async function verifyOpaqueDerivation(input: {
       "The output and deriver must match the signed statement.",
     );
     return fail("derivation-not-verified");
+  }
+  // Only attested assurance relies on the deriver's signature for source authority.
+  if (d.assurance === "attested" && gate.resolver) {
+    for (const party of new Set([String(s.issuer), input.signerParty])) {
+      if (!party) continue;
+      const resolution = gate.resolver.resolveBlock({
+        party,
+        at: input.at ?? String(d.at),
+        question: `May the receiver rely on ${gate.name?.(party) ?? party} to attest this derived statement?`,
+      });
+      if (!resolution) continue;
+      event({
+        clause: "DER-18",
+        ok: false,
+        reason: "source-not-authoritative",
+        text: "The receiver cannot rely on the blocked deriver's signature.",
+        resolution,
+      });
+      return fail("source-not-authoritative");
+    }
   }
   if (d.assurance === "joint" && joint && fixed && protocol && jointEntry) {
     if (fixed.consumed || inFlight.has(fixed)) return fail("replay-conflict");

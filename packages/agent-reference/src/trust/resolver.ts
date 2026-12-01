@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /**
  * Trust as a lookup, not one stored list (trust suite `register-chain`). A question goes
  * first to the principal's own list (scoped by task or claim type; it can also block), then
@@ -12,14 +13,15 @@
  * CORE-K-3: a block in the own list prevails over everything else, in every mode and for
  * sources as well as recipients. It is read before the trust store's source rules, a root, a
  * register (local or from admitted signed answers), a retained registration or a presented
- * federation chain, and the answer records only the own-list step.
+ * federation chain. A direct block records only the own-list step. A block on an authority
+ * route is recorded where the lookup would have relied on that route.
  *
  * The own list for sources is the local trust store's source-authority rules, so the gate and
  * the pilot's domain handlers read the same rules. Roots and registers here are synthetic
  * in-memory fixtures.
  */
 import { instantAtOrBefore } from "../core/schema.js";
-import type { Iri } from "../core/types.js";
+import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
 import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
 
 export type PathKind = "own-list" | "root" | "register" | "federation" | "international";
@@ -32,6 +34,36 @@ export interface PathStep {
 }
 
 export type ResolutionOutcome = "accepted" | "not-accepted" | "blocked" | "no-route" | "unresolved";
+
+export type SourceLookup = Parameters<TrustStore["assessSource"]>[0];
+export type SourceAssessor = (input: SourceLookup) => SourceAuthorityAssessment;
+
+/** Apply the own-list veto to a caller whose authority policy uses only scoped local rules. */
+export function assessSourceAuthority(
+  input: SourceLookup,
+  trust: TrustStore,
+  resolver?: TrustResolver,
+): { assessment: SourceAuthorityAssessment; resolution?: Resolution } {
+  const resolution = resolver?.resolveBlock({
+    party: input.source,
+    at: input.at,
+    question: `Is ${input.source} an authority for ${input.claimType} claims?`,
+  });
+  if (!resolution) return { assessment: trust.assessSource(input) };
+  return {
+    assessment: {
+      type: "source-authority",
+      evaluator: input.evaluator,
+      source: input.source,
+      claimType: input.claimType,
+      ...(input.subject ? { subject: input.subject } : {}),
+      at: input.at,
+      outcome: "not-accepted",
+      reason: "the principal blocked this source",
+    },
+    resolution,
+  };
+}
 
 export interface Resolution {
   readonly question: string;
@@ -119,6 +151,12 @@ export interface TrustRoot {
   readonly delegates: readonly Register[];
 }
 
+interface PinnedRegistration extends RegisterEntry {
+  readonly expiresAt: string;
+  readonly root?: Iri;
+  readonly register?: Iri;
+}
+
 export type TrustBasis = OwnListEntry | RegisterEntry | SourceAuthorityRule;
 
 export interface TrustResolverOptions {
@@ -131,7 +169,9 @@ export interface TrustResolverOptions {
   readonly name: (iri: string | undefined) => string;
   readonly ownListOnly?: boolean;
   /** Previously accepted register entries available offline, with a fixed expiry. */
-  readonly pinnedRegistrations?: readonly (RegisterEntry & { readonly expiresAt: string })[];
+  readonly pinnedRegistrations?: readonly PinnedRegistration[];
+  /** Time at which the offline agent takes its registration snapshot. */
+  readonly pinRegistrationsAt?: string;
   /**
    * Brief 31 §2.2: registers the root delegates to whose entries this agent takes only from
    * signed register answers it has admitted, never from a local table.
@@ -150,8 +190,14 @@ export interface AnsweredEntry {
 export class TrustResolver {
   private answers: () => readonly AnsweredEntry[] = () => [];
   private readonly traceEntries?: WeakMap<Resolution, TrustBasis>;
+  private readonly pinnedRegistrations: readonly {
+    entry: PinnedRegistration;
+    provisionBlock?: Resolution;
+  }[];
   constructor(private readonly opts: TrustResolverOptions) {
     if (opts.traceLinked) this.traceEntries = new WeakMap();
+    this.pinnedRegistrations =
+      opts.pinnedRegistrations?.map((entry) => ({ entry })) ?? this.snapshotRegistrations();
   }
 
   traceBasis(resolution: Resolution): { entry: TrustBasis; owner: string } | undefined {
@@ -177,7 +223,7 @@ export class TrustResolver {
   /** The root as this agent sees it: answered registers hold only admitted entries. */
   private delegates(root: TrustRoot, at: string): readonly Register[] {
     const answered = this.opts.answeredRegisters ?? [];
-    if (!answered.length) return root.delegates;
+    if (!root.delegates.some((register) => answered.includes(register.id))) return root.delegates;
     const entries = this.answers();
     const now = Date.parse(at);
     return root.delegates.map((register) => {
@@ -249,6 +295,80 @@ export class TrustResolver {
       },
       entry,
     );
+  }
+
+  private routeBlock(
+    party: Iri | undefined,
+    label: string | undefined,
+    role: "trust root" | "register",
+    question: string,
+    at: string,
+  ): Resolution | undefined {
+    if (!party) return undefined;
+    const block = this.blockedBy(party, question, at);
+    if (!block) return undefined;
+    return this.traced(
+      {
+        ...block,
+        path: [
+          {
+            at: this.ownListName,
+            kind: "own-list",
+            says: `The principal blocked ${label ?? this.opts.name(party)} as a ${role}.`,
+          },
+        ],
+      },
+      this.traceEntries?.get(block),
+    );
+  }
+
+  private findRegistration(
+    root: TrustRoot,
+    at: string,
+    question: string,
+    path: PathStep[],
+    matches: (entry: RegisterEntry) => boolean,
+  ): { register: Register; entry: RegisterEntry; block?: Resolution } | undefined {
+    const rootBlock = this.routeBlock(root.id, root.name, "trust root", question, at);
+    if (rootBlock) path.push(...rootBlock.path);
+    for (const register of this.delegates(root, at)) {
+      const registerBlock = this.routeBlock(register.id, register.name, "register", question, at);
+      if (registerBlock) path.push(...registerBlock.path);
+      // Keep the original selection order. A veto can't expose a later registration.
+      const entry = register.entries.find(matches);
+      if (entry) return { register, entry, block: rootBlock ?? registerBlock };
+    }
+    return undefined;
+  }
+
+  private snapshotRegistrations() {
+    const { root, pinRegistrationsAt: at } = this.opts;
+    if (!root || !at) return [];
+    const pins = unblockedEntries(this.opts.ownList, at);
+    const question = "May I retain this registration for offline use?";
+    const rootBlock = this.routeBlock(root.id, root.name, "trust root", question, at);
+    return root.delegates.flatMap((register) => {
+      const provisionBlock =
+        rootBlock ?? this.routeBlock(register.id, register.name, "register", question, at);
+      return register.entries.flatMap((entry) => {
+        const pin = pins.find(({ party }) => party === entry.party);
+        if (!pin?.expiresAt) return [];
+        return [
+          {
+            entry: {
+              ...entry,
+              root: root.id,
+              register: register.id,
+              expiresAt: new Date(
+                Math.min(Date.parse(pin.expiresAt), Date.parse(at) + register.answerTtlMs),
+              ).toISOString(),
+            },
+            // Keep the refusal as a trace and a reservation of this route's position.
+            provisionBlock,
+          },
+        ];
+      });
+    });
   }
 
   /**
@@ -395,11 +515,14 @@ export class TrustResolver {
       (types ?? []).some((t) =>
         t.endsWith(".*") ? input.claimType.startsWith(t.slice(0, -1)) : t === input.claimType,
       );
-    const register = this.delegates(root, input.at).find((r) =>
-      r.entries.some((e) => e.party === input.source),
+    const registration = this.findRegistration(
+      root,
+      input.at,
+      question,
+      path,
+      (entry) => entry.party === input.source,
     );
-    const entry = register?.entries.find((e) => e.party === input.source);
-    if (!register || !entry) {
+    if (!registration) {
       path.push({
         at: root.name,
         kind: "root",
@@ -413,12 +536,14 @@ export class TrustResolver {
         checkedAt: input.at,
       };
     }
+    const { register, entry, block } = registration;
+    const ok = entry.status === "authorized" && matches(entry.claimTypes);
+    if (ok && block) return this.traced({ ...block, path }, this.traceEntries?.get(block));
     path.push({
       at: root.name,
       kind: "root",
       says: `${register.answersFor[0]?.toUpperCase()}${register.answersFor.slice(1)} are answered by the ${register.name}.`,
     });
-    const ok = entry.status === "authorized" && matches(entry.claimTypes);
     path.push({
       at: register.name,
       kind: "register",
@@ -490,10 +615,10 @@ export class TrustResolver {
         : `No entry for ${name(input.party)}.`,
     });
     if (input.registeredRole && this.pinnedOnly) {
-      const registration = this.opts.pinnedRegistrations?.find(
-        (entry) => entry.party === input.party && entry.authorizedFor.includes(input.task),
+      const retained = this.pinnedRegistrations.find(
+        ({ entry }) => entry.party === input.party && entry.authorizedFor.includes(input.task),
       );
-      if (!registration)
+      if (!retained)
         return {
           question,
           path,
@@ -501,9 +626,42 @@ export class TrustResolver {
           outcome: "no-route",
           checkedAt: input.at,
         };
+      const { entry: registration, provisionBlock } = retained;
       const valid =
         registration.status === "authorized" &&
         Date.parse(input.at) < Date.parse(registration.expiresAt);
+      if (valid) {
+        const root = this.opts.root;
+        const block =
+          this.routeBlock(
+            registration.root,
+            root?.id === registration.root ? root?.name : undefined,
+            "trust root",
+            question,
+            input.at,
+          ) ??
+          this.routeBlock(
+            registration.register,
+            root?.delegates.find(({ id }) => id === registration.register)?.name,
+            "register",
+            question,
+            input.at,
+          ) ??
+          provisionBlock;
+        if (block) {
+          path.push(...block.path);
+          return this.traced(
+            {
+              ...block,
+              question,
+              path,
+              checkedAt: input.at,
+              answer: "Retained registration blocked.",
+            },
+            this.traceEntries?.get(block),
+          );
+        }
+      }
       path.push({
         at: this.ownListName,
         kind: "own-list",
@@ -535,9 +693,8 @@ export class TrustResolver {
     const matches = (entry: RegisterEntry) =>
       entry.party === input.party &&
       (!input.registeredRole || entry.authorizedFor.includes(input.task));
-    const register = this.delegates(root, input.at).find((r) => r.entries.some(matches));
-    const entry = register?.entries.find(matches);
-    if (!register || !entry) {
+    const registration = this.findRegistration(root, input.at, question, path, matches);
+    if (!registration) {
       path.push({
         at: root.name,
         kind: "root",
@@ -551,6 +708,12 @@ export class TrustResolver {
         checkedAt: input.at,
       };
     }
+    const { register, entry, block } = registration;
+    const ok =
+      entry.status === "authorized" &&
+      (!entry.expiresAt || Date.parse(input.at) < Date.parse(entry.expiresAt)) &&
+      entry.authorizedFor.includes(input.task);
+    if (ok && block) return this.traced({ ...block, path }, this.traceEntries?.get(block));
     path.push({
       at: root.name,
       kind: "root",
@@ -558,10 +721,6 @@ export class TrustResolver {
     });
     const expires =
       entry.expiresAt ?? new Date(Date.parse(input.at) + register.answerTtlMs).toISOString();
-    const ok =
-      entry.status === "authorized" &&
-      (!entry.expiresAt || Date.parse(input.at) < Date.parse(entry.expiresAt)) &&
-      entry.authorizedFor.includes(input.task);
     path.push({
       at: register.name,
       kind: "register",

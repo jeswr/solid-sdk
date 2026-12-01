@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** Vocabulary translation is an explicit derivation; it never changes the clinical source. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
@@ -6,6 +7,7 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import { id, iso } from "../core/schema.js";
 import type { JsonObject, ReasonCode, VerificationResult } from "../core/types.js";
 import { copyData } from "../model/copy.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 import { currentStatus } from "./current-status.js";
 import type { DocumentResolver } from "./organizations.js";
 import { verifyStatement } from "./statements.js";
@@ -44,6 +46,7 @@ export async function mapCodeClaim(
   options: {
     policy: MappingPolicy;
     trust: TrustStore;
+    assessSource?: SourceAssessor;
     resolver: DocumentResolver;
     at: string;
     verifier: string;
@@ -97,7 +100,8 @@ export async function mapCodeClaim(
     Date.parse(table.validUntil) <= Date.parse(options.at)
   )
     return fail("expired");
-  const authority = options.trust.assessSource({
+  const assessSource = options.assessSource ?? ((input) => options.trust.assessSource(input));
+  const authority = assessSource({
     evaluator: options.verifier,
     source: route.registry,
     claimType: "code-mapping",

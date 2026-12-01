@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
@@ -290,6 +291,7 @@ export interface GateContext {
   readonly negotiatedMeaning?: {
     readonly operation: string;
     readonly term: string;
+    readonly platform: Iri;
     readonly approved: (
       exchange: string,
       principal: string | undefined,

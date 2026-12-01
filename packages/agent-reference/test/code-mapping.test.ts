@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
@@ -28,6 +29,12 @@ async function run(attack = "none", lowered = false) {
   if (attack === "poor-original") medicine.method = "self-reported";
   if (attack === "wrong-registry")
     required(profile.codeMappings.routes[0]).registry = "urn:wrong-registry";
+  if (attack === "blocked-registry")
+    required(scenario.trust.ownLists["clinic-agent"]).push({
+      party: table.value.issuer,
+      tasks: [],
+      block: true,
+    });
   if (lowered) profile.codeMappings.approximate = "admit-lowered";
   const paths = await runScenario(profile, scenario, { compare: false });
   return required(paths[0]);
@@ -105,6 +112,32 @@ it("runs the no-mapping branch without needing attestation", async () => {
     actual: { outcome: "ask-more", reason: "unsupported-term" },
     disagrees: false,
   });
+});
+
+it("withholds a valid mapping when its publisher is blocked and records the own-list rule", async () => {
+  const result = await run("blocked-registry");
+  expect(result.actual).toMatchObject({ outcome: "refuse", reason: "source-not-authoritative" });
+  const events = required(result.trace).events;
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      refs: expect.arrayContaining([
+        expect.objectContaining({ id: "urn:fictional:care-abroad:mapping-registry" }),
+      ]),
+      resolution: expect.objectContaining({
+        question: expect.stringContaining("The fictional clinical mapping registry"),
+        path: [
+          expect.objectContaining({
+            kind: "own-list",
+            says: expect.stringContaining("is blocked"),
+          }),
+        ],
+      }),
+    }),
+  );
+  expect(events.some((event) => event.fact?.claimType === "medicine.code")).toBe(false);
 });
 
 function required<T>(value: T | undefined | null): T {

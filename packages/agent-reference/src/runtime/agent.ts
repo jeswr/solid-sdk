@@ -21,6 +21,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -79,7 +80,6 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
-  SourceAuthorityAssessment,
   VerificationResult,
 } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
@@ -247,6 +247,7 @@ import type {
 import { domainValue } from "../store/state.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
+import { assessSourceAuthority } from "../trust/resolver.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import { snapshotApprovalRelease } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
@@ -3340,6 +3341,17 @@ export class AgentRuntime {
       incoming: true,
       at,
     });
+    if (resolution.outcome === "blocked") {
+      this.inbound.verdictEvent(
+        "source",
+        "fail",
+        "The register route cannot establish this sender's authority.",
+        {
+          ...resolutionTrace(resolution, gates),
+          reason: "source-not-authoritative",
+        },
+      );
+    }
     if (resolution.outcome !== "accepted") return false;
     this.inbound.verdictEvent("source", "pass", resolution.answer, {
       ...resolutionTrace(resolution, gates, resolution.rule?.id),
@@ -9178,11 +9190,13 @@ export class AgentRuntime {
   }
 
   private async redeemForEffect(plan: EffectPlan): Promise<boolean> {
-    const policy = this.options.gates?.singleUse;
+    const gates = this.options.gates;
+    const policy = gates?.singleUse;
     const rules = policy?.actions.filter((r) => r.action === plan.intent.action) ?? [];
     if (!rules.length) return true;
-    const fail = (reason: string) => {
-      for (const verdict of this.outbound.rejectEffect(plan.intent, reason)) this.record(verdict);
+    const fail = (reason: string, blocked?: import("../trust/resolver.js").Resolution) => {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, reason, blocked))
+        this.record(verdict);
       this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
       return false;
     };
@@ -9194,7 +9208,15 @@ export class AgentRuntime {
         return fail("terms-digest-mismatch");
       const service = policy.registers[rule.register];
       if (!service || service.identity !== rule.register) return fail("lookup-failed");
+      const registerBlock = () =>
+        gates?.resolver?.resolveBlock({
+          party: rule.register,
+          at: this.now(),
+          question: `May the agent rely on ${rule.register} to manage this single-use item?`,
+        });
       for (const operation of ["status", rule.operation] as const) {
+        const blocked = registerBlock();
+        if (blocked) return fail("source-not-authoritative", blocked);
         const request = {
           type: "SingleUseRequest",
           id: this.newId(),
@@ -9246,6 +9268,8 @@ export class AgentRuntime {
             status.for !== actionDigest(plan.intent))
         )
           return fail("evidence-invalid");
+        const blockedAtAnswer = registerBlock();
+        if (blockedAtAnswer) return fail("source-not-authoritative", blockedAtAnswer);
         this.record({
           type: "single-use-answer",
           effect: plan.key,
@@ -12595,30 +12619,17 @@ export class AgentRuntime {
       },
       assessSource: (input) => {
         const query = { evaluator: this.identity.actor, at: this.now(), ...input };
-        // CORE-K-3: a handler's source question also meets the principal's block first.
-        const blocked = this.options.gates?.resolver?.resolveBlock({
-          party: query.source,
-          at: query.at,
-          question: `Is ${query.source} an authority for ${query.claimType} claims?`,
-        });
-        const a: SourceAuthorityAssessment = blocked
-          ? {
-              type: "source-authority",
-              evaluator: query.evaluator,
-              source: query.source,
-              claimType: query.claimType,
-              ...(query.subject ? { subject: query.subject } : {}),
-              at: query.at,
-              outcome: "not-accepted",
-              reason: "the principal blocked this source",
-            }
-          : this.trust.assessSource(query);
-        this.record(a);
-        this.admission?.sourceAssessed(
-          a,
-          blocked && resolutionTrace(blocked, this.options.gates ?? {}),
+        const { assessment, resolution } = assessSourceAuthority(
+          query,
+          this.trust,
+          this.options.gates?.resolver,
         );
-        return a;
+        this.record(assessment);
+        this.admission?.sourceAssessed(
+          assessment,
+          resolution && resolutionTrace(resolution, this.options.gates ?? {}),
+        );
+        return assessment;
       },
     };
   }

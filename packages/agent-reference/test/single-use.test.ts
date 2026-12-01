@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { LocalSingleUseRegister } from "../src/mechanisms/single-use.js";
@@ -138,6 +139,48 @@ it("refuses withdrawn items, forged actors and expired reservations", async () =
     reason: "bad-signature",
   });
 });
+it("stops before querying or redeeming at a blocked escrow register", async () => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+  scenario.branches = [];
+  scenario.expect = [];
+  const register = required(scenario.parties.find(({ id }) => id === "escrow")).identity;
+  const requests = vi.spyOn(LocalSingleUseRegister.prototype, "request");
+  try {
+    const [unblocked] = await runScenario(profile, scenario, { compare: false });
+    expect(unblocked?.trace).toBeDefined();
+    expect(requests).toHaveBeenCalledTimes(2);
+    requests.mockClear();
+
+    required(scenario.trust.ownLists["owner-agent"]).push({
+      party: register,
+      tasks: [],
+      block: true,
+    });
+    const [blocked] = await runScenario(profile, scenario, { compare: false });
+    expect(blocked?.trace?.events).toContainEqual(
+      expect.objectContaining({
+        check: "evidence",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        refs: expect.arrayContaining([expect.objectContaining({ id: register })]),
+        resolution: expect.objectContaining({
+          question: expect.stringContaining("The escrow register"),
+          path: [
+            expect.objectContaining({
+              kind: "own-list",
+              says: expect.stringContaining("escrow register"),
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(blocked?.actual).toMatchObject({ outcome: "stop", reason: "source-not-authoritative" });
+    expect(requests).not.toHaveBeenCalled();
+  } finally {
+    requests.mockRestore();
+  }
+});
+
 it("checks all escrow conditions, both acceptances, exact effect parameters and current issuer standing", async () => {
   for (const attack of [
     "none",

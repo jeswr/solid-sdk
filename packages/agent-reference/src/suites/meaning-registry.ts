@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** The registry suite interprets one qualified field; the signed payroll claim stays intact. */
 import { z } from "zod";
 import type { JsonObject } from "../core/types.js";
@@ -7,6 +8,7 @@ import type { DocumentResolver } from "../mechanisms/organizations.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
 import type { HandlerReply, OperationHandler } from "../runtime/operations.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 
 export const registryMeaningSchema = z.strictObject({
   policy: mappingPolicySchema,
@@ -22,6 +24,7 @@ async function checkEmployment(
     seenVersions: Map<string, string>;
     resolver: DocumentResolver;
     trust: TrustStore;
+    assessSource?: SourceAssessor;
     at: string;
     verifier: string;
     record: <T extends { type: string }>(record: T) => void;

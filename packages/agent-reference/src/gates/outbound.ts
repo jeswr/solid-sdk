@@ -5,6 +5,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 
 import {
   accessRequests,
@@ -424,7 +425,11 @@ export class OutboundGate {
     return false;
   }
 
-  rejectEffect(intent: ActionIntent, reason: string): readonly CheckVerdict[] {
+  rejectEffect(
+    intent: ActionIntent,
+    reason: string,
+    blocked?: Resolution,
+  ): readonly CheckVerdict[] {
     this.setAction(intent);
     const verdicts: CheckVerdict[] = [];
     this.verdict(
@@ -433,10 +438,32 @@ export class OutboundGate {
       "evidence",
       "fail",
       `The effect is stopped before execution: ${reason}.`,
-      { reason },
+      { reason, ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}) },
     );
     this.decide("stop", "Required effect evidence is unavailable or withdrawn.", reason);
     return verdicts;
+  }
+
+  private refuseBlockedDeliberation(
+    verdicts: CheckVerdict[],
+    subject: string,
+    platform: Iri,
+    at: string,
+  ): boolean {
+    const blocked = this.deps.gate.resolver?.resolveBlock({
+      party: platform,
+      at,
+      question: `May the agent rely on ${this.name(platform)} for term approval?`,
+    });
+    if (!blocked) return false;
+    const caption = "The agent cannot rely on the blocked deliberation platform for term approval.";
+    const reason = "source-not-authoritative";
+    this.verdict(verdicts, subject, "disclosure", "fail", caption, {
+      reason,
+      ...resolutionTrace(blocked, this.deps.gate),
+    });
+    this.decide("stop", caption, reason);
+    return true;
   }
 
   /** Profile key control and trust/representation remain separate checks. */
@@ -1527,6 +1554,7 @@ export class OutboundGate {
       scope.operation === ctx.negotiatedMeaning.operation &&
       scope.action === "distribute"
     ) {
+      const at = this.deps.now();
       const approved =
         negotiatedRequestMatches(
           this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
@@ -1536,8 +1564,17 @@ export class OutboundGate {
           scope.conversation,
           this.deps.identity.party,
           scope.recipient,
-          this.deps.now(),
+          at,
         );
+      if (
+        approved &&
+        this.refuseBlockedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
+      )
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
+        };
       if (!approved && actionApprovalUnavailable)
         return stopForRequiredApproval(actionApprovalUnavailable);
       this.verdict(
@@ -3023,6 +3060,7 @@ export class OutboundGate {
       envelope.messageKind === "accept" &&
       opts.operation === this.deps.gate.negotiatedMeaning.operation
     ) {
+      const at = this.deps.now();
       const approved =
         negotiatedRequestMatches(
           this.deps.offerTerms(String(body.termsDigest ?? "")),
@@ -3032,8 +3070,18 @@ export class OutboundGate {
           envelope.conversationId,
           this.deps.identity.party,
           intent.recipient,
-          this.deps.now(),
+          at,
         );
+      if (
+        approved &&
+        this.refuseBlockedDeliberation(
+          verdicts,
+          digest,
+          this.deps.gate.negotiatedMeaning.platform,
+          at,
+        )
+      )
+        return finish("stop", "source-not-authoritative");
       this.verdict(
         verdicts,
         digest,
