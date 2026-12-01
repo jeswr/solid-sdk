@@ -169,7 +169,7 @@
     "test": "pnpm -w exec vitest run --root packages/agent-channels --coverage"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.10"
+    "@vitest/coverage-v8": "^4.1.11"
   },
   "dependencies": {
     "@jeswr/agent-model": "workspace:*",
