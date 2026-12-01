@@ -78,7 +78,14 @@ export function isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConf
   return typeof error === "object" && error !== null && conflicts.has(error);
 }
 
-/** Server-side evidence of WAC enforcement: the resource's HEAD carried a well-formed WAC-Allow header (presence only; its contents are never trusted). */
+/**
+ * Server-side evidence of WAC enforcement: storage-client reported a non-null `allow` for the
+ * resource's HEAD. That needs a well-formed WAC-Allow header whose `user` group grants every mode
+ * or a mode `public` lacks; a header showing only the anonymous view (`user` within `public`, as
+ * on a publicly readable resource under reactive authentication) is no evidence. The header's
+ * modes are never trusted as permissions. Missing evidence only ever withholds a WAC
+ * `private: true` verdict; it never hides a non-owner grant.
+ */
 export const hasWacEvidence = (head: Head) => Boolean(head.allow);
 
 /** The one access document a resource advertises, or why none can be used. */

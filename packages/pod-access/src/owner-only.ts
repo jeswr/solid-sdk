@@ -30,8 +30,9 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * The access-control model, when the caller knows it. It wins over unknown or absent
    * `storage.features.accessControl`. If it contradicts discovered features that name the other
    * model, or what the access document (or its link relation) shows, `checkOwnerOnly` throws
-   * {@link OwnerOnlyConflict} instead of choosing a side. WAC additionally needs the resource's
-   * HEAD to carry a `WAC-Allow` header (refusal `no-wac-evidence` otherwise). Use `checkOwnerOnlyAuto`
+   * {@link OwnerOnlyConflict} instead of choosing a side. A WAC `private: true` verdict
+   * additionally needs WAC evidence on the resource's HEAD (see `hasWacEvidence`; refusal
+   * `no-wac-evidence` otherwise); non-owner grants are reported regardless. Use `checkOwnerOnlyAuto`
    * to have the model and dialect determined from the pod itself.
    */
   accessModel?: "wac" | "acp" | undefined;
@@ -199,6 +200,7 @@ async function inspect(
       return done(refused("unknown"));
     const reasons: OwnerOnlyReason[] = [];
     let container = false;
+    let evidence = false;
     let current: string | undefined = url;
     for (let depth = 0; current !== undefined && depth < 64; depth++) {
       const head = await storage.head(current, { revalidate: true });
@@ -210,7 +212,10 @@ async function inspect(
         !(head.links.get("type") ?? []).some((link) => link.target === PIM_STORAGE)
       )
         return done(refused("not-storage-root"));
-      if (current === url) container = head.kind === "container";
+      if (current === url) {
+        container = head.kind === "container";
+        evidence = hasWacEvidence(head);
+      }
       const found = locate(head, storage, root);
       if ("problem" in found) return done(refused("unknown"));
       // A resource that advertises an ACP access-control relation is not a WAC resource. With
@@ -219,10 +224,6 @@ async function inspect(
         if (explicitModel) throw ownerOnlyConflict("model", "wac", "acp");
         return done(refused("unknown"));
       }
-      // Positive server evidence that WAC is enforced: a document's vocabulary only shows what
-      // someone wrote, and an ACP server advertises its ACRs with rel="acl" as well.
-      if (model === "wac" && current === url && !hasWacEvidence(head))
-        return done(refused("no-wac-evidence"));
       // Only a revalidated WAC HEAD 404 establishes absence and permits inheritance.
       // An unreadable ACL, or any missing ACP ACR, never establishes private access.
       const document = await loadAccessDocument(storage, found.endpoint);
@@ -270,7 +271,13 @@ async function inspect(
         }
       }
       if (reasons.length) return done({ private: false, reasons }, endpoint);
-      if (model === "wac") return done({ private: true }, endpoint);
+      // Proving privacy under WAC needs positive server evidence that WAC is enforced: a
+      // document's vocabulary only shows what someone wrote, and an ACP server advertises its
+      // ACRs with rel="acl" as well. The gate blocks only this verdict. Non-owner grants above
+      // are reported either way, so a public resource whose WAC-Allow shows only the anonymous
+      // view (storage-client then reports no `allow`) still reads as exposed, never undecided.
+      if (model === "wac")
+        return evidence ? done({ private: true }, endpoint) : done(refused("no-wac-evidence"));
       if (current === root) return done({ private: true }, evaluated[0]);
       current = parent(current, root);
     }
@@ -330,11 +337,26 @@ export async function checkOwnerOnlyAuto(
   options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
 ): Promise<OwnerOnlyAutoResult> {
   const detected = await detectAccessControl(options);
-  if (detected.model === "undecided") return { ...refused("undecided"), detected, evaluated: [] };
+  const reported = ({ result, decidedBy, evaluated }: Inspection): OwnerOnlyAutoResult => ({
+    ...result,
+    detected,
+    ...(decidedBy === undefined ? {} : { decidedBy }),
+    evaluated,
+  });
+  if (detected.model === "undecided") {
+    // A WAC-shaped document without WAC evidence cannot prove privacy, but the non-owner grants
+    // it shows are still reported (fail closed: an exposure never reads as undecided).
+    if (detected.reason === "no-wac-evidence") {
+      const inspection = await inspect(options, "wac", undefined, false);
+      const { result } = inspection;
+      if (!result.private && result.reasons.some((entry) => entry.reason === "non-owner"))
+        return reported(inspection);
+    }
+    return { ...refused("undecided"), detected, evaluated: [] };
+  }
   const dialect = detected.model === "acp" ? detected.dialect : undefined;
   try {
-    const { result, decidedBy, evaluated } = await inspect(options, detected.model, dialect, true);
-    return { ...result, detected, ...(decidedBy === undefined ? {} : { decidedBy }), evaluated };
+    return reported(await inspect(options, detected.model, dialect, true));
   } catch {
     // inspect throws only OwnerOnlyConflictError: the document changed after detection.
     return { ...refused("unknown"), detected, evaluated: [] };

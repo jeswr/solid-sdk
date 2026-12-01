@@ -123,13 +123,18 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   read from features.
 - **WAC needs server evidence.** A document's vocabulary only shows what someone wrote: an ACP
   server (CSS-ACP) advertises its ACRs with `rel="acl"` too and accepts any RDF there, so a
-  WAC-shaped owner-only document can sit beside a public ACP member policy. WAC (discovered,
-  explicit `accessModel: 'wac'`, and `checkOwnerOnlyAuto`) is therefore only decided when the
-  resource's HEAD carried a well-formed `WAC-Allow` header (presence only; its contents are never
-  trusted: under reactive authentication it can describe the anonymous caller). Without it,
-  `detectAccessControl` returns `undecided` / `no-wac-evidence`, `checkOwnerOnlyAuto` refuses
-  (`undecided`), and `checkOwnerOnly` refuses with `no-wac-evidence`. A server that enforces WAC
-  but sends no `WAC-Allow` therefore cannot be shown private.
+  WAC-shaped owner-only document can sit beside a public ACP member policy. A WAC resource
+  (discovered, explicit `accessModel: 'wac'`, and `checkOwnerOnlyAuto`) is therefore only shown
+  private when storage-client reports a non-null `head.allow` for it: a well-formed `WAC-Allow`
+  header whose `user` group grants every mode or a mode `public` lacks. Its modes are never
+  trusted as permissions. A header showing only the anonymous view (`user` within `public`, e.g.
+  `user="read",public="read"` on a publicly readable resource under reactive authentication)
+  is no evidence, and neither is a missing header. Without evidence, `detectAccessControl` returns
+  `undecided` / `no-wac-evidence`, and an owner-only ACL is refused: `checkOwnerOnly` with
+  `no-wac-evidence`, `checkOwnerOnlyAuto` with `undecided`. The ACL is still read, and non-owner
+  grants in it are reported as `non-owner` by both, so a public resource stays exposed (fail
+  closed). A server that enforces WAC but sends no `WAC-Allow` therefore cannot be shown
+  private.
 - **Conflicts are errors.** `checkOwnerOnly` throws (the only thing it throws; all other
   uncertainty is a refusal) an error for which `isOwnerOnlyConflictError` is true, with
   `aspect` (`model` or `dialect`), `explicit` and `shown`, and only for callers that pass
@@ -167,7 +172,8 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   fields and it needs neither `features` nor `acpDialect`. It detects, then runs the same check
   with the detected values as explicit options, and returns `OwnerOnlyResult & { detected,
   decidedBy?, evaluated }`. An undecided detection is `{ private: false, reasons: [{ subject:
-  'unknown', modes: [], reason: 'undecided' }] }`. If the document changes between detection
+  'unknown', modes: [], reason: 'undecided' }] }`, except that a `no-wac-evidence` detection
+  whose ACL shows non-owner grants reports those (`non-owner`) with `decidedBy`/`evaluated`. If the document changes between detection
   and check it refuses (`unknown`) rather than throwing. `decidedBy` (the document that decided the *answer*, unlike
   `detected.accessDocument`, which decided the *model*) is the effective ACL for WAC
   (the resource's own, or the inherited ancestor's), for ACP private the resource's own ACR, and
