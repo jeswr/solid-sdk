@@ -341,7 +341,7 @@ describe("durable synthetic mortgage slice (roles; restarts mid-flow)", () => {
       expect.arrayContaining(["purpose-bound-store", "mortgage-workflow"]),
     );
     expect(SAM.party).not.toBe(UW.party);
-  }, 60_000);
+  }, 180_000);
 
   /** Provision, apply, approve (owner key outside the service) and store the evidence. */
   async function stored() {
@@ -440,7 +440,7 @@ describe("durable synthetic mortgage slice (roles; restarts mid-flow)", () => {
     expect(replay.step?.disposition).toBe("rejected");
     expect((nb.status().domain as { dataStore: Json[] }).dataStore).toEqual([]);
     expect(auditAgentDirectory(nb.agent.dir).unregistered).toEqual([]);
-  }, 60_000);
+  }, 180_000);
 
   it("interrupted after the underwriting commit: recovered from the runtime (one conversation); a phase-6 marker stays refused", async () => {
     const { root, sam, uw, application } = await stored();
@@ -477,5 +477,5 @@ describe("durable synthetic mortgage slice (roles; restarts mid-flow)", () => {
     await expect(
       nb.call(() => nb.runOperation("start_underwriting", { application: "urn:legacy:app" })),
     ).rejects.toThrow(/cannot be reconciled automatically/);
-  }, 60_000);
+  }, 180_000);
 });

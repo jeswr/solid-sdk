@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * Helpers shared by the extension scenarios: provision parties/agents with bounded
  * mandates, perform the reviewed introductions, pin issuers and source rules, start
  * runtimes, and produce owner approvals. Every scenario still runs the same runtime.
  */
-import type { OdrlRule } from "@jeswr/solid-odrl";
-import { newUrn, scopedUrn } from "../core/canonical.js";
+import { newUrn } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
+import type { Ids } from "../fixtures/credentials.js";
 import { generateSigningKey, type SigningKey } from "../mechanisms/jws.js";
 import { type OwnerMandate, signApproval } from "../mechanisms/mandate.js";
 import { signStatement, TYP } from "../mechanisms/statements.js";
@@ -27,94 +28,7 @@ import { MemoryLedger } from "../store/ledger.js";
 import { MemoryStateStore } from "../store/state.js";
 import { scenarioPolicyEngine } from "./policy.js";
 
-export type Ids = { owner: Iri; actor: Iri; validFrom: string; validUntil: string };
-
-/**
- * Build a mandate factory from explicit autonomous / with-approval rules. A rule id given as
- * a local label (`"#compare"`) is minted here, where the actor is known, as
- * `scopedUrn("rule", actor, label)` — a relative reference is not a valid rule identifier.
- */
-export function mandateOf(
-  label: string,
-  autonomousRules: OdrlRule[],
-  withApprovalRules: OdrlRule[] = [],
-  prohibitionRules: OdrlRule[] = [],
-  standing: readonly import("../mechanisms/mandate.js").StandingRule[] = [],
-  duties: readonly import("../runtime/duties.js").DutyRule[] = [],
-) {
-  return (ids: Ids): OwnerMandate => {
-    const mint = (rules: OdrlRule[]): OdrlRule[] =>
-      rules.map((r) =>
-        r.id?.startsWith("#") ? { ...r, id: scopedUrn("rule", ids.actor, r.id.slice(1)) } : r,
-      );
-    return build(ids, mint(autonomousRules), mint(withApprovalRules), mint(prohibitionRules));
-  };
-  function build(
-    ids: Ids,
-    autonomous: OdrlRule[],
-    withApproval: OdrlRule[],
-    prohibitions: OdrlRule[],
-  ): OwnerMandate {
-    return {
-      type: "OwnerMandate",
-      id: scopedUrn("mandate", ids.actor, label),
-      version: 1,
-      issuer: ids.owner,
-      subject: ids.actor,
-      validFrom: ids.validFrom,
-      validUntil: ids.validUntil,
-      ...(standing.length ? { standing: [...standing] } : {}),
-      ...(duties.length ? { duties: [...duties] } : {}),
-      autonomous: {
-        id: scopedUrn("policy", ids.actor, `${label}/autonomous`),
-        type: "Set",
-        assigner: ids.owner,
-        assignee: ids.actor,
-        conflict: "prohibit",
-        permissions: autonomous,
-        prohibitions,
-      },
-      withApproval: {
-        id: scopedUrn("policy", ids.actor, `${label}/with-approval`),
-        type: "Set",
-        assigner: ids.owner,
-        assignee: ids.actor,
-        conflict: "prohibit",
-        permissions: withApproval,
-        prohibitions,
-      },
-      note: `Synthetic ${label} mandate (pilot subset).`,
-    };
-  }
-}
-
-/** A permission rule in the pilot subset. */
-export function permit(
-  action: OdrlRule["action"],
-  target: Iri,
-  purposes: readonly Iri[],
-  recipients?: readonly Iri[],
-  id?: string,
-): OdrlRule {
-  return {
-    ...(id ? { id } : {}),
-    type: "permission",
-    action,
-    target,
-    constraints: [
-      { leftOperand: "purpose", operator: "isAnyOf", rightOperand: [...purposes] },
-      ...(recipients
-        ? [
-            {
-              leftOperand: "recipient" as const,
-              operator: "isAnyOf" as const,
-              rightOperand: [...recipients],
-            },
-          ]
-        : []),
-    ],
-  };
-}
+export { type Ids, mandateOf, permit, signClaim } from "../fixtures/credentials.js";
 
 /** Options for reproducible runs: fixed keys and deterministic identifiers. */
 export interface CastOptions {
@@ -220,6 +134,7 @@ export class Cast {
       | "gates"
       | "core"
       | "conformance"
+      | "scenarioRuns"
       | "disclosureChecks"
       | "sourceKey"
       | "organizationMandateJws"
@@ -296,8 +211,4 @@ export async function craftSigned(
 
 export async function newIssuer(): Promise<SigningKey> {
   return (await generateSigningKey("EdDSA")).key;
-}
-
-export function signClaim(key: SigningKey, statement: object): Promise<string> {
-  return signStatement(key, TYP.statement, statement);
 }

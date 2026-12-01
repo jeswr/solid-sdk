@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +19,7 @@ import {
   createMemoryPod,
   fileImport,
   memoryFile,
+  ownerOnlyFixtureChecks,
   TEST_POD_ROOT,
   TEST_PROFILE_DOC,
   TEST_WEBID,
@@ -179,6 +179,7 @@ describe("Takeout shared reconciliation budget", () => {
     );
     const pod = createMemoryPod();
     const writer = createFetchPodWriter({
+      ...ownerOnlyFixtureChecks,
       adapterId: googleTakeoutFileAdapter.metadata.id,
       webId: TEST_WEBID,
       profileDocumentUrl: TEST_PROFILE_DOC,
@@ -552,11 +553,11 @@ describe("Takeout untrusted paths and classification", () => {
   it("escapes every Drive segment and never fetches file URLs", async () => {
     const ctx = context();
     await googleTakeoutFileAdapter.importFile(
-      zipFile({ "Takeout/Drive/a?/#https:%2f.txt": "https://untrusted.example" }),
+      zipFile({ "Takeout/Drive/a?/#https:%20.txt": "https://untrusted.example" }),
       ctx,
     );
     expect(ctx.writeBinary).toHaveBeenCalledWith(
-      expect.objectContaining({ slug: "drive/takeout/a~3F/~23https~3A~252f.txt" }),
+      expect.objectContaining({ slug: "drive/takeout/a~3F/~23https~3A~2520.txt" }),
     );
     expect(ctx.docs.size).toBe(1);
   });
@@ -570,6 +571,19 @@ describe("Takeout untrusted paths and classification", () => {
       skipped: 1,
       unsupported: ["(invalid path): unsafe-entry-path"],
     });
+  });
+  it("reports safe ZIP names outside the Takeout root without dispatching them", async () => {
+    const ctx = context();
+    const report = await googleTakeoutFileAdapter.importFile(
+      zipFile({ "outside.txt": "ignored" }),
+      ctx,
+    );
+    expect(report).toMatchObject({
+      skipped: 1,
+      unsupported: ["(invalid path): unsafe-entry-path"],
+    });
+    expect(ctx.writeBinary).not.toHaveBeenCalled();
+    expect(ctx.docs.size).toBe(0);
   });
 });
 

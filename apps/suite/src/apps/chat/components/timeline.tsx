@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
 import {
@@ -31,7 +32,10 @@ import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
 import { useProfile } from "./chat-app";
 import { MessageText } from "./message-text";
 
-type TimelineMessage = Message & { status?: "sending" | "failed" | undefined };
+type TimelineMessage = Message & {
+  status?: "sending" | "failed" | undefined;
+  unsaved?: true | undefined;
+};
 const REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👀"];
 function ReactionChoices({ react }: { react: (emoji: string) => void }) {
   return REACTION_EMOJI.map((emoji) => (
@@ -62,6 +66,7 @@ function MessageArticle({
   retry,
   discard,
   canRewrite,
+  canModerate = false,
   highlighted,
 }: {
   url: string;
@@ -75,6 +80,7 @@ function MessageArticle({
   retry: (id: string) => void;
   discard: (id: string) => void;
   canRewrite: boolean;
+  canModerate?: boolean;
   highlighted: boolean;
 }) {
   const { session } = useChat();
@@ -172,7 +178,11 @@ function MessageArticle({
         {message.status === "sending" && <p className="chat-delivery">Sending…</p>}
         {message.status === "failed" && (
           <div className="chat-send-failure" role="status">
-            <span>Couldn't send message.</span>
+            <span>
+              {message.unsaved
+                ? "Couldn't send message. It wasn't saved for offline sending."
+                : "Couldn't send message."}
+            </span>
             <Button size="sm" variant="outline" onClick={() => retry(message.id)}>
               Retry
             </Button>
@@ -233,6 +243,11 @@ function MessageArticle({
                   <DropdownMenuItem onSelect={() => onDelete(message)}>Delete</DropdownMenuItem>
                 </>
               )}
+              {message.author !== session.webId && canModerate && (
+                <DropdownMenuItem onSelect={() => onDelete(message)}>
+                  Remove message
+                </DropdownMenuItem>
+              )}
               {!canRewrite && (
                 <DropdownMenuLabel className="chat-hint">
                   Editing needs write access to this room
@@ -273,6 +288,7 @@ export function Timeline({
   retry,
   discard,
   canRewrite,
+  canModerate = false,
   onRendered,
 }: {
   url: string;
@@ -289,6 +305,7 @@ export function Timeline({
   retry: (id: string) => void;
   discard: (id: string) => void;
   canRewrite: boolean;
+  canModerate?: boolean;
   onRendered?: (at: number) => void;
 }) {
   const { session } = useChat();
@@ -585,6 +602,7 @@ export function Timeline({
               retry={retry}
               discard={discard}
               canRewrite={canRewrite}
+              canModerate={canModerate}
             />
           </div>
         ))}

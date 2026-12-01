@@ -77,8 +77,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:a3ecb6aaf5be79394bdae66b49bc1bf8a129ae0e7a2131f77a35dffce56ae47d"
   },
   "standIns": [
     {
@@ -252,7 +253,7 @@
       "caption": "The employee’s bank's salary account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cb8f58017c2ec90a2ab53b06f129382f04dd4ee22109ba0f474a049ac0e87580"
+        "sha-256:e72ef49d8a32d45592fe6efcc0f0830a894f5a1b8b6c252594235d5d7d22a83c"
       ]
     },
     {
@@ -548,7 +549,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d6baf5d0cea5403063beb2afb8884e65efbe93b5fabee9d54fb321fe185e0eb7"
+        "sha-256:d49f8e3d10c114b97988a35f0f096b2aed947b7a3653b9fc0473468e84a5ad25"
       ]
     },
     {
@@ -966,7 +967,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0bc8a5aa8a6935881ed745973ce01947e85223736672f8aefd4b633c29222401"
+        "sha-256:c2fe5041566283ceced9820771dd89a9ade3fd1ba37d749662b9ca9e4ccae47d"
       ]
     },
     {
@@ -1301,7 +1302,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:749f50acd11711d9c0fad0399aec0c794fc35257c057bfe5fd7d9c18e9fdc4e8"
+        "sha-256:231d6c8cac150c4c3e0c73658f97c380f3bba4014e47af44d0d87f14fc9b725a"
       ]
     },
     {
@@ -1792,7 +1793,7 @@
       "caption": "The message is refused (representation-missing: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:44531f637e04d0ec978ebbbfbe034fa59f751e242381d57049068ea06e7c91bc"
+        "sha-256:db79abea92f7161b19c2720d065b9d2946b890dffd01c9608db4b5880108b1ec"
       ]
     },
     {
@@ -2025,7 +2026,7 @@
       "caption": "The refuse message goes to The employee’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:04ed210dcfcde659c4b4bdb34ddfc167a6047c8963295c5360ad085e13bf88c6"
+        "sha-256:19e6f086847da9b28bcc850721a858fcce0fabd90708793d760f7727fb75bb98"
       ]
     },
     {
@@ -2233,7 +2234,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 3,
       "linked": [
-        "sha-256:9bba4703555fe976817f739c24723d313752a456385deb622ae27ae8b0034e26"
+        "sha-256:08d26e23477dabab1a9b11ce0b4466e2820a0ffee98253526b9756fbe6283247"
       ]
     }
   ],

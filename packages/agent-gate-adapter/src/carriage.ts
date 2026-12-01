@@ -1,0 +1,156 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
+import { envelopeJson, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
+import { DirectBus } from "@jeswr/agent-reference/bindings/direct";
+import {
+  type ChannelToken,
+  MCP_BINDING,
+  mcpRequest,
+  readMcpDiscovery,
+  readMcpToolList,
+} from "@jeswr/agent-reference/bindings/mcp";
+import { digestBytes } from "@jeswr/agent-reference/core/canonical";
+import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
+import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
+import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
+import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
+import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
+import type { Carriage, Delivery } from "./adapter.js";
+import { object } from "./files.js";
+
+export const DIRECT_BINDING = "direct-local/0.1";
+
+export function directCarriage(peer: AgentRuntime): Carriage {
+  return async (runtime, out) => {
+    if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
+    const replies: Delivery[] = [];
+    const bus = new DirectBus().register(runtime, peer).send(runtime, [out]);
+    await bus.run(({ from, out: reply }) => {
+      if (from !== peer) return;
+      // The host must supply its admission receipt when it receives a peer reply.
+      replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+      return "drop";
+    });
+    return replies;
+  };
+}
+
+export function endpointOf(value: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.hash || url.href !== value)
+    throw new Error("Expected a canonical HTTPS endpoint");
+  return url;
+}
+
+const maxReply = 8 * 1024 * 1024;
+type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
+
+const guardedFetch = createNodeGuardedFetch({
+  maxBytes: maxReply,
+  timeoutMs: 8_000,
+  allowedContentTypes: ["application/json"],
+});
+
+const exchangeHttp: Exchange = async (endpoint, request) => {
+  const response = await guardedFetch(endpoint.href, {
+    method: request.method,
+    headers: request.headers,
+    body: Buffer.from(request.body),
+    redirect: "error",
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Peer did not return a JSON response");
+  }
+  const headers: Record<string, string> = {};
+  for (const name of ["Content-Type", "A2A-Version", "A2A-Extensions"]) {
+    const value = response.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  return {
+    method: request.method,
+    path: request.path,
+    headers,
+    body: new Uint8Array(await response.arrayBuffer()),
+  };
+};
+
+export function peerCarriage(
+  route: { actor: string; endpoint: string } & (
+    | { kind: "mcp"; token: ChannelToken }
+    | { kind: "a2a" }
+  ),
+  exchange: Exchange = exchangeHttp,
+): Carriage {
+  const { actor } = route;
+  const endpoint = endpointOf(route.endpoint);
+  const path = endpoint.pathname + endpoint.search;
+  if (
+    route.kind === "mcp" &&
+    (route.token.resource !== endpoint.href ||
+      typeof route.token.issuer !== "string" ||
+      typeof route.token.value !== "string" ||
+      !route.token.value ||
+      /[^\x21-\x7e]/.test(route.token.value))
+  )
+    throw new Error("Invalid channel credential for pinned resource");
+  const binding = route.kind === "mcp" ? MCP_BINDING : A2A_BINDING;
+  let discovered = false;
+
+  async function request(frame: HttpExchange, id: string): Promise<HttpExchange> {
+    const reply = await exchange(endpoint, frame);
+    if (reply.body.length > maxReply) throw new Error("Peer response exceeds limit");
+    const result = envelopeJson(reply.body);
+    if (!object(result) || result.jsonrpc !== "2.0" || result.id !== id)
+      throw new Error("Peer response does not correlate to the request");
+    return reply;
+  }
+
+  return async (runtime, out) => {
+    if (out.toActor !== actor || !out.endpoints.includes(endpoint.href))
+      throw new Error("No pinned route for recipient");
+    const id = out.id;
+    const bytes = carriageBytes(out.wire);
+    const replies: Delivery[] = [];
+    const result = await runtime.transmit(
+      {
+        messageId: id,
+        binding,
+        externalId: endpoint.href,
+        wireDigest: wireDigest(out.wire),
+      },
+      {
+        async send() {
+          if (route.kind === "mcp" && !discovered) {
+            for (const method of ["server/discover", "tools/list"] as const) {
+              const frame = mcpRequest(method, method, path, route.token, endpoint.href);
+              const body = envelopeJson((await request(frame, method)).body);
+              if (method === "server/discover") readMcpDiscovery(body);
+              else readMcpToolList(body);
+            }
+            discovered = true;
+          }
+          const frame =
+            route.kind === "mcp"
+              ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
+              : a2aRequest(bytes, id, path);
+          const reply = await request(frame, id);
+          // Capture only an in-time transport reply. Runtime.receive owns the binding
+          // decoder and gate checks. Peer text and credentials never cross the stdio API.
+          replies.push({
+            binding,
+            input: {
+              carriage: route.kind === "mcp" ? "mcp-result" : "a2a-result",
+              frame: reply,
+              ...(route.kind === "mcp" ? { token: route.token } : {}),
+            } satisfies CarriageDelivery,
+          });
+          return { outcome: "accepted", providerRef: digestBytes(id) };
+        },
+      },
+    );
+    if (result.status !== "sent" && result.status !== "duplicate")
+      throw new Error("Peer transmission did not complete");
+    return replies;
+  };
+}

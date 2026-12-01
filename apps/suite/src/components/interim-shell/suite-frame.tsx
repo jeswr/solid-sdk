@@ -14,6 +14,7 @@
 import {
   AppGlyph,
   type AppSlug,
+  BottomTabBar,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -153,16 +154,25 @@ export function SuiteFrame({
   return (
     <div className="ish-frame" data-app={app} data-has-details={details ? "" : undefined}>
       <Rail app={app} apps={apps} />
-      <aside
-        className="ish-sidebar"
-        aria-label={`${appRegistry.find((a) => a.slug === app)?.name} navigation`}
-      >
-        {sidebar}
-      </aside>
+      {sidebar ? (
+        <aside
+          className="ish-sidebar"
+          aria-label={`${appRegistry.find((a) => a.slug === app)?.name} navigation`}
+        >
+          {sidebar}
+        </aside>
+      ) : null}
       <Sheet open={drawer} onOpenChange={setDrawer}>
         <SheetContent
           side="left"
           className="ish-drawer"
+          // A link to the current path with a different query changes no pathname, so close on any
+          // followed link. Next's Link prevents the native default for client navigation, so that
+          // flag cannot tell us whether the link was followed; modified clicks open a new tab instead.
+          onClick={(event) => {
+            const link = (event.target as Element).closest("a[href]");
+            if (link && !event.metaKey && !event.ctrlKey && !event.shiftKey) setDrawer(false);
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             navigationTrigger.current?.focus();
@@ -174,15 +184,17 @@ export function SuiteFrame({
         </SheetContent>
       </Sheet>
       <header className="ish-topbar">
-        <button
-          type="button"
-          className="ish-menu-button"
-          ref={navigationTrigger}
-          aria-label="Open navigation"
-          onClick={() => setDrawer(true)}
-        >
-          <Menu aria-hidden="true" size={20} strokeWidth={1.75} />
-        </button>
+        {sidebar ? (
+          <button
+            type="button"
+            className="ish-menu-button"
+            ref={navigationTrigger}
+            aria-label="Open navigation"
+            onClick={() => setDrawer(true)}
+          >
+            <Menu aria-hidden="true" size={20} strokeWidth={1.75} />
+          </button>
+        ) : null}
         <div className="ish-context">{context}</div>
         {search ? <SearchBox search={search} /> : <div className="ish-spacer" />}
         <div className="ish-actions">
@@ -222,14 +234,7 @@ export function SuiteFrame({
           </SheetContent>
         </Sheet>
       ) : null}
-      <nav className="ish-tabbar" aria-label="Apps">
-        {apps.map(({ slug: id, name: label, basePath: href }) => (
-          <Link key={id} href={href} aria-current={id === app ? "page" : undefined}>
-            <AppGlyph app={id} />
-            <span>{label}</span>
-          </Link>
-        ))}
-      </nav>
+      <BottomTabBar currentApp={app} apps={apps} showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS} />
       <WalkthroughDock />
     </div>
   );

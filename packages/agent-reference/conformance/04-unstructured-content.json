@@ -1,0 +1,52 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35); AUTHORED-BY Claude Opus 5.5 (Brief 60-35b); AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)",
+  "schema": "agent-conformance/0.1",
+  "document": "04-unstructured-content.md",
+  "requirements": [
+    {
+      "id": "UNS-1",
+      "status": "partly",
+      "code": [
+        "src/runtime/agent.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/gates/quality.ts",
+        "src/model/store/memory.ts",
+        "src/wire/attachments.ts"
+      ],
+      "tests": [
+        "test/prose-reply.test.ts",
+        "test/content-parts.test.ts",
+        "test/outbound-content-binding.test.ts"
+      ],
+      "traces": [],
+      "reasons": [
+        "evidence-invalid",
+        "structured-form-required",
+        "stale-data",
+        "method-not-accepted",
+        "missing-context",
+        "malformed",
+        "source-not-authoritative",
+        "source-unknown",
+        "lookup-failed",
+        "status-withdrawn",
+        "purpose-not-permitted",
+        "excessive-scope",
+        "not-authorised",
+        "prohibited"
+      ],
+      "note": "The runtime-authored prose exemption has signed round-trip coverage, and an authored part whose digest equals a whole content part the agent holds (bound by a statement or kept in task memory) is refused; excerpts and paraphrases are not detected. Relayed content requires an attached, verified credential for the exact admitted statement and intact bytes. Release runs under one purpose shared by the signed body and both gates, and refuses a plan and intent that disagree. It rechecks reliance fitness, source and organisation status, derived inputs, a matching admission scope (purpose and task, one per real admission, no wildcard), and the distribution terms for the actual recipient and purpose. Fitness, attachment and distribution terms (at the current time) are rechecked after preparation and after every wait; relayed content is announced (go decision, approval consumption, carriage event) only after the last recheck, and a late refusal undoes the staged release. Relayed content never travels with a pod access request. The authored exemption lacks published trace coverage."
+    },
+    {
+      "id": "UNS-13a",
+      "status": "partly",
+      "code": ["src/profile/content.ts", "src/runtime/agent.ts", "src/gates/outbound.ts"],
+      "tests": ["test/prose-reply.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Tests cover operation opt-in, signed text carriage, exact-document disclosure approval and receiver classification; combined action and document approval and a published trace remain outstanding.",
+      "bead": "sst-ans.116"
+    }
+  ]
+}

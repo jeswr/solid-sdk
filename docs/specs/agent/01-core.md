@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
 # Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
@@ -176,6 +177,14 @@ treats them.
   derivation is assured (DER-7).
 - **CORE-M-10.** A message sent by an agent MUST say that it was sent by an automated agent,
   and for whom, in the signed header and in any copy meant for a person to read.
+- **CORE-M-11.** A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in
+  `inReplyTo` and identify the outstanding request and its basis in the body. The message and
+  request MUST belong to the same conversation as the delivery. An answered request can receive
+  a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
+  challenge. Binding structured deliveries is tracked in sst-ans.119.
+- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
+  the recipient sent in the same conversation. If the reference fails this check, the recipient
+  MUST reject the notice as `protocol-violation` and leave the conversation unchanged.
 
 ## 5. The checks
 
@@ -358,11 +367,15 @@ tool, changing who can read something, making a payment, accepting an offer.
   sent, including items derived from data received from others, and MUST attach to the
   outgoing message terms at least as strict as those the sender is itself bound by.
 - **CORE-OUT-6.** An agent MUST enforce limits on spend, on the rate of actions and on the
-  number of steps in one task. Loops of asking for more MUST be bounded.
+  number of steps in one task. Loops of asking for more MUST be bounded. If the mandate
+  allows a task-budget exception for a payment, the signed approval MUST cover the task and
+  the current step limit, action limit and action-window duration.
 - **CORE-OUT-7.** When an action needs the principal's approval, the request shown to the
   principal MUST be produced by the checking code from the action and the rule that requires
   approval. It MUST NOT be text written by the core. The approval MUST be bound to the exact
-  action by digest, MUST expire, and MUST be usable once.
+  action by digest, MUST expire, and MUST be usable once. A payment approval request that
+  includes a task-budget exception MUST state that the exception covers this exact payment
+  once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
   presented. The agent then asks the principal to approve in that form, as an ordinary
   request for approval.
@@ -511,6 +524,9 @@ come from a domain profile.
 - **CORE-L-13.** An agent MUST have a signed statement of what it runs: its configurations,
   the tools its core can call, and the model or program that is its core. Record entries
   MUST name the statement in force. A tool that is not in the statement MUST NOT be callable.
+  An entry that names a statement shows which statement its writer attributed the entry to.
+  It does not show that the statement was signed or is true; the accountability layer says
+  what a reader of the record may conclude (AC-10 to AC-16).
 
 ## 9. Reason codes
 

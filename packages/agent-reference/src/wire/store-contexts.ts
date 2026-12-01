@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 import type { DocumentLoader } from "@jeswr/fetch-rdf";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
+import { packageText } from "../platform/index.js";
 import {
   bundledContext,
   DocumentError,
@@ -15,7 +15,7 @@ export const STORE_CONTEXT_SHA256 =
   "3765c7117bc234e2d391ea900e85403f350488a13a11f5d5482e8b31b2a2705e";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
-  "0a095d1e86357ff134a0bb62187668951a7487efaaf8ecba71deaea91c6d9290";
+  "7eea9b6598187f01e97ed11c35d6dc5f4dd145c9cc908e580a48bd6ace006569";
 
 let storeContext: Record<string, unknown> | undefined;
 let scenario: Record<string, unknown> | undefined;
@@ -23,7 +23,7 @@ let scenario: Record<string, unknown> | undefined;
 export function scenarioContext(iri: string): Record<string, unknown> {
   if (iri === SCENARIO_CONTEXT) {
     scenario ??= readPinnedContext(
-      readFileSync(new URL("../../vocab/context/scenario-v1.jsonld", import.meta.url), "utf8"),
+      packageText("vocab/context/scenario-v1.jsonld"),
       SCENARIO_CONTEXT_SHA256,
     );
     return structuredClone(scenario);
@@ -49,7 +49,7 @@ export const storeDocumentLoader: DocumentLoader = {
   async load(iri) {
     if (iri === STORE_CONTEXT) {
       storeContext ??= readPinnedContext(
-        readFileSync(new URL("../../vocab/context/store-v1.jsonld", import.meta.url), "utf8"),
+        packageText("vocab/context/store-v1.jsonld"),
         STORE_CONTEXT_SHA256,
       );
       return structuredClone(storeContext);

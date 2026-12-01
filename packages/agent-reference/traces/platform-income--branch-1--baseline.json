@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "schema": "agent-trace/0.1",
   "useCase": "platform-income",
   "path": {
@@ -159,8 +159,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
+    "commit": "46720ce706574879dbf1ae431833c35104b9ee5b",
     "core": "scripted",
+    "statement": "sha-256:40346487dd709935c73078f73ea32b9915b81fdd46db9008bbe7afd4ce19f9a4",
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
     "packageCommit": "61989f5",
@@ -363,7 +364,7 @@
       "caption": "The self-employed worker's income platform list statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1ef066a6eb3d19e83fb76ec909b4adaff61e739add9dc719075765626ee84f73"
+        "sha-256:3098cc1a2f08f37fd528fdaf2e7a7eefc39aa125b28d1b09bdeef52a58a638d5"
       ]
     }
   ],

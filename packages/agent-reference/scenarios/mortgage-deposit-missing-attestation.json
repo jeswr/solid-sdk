@@ -1,0 +1,2529 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "schema": "agent-scenario/0.2",
+  "id": "mortgage-deposit-missing-attestation",
+  "useCase": "mortgage",
+  "title": "The lender refuses a deposit total with a missing attestation",
+  "profile": "mortgage",
+  "profileChange": {
+    "claims": [
+      {
+        "kind": "deposit.total",
+        "sources": [],
+        "methods": ["derived"],
+        "maxAgeDays": 30
+      },
+      {
+        "kind": "income.*",
+        "sources": [],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 92
+      },
+      {
+        "kind": "deposit.*",
+        "sources": [],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 31
+      },
+      {
+        "kind": "mortgage.decision-in-principle",
+        "sources": ["https://northbank.example/#org"],
+        "methods": ["decided-by-authority"],
+        "maxAgeDays": 30
+      },
+      {
+        "kind": "mortgage.product",
+        "sources": ["https://northbank.example/#org", "https://harbourbank.example/#org"],
+        "methods": ["published-by-lender"],
+        "maxAgeDays": 31
+      },
+      {
+        "kind": "identity.*",
+        "sources": [],
+        "methods": ["certified-face-check"],
+        "maxAgeDays": 1
+      },
+      {
+        "kind": "joint.message",
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org",
+          "https://northbank.example/#org",
+          "https://northbank.example/#deposit-computation"
+        ],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 30
+      },
+      {
+        "kind": "joint.keys",
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org",
+          "https://northbank.example/#org",
+          "https://northbank.example/#deposit-computation"
+        ],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 30
+      },
+      {
+        "kind": "joint.count",
+        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 30
+      },
+      {
+        "kind": "joint.sum",
+        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 30
+      },
+      {
+        "kind": "joint.input-attestation",
+        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 31
+      },
+      {
+        "kind": "deposit.balance",
+        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 31
+      },
+      {
+        "kind": "accounts.complete",
+        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
+        "methods": ["recorded-by-authority"],
+        "maxAgeDays": 31
+      }
+    ],
+    "purposes": {
+      "urn:purpose:mortgage:deposit": {
+        "claims": [
+          "joint.message",
+          "joint.keys",
+          "joint.count",
+          "joint.sum",
+          "deposit.total",
+          "joint.input-attestation",
+          "deposit.balance",
+          "accounts.complete"
+        ]
+      }
+    },
+    "rules": {
+      "urn:rule:mortgage:deposit-total": {
+        "template": "sum",
+        "params": {
+          "input": "joint.sum",
+          "field": "value",
+          "completeness": "joint.roster-complete",
+          "period": {
+            "start": "2026-11-13",
+            "end": "2026-11-13"
+          }
+        },
+        "output": "deposit.total",
+        "inputsFrom": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
+        "assurances": ["joint"]
+      }
+    },
+    "operations": {
+      "urn:op:joint:open": {
+        "version": "0.1",
+        "label": "Exchange a signed deposit computation message",
+        "pattern": "invoke",
+        "access": "represented",
+        "purposes": ["urn:purpose:mortgage:deposit"],
+        "requiresRepresentation": true
+      },
+      "urn:op:joint:contribute": {
+        "version": "0.1",
+        "label": "Exchange a signed deposit computation message",
+        "pattern": "invoke",
+        "access": "represented",
+        "purposes": ["urn:purpose:mortgage:deposit"],
+        "requiresRepresentation": true
+      },
+      "urn:op:joint:partial": {
+        "version": "0.1",
+        "label": "Exchange a signed deposit computation message",
+        "pattern": "invoke",
+        "access": "represented",
+        "purposes": ["urn:purpose:mortgage:deposit"],
+        "requiresRepresentation": true
+      },
+      "urn:op:joint:outcome": {
+        "version": "0.1",
+        "label": "Exchange a signed deposit computation message",
+        "pattern": "invoke",
+        "access": "represented",
+        "purposes": ["urn:purpose:mortgage:deposit"],
+        "requiresRepresentation": true
+      }
+    },
+    "acceptedJoint": [
+      {
+        "rule": "urn:rule:mortgage:deposit-total",
+        "method": "sparq-aggregate/1",
+        "minimumContributors": 2,
+        "purposes": ["urn:purpose:mortgage:deposit"],
+        "item": "deposit.balance",
+        "completeness": "accounts.complete"
+      }
+    ],
+    "vocabulary": {
+      "input.items.*": {
+        "type": "identifier"
+      }
+    }
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "identity": "https://sam.example/#me",
+      "name": "Sam, the fictional applicant",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "north",
+      "identity": "https://northbank.example/#org",
+      "name": "The fictional lender",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "north-agent",
+      "identity": "https://northbank.example/agents/intake#agent",
+      "actor": "https://northbank.example/agents/intake#agent",
+      "name": "The fictional lender’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "north",
+      "operator": "https://northbank.example/#org"
+    },
+    {
+      "id": "harbour",
+      "identity": "https://harbourbank.example/#org",
+      "name": "Harbour Bank, Sam’s fictional bank",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "harbour-agent",
+      "identity": "https://harbourbank.example/agents/statements#agent",
+      "actor": "https://harbourbank.example/agents/statements#agent",
+      "operator": "https://harbourbank.example/#org",
+      "name": "Harbour Bank’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "harbour"
+    },
+    {
+      "id": "lantern",
+      "identity": "https://lanternbank.example/#org",
+      "name": "Lantern Bank, Sam’s second fictional bank",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "lantern-agent",
+      "identity": "https://lanternbank.example/agents/statements#agent",
+      "actor": "https://lanternbank.example/agents/statements#agent",
+      "actsFor": "lantern",
+      "name": "Lantern Bank’s agent",
+      "role": "agent",
+      "runs": "agent"
+    },
+    {
+      "id": "north-compute",
+      "identity": "https://northbank.example/#deposit-computation",
+      "name": "The lender’s fictional deposit computation desk",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "north-compute-agent",
+      "identity": "https://northbank.example/agents/deposit#agent",
+      "actor": "https://northbank.example/agents/deposit#agent",
+      "actsFor": "north-compute",
+      "name": "The lender’s deposit computation agent",
+      "role": "agent",
+      "runs": "agent"
+    }
+  ],
+  "trust": {
+    "introductions": [
+      ["north-agent", "harbour-agent"],
+      ["north-agent", "lantern-agent"],
+      ["harbour-agent", "lantern-agent"],
+      ["north-agent", "north-compute-agent"],
+      ["harbour-agent", "north-compute-agent"],
+      ["lantern-agent", "north-compute-agent"]
+    ],
+    "ownLists": {
+      "harbour-agent": [
+        {
+          "party": "https://harbourbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://lanternbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#deposit-computation",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        }
+      ],
+      "lantern-agent": [
+        {
+          "party": "https://harbourbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://lanternbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#deposit-computation",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        }
+      ],
+      "north-agent": [
+        {
+          "party": "https://harbourbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://lanternbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#deposit-computation",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        }
+      ],
+      "north-compute-agent": [
+        {
+          "party": "https://harbourbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://lanternbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#org",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        },
+        {
+          "party": "https://northbank.example/#deposit-computation",
+          "tasks": [
+            "urn:op:joint:open",
+            "urn:op:joint:contribute",
+            "urn:op:joint:partial",
+            "urn:op:joint:outcome"
+          ]
+        }
+      ]
+    },
+    "sources": {
+      "harbour-agent": [
+        {
+          "id": "urn:source:harbour-joint",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://harbourbank.example/#org"]
+        },
+        {
+          "id": "urn:source:lantern-joint",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://lanternbank.example/#org"]
+        },
+        {
+          "id": "urn:source:north-joint",
+          "version": "1",
+          "source": "https://northbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#org"]
+        },
+        {
+          "id": "urn:source:harbour-deposit",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.count", "joint.sum"],
+          "subjects": ["https://sam.example/#me"]
+        },
+        {
+          "id": "urn:source:north-compute-joint",
+          "version": "1",
+          "source": "https://northbank.example/#deposit-computation",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#deposit-computation"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        }
+      ],
+      "lantern-agent": [
+        {
+          "id": "urn:source:harbour-joint",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://harbourbank.example/#org"]
+        },
+        {
+          "id": "urn:source:lantern-joint",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://lanternbank.example/#org"]
+        },
+        {
+          "id": "urn:source:north-joint",
+          "version": "1",
+          "source": "https://northbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#org"]
+        },
+        {
+          "id": "urn:source:lantern-deposit",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.count", "joint.sum"],
+          "subjects": ["https://sam.example/#me"]
+        },
+        {
+          "id": "urn:source:north-compute-joint",
+          "version": "1",
+          "source": "https://northbank.example/#deposit-computation",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#deposit-computation"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        }
+      ],
+      "north-agent": [
+        {
+          "id": "urn:source:harbour-joint",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://harbourbank.example/#org"]
+        },
+        {
+          "id": "urn:source:lantern-joint",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://lanternbank.example/#org"]
+        },
+        {
+          "id": "urn:source:north-joint",
+          "version": "1",
+          "source": "https://northbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#org"]
+        },
+        {
+          "id": "urn:source:north-compute-joint",
+          "version": "1",
+          "source": "https://northbank.example/#deposit-computation",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#deposit-computation"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        }
+      ],
+      "north-compute-agent": [
+        {
+          "id": "urn:source:harbour-joint",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://harbourbank.example/#org"]
+        },
+        {
+          "id": "urn:source:lantern-joint",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://lanternbank.example/#org"]
+        },
+        {
+          "id": "urn:source:north-joint",
+          "version": "1",
+          "source": "https://northbank.example/#org",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#org"]
+        },
+        {
+          "id": "urn:source:north-compute-joint",
+          "version": "1",
+          "source": "https://northbank.example/#deposit-computation",
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["https://northbank.example/#deposit-computation"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        },
+        {
+          "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
+          "version": "1",
+          "source": "https://lanternbank.example/#org",
+          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
+          "subjects": ["https://sam.example/#me"]
+        }
+      ]
+    }
+  },
+  "statements": [
+    {
+      "id": "harbour-count",
+      "issuer": "harbour",
+      "subject": "https://sam.example/#me",
+      "kind": "joint.count",
+      "value": {
+        "value": 1,
+        "currency": "GBP"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-13T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:mortgage:harbour-count",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                }
+              ]
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                },
+                {
+                  "leftOperand": "recipient",
+                  "operator": "eq",
+                  "rightOperand": "https://northbank.example/#org"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "harbour-sum",
+      "issuer": "harbour",
+      "subject": "https://sam.example/#me",
+      "kind": "joint.sum",
+      "value": {
+        "value": 24763,
+        "currency": "GBP"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-13T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:mortgage:harbour-sum",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                }
+              ]
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                },
+                {
+                  "leftOperand": "recipient",
+                  "operator": "eq",
+                  "rightOperand": "https://northbank.example/#org"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "lantern-count",
+      "issuer": "lantern",
+      "subject": "https://sam.example/#me",
+      "kind": "joint.count",
+      "value": {
+        "value": 1,
+        "currency": "GBP"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-12T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:mortgage:lantern-count",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                }
+              ]
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                },
+                {
+                  "leftOperand": "recipient",
+                  "operator": "eq",
+                  "rightOperand": "https://northbank.example/#org"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "lantern-sum",
+      "issuer": "lantern",
+      "subject": "https://sam.example/#me",
+      "kind": "joint.sum",
+      "value": {
+        "value": 31847,
+        "currency": "GBP"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-12T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:mortgage:lantern-sum",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                }
+              ]
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                },
+                {
+                  "leftOperand": "recipient",
+                  "operator": "eq",
+                  "rightOperand": "https://northbank.example/#org"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "harbour-complete",
+      "issuer": "harbour",
+      "subject": "https://sam.example/#me",
+      "kind": "accounts.complete",
+      "value": {
+        "complete": true,
+        "forClaim": "deposit.balance"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-13T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:mortgage:harbour-sum",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                }
+              ]
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                },
+                {
+                  "leftOperand": "recipient",
+                  "operator": "eq",
+                  "rightOperand": "https://northbank.example/#org"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "lantern-complete",
+      "issuer": "lantern",
+      "subject": "https://sam.example/#me",
+      "kind": "accounts.complete",
+      "value": {
+        "complete": true,
+        "forClaim": "deposit.balance"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-11-12T09:00:00.000Z",
+      "terms": {
+        "policy": {
+          "id": "urn:terms:mortgage:lantern-sum",
+          "permissions": [
+            {
+              "type": "permission",
+              "action": "use",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                }
+              ]
+            },
+            {
+              "type": "permission",
+              "action": "distribute",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "eq",
+                  "rightOperand": "urn:purpose:mortgage:deposit"
+                },
+                {
+                  "leftOperand": "recipient",
+                  "operator": "eq",
+                  "rightOperand": "https://northbank.example/#org"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "mandates": [
+    {
+      "agent": "harbour-agent",
+      "autonomous": [
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:open"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:contribute"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:partial"
+        }
+      ],
+      "withApproval": []
+    },
+    {
+      "agent": "lantern-agent",
+      "autonomous": [
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:open"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:contribute"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:partial"
+        }
+      ],
+      "withApproval": []
+    },
+    {
+      "agent": "north-agent",
+      "autonomous": [
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:open"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:contribute"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:partial"
+        }
+      ],
+      "withApproval": []
+    },
+    {
+      "agent": "north-compute-agent",
+      "autonomous": [
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:open"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:contribute"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:partial"
+        },
+        {
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:joint:outcome"
+        }
+      ],
+      "withApproval": []
+    }
+  ],
+  "script": [
+    {
+      "id": "inputs-harbour-agent",
+      "agent": "harbour-agent",
+      "type": "admit",
+      "statements": ["harbour-count", "harbour-sum", "harbour-complete"],
+      "purpose": "urn:purpose:mortgage:deposit"
+    },
+    {
+      "id": "inputs-lantern-agent",
+      "agent": "lantern-agent",
+      "type": "admit",
+      "statements": ["lantern-count", "lantern-sum", "lantern-complete"],
+      "purpose": "urn:purpose:mortgage:deposit"
+    },
+    {
+      "id": "open-north-agent-to-harbour-agent",
+      "agent": "north-agent",
+      "type": "joint-send",
+      "peer": "harbour-agent",
+      "operation": "open",
+      "payload": {}
+    },
+    {
+      "id": "receive-open-north-agent-to-harbour-agent",
+      "agent": "harbour-agent",
+      "type": "receive",
+      "from": "north-agent"
+    },
+    {
+      "id": "open-north-agent-to-lantern-agent",
+      "agent": "north-agent",
+      "type": "joint-send",
+      "peer": "lantern-agent",
+      "operation": "open",
+      "payload": {}
+    },
+    {
+      "id": "receive-open-north-agent-to-lantern-agent",
+      "agent": "lantern-agent",
+      "type": "receive",
+      "from": "north-agent"
+    },
+    {
+      "id": "open-north-agent-to-north-compute-agent",
+      "agent": "north-agent",
+      "type": "joint-send",
+      "peer": "north-compute-agent",
+      "operation": "open",
+      "payload": {}
+    },
+    {
+      "id": "receive-open-north-agent-to-north-compute-agent",
+      "agent": "north-compute-agent",
+      "type": "receive",
+      "from": "north-agent"
+    },
+    {
+      "id": "contribution-harbour-agent",
+      "agent": "harbour-agent",
+      "type": "joint-action",
+      "action": "contribute"
+    },
+    {
+      "id": "contribute-harbour-agent-to-lantern-agent",
+      "agent": "harbour-agent",
+      "type": "joint-send",
+      "peer": "lantern-agent",
+      "operation": "contribute",
+      "payload": {
+        "contribution": {
+          "$ref": "steps.contribution-harbour-agent.contribution"
+        },
+        "share": {},
+        "attestation": {
+          "$ref": "steps.contribution-harbour-agent.attestation"
+        }
+      }
+    },
+    {
+      "id": "receive-contribute-harbour-agent-to-lantern-agent",
+      "agent": "lantern-agent",
+      "type": "receive",
+      "from": "harbour-agent"
+    },
+    {
+      "id": "contribute-harbour-agent-to-north-compute-agent",
+      "agent": "harbour-agent",
+      "type": "joint-send",
+      "peer": "north-compute-agent",
+      "operation": "contribute",
+      "payload": {
+        "contribution": {
+          "$ref": "steps.contribution-harbour-agent.contribution"
+        },
+        "share": {},
+        "attestation": {
+          "$ref": "steps.contribution-harbour-agent.attestation"
+        }
+      }
+    },
+    {
+      "id": "receive-contribute-harbour-agent-to-north-compute-agent",
+      "agent": "north-compute-agent",
+      "type": "receive",
+      "from": "harbour-agent"
+    },
+    {
+      "id": "contribution-north-compute-agent",
+      "agent": "north-compute-agent",
+      "type": "joint-action",
+      "action": "contribute"
+    },
+    {
+      "id": "contribute-north-compute-agent-to-harbour-agent",
+      "agent": "north-compute-agent",
+      "type": "joint-send",
+      "peer": "harbour-agent",
+      "operation": "contribute",
+      "payload": {
+        "contribution": {
+          "$ref": "steps.contribution-north-compute-agent.contribution"
+        },
+        "share": {}
+      }
+    },
+    {
+      "id": "receive-contribute-north-compute-agent-to-harbour-agent",
+      "agent": "harbour-agent",
+      "type": "receive",
+      "from": "north-compute-agent"
+    },
+    {
+      "id": "contribute-north-compute-agent-to-lantern-agent",
+      "agent": "north-compute-agent",
+      "type": "joint-send",
+      "peer": "lantern-agent",
+      "operation": "contribute",
+      "payload": {
+        "contribution": {
+          "$ref": "steps.contribution-north-compute-agent.contribution"
+        },
+        "share": {}
+      }
+    },
+    {
+      "id": "receive-contribute-north-compute-agent-to-lantern-agent",
+      "agent": "lantern-agent",
+      "type": "receive",
+      "from": "north-compute-agent"
+    },
+    {
+      "id": "check-input-attestations",
+      "agent": "north-compute-agent",
+      "type": "joint-action",
+      "action": "partial"
+    }
+  ],
+  "inject": [],
+  "branches": [],
+  "expect": [
+    {
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "fail",
+      "reason": "derivation-not-verified"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "fail",
+      "reason": "derivation-not-verified"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "fail",
+      "reason": "derivation-not-verified"
+    }
+  ],
+  "stress": ["evidence"],
+  "suites": {
+    "data-access": "aggregate-mpc"
+  },
+  "assurance": "joint",
+  "blocked": [],
+  "result": {
+    "outcome": "stop",
+    "check": "evidence",
+    "reason": "derivation-not-verified"
+  },
+  "requiredMethods": ["sparq-aggregate/1"],
+  "catalogueAssurance": "joint",
+  "recordedAssurance": "joint",
+  "standIns": [
+    {
+      "what": "Research-grade deposit aggregation",
+      "replacedBy": "Fictional local banks and two separately keyed lender agents run the research-grade, unaudited sparq-verifiable-aggregate package. Each bank sends encrypted partials only to the lender’s computation desk. The banks and lender follow this routing and do not collude."
+    }
+  ],
+  "jointSession": {
+    "method": "sparq-aggregate/1",
+    "rule": "urn:rule:mortgage:deposit-total",
+    "requester": "north-agent",
+    "finisher": "north-compute-agent",
+    "purpose": "urn:purpose:mortgage:deposit",
+    "statistic": "sum",
+    "minimumGroup": 2,
+    "minimumContributors": 2,
+    "contributors": ["harbour-agent", "lantern-agent"],
+    "computeOnly": ["north-compute-agent"],
+    "inputs": {
+      "harbour-agent": ["harbour-count", "harbour-sum"],
+      "lantern-agent": ["lantern-count", "lantern-sum"]
+    },
+    "subject": "https://sam.example/#me",
+    "item": "deposit.balance",
+    "notBefore": "2026-11-01T00:00:00.000Z",
+    "completeness": "accounts.complete"
+  },
+  "traceSteps": {
+    "1": "Harbour Bank reads its private inputs for Sam.",
+    "2": "Lantern Bank reads its private inputs for Sam.",
+    "3": "The lender sends the signed session opening with its question, roster and receiver.",
+    "4": "The recipient checks the signed open message.",
+    "5": "The lender sends the signed session opening with its question, roster and receiver.",
+    "6": "The recipient checks the signed open message.",
+    "7": "The lender sends the signed session opening with its question, roster and receiver.",
+    "8": "The recipient checks the signed open message.",
+    "9": "The party signs a committed input for the fixed session.",
+    "10": "The party sends its signed commitment and encrypted shares.",
+    "11": "The recipient checks the signed contribute message.",
+    "12": "The party sends its signed commitment and encrypted shares.",
+    "13": "The recipient checks the signed contribute message.",
+    "14": "The party signs a committed input for the fixed session.",
+    "15": "The party sends its signed commitment and encrypted shares.",
+    "16": "The recipient checks the signed contribute message.",
+    "17": "The party sends its signed commitment and encrypted shares.",
+    "18": "The recipient checks the signed contribute message.",
+    "19": "The lender’s computation desk refuses to continue when Lantern Bank’s attestation is missing."
+  }
+}
