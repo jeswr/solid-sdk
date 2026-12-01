@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
+import { factProvenance } from "../src/gates/common.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
@@ -145,8 +147,7 @@ it("stops transferable origin evidence even when an action has an independent pe
   memory.facts.set("urn:product", {
     id: "urn:product",
     claimType: "mortgage.product",
-    source,
-    authorities: [register],
+    ...factProvenance(source, [register]),
     label: "The unsigned product",
   });
   const gate = new OutboundGate({

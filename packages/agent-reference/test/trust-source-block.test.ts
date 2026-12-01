@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
@@ -5,7 +6,7 @@
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage } from "../src/core/types.js";
-import { type AdmittedFact, GateMemory } from "../src/gates/common.js";
+import { type AdmittedFact, factProvenance, GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -421,8 +422,7 @@ it.each([
   const fact: AdmittedFact = {
     id: item,
     claimType,
-    source: "urn:test:bank",
-    authorities: [],
+    ...factProvenance("urn:test:bank", []),
     label: "The account balance",
     statement: { value: "1234" },
     terms: {

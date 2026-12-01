@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -6,7 +7,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, JsonObject } from "../src/core/types.js";
-import { type GateContext, GateMemory, type ItemTerms } from "../src/gates/common.js";
+import {
+  factProvenance,
+  type GateContext,
+  GateMemory,
+  type ItemTerms,
+} from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { evaluateItemTerms } from "../src/gates/quality.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
@@ -539,8 +545,7 @@ it("checks a message carrying principal data against its declared purpose even w
   memory.facts.set("urn:test:balance", {
     id: "urn:test:balance",
     label: "balance",
-    source: BANK.party,
-    authorities: [],
+    ...factProvenance(BANK.party, []),
     subject: SAM.party,
     claimType: "balance",
     terms,
@@ -662,8 +667,7 @@ it("a model reading cannot hide free text inside a signed credential", () => {
     id: claim.id,
     digest: digestOf(claim),
     label: "model reading",
-    source: SAM.actor,
-    authorities: [],
+    ...factProvenance(SAM.actor, []),
     subject: SAM.party,
     claimType: "balance",
     terms: {

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-22)
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -6,7 +7,7 @@ import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import type { ProofSystem } from "../src/derive/verifiers.js";
-import { type ContextItem, GateMemory } from "../src/gates/common.js";
+import { type ContextItem, factProvenance, GateMemory } from "../src/gates/common.js";
 import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -96,7 +97,7 @@ function fixture(
   };
   const memory = new GateMemory();
   const admit = (item: ContextItem) => {
-    const fact = { authorities: [], ...item };
+    const fact = { ...item, ...factProvenance(item.source, item.authorities ?? []) };
     memory.enter(task, fact);
     memory.facts.set(item.id, fact);
   };

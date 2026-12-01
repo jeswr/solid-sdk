@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -11,6 +12,7 @@ import { z } from "zod";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { factProvenance } from "../src/gates/common.js";
 import { LocalForum, RECORD_LIMITS } from "../src/mechanisms/forum.js";
 import { signStatement, TYP, verifyStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -410,8 +412,7 @@ it.each([
     accepted: false,
     label: "Unstructured test attachment",
     claimType: "unstructured-content",
-    source: "urn:test:source",
-    authorities: [],
+    ...factProvenance("urn:test:source", []),
     subject: "urn:fictional:fee-dispute:owner",
     terms: {
       policy: { id: "urn:test:attachment-terms" },

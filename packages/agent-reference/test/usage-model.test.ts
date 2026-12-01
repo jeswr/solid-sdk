@@ -1,10 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
-import { GateMemory, type ItemTerms } from "../src/gates/common.js";
+import { factProvenance, GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import type { UsageModel } from "../src/mechanisms/usage-model.js";
@@ -39,8 +40,7 @@ function fixture(model?: UsageModel, terms = permitted) {
     id: item,
     label: "The bank balance",
     claimType: "deposit.balance",
-    source: "urn:test:bank",
-    authorities: [],
+    ...factProvenance("urn:test:bank", []),
     terms,
   });
   const intent = ActionIntentNode.toNode({

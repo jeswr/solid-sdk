@@ -223,3 +223,29 @@ Inbound admission uses one instant for terms, fitness, precedence and coverage. 
 - All 121 tests across the seven targeted files passed, including the oracle.
 - All 79 tests across the three precedence and claim files passed with `AWP_STORE_RDF=1`.
 - Both scenario comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines and manifest rows.
+
+## CI fixes
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes) -->
+
+| Failure | Cause and fix |
+| --- | --- |
+| `content.test.ts` · principal data on a message without an extra action | The gate had a resolver, but the seeded balance lacked the current provenance version. The fixture now uses `factProvenance`, so the gate reaches the purpose and distribution checks and returns `missing-context` and `prohibited` as expected. |
+| `content.test.ts` · free text in a model reading credential | The seeded reading had the same provenance gap. With current provenance, the gate reaches the free-text check and holds the credential for principal approval with `context-not-clear`. |
+| `usage-model.test.ts` · prohibited and undecided opinions, unavailable or malformed answers, and the bound recipient | The shared retained balance carried the round 2 authority list without the round 5 provenance version. Current provenance lets each test reach the usage-model decision. |
+| `outbound-held-payment.test.ts` · 16 budget, approval, recipient, mandate status, and disclosure cases | The fixture's admitted payee-account binding failed P4 for missing current provenance. The fixture now records current provenance when it seeds a retained fact, so the tests reach their intended checks. |
+| `forum.test.ts` · inherited terms with allowed and prohibited raw record content | The seeded raw content lacked current provenance. Its context and ledger entries now share the same current provenance so both cases reach the inherited terms check. |
+| `authenticity-origin-proofs.test.ts` · refusing transfer of an origin observation | The seeded observation lacked the provenance version. Its provenance now records the original source and supporting register, so the gate reaches the transfer check and returns `evidence-invalid`. |
+| `trust-source-block.test.ts` · blocked registration authority during data-terms checks | The seeded balance failed before the unblocked control could release it. With current provenance, the control passes and the later block names the recipient's registration authority. |
+| `principal-isolation.test.ts` · separation across one transport and independent proof for a legacy snapshot | The fixture created runtimes without an own-list resolver, so neither invocation could emit a signed message. Each runtime now uses the cast's resolver for its own introductions and can exercise the isolation and snapshot proof checks. |
+| `conventional.test.ts` · UC-02 / R25 booking, and `demo.test.ts` · Scenario C.2 and C.3 | The booking intent names the contact's `mailto:` IRI. The resolver only listed introduced agent keys, so recipient lookup returned `no-route` and the adapter never ran. The refusal kept the earlier mandate reason, `A permission matches the request.` The shared scenario now accepts Mateo and Lin for the conventional booking operation only. Priya can book with Mateo under her mandate and still needs exact owner approval to book with Lin. This also restores the recovery and approval checks in C.6 and C.7. |
+
+### Verification
+
+- Node 24 compilation, generated-file copying, agent-reference and personal-agent typechecks, and the dependent builds passed. Agent-reference lint reported 0 RDF-pipeline failures with the existing allowlist.
+- The full single-worker agent-reference run reported 2,444 passes, six failures, one expected failure, and 50 skips across 197 files, with the browser and state-file-format exclusions. The four usage-model failures and two principal-isolation failures were fixed after those files ran. The affected agent-reference cases passed on `origin/main` (`77c56003d`).
+- The final focused run passed all 124 tests across the seven affected agent-reference files.
+- The conventional and full demo tests passed all three tests using a temporary in-memory transport for the synthetic service. The same transport reproduced the four Scenario C failures before the own-list entries were added. The standard socket-based runs encounter `EPERM` on loopback in this environment.
+- The full personal-agent run passed 549 tests. Its 80 failures matched the `origin/main` comparison in this environment and involved loopback, subprocess execution, or helper timeouts.
+- Agent-model passed 188 tests. Agent-gate-adapter passed 90 tests. Both adapter failures also reproduced on `origin/main` (`77c56003d`), where `chown` returned `EINVAL` and the approval CLI test received empty stdout.
+- Both trace comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
