@@ -28,8 +28,10 @@ guard every dataset read. Do not replace this with generated scalar IRI reads: t
 normalize spelling and drop ambiguous values. Generated literal parsing enforces the
 profile, including exactly one string title. README "Exact divergences" and
 `test/compatibility.test.ts` pin the edge behavior. Direct generated wrapper accessors
-follow their stricter datatype/cardinality/IRI guards, with two consumer-facing
-exceptions. A lone `xsd:dateTime` that `new Date()` cannot parse reads as an Invalid
+follow their stricter datatype/cardinality/IRI guards, with consumer-facing
+exceptions. A scalar IRI accessor returns the stored spelling of the IRI the guard
+accepted (set members still read normalized), and closing a task never replaces a
+stored completion time, readable or not. A lone `xsd:dateTime` that `new Date()` cannot parse reads as an Invalid
 Date (lenient non-XSD forms read as `undefined`), and a lone
 lexically safe http(s) IRI that `URL` cannot parse keeps its stored spelling. Consumers
 such as the suite's Tasks views reject or display these values instead of losing them.

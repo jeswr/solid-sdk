@@ -135,8 +135,12 @@ in `test/compatibility.test.ts`:
   `NaN`; parse still omits non-finite ranks. IRI field writes drop values with forbidden
   characters surviving URL normalization, and `types.add` throws on unsafe IRIs.
 - **Direct Task accessors:** generated literal getters use the same datatype/cardinality
-  rules; IRI getters normalize spelling, scalar ambiguity drops and IRI setters/live
-  sets apply http(s) guards. Previously the wrapper exposed raw mapper values. The public
+  rules; scalar ambiguity drops and IRI setters/live sets apply http(s) guards and
+  store the WHATWG-normalized spelling. A scalar IRI getter (`creator`, `assignee`,
+  `project`, `parent`, `duplicateOf`, `clonedFrom`) returns the IRI exactly as stored,
+  so it equals the value `parseTask` returns and the subject it points at; members of
+  the live `blockedBy`/`relatesTo` sets still read normalized (lower-case host,
+  percent-encoded path). Previously the wrapper exposed raw mapper values. The public
   plain-data parsers retain the hardened IRI contract: read each object, keep exact stored
   spelling (including uppercase schemes), select the first valid scalar and retain every
   valid set member. These reads never mutate the dataset.
@@ -145,8 +149,10 @@ in `test/compatibility.test.ts`:
   `new Date(lexical)` cannot parse either, as `LiteralAs.date` did. A lenient non-XSD
   form the old wrapper parsed (`2026-03-01`, `2026-03-01T00:00Z`, `…+0000`) and an
   impossible calendar date such as `2026-02-30T00:00:00Z` (which rolled over to
-  2 March) now read as `undefined` instead of a Date. Closing a task replaces a
-  malformed stored completion time with the current time. A scalar IRI accessor returns the exact spelling of a lone http(s) IRI
+  2 March) now read as `undefined` instead of a Date. Closing a task stamps the
+  current time only when no completion time is stored: a stored value the model cannot
+  read (an `xsd:date` from another client, a malformed literal, several values) is
+  kept, as the hand-written wrapper kept a readable `xsd:date`. Reopening clears it. A scalar IRI accessor returns the exact spelling of a lone http(s) IRI
   that `URL` cannot parse, such as `http://a%zz/`. The IRI must have an authority and
   no forbidden or control characters. Plain-data `parseTask` still drops both values.
   Ambiguous, otherwise-typed, non-http(s) and lexically unsafe values stay dropped.

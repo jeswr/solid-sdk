@@ -9,12 +9,14 @@ import {
   MoneyDocument,
   parseMoney,
   putAccount,
+  putBalance,
   putCategories,
+  putMoney,
   putTransaction,
   serialiseMoney,
   V,
 } from "../src/index.js";
-import { account, base, row } from "./money-model-fixtures.js";
+import { account, balance, base, row } from "./money-model-fixtures.js";
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("missing value");
@@ -46,6 +48,74 @@ it.each([
     document.dataset.delete(quad);
   for (const quad of extra.dataset) document.dataset.add(quad);
   expect(document.transactions()[0]?.description).toBe("Transaction");
+  // Saving the listed default back (an edit of another field) keeps the stored terms.
+  const stored = document.unreadableDescription(row.id);
+  expect(stored.length).toBeGreaterThan(0);
+  putTransaction(document, { ...must(document.transactions()[0]), amount: "-13.00" });
+  expect(document.transactions()[0]?.amount).toBe("-13.00");
+  expect(document.unreadableDescription(row.id)).toEqual(stored);
+  for (const quad of stored) expect(document.dataset.has(quad)).toBe(true);
+  // An explicit description is an edit and replaces them.
+  putTransaction(document, { ...must(document.transactions()[0]), description: "Edited" });
+  expect(document.transactions()[0]?.description).toBe("Edited");
+  expect(document.unreadableDescription(row.id)).toEqual([]);
+  expect(
+    document.dataset.match(DataFactory.namedNode(row.id), DataFactory.namedNode(V.description))
+      .size,
+  ).toBe(1);
+});
+
+it("reports no unreadable description for an absent or readable one", () => {
+  const document = new MoneyDocument();
+  expect(document.unreadableDescription(row.id)).toEqual([]);
+  putTransaction(document, { ...row, description: "Transaction" });
+  expect(document.unreadableDescription(row.id)).toEqual([]);
+  expect(document.transactions()[0]?.description).toBe("Transaction");
+});
+
+it.each([
+  "javascript:alert(1)",
+  "data:text/html,x",
+  "file:///etc/passwd",
+  "urn:account:1",
+])("rejects a balance whose account is not an http(s) IRI: %s", async (unsafe) => {
+  const document = new MoneyDocument();
+  putBalance(document, balance);
+  expect(document.balances()[0]?.account).toBe(account);
+  const node = document.node(balance.id);
+  for (const quad of [...document.dataset.match(DataFactory.namedNode(balance.id))])
+    if (quad.predicate.value === V.balanceAccount) document.dataset.delete(quad);
+  document.dataset.add(
+    DataFactory.quad(
+      DataFactory.namedNode(balance.id),
+      DataFactory.namedNode(V.balanceAccount),
+      DataFactory.namedNode(unsafe),
+    ),
+  );
+  expect(node.balanceAccount).toBe(unsafe);
+  expect(() => document.balances()).toThrow("Invalid money resource IRI");
+  expect(() => putBalance(new MoneyDocument(), { ...balance, account: unsafe })).toThrow(
+    "Invalid money resource IRI",
+  );
+});
+
+it("putMoney validates the owner IRI, amount and currency before writing", () => {
+  const document = new MoneyDocument();
+  const good = { amount: "1000.50", currency: "GBP" };
+  for (const [id, value, message] of [
+    [row.id, { amount: "1,000.5", currency: "GBP" }, "Invalid money amount"],
+    [row.id, { amount: "1e3", currency: "GBP" }, "Invalid money amount"],
+    [row.id, { amount: "10", currency: "gbp" }, "Explicit currency is required"],
+    ["javascript:alert(1)", good, "Invalid money resource IRI"],
+    ["urn:budget:1", good, "Invalid money resource IRI"],
+    ["relative", good, "Invalid money resource IRI"],
+  ] as const) {
+    expect(() => putMoney(document, id, value)).toThrow(message);
+    expect(document.dataset.size).toBe(0);
+  }
+  const term = putMoney(document, row.id, good);
+  expect(document.node(term).amount).toBe("1000.50");
+  expect(document.node(term).currency).toBe("GBP");
 });
 
 it.each([

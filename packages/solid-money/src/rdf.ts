@@ -6,7 +6,7 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { DataFactory, type Store } from "n3";
-import { MoneyDocument } from "./document.js";
+import { DEFAULT_DESCRIPTION, MoneyDocument } from "./document.js";
 import model, { entities } from "./generated/model.js";
 import { categoryTree } from "./helpers.js";
 import { migrateMoney } from "./migration.js";
@@ -44,8 +44,13 @@ export function putAccount(document: MoneyDocument, value: Account): void {
   if (!hasText(value.label)) throw new TypeError("Account label is required");
   writeCore(document, value.id, "Account", entities.Account.build(value.id, value));
 }
-/** Write an isolated amount node; the caller validates its record and links the returned term. */
+/**
+ * Write an isolated amount node and return its term for the caller to link. The owner IRI,
+ * amount and currency are validated before anything is written.
+ */
 export function putMoney(document: MoneyDocument, id: string, value: Money): Term {
+  iri(id);
+  validateMoney(value);
   const owner = DataFactory.namedNode(id);
   let amountId = document.node(id).amountNode;
   if (
@@ -90,7 +95,16 @@ export function putTransaction(document: MoneyDocument, value: Transaction): voi
   // Links that could not be read are not in the snapshot; refuse rather than erase them.
   document.assertTransactionWritable(value.id);
   const node = document.node(value.id);
+  // A stored description the model cannot read lists as the default text. Saving that
+  // default back is not an edit of the description, so the stored terms are kept.
+  const kept =
+    value.description === DEFAULT_DESCRIPTION ? document.unreadableDescription(value.id) : [];
   writeCore(document, value.id, "Transaction", entities.Transaction.build(value.id, value));
+  if (kept.length) {
+    for (const quad of [...document.dataset.match(kept[0]?.subject, kept[0]?.predicate)])
+      document.dataset.delete(quad);
+    for (const quad of kept) document.dataset.add(quad);
+  }
   node.postingTime = value.postingTime;
   node.amountNode = putMoney(document, value.id, value);
 }
