@@ -60,7 +60,11 @@ Use the public StorageClient interface. Never fetch directly or reach into backe
 comes from available `features.accessControl`; Solid methods use HEAD's advertised ACL/ACR
 link, readRdf, then writeRdf with the access document's non-wildcard ETag. No automatic retries,
 suffix guesses, ancestor resolution or creation of missing access documents. Preserve unrelated
-RDF. Refuse advertised lack of Control; absent WAC-Allow leaves authorization to the server.
+RDF. Do not refuse on `head.allow`/WAC-Allow: with reactive (anonymous-first)
+auth it describes the anonymous caller on any publicly readable resource, so it would block the
+owner from revoking exactly when a resource is public. The server authorises the ACL read and
+the If-Match write; propagate its 401/403 as `forbidden`. Do not trust `allow` as the signed-in
+user's permissions (`effective()` and the move guard still do; see the README known limitation).
 
 Read and author access graphs using `@solid/object` AclResource/Authorization and
 AccessControlResource/AccessControl/Policy/Matcher, with typed `@rdfjs/wrapper` accessors for
@@ -322,7 +326,9 @@ plus the migrator's regression suite and the repository gate.
 <!-- AUTHORED-BY Codex -->
 
 The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and
-RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`, and branded `RoleError` classification via
+RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`,
+`removeCopiedGrants` (call it after removing a WAC folder role, or the agent keeps the rules
+copied into items inside it), and branded `RoleError` classification via
 `isRoleError`. Export helpers through `src/roles/index.ts` only; no mutable reader/error
 classes may escape. New public API changes must update this skill and README together.
 

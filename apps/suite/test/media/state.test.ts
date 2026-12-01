@@ -373,6 +373,8 @@ it.each([
     {
       find: async () => [],
       findAll: async () => new Map(),
+      findRegistrations: async () => [],
+      findAllRegistrations: async () => new Map(),
       register: async () => undefined,
       unregister: async () => {},
       listClasses: async () => [],
