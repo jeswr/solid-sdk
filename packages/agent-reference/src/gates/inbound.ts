@@ -4,6 +4,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
@@ -3187,7 +3188,23 @@ export class Admission {
         this.deps.record(entry),
       );
     const federation = this.deps.gate.federation;
-    if (
+    // CORE-K-3: a presented chain cannot make a sender the principal blocked an authority.
+    const federationBlock =
+      federation && msg.from.onBehalfOf === federation.policy.subject
+        ? federation.resolveBlock({
+            party: msg.from.onBehalfOf,
+            at: this.deps.now(),
+            question: "Is the presented lender authoritative for this statement?",
+          })
+        : undefined;
+    if (federationBlock) {
+      const detail = federationBlock.path[0]?.says ?? federationBlock.answer;
+      this.gate.verdictEvent("source", "fail", detail, {
+        ...resolutionTrace(federationBlock, this.deps.gate),
+        reason: "not-authorised",
+      });
+      this.sourceFailure = { reason: "not-authorised", detail };
+    } else if (
       federation &&
       ((msg.evidence ?? []).some((e) => e.format === "openid-entity-statement+jwt") ||
         msg.from.onBehalfOf === federation.policy.subject)
@@ -3306,7 +3323,11 @@ export class Admission {
   }
 
   /** A source assessment made by the core after admission (shown, not repeated). */
-  sourceAssessed(a: SourceAuthorityAssessment): void {
+  /** `blocked` carries the own-list resolution when the principal blocked the source. */
+  sourceAssessed(
+    a: SourceAuthorityAssessment,
+    blocked?: Pick<TraceEventInput, "resolution" | "linkedInputs">,
+  ): void {
     const key = `${a.source}|${a.claimType}|${a.subject ?? ""}`;
     if (this.sources.has(key)) return;
     const verdict: Verdict =
@@ -3333,6 +3354,7 @@ export class Admission {
               },
             }
           : {}),
+        ...blocked,
       },
     );
   }
