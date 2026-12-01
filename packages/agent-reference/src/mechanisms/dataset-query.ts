@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
@@ -152,7 +153,7 @@ interface QueryReservation {
 interface InputAtom {
   person: string;
   kind: string;
-  contribution: number | string;
+  values: Record<string, number>;
   ordinal: number;
 }
 interface RuleRelease {
@@ -161,6 +162,7 @@ interface RuleRelease {
 }
 interface SubjectRelease extends RuleRelease {
   person: string;
+  field?: string;
 }
 interface RecordInput {
   kind: string;
@@ -176,18 +178,20 @@ interface PopulationRelease {
   rules: PopulationRuleRelease[];
 }
 type ReleaseCandidate = { known: SubjectRelease[] } | PopulationRelease;
+type AggregableFields = ReadonlyMap<string, readonly string[]>;
 interface ReaderReleases {
   known: SubjectRelease[];
   populations: PopulationRelease[];
+  aggregableFields?: Record<string, string>;
   coConsented?: ReleaseCoverage[];
   excludedPeople?: string[];
   legacySubjects?: string[];
   legacyPopulations?: LegacyPopulationRelease[];
   legacyKnown?: LegacyKnown[];
-  legacyCoConsented?: ProjectedRelease[];
+  legacyCoConsented?: (ProjectedRelease | ContributionRelease)[];
 }
 interface HolderRegistry {
-  version: 6;
+  version: 7;
   grants: Record<string, string>;
   withdrawn: string[];
   readers: Record<string, ReaderReleases>;
@@ -214,27 +218,37 @@ interface ProjectedRelease {
     fields: Record<string, string>;
   }[];
 }
-type LegacyKnown = LegacyContribution | LegacyInputRecord | (ProjectedRelease & { person: string });
+interface ContributionRelease {
+  records: { person: string; kind: string; contribution: number | string; ordinal: number }[];
+}
+type LegacyKnown =
+  | LegacyContribution
+  | LegacyInputRecord
+  | ((ProjectedRelease | ContributionRelease) & { person: string });
 type LegacyPopulationRelease =
   | { minimumPeople: number; contributors: string[][] }
   | { minimumPeople: number; rules: { contributions: LegacyContribution[]; sumFamily?: string }[] }
-  | { minimumPeople: number; rules: ({ records: LegacyInputRecord[] } | ProjectedRelease)[] };
+  | {
+      minimumPeople: number;
+      rules: ({ records: LegacyInputRecord[] } | ProjectedRelease | ContributionRelease)[];
+    };
 type LegacyRegistry = Partial<Omit<HolderRegistry, "version" | "readers">> & {
   version?: 2;
   readers?: Record<string, { subjects: string[]; populations: LegacyPopulationRelease[] }>;
 };
 type EarlierRegistry = Omit<HolderRegistry, "version" | "readers"> & {
-  version: 3 | 4 | 5;
+  version: 3 | 4 | 5 | 6;
   readers: Record<
     string,
     {
       known: LegacyKnown[];
-      coConsented?: ProjectedRelease[];
+      coConsented?: (ProjectedRelease | ContributionRelease)[];
       populations: LegacyPopulationRelease[];
       excludedPeople?: string[];
       legacySubjects?: string[];
       legacyPopulations?: LegacyPopulationRelease[];
       legacyKnown?: LegacyKnown[];
+      legacyCoConsented?: (ProjectedRelease | ContributionRelease)[];
     }
   >;
 };
@@ -285,8 +299,13 @@ export class DatasetHolderState {
       | EarlierRegistry
       | LegacyRegistry
       | undefined;
-    if (current?.version === 6) return current;
-    if (current?.version === 3 || current?.version === 4 || current?.version === 5) {
+    if (current?.version === 7) return current;
+    if (
+      current?.version === 3 ||
+      current?.version === 4 ||
+      current?.version === 5 ||
+      current?.version === 6
+    ) {
       const readers = Object.fromEntries(
         Object.entries(current.readers).map(([reader, { coConsented, ...releases }]) => [
           reader,
@@ -305,11 +324,13 @@ export class DatasetHolderState {
             ],
             legacyPopulations: [...(releases.legacyPopulations ?? []), ...releases.populations],
             legacyKnown: [...(releases.legacyKnown ?? []), ...releases.known],
-            ...(coConsented ? { legacyCoConsented: coConsented } : {}),
+            ...(coConsented
+              ? { legacyCoConsented: [...(releases.legacyCoConsented ?? []), ...coConsented] }
+              : {}),
           },
         ]),
       );
-      return { ...current, version: 6, readers };
+      return { ...current, version: 7, readers };
     }
     const grants = { ...current?.grants };
     const legacySubjects = new Set(current?.legacySubjects);
@@ -342,7 +363,7 @@ export class DatasetHolderState {
       (state.domain[legacyGrantsKey] !== undefined ||
         (!current?.readers && queryAttempts.length > 0));
     return {
-      version: 6,
+      version: 7,
       grants,
       withdrawn: current?.version === 2 ? (current.withdrawn ?? []) : [],
       readers,
@@ -463,8 +484,15 @@ function queryRuleInputs(rule: DerivationRule): string[] {
     : ruleInputs(rule);
 }
 
-function atomKey({ person, kind, contribution, ordinal }: InputAtom): string {
-  return JSON.stringify([person, kind, contribution, ordinal]);
+function releaseInputKinds(rule: DerivationRule): string[] {
+  const { params } = rule;
+  return [...new Set(queryRuleInputs(rule))].filter(
+    (kind) => !("completeness" in params && kind === params.completeness),
+  );
+}
+
+function atomKey({ person, kind, values, ordinal }: InputAtom): string {
+  return JSON.stringify([person, kind, values, ordinal]);
 }
 
 type PopulationEvaluation = PopulationRuleRelease & { minimum: number };
@@ -530,6 +558,17 @@ function groupKnown(group: PopulationEvaluation, releases: SubjectRelease[]): bo
   const groupKeys = new Set(group.records.map(atomKey));
   return releases.some((release) => {
     if (release.person !== person || release.aggregate !== group.aggregate) return false;
+    const field = group.input.field;
+    const knownField = release.field;
+    if (
+      field !== null &&
+      knownField !== field &&
+      (knownField === undefined ||
+        !group.records.every(
+          ({ values }) => Object.hasOwn(values, field) && values[field] === values[knownField],
+        ))
+    )
+      return false;
     const knownKeys = new Set(release.records.map(atomKey));
     return knownKeys.size === groupKeys.size && [...groupKeys].every((key) => knownKeys.has(key));
   });
@@ -592,7 +631,13 @@ function releaseBasis(
       const additiveOutput =
         group.output && (group.aggregate === "sum" || group.aggregate === "count");
       if (people.size === 1 && !excluded.has(person) && additiveOutput) {
-        newlyKnown.push({ person, aggregate: group.aggregate, records });
+        const { field } = group.input;
+        newlyKnown.push({
+          person,
+          aggregate: group.aggregate,
+          records,
+          ...(field !== null && { field }),
+        });
       } else {
         newlyConsented.push({ records });
         for (const person of people) {
@@ -659,9 +704,28 @@ function calculation(rule: DerivationRule, kind: string): PopulationRuleRelease 
   };
 }
 
+function catalogueFields(catalogue: readonly (readonly DerivationRule[])[]): AggregableFields {
+  const fields = new Map<string, Set<string>>();
+  for (const rules of catalogue) {
+    const derived = new Set(rules.flatMap(({ id, output }) => [id, output]));
+    for (const rule of rules) {
+      for (const kind of releaseInputKinds(rule)) {
+        if (derived.has(kind)) continue;
+        const { aggregate, input } = calculation(rule, kind);
+        if (aggregate === "value" || input.field === null) continue;
+        const names = fields.get(kind) ?? new Set<string>();
+        names.add(input.field);
+        fields.set(kind, names);
+      }
+    }
+  }
+  return new Map([...fields].map(([kind, names]) => [kind, [...names].sort()]));
+}
+
 function collectInputAtoms(
   rows: readonly DatasetRow[],
-  { kind, field, expandMonthly }: RecordInput,
+  { kind, expandMonthly }: RecordInput,
+  fields: readonly string[],
   at: string,
   rule?: DerivationRule,
 ): InputAtom[] {
@@ -678,15 +742,17 @@ function collectInputAtoms(
           ? ruleInputRows(statement)
           : [statement];
       for (const input of inputs) {
-        const value = field === null ? 1 : ruleInputValue(input, field);
-        // Qualitative operands in compound rules retain an opaque identity.
-        const contribution =
-          typeof value === "number" ? value : digestOf(value === undefined ? [] : [value]);
-        // Equal contributions fill the same numbered slots in any input order.
-        const key = JSON.stringify([person, contribution]);
+        const values = Object.fromEntries(
+          fields.flatMap((field) => {
+            const value = ruleInputValue(input, field);
+            return typeof value === "number" ? [[field, value]] : [];
+          }),
+        );
+        // Equal vectors fill the same numbered slots in any input order.
+        const key = JSON.stringify([person, values]);
         const ordinal = (ordinals.get(key) ?? 0) + 1;
         ordinals.set(key, ordinal);
-        records.push({ person, kind, contribution, ordinal });
+        records.push({ person, kind, values, ordinal });
       }
     }
   }
@@ -699,19 +765,17 @@ function collectRuleRecords(
   rows: readonly DatasetRow[],
   at: string,
   holder: string,
+  fields: AggregableFields,
 ) {
   const leaves: PopulationRuleRelease[] = [];
-  const evaluated = new Map<DerivationRule, RuleRelease>();
+  const evaluated = new Map<DerivationRule, Omit<SubjectRelease, "person">>();
   const collect = (rule: DerivationRule) => {
     const cached = evaluated.get(rule);
     if (cached) return cached;
     // An invalid dependency cycle cannot supply records or pass evaluation.
-    const result: RuleRelease = { aggregate: "other", records: [] };
+    const result: Omit<SubjectRelease, "person"> = { aggregate: "other", records: [] };
     evaluated.set(rule, result);
-    const { params } = rule;
-    const kinds = [...new Set(queryRuleInputs(rule))].filter(
-      (kind) => !("completeness" in params && kind === params.completeness),
-    );
+    const kinds = releaseInputKinds(rule);
     for (const kind of kinds) {
       const dependency = dependencyFor(kind);
       if (dependency) {
@@ -720,10 +784,13 @@ function collectRuleRecords(
       }
       const leaf = calculation(rule, kind);
       if (rule.inputsFrom.includes(holder))
-        leaf.records = collectInputAtoms(rows, leaf.input, at, rule);
-      const directAggregate = kinds.length === 1 && "field" in params;
+        leaf.records = collectInputAtoms(rows, leaf.input, fields.get(kind) ?? [], at, rule);
+      const directAggregate = kinds.length === 1 && "field" in rule.params;
       leaves.push({ ...leaf, output: directAggregate && rule === rules[0] });
-      if (directAggregate) result.aggregate = leaf.aggregate;
+      if (directAggregate) {
+        result.aggregate = leaf.aggregate;
+        if (leaf.input.field !== null) result.field = leaf.input.field;
+      }
       result.records.push(...leaf.records);
     }
     result.records = [
@@ -739,6 +806,7 @@ export class LocalDatasetHolder {
   readonly gate: ServiceGate;
   private readonly rows: DatasetRow[];
   private readonly rowsByPerson = new Map<string, DatasetRow[]>();
+  private readonly aggregableFields: AggregableFields;
 
   constructor(
     readonly options: ServiceContext & {
@@ -746,12 +814,15 @@ export class LocalDatasetHolder {
       holderState: DatasetHolderState;
       dataset: string;
       rows: DatasetRow[];
+      /** All installed rule sets across the holder's datasets, independent of any one grant. */
+      ruleCatalogue: readonly (readonly DerivationRule[])[];
       nonce?: string;
     },
   ) {
     if (options.holderState.party !== options.identity)
       throw new Error("Dataset holder state belongs to a different party");
     this.gate = new ServiceGate({ ...options, sink: (event) => this.emitTrace(event) });
+    this.aggregableFields = catalogueFields(options.ruleCatalogue);
     this.rows = z.array(datasetRowSchema).parse(structuredClone(options.rows));
     for (const row of this.rows) {
       const rows = this.rowsByPerson.get(row.person) ?? [];
@@ -886,6 +957,9 @@ export class LocalDatasetHolder {
         (rule) =>
           rule.inputsFrom.every((source) => source === this.options.identity) &&
           rule.assurances.includes("by-source"),
+      ) &&
+      [...catalogueFields([protocol.rules])].every(([kind, fields]) =>
+        fields.every((field) => this.aggregableFields.get(kind)?.includes(field)),
       )
     );
   }
@@ -1089,9 +1163,35 @@ export class LocalDatasetHolder {
     const grantDigest = digestOf(g);
     const requestDigest = digestOf(r);
     const capKey = consent && consentKey(digestOf(consent));
+    const findRule = (id: string) =>
+      protocol.rules.find((rule) => rule.id === id || rule.output === id);
+    const dependencyFor = (kind: string) => {
+      const dependency = findRule(kind);
+      return dependency && findRule(dependency.id);
+    };
+    const reachable: typeof protocol.rules = [];
+    const visit = (rule: DerivationRule | undefined) => {
+      if (!rule || reachable.includes(rule)) return;
+      reachable.push(rule);
+      for (const kind of queryRuleInputs(rule)) visit(dependencyFor(kind));
+    };
+    visit(findRule(protocol.rule));
+    const leaves = reachable.flatMap((rule) =>
+      releaseInputKinds(rule)
+        .filter((kind) => !findRule(kind))
+        .map((kind) => ({ kind, rule })),
+    );
+    const offeredKinds = new Set(leaves.map(({ kind }) => kind));
+    const fieldDigests = Object.fromEntries(
+      [...offeredKinds].map((kind) => [kind, digestOf(this.aggregableFields.get(kind) ?? [])]),
+    );
     const checkHistory = (registry: HolderRegistry, releases: ReaderReleases) => {
+      const priorFields = releases.aggregableFields ?? {};
       if (
         historyUnavailable(registry, releases) ||
+        Object.entries(fieldDigests).some(
+          ([kind, digest]) => Object.hasOwn(priorFields, kind) && priorFields[kind] !== digest,
+        ) ||
         (g.type === "SubjectQueryGrant" && registry.legacySubjects && !releases.populations.length)
       )
         return release("disclosure", "rule-not-accepted");
@@ -1160,28 +1260,6 @@ export class LocalDatasetHolder {
       const selected = cohort
         ? this.rows.filter((row) => row.labels[cohort.field] === cohort.equals)
         : this.subjectRows(subject);
-      const findRule = (id: string) =>
-        protocol.rules.find((rule) => rule.id === id || rule.output === id);
-      const dependencyFor = (kind: string) => {
-        const dependency = findRule(kind);
-        return dependency && findRule(dependency.id);
-      };
-      const reachable: typeof protocol.rules = [];
-      const visit = (rule: DerivationRule | undefined) => {
-        if (!rule || reachable.includes(rule)) return;
-        reachable.push(rule);
-        for (const kind of queryRuleInputs(rule)) visit(dependencyFor(kind));
-      };
-      visit(findRule(protocol.rule));
-      const leaves = reachable.flatMap((rule) =>
-        queryRuleInputs(rule)
-          .filter(
-            (kind) =>
-              !("completeness" in rule.params && kind === rule.params.completeness) &&
-              !findRule(kind),
-          )
-          .map((kind) => ({ kind, rule })),
-      );
       const at = this.options.now();
       const inputTime = (asOf: unknown) => (typeof asOf === "string" ? asOf : at);
       const coverage = collectRuleRecords(
@@ -1190,6 +1268,7 @@ export class LocalDatasetHolder {
         selected,
         at,
         this.options.identity,
+        this.aggregableFields,
       );
       if (
         !coverage.leaves.length ||
@@ -1204,11 +1283,15 @@ export class LocalDatasetHolder {
         g.type === "SubjectQueryGrant"
           ? { known: [{ person: subject, ...required(coverage.rules[0]) }] }
           : { minimumPeople: g.minimumPeople, rules: coverage.leaves };
-      const offeredKinds = new Set(coverage.leaves.map(({ input }) => input.kind));
       const offered = (input: RecordInput) =>
         offeredKinds.has(input.kind)
           ? coConsents.flatMap(({ consent }) =>
-              collectInputAtoms(this.subjectRows(consent.subject), input, at),
+              collectInputAtoms(
+                this.subjectRows(consent.subject),
+                input,
+                this.aggregableFields.get(input.kind) ?? [],
+                at,
+              ),
             )
           : [];
       const checkBasis = (registry: HolderRegistry, releases: ReaderReleases) => {
@@ -1415,6 +1498,7 @@ export class LocalDatasetHolder {
           return required(release("limits-approval", "limit-exceeded"));
         latestReleases.populations.push(candidate);
       }
+      latestReleases.aggregableFields = { ...latestReleases.aggregableFields, ...fieldDigests };
       latestRegistry.readers[g.reader.party] = latestReleases;
       this.gate.record("query-answer", { grant: g.id, answerDigest: digestOf(statement) });
       holderState.save(latest, latestRegistry);

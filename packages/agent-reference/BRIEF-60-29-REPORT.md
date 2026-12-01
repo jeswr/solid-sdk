@@ -1537,3 +1537,58 @@ Each mutation ran once and the source was restored after it.
 
 The full workspace gate invokes the trace-generating build. Validation used the
 package compile and checks specified in the brief.
+
+## Aggregable vectors (60-29k)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k) -->
+
+Each atom records the person, input kind, numeric values for all fields that the
+holder's rule catalogue aggregates for that kind, and an ordinal among equal
+vectors. Counts use the same atoms and contribute one per occurrence. Other
+numeric aggregates select a field from the vector. Changing dates, validity,
+units or unaggregated numeric fields can change which records a rule selects
+while leaving their vectors intact. Changing an aggregable value creates a new
+atom, so DA-16 retains its limit for known transformations between exports.
+
+The scenario runner supplies every dataset service with the holder's installed
+rule sets across its datasets. Registry version 7 saves the sorted field-set
+digest per input kind in each reader's release history. Population and subject
+queries over a changed kind fail closed. The holder checks the digest again
+before saving a signed answer. Version 6 population records remain in legacy
+history and block both query scopes because the original vectors cannot be
+recovered. Known subject and individual co-consented releases record the
+selected field so a group with the same atoms and a different set of values
+still needs protection.
+
+The signed regression allows the first answer and refuses the second in both
+orders for the count of five over A and B and the sum of eighteen over A, B and C
+with a fixed weight of two. A temporary mutation using only the queried
+contribution for identity and ordinals caused both refusal assertions to fail.
+The mutation was reverted. The annotation tests now include an unaggregated
+numeric field. The generated oracle checks 64 mixed histories with fixed weights
+of two, three or four and searches for alternative individual counts and totals.
+
+The 60-29j suites pass with these updates to contribution-based fixtures and
+expectations.
+
+- A count through February now blocks the January-only sum because it would
+  split off one person's February record. The two-month sum still passes after
+  that refusal. A January count still allows the January sum and blocks the
+  two-month extension.
+- The compound-answer test and the test comparing two aggregate fields now
+  inspect stored vectors. The latter uses two fields with unequal values and
+  verifies that the stored atoms match across both sums. The known-subject
+  tests distinguish equal selected values from different selected values on
+  those atoms.
+- The generated oracle now builds vectors for all releases. The history tests
+  expect version 7 and verify that version 6 records are retained.
+
+### Validation
+
+| Check | Result |
+|---|---|
+| Package compile, typecheck and lint | Passed. The RDF pipeline reported zero failures and 215 allowlisted findings. |
+| Agent layer guard and schema export | Passed. |
+| No-trace-change replay | Both replays preserved the traces, outlines and manifest rows. Each reported 298 runs, zero disagreements and five blocked paths. |
+| Vitest | 428 tests passed across 14 files, one file at a time with one worker and a 2 GB heap. The signed dataset-query suite passed 159 tests and the release oracle passed five. |
+| Trace generation | Exited zero with a 3 GB heap and wrote five traces. The requested checkout and cleanup restored the trace and manifest paths using a temporary copy of the Git index. |

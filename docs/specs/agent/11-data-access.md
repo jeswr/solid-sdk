@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h) -->
@@ -147,23 +148,25 @@ request-admission failures for either kind.
   outside the consent's own purpose or sharing beyond the reader. The source's signature
   covers the terms (DER-22).
 - **DA-16. Mixing the two.** An *input record* is one occurrence read by a rule,
-  including through its dependencies. Its *contribution* is the number the
-  calculation takes from the record. Count takes one. Sum, min, max and scaled
-  sums take the selected numeric value before any scaling. The holder identifies
-  each occurrence by an *atom* containing the person, the input kind, the
-  contribution and its position among that person's records of that kind with
-  the same contribution in the evaluation, numbered from one in canonical order.
-  Filters determine which records enter an evaluation. Field names, dates,
-  validity, units, identifiers and other metadata do not affect atom identity.
-  Every duplicate still has its own position. The same atoms can occur in any
-  release, including in both a count and a sum of ones. A nonnumeric operand of
-  a compound rule uses the opaque identity of the operand in place of a number.
+  including through its dependencies. An *atom* identifies the record by the
+  person, the input kind, its numeric values for all fields of that kind that
+  the holder's rule catalogue can aggregate, and its position among that
+  person's records of the same kind with the same values in the evaluation.
+  Positions start at one and give each duplicate its own atom. Dates, validity,
+  units, strings and fields that no rule aggregates are outside the value vector.
+  Filters determine which records enter each evaluation. Count uses the same
+  atoms as the other aggregates and takes one from each. Sum, min, max and
+  scaled sums take the selected numeric value from the vector before any scaling.
 
   For each reader across all its datasets, the holder MUST durably record the
   population evaluations, their input atoms and their minimums. When releasing
   a subject-scoped answer, it MUST record the person, the set of atoms and the
-  aggregate for the released value. It MUST also record the atoms covered by
-  each co-consented release.
+  aggregate and its field, if any, for the released value. It MUST also record
+  the atoms covered by each co-consented release. For each input kind in a
+  release, the holder MUST record the catalogue's aggregable field set or its
+  digest with the reader's history. The holder MUST refuse population and
+  subject-scoped queries that read a kind whose field set differs from the set
+  in that reader's history.
 
   A *group* is a largest set of atoms with the same membership pattern across
   population evaluations, subject answers and co-consented releases to the
@@ -172,11 +175,13 @@ request-admission failures for either kind.
   read it. A group belonging to one person is known only when, for every
   population evaluation that reads it, a subject answer or an individual
   release under co-consent covers exactly the person's atoms in the group with
-  the same aggregate. Scaling a sum uses the same aggregate. A person is
-  countable if their contribution is unknown and the holder has not excluded
-  them for this reader. The holder MUST check the groups that would result
-  from recording a population or subject-scoped answer. Every group read by a
-  population evaluation MUST be known or meet its countable-person minimum,
+  the same aggregate and selected values. Two fields supply the same selected
+  values when they agree on each atom in the group. Scaling a sum uses the same
+  aggregate. A person is countable if their contribution is unknown and the
+  holder has not excluded them for this reader. The holder MUST check the
+  groups that would result from recording a population or subject-scoped
+  answer. Every group read by a population evaluation MUST be known or meet
+  its countable-person minimum,
   subject to the co-consent procedure below. The holder MUST refuse with
   `rule-not-accepted` when a group fails. A sum or count adds the contributions
   from the groups it reads. A min or max takes the extreme of those
@@ -232,7 +237,7 @@ request-admission failures for either kind.
   Two readers who pool their answers can difference them. A value the reader learns
   elsewhere is outside the history. A reader who knows an exact transformation the
   holder applied to values between exports, such as adding one to every value, can
-  cancel it. An evaluation that reads a different contribution uses a different
+  cancel it. Changing any aggregable value between exports creates a different
   atom. The holder does not model the reader's external knowledge of how the
   values were transformed. The group rule addresses isolation through differences
   in which records the answers read. Aggregate values can still constrain individual values.

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
@@ -10,8 +11,13 @@ import { releaseAllowed } from "../src/mechanisms/dataset-query.js";
 type History = Parameters<typeof releaseAllowed>[0];
 type Candidate = Parameters<typeof releaseAllowed>[1];
 type InputRecord = History["populations"][number]["rules"][number]["records"][number];
-type RecordValue = { person: string; kind: string; period: number; value: number };
-type Evaluation = { aggregate: "sum" | "max" | "count"; reads: number[]; minimum: number };
+type RecordValue = { person: string; kind: string; period: number; value: number; weight?: number };
+type Evaluation = {
+  aggregate: "sum" | "max" | "count";
+  reads: number[];
+  minimum: number;
+  field?: "value" | "weight";
+};
 type Observation = { subject: Evaluation } | { evaluations: Evaluation[] };
 
 function required<T>(value: T | undefined): T {
@@ -20,17 +26,17 @@ function required<T>(value: T | undefined): T {
 }
 
 function candidateFor(universe: RecordValue[], observation: Observation): Candidate {
-  const evaluation = ({ aggregate, reads }: Evaluation) => {
+  const evaluation = ({ aggregate, reads, field = "value" }: Evaluation) => {
     const ordinals = new Map<string, number>();
     const records = reads.map((index): InputRecord => {
-      const { person, kind, value } = required(universe[index]);
-      const contribution = aggregate === "count" ? 1 : value;
-      const key = JSON.stringify([person, kind, contribution]);
+      const { person, kind, value, weight } = required(universe[index]);
+      const values = { value, ...(weight !== undefined && { weight }) };
+      const key = JSON.stringify([person, kind, values]);
       const ordinal = (ordinals.get(key) ?? 0) + 1;
       ordinals.set(key, ordinal);
-      return { person, kind, contribution, ordinal };
+      return { person, kind, values, ordinal };
     });
-    return { aggregate, records };
+    return { aggregate, records, ...(aggregate !== "count" && { field }) };
   };
   return "subject" in observation
     ? {
@@ -43,14 +49,18 @@ function candidateFor(universe: RecordValue[], observation: Observation): Candid
       }
     : {
         minimumPeople: required(observation.evaluations[0]).minimum,
-        rules: observation.evaluations.map((rule) => ({
-          ...evaluation(rule),
-          input: {
-            kind: required(universe[required(rule.reads[0])]).kind,
-            field: rule.aggregate === "count" ? null : "value",
-            expandMonthly: true,
-          },
-        })),
+        rules: observation.evaluations.map((rule) => {
+          const { aggregate, records, field } = evaluation(rule);
+          return {
+            aggregate,
+            records,
+            input: {
+              kind: required(universe[required(rule.reads[0])]).kind,
+              field: field ?? null,
+              expandMonthly: true,
+            },
+          };
+        }),
       };
 }
 
@@ -394,6 +404,7 @@ type RecordBatch = RecordValue & {
 };
 type PopulationProbe = {
   aggregate: Evaluation["aggregate"];
+  field: "value" | "weight";
   cohort: string[];
   periods: number[];
   cutoff: number;
@@ -413,14 +424,16 @@ function probeReads(probe: PopulationProbe, record: RecordBatch): boolean {
 
 function probeValue(probe: PopulationProbe, batches: RecordBatch[]): number {
   const inputs = batches.filter((batch) => probeReads(probe, batch));
-  if (probe.aggregate === "max") return Math.max(...inputs.map(({ value }) => value));
+  if (probe.aggregate === "max")
+    return Math.max(...inputs.map((batch) => required(batch[probe.field])));
   return inputs.reduce(
-    (total, { value, copies }) => total + (probe.aggregate === "count" ? 1 : value) * copies,
+    (total, batch) =>
+      total + (probe.aggregate === "count" ? 1 : required(batch[probe.field])) * batch.copies,
     0,
   );
 }
 
-it("finds alternative individual totals and counts for generated mixed releases by brute force", () => {
+it("finds alternative individual totals and counts for generated mixed releases with fixed-weight fields", () => {
   let seed = 0x6029b;
   const random = (range: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -429,10 +442,11 @@ it("finds alternative individual totals and counts for generated mixed releases 
   const people = ["A", "B", "C", "D"];
   const cohorts = [["A", "B"], ["C", "D"], ["A", "B", "C"], ["B", "C", "D"], people];
   let mixed = 0;
+  let fixedWeight = 0;
   let refused = 0;
   for (let trial = 0; trial < 64; trial++) {
     const batches = [1, 2].flatMap((period) => {
-      const value = period === 1 ? 1 : 2 + random(8);
+      const value = 1 + random(8);
       const date = 2 + random(24);
       const validUntil = 1 + random(3);
       const currency = random(2) === 0 ? "USD" : "EUR";
@@ -442,6 +456,7 @@ it("finds alternative individual totals and counts for generated mixed releases 
           kind: "X",
           period,
           value,
+          weight: 2 + (trial % 3),
           date,
           validUntil,
           currency,
@@ -453,20 +468,27 @@ it("finds alternative individual totals and counts for generated mixed releases 
     const history: History = { known: [], populations: [] };
     const released: PopulationProbe[] = [];
     for (let attempt = 0; attempt < 12; attempt++) {
-      const aggregate = required((["sum", "count", "max"] as const)[attempt % 3]);
-      const period = aggregate === "count" ? 1 : 1 + random(2);
+      const aggregate = required((["sum", "count", "max", "sum"] as const)[attempt % 4]);
+      const field = attempt % 4 === 3 ? "weight" : "value";
+      const period = attempt < 4 || aggregate === "count" || field === "weight" ? 1 : 1 + random(2);
       const { currency } = required(batches.find((batch) => batch.period === period));
       const probe: PopulationProbe = {
         aggregate,
-        cohort: attempt < 3 ? people : required(cohorts[random(cohorts.length)]),
-        periods: aggregate !== "count" && random(3) === 0 ? [1, 2] : [period],
-        cutoff: attempt < 3 ? 31 : 8 + random(24),
-        at: attempt < 3 ? 0 : random(3),
+        field,
+        cohort: attempt < 4 ? people : required(cohorts[random(cohorts.length)]),
+        periods:
+          attempt >= 4 && aggregate !== "count" && field !== "weight" && random(3) === 0
+            ? [1, 2]
+            : [period],
+        cutoff: attempt < 4 ? 31 : 8 + random(24),
+        at: attempt < 4 ? 0 : random(3),
         currency,
       };
       const reads = universe.flatMap((record, i) => (probeReads(probe, record) ? [i] : []));
       if (!reads.length) continue;
-      const candidate = candidateFor(universe, { evaluations: [{ aggregate, reads, minimum: 2 }] });
+      const candidate = candidateFor(universe, {
+        evaluations: [{ aggregate, field, reads, minimum: 2 }],
+      });
       if (!("rules" in candidate)) throw new Error("Expected a population candidate");
       if (releaseAllowed(history, candidate)) {
         history.populations.push(candidate);
@@ -474,6 +496,7 @@ it("finds alternative individual totals and counts for generated mixed releases 
       } else refused++;
     }
     if (new Set(released.map(({ aggregate }) => aggregate)).size === 3) mixed++;
+    if (released.some(({ field }) => field === "weight")) fixedWeight++;
 
     // Each batch has at least two records, so transferring one copy preserves
     // the people who contributed and avoids inferring counts from a known floor.
@@ -513,5 +536,6 @@ it("finds alternative individual totals and counts for generated mixed releases 
     }
   }
   expect(mixed).toBe(64);
+  expect(fixedWeight).toBe(64);
   expect(refused).toBeGreaterThan(0);
 });

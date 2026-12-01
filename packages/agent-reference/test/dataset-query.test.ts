@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
@@ -48,7 +49,11 @@ function freshHolderState(store: StateStore) {
   return activeHolderState;
 }
 
-async function fixture(store: StateStore = new MemoryStateStore(), rows?: DatasetRow[]) {
+async function fixture(
+  store: StateStore = new MemoryStateStore(),
+  rows?: DatasetRow[],
+  catalogue: (rules: DerivationRule[]) => DerivationRule[][] = (rules) => [rules],
+) {
   const { scenario } = loadCase(join(import.meta.dirname, ".."), "research-data-access");
   const holder = await testKey("query/holder"),
     owner = await testKey("query/owner"),
@@ -96,6 +101,7 @@ async function fixture(store: StateStore = new MemoryStateStore(), rows?: Datase
     ledger: new MemoryLedger(),
     dataset: "urn:dataset",
     rows: data,
+    ruleCatalogue: catalogue(protocol.rules),
     now: () => at,
   };
   const service = new LocalDatasetHolder(options);
@@ -305,8 +311,12 @@ function reencodedConsents(jws: string) {
   return [jws.slice(0, -1) + alphabet[alphabet.indexOf(jws.slice(-1)) ^ 1], `${jws}\n`];
 }
 
-async function subjectFixture(store?: StateStore, rows?: DatasetRow[]) {
-  const f = await fixture(store, rows);
+async function subjectFixture(
+  store?: StateStore,
+  rows?: DatasetRow[],
+  catalogue?: Parameters<typeof fixture>[2],
+) {
+  const f = await fixture(store, rows, catalogue);
   const protocol = { rules: f.protocol.rules, rule: f.protocol.rule };
   async function consent(patch: Record<string, unknown> = {}, key = required(f.subjects[0])) {
     return signStatement(key, consentTyp, {
@@ -895,6 +905,12 @@ it("counts only usable records toward the population minimum, including expiry",
   expect(payload(answer.jws).value).toBe(2);
 });
 
+function researchSum(rules: DerivationRule[]) {
+  const base = rules.find((rule) => rule.template === "count");
+  if (!base || !("completeness" in base.params)) throw new Error("missing aggregate rule");
+  return { ...base, params: base.params, template: "sum" as const };
+}
+
 async function sumFixture(
   cohorts: number[][],
   {
@@ -932,10 +948,12 @@ async function sumFixture(
       claims,
     };
   });
-  const f = await subjectFixture(store, rows);
-  const base = f.protocol.rules.find((rule) => rule.template === "count");
-  if (!base || !("completeness" in base.params)) throw new Error("missing aggregate rule");
-  const sum = { ...base, params: base.params, template: "sum" as const };
+  const f = await subjectFixture(store, rows, (rules) => {
+    const sum = researchSum(rules);
+    const second = { ...sum, params: { ...sum.params, input: "research.second" } };
+    return [rules, [sum], [second]];
+  });
+  const sum = researchSum(f.protocol.rules);
   const subjectProtocol = { rules: [sum], rule: sum.id };
   const populationProtocol = (cohort: number, rule: DerivationRule = sum) => ({
     rules: [rule],
@@ -1504,7 +1522,7 @@ it.each([
     const primaryInputs = [0, 1, 2].map((i) => ({
       person: person(i),
       kind: sum.params.input,
-      contribution: (i + 1) * 10,
+      values: { value: (i + 1) * 10 },
       ordinal: 1,
     }));
     const secondInputs = secondInput.map((i) => ({
@@ -1784,6 +1802,7 @@ it.each([
   ["date", "2026-11-02", "2026-11-18"],
   ["currency", "USD", "EUR"],
   ["unit", "hours", "minutes"],
+  ["unaggregatedScore", 11, 29],
 ] as const)("refuses counts of five and nine across exports that change %s", async (field, before, after) => {
   for (const expandedFirst of [false, true]) {
     const f = await sumFixture(
@@ -1795,7 +1814,7 @@ it.each([
         extraRecords: [0, 0, 1, 2, 2, 2].map((person) => ({ person, value: 10 })),
       },
     );
-    const exportRows = (annotation: string) =>
+    const exportRows = (annotation: string | number) =>
       f.options.rows.map((row) => ({
         ...row,
         claims: row.claims.map((claim) => ({ ...claim, [field]: annotation })),
@@ -1822,7 +1841,7 @@ it.each([
 it.each([
   ["2026-01", 2],
   ["2026-02", 3],
-] as const)("refuses a January–February sum after a count through %s and a January sum", async (end, countValue) => {
+] as const)("checks the January and January–February sums against a count through %s", async (end, countValue) => {
   const f = await sumFixture([[0, 1]], {
     date: "2026-01-01",
     extraRecord: { person: 0, value: 7, date: "2026-02-01" },
@@ -1831,11 +1850,17 @@ it.each([
   const january = periodRule(f.sum, "2026-01", "2026-01");
   const both = periodRule(f.sum, "2026-01", "2026-02");
   expectSum(await f.population(0, 2, f.service, count), countValue);
-  expectSum(await f.population(0, 2, f.service, january), 30);
+  const januaryAnswer = await f.population(0, 2, f.service, january);
+  if (end === "2026-01") expectSum(januaryAnswer, 30);
+  else expect(januaryAnswer).toEqual(ruleNotAccepted);
+  if (end === "2026-02") {
+    expectSum(await f.population(0, 2, f.service, both), 37);
+    return;
+  }
   expect(await f.population(0, 2, f.service, both)).toEqual(ruleNotAccepted);
 });
 
-it("sums the same contribution atoms across exports despite cancellation", async () => {
+it("sums the same atoms across exports despite cancellation", async () => {
   const f = await sumFixture([[0, 1, 2, 3, 4]]);
   const values = [Number.MAX_VALUE, -Number.MAX_VALUE, 1, Number.MAX_VALUE, -Number.MAX_VALUE];
   const view = (dataset: string, order: number[]) =>
@@ -1863,17 +1888,47 @@ it("compares a count with a sum of ones over a wider cohort", async () => {
     [0, 1],
     [0, 1, 2],
   ]);
+  const sum = { ...f.sum, params: { ...f.sum.params, field: "weight" } };
   const service = new LocalDatasetHolder({
     ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [sum]],
     rows: f.options.rows.map((row) => ({
       ...row,
       claims: row.claims.map((claim) => ({ ...claim, weight: 1 })),
     })),
   });
   const count = periodRule(f.sum, "2026-11", "2026-11", "count");
-  const sum = { ...f.sum, params: { ...f.sum.params, field: "weight" } };
   expectSum(await f.population(0, 2, service, count), 2);
   expect(await f.population(1, 2, service, sum)).toEqual(ruleNotAccepted);
+});
+
+it.each([
+  "count",
+  "sum",
+] as const)("blocks the five-record count and eighteen-unit fixed-weight sum (%s first)", async (first) => {
+  const f = await sumFixture(
+    [
+      [0, 1],
+      [0, 1, 2],
+    ],
+    {
+      extraRecords: [0, 0, 1, 2, 2, 2].map((person) => ({ person, value: 10 })),
+    },
+  );
+  const count = periodRule(f.sum, "2026-11", "2026-11", "count");
+  const sum = { ...f.sum, params: { ...f.sum.params, field: "weight" } };
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [sum]],
+    rows: f.options.rows.map((row) => ({
+      ...row,
+      claims: row.claims.map((claim) => ({ ...claim, weight: 2 })),
+    })),
+  });
+  const run = (aggregate: "count" | "sum") =>
+    aggregate === "count" ? f.population(0, 2, service, count) : f.population(1, 2, service, sum);
+  expectSum(await run(first), first === "count" ? 5 : 18);
+  expect(await run(first === "count" ? "sum" : "count")).toEqual(ruleNotAccepted);
 });
 
 it("shares count atoms with an all-ones field", async () => {
@@ -1890,9 +1945,13 @@ it("shares count atoms with an all-ones field", async () => {
     ...row,
     claims: row.claims.map((claim) => ({ ...claim, unit: 1 })),
   }));
-  const service = new LocalDatasetHolder({ ...f.options, rows });
   const count = periodRule(f.sum, "2026-11", "2026-11", "count");
   const unit = { ...f.sum, params: { ...f.sum.params, field: "unit" } };
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [unit]],
+    rows,
+  });
 
   expectSum(await f.population(0, 2, service, count), 3);
   expect(await f.population(1, 2, service, unit)).toEqual(ruleNotAccepted);
@@ -1901,20 +1960,24 @@ it("shares count atoms with an all-ones field", async () => {
   expect(await f.population(1, 2, service, f.sum)).toEqual(ruleNotAccepted);
 });
 
-it("matches equal contributions across two numeric fields", async () => {
+it("records the same full vectors when aggregating different numeric fields", async () => {
   const f = await sumFixture([
     [0, 1],
     [0, 2],
   ]);
   const rows = f.options.rows.map((row) => ({
     ...row,
-    claims: row.claims.map((claim) => ({ ...claim, unit: required(claim.value) })),
+    claims: row.claims.map((claim) => ({ ...claim, unit: Number(claim.value) + 1 })),
   }));
-  const service = new LocalDatasetHolder({ ...f.options, rows });
   const unit = { ...f.sum, params: { ...f.sum.params, field: "unit" } };
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [unit]],
+    rows,
+  });
   expectSum(await f.population(0, 2, service), 30);
   expect(await f.population(1, 2, service, unit)).toEqual(ruleNotAccepted);
-  expectSum(await f.population(0, 2, service, unit), 30);
+  expectSum(await f.population(0, 2, service, unit), 32);
   const [first, second] = required(
     service.options.holderState.load().readers["urn:reader"],
   ).populations;
@@ -1922,8 +1985,8 @@ it("matches equal contributions across two numeric fields", async () => {
   const units = required(second).rules[0];
   expect(required(value).records).toEqual(required(units).records);
   expect(required(units).records).toEqual(
-    [10, 20].map((contribution, i) => ({
-      contribution,
+    [10, 20].map((value, i) => ({
+      values: { unit: value + 1, value },
       person: person(i),
       kind: f.sum.params.input,
       ordinal: 1,
@@ -1931,28 +1994,46 @@ it("matches equal contributions across two numeric fields", async () => {
   );
 });
 
-it("recognizes a known sum when another field supplied the same atoms", async () => {
+it("recognizes a known sum when another field has equal values on the same atoms", async () => {
   const f = await sumFixture([
     [0, 1, 2],
     [0, 1],
   ]);
+  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
   const service = new LocalDatasetHolder({
     ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [other]],
     rows: f.options.rows.map((row) => ({
       ...row,
       claims: row.claims.map((claim) => ({ ...claim, other: required(claim.value) })),
     })),
   });
-  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
   expectSum(await f.subject(2, undefined, service, other), 30);
   expectSum(await f.population(0, 2, service), 60);
   expectSum(await f.population(1, 2, service), 30);
 });
 
-it("uses the historical aggregate's operand to check current co-consented inputs", async () => {
-  const f = await sumFixture([[0, 1]]);
+it("refuses to treat a sum of different values as known merely because its atoms match", async () => {
+  const f = await sumFixture([[0, 1, 2]]);
+  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
   const service = new LocalDatasetHolder({
     ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [other]],
+    rows: f.options.rows.map((row) => ({
+      ...row,
+      claims: row.claims.map((claim) => ({ ...claim, other: Number(claim.value) + 1 })),
+    })),
+  });
+  expectSum(await f.subject(2, undefined, service, other), 31);
+  expect(await f.population(0, 2, service)).toEqual(ruleNotAccepted);
+});
+
+it("uses the historical aggregate's operand to check current co-consented inputs", async () => {
+  const f = await sumFixture([[0, 1]]);
+  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    ruleCatalogue: [...f.options.ruleCatalogue, [other]],
     rows: f.options.rows.map((row, i) => ({
       ...row,
       claims: row.claims.map((claim) => ({
@@ -1961,7 +2042,6 @@ it("uses the historical aggregate's operand to check current co-consented inputs
       })),
     })),
   });
-  const other = { ...f.sum, params: { ...f.sum.params, field: "other" } };
   expectSum(await f.population(0, 2, service), 30);
   const consent = await f.sumConsent(1, { rules: [digestOf(other)] });
   expectSum(await f.subject(0, [consent], service, other), 10);
@@ -2252,7 +2332,7 @@ it("preserves rule-era history and refuses both grants when it cannot recover in
     ruleNotAccepted,
   );
   expect(f.options.holderState.load()).toMatchObject({
-    version: 6,
+    version: 7,
     grants: registry.grants,
     readers: {
       "urn:reader": {
@@ -2297,17 +2377,23 @@ it("retains version 4 history and refuses releases without projection or multipl
   });
 });
 
-it("retains version 5 release records and refuses queries without contribution atoms", async () => {
+it.each([
+  5, 6,
+] as const)("retains version %i release records and refuses queries without vectors", async (version) => {
   const f = await sumFixture([[0, 1]]);
   const store = f.options.holderState.store;
   const state = store.load();
-  const record = (i: number) => ({
-    person: person(i),
-    kind: f.sum.params.input,
-    ordinal: 1,
-    projection: ["row.value"],
-    fields: { "row.value": digestOf([(i + 1) * 10]) },
-  });
+  const record = (i: number) => {
+    const contribution = (i + 1) * 10;
+    return {
+      person: person(i),
+      kind: f.sum.params.input,
+      ordinal: 1,
+      ...(version === 6
+        ? { contribution }
+        : { projection: ["row.value"], fields: { "row.value": digestOf([contribution]) } }),
+    };
+  };
   const old = [
     {
       minimumPeople: 2,
@@ -2317,7 +2403,7 @@ it("retains version 5 release records and refuses queries without contribution a
   const known = [{ person: person(0), ...required(old[0]?.rules[0]), records: [record(0)] }];
   const coConsented = [{ records: [record(1)] }];
   state.domain["dataset-holder:urn:holder"] = {
-    version: 5,
+    version,
     grants: {},
     withdrawn: [],
     readers: {
@@ -2335,6 +2421,33 @@ it("retains version 5 release records and refuses queries without contribution a
     legacyKnown: known,
     legacyCoConsented: coConsented,
   });
+});
+
+it.each([
+  "population",
+  "subject",
+] as const)("refuses both query scopes after the catalogue changes with %s history", async (scope) => {
+  const f = await sumFixture([[0, 1]], { secondInput: [0, 1] });
+  const kind = f.sum.params.input;
+  const count = periodRule(f.sum, "2026-11", "2026-11", "count");
+  if (scope === "population") expectSum(await f.population(0, 2, f.service, count), 2);
+  else expectSum(await f.subject(0, undefined, f.service, count), 1);
+  const store = f.options.holderState.store;
+  const registry = f.options.holderState.load();
+  expect(registry.readers["urn:reader"]?.aggregableFields).toEqual({ [kind]: digestOf(["value"]) });
+  const extra = { ...f.sum, params: { ...f.sum.params, field: "weight" } };
+  const changed = new LocalDatasetHolder({
+    ...f.options,
+    holderState: freshHolderState(store),
+    ruleCatalogue: [...f.options.ruleCatalogue, [extra]],
+  });
+  expect(await f.population(0, 2, changed, count)).toEqual(ruleNotAccepted);
+  expect(await f.subject(1, undefined, changed, count)).toEqual(ruleNotAccepted);
+  expect(changed.options.holderState.load().readers["urn:reader"]?.aggregableFields).toEqual({
+    [kind]: digestOf(["value"]),
+  });
+  const second = { ...f.sum, params: { ...f.sum.params, input: "research.second" } };
+  expectSum(await f.population(0, 2, changed, second), 30);
 });
 
 it("keeps population release history on file-store reopen and after grant expiry", async () => {

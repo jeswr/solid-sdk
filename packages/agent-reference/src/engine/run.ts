@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -1850,6 +1851,9 @@ async function runPath(
         ledger: new MemoryLedger(),
         dataset: d.id,
         rows: d.rows,
+        ruleCatalogue: scenario.queryGrants
+          .filter((grant) => parties.get(grant.holder)?.identity === identity)
+          .flatMap((grant) => grant.value.protocol.map(({ rules }) => rules)),
         nonce: `fictional-public-fixture:${scenario.id}`,
         now: () => now().toISOString(),
         sink: (e) => recorder.sink(d.holder).emit(e),
