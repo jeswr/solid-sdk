@@ -32,7 +32,7 @@
     },
     {
       "id": "TF-4",
-      "status": "met",
+      "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
       "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": [
@@ -40,7 +40,8 @@
         "mortgage-main--federation-business-only--trust-federation.json"
       ],
       "reasons": ["source-not-authoritative"],
-      "note": "The reference verifier checks signed delegation scopes at every hop, and apps/agent-daemon/test/trust-registers.test.ts covers admission through a delegated register, out-of-scope refusal and the configured hop limit."
+      "note": "The reference verifier checks signed delegation scopes at every hop and apps/agent-daemon/test/trust-registers.test.ts covers the hop limit, but no committed trace shows a delegation refused for exceeding the hop limit.",
+      "bead": "sst-ans.328"
     },
     {
       "id": "TF-5",
@@ -54,7 +55,7 @@
     },
     {
       "id": "TF-6",
-      "status": "met",
+      "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
       "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": [
@@ -63,7 +64,8 @@
         "mortgage-main--chain-with-a-gap--trust-federation.json"
       ],
       "reasons": [],
-      "note": "Reference traces attach trust paths to checks, and apps/agent-daemon/test/trust-registers.test.ts verifies that the checkpointed ledger retains the lookup path, freshness and associated gate decision across restart."
+      "note": "The daemon records one check time and optional expiry for the whole lookup rather than freshness per answer in the path, and its restart test does not reassert the saved path, freshness and decision association.",
+      "bead": "sst-ans.329"
     },
     {
       "id": "TF-7",

@@ -565,7 +565,7 @@
     },
     {
       "id": "CORE-IN-14",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/inbound.ts",
         "src/gates/common.ts",
@@ -579,7 +579,8 @@
       ],
       "traces": ["credit-file-dispute--baseline.json"],
       "reasons": ["superseded-by-better-source"],
-      "note": "The engine records purpose-scoped supersession by admitted revision, and apps/agent-daemon/test/daemon.test.ts verifies that refused successor deliveries and revisions preserve recall before and after restart."
+      "note": "Receipt-aware recall keeps the earlier fact after a refused successor, but the engine records statement-superseded before final admission and no committed trace shows a refused successor leaving the earlier statement in force.",
+      "bead": "sst-ans.330"
     },
     {
       "id": "CORE-IN-15",
@@ -678,7 +679,7 @@
     },
     {
       "id": "CORE-OUT-1",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/runtime/transmission.ts"],
       "tests": [
         "test/outside-effect-actions.test.ts",
@@ -689,7 +690,8 @@
       ],
       "traces": ["mortgage-over-ask--baseline.json", "mortgage-injected-fee--baseline.json"],
       "reasons": ["not-authorised"],
-      "note": "The engine checks proposed effects before release, with apps/agent-daemon/test/prose-reply.test.ts covering configured replies through the engine plan and apps/agent-daemon/test/remember.test.ts covering exact owner approval before a staged memory write."
+      "note": "Prose replies run through the engine reply plan (apps/agent-daemon/test/prose-reply.test.ts), but staged memory promotion calls approveRemember after settlement checks without passing the pod write through the outbound gate, and no trace covers that path.",
+      "bead": "sst-ans.331"
     },
     {
       "id": "CORE-OUT-2",
@@ -1091,7 +1093,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The daemon gate ledger lacks a per-release link to the executor's limits and approval decision in agent-audit.",
+      "note": "The executor folds the limits and approval checks into one permit entry instead of one entry per check, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {

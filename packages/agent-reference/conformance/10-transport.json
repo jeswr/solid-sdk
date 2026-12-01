@@ -126,7 +126,7 @@
     },
     {
       "id": "TR-8",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/engine/carriage.ts",
         "src/bindings/direct-http.ts",
@@ -145,7 +145,8 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "The reference bindings and daemon use the signed message for the verdict, with apps/agent-daemon/test/carriage-replies.test.ts exercising HTTP status, A2A task state and MCP error results as carriage information."
+      "note": "HTTP status and A2A task state are shown as carriage information only, but no test or trace shows an MCP error result carrying a signed reply that determines the verdict.",
+      "bead": "sst-ans.332"
     }
   ]
 }
