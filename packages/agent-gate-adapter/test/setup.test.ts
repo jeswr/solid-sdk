@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import {
@@ -11,18 +12,29 @@ import {
 import { signMandate } from "@jeswr/agent-reference/mechanisms/mandate";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
+import { testKey } from "@jeswr/agent-reference/reference/keys";
 import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import { provisionAgent } from "@jeswr/agent-reference/setup";
 import { FileLedger, MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore, MemoryStateStore } from "@jeswr/agent-reference/store/state";
-import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test } from "vitest";
-import { Adapter } from "../src/adapter.js";
+import { Adapter, trackCheckpoint } from "../src/adapter.js";
+import { loadGateKey } from "../src/approvals.js";
 import { loadPrincipalKey } from "../src/approve.js";
 import {
   denyAll,
+  gateKeyPath,
   init,
   installMandate,
   ledgerFile,
@@ -40,21 +52,25 @@ test.each([
   const root = mkdtempSync(join(tmpdir(), "adapter-mirror-"));
   const actor = "https://applicant.example/#gate";
   const party = "https://applicant.example/#principal";
+  const ledger = new MemoryLedger();
+  const { store, checkpoint } = trackCheckpoint(new MemoryStateStore());
   const runtime = await AgentRuntime.create({
     identity: { actor, party },
     accepted: [CONFIG_ED25519],
     trust: await TrustStore.load({ version: 1, owner: party, keys: [], sourceAuthority: [] }),
     handlers: [],
-    ledger: new MemoryLedger(),
-    store: new MemoryStateStore(),
+    ledger,
+    store,
     ...(configured ? { gates: { recordMirror: { flush: async () => true } } } : {}),
   });
   try {
+    const requestKey = await testKey("adapter startup request key");
     const reads: PropertyKey[] = [];
     const exposed = new Proxy(runtime, {
       get(target, property) {
         reads.push(property);
-        return Reflect.get(target, property, target);
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
       },
     });
     const create = () =>
@@ -65,14 +81,19 @@ test.each([
         prompts: new Map(),
         operations: new Map(),
         carry: async () => [],
+        requestKey,
+        ledger,
+        checkpoint,
       });
     if (configured) {
       expect(() => create()).toThrow(/record mirror/);
-      expect(existsSync(join(root, "proposals"))).toBe(false);
+      for (const directory of ["proposals", "admissions", "presented", "answers"])
+        expect(existsSync(join(root, directory))).toBe(false);
+      expect(reads).toEqual(["hasRecordMirror"]);
     } else {
       expect(create()).toBeInstanceOf(Adapter);
+      expect(reads).toEqual(["hasRecordMirror", "pendingApprovals"]);
     }
-    expect(reads).toEqual(["hasRecordMirror"]);
     expect(runtime).toHaveProperty("hasRecordMirror", configured);
   } finally {
     runtime.close();
@@ -87,6 +108,7 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
   const actor = "https://applicant.example/#gate";
   const owner = "https://applicant.example/#principal";
   const clock = () => new Date();
+  let checkpoint: { state: Buffer; head: { seq: number; hash: string } } | undefined;
   try {
     await expect(init(directory, join(directory, "nested"), actor, owner)).rejects.toThrow(
       /outside/,
@@ -99,6 +121,12 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     expect(existsSync(join(directory, "keys", "owner.private.jwk.json"))).toBe(false);
     const keyPath = join(ownerDir, "gate", "owner.private.jwk.json");
     expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+    // The principal's pinned copy of the gate key verifies the gate's approval requests.
+    expect(await loadGateKey(gateKeyPath(ownerDir, "gate"))).toEqual({
+      kid: stored.actorKey.kid,
+      alg: stored.actorKey.alg,
+      publicJwk: stored.actorKey.publicJwk,
+    });
     const principal = await loadPrincipalKey(keyPath);
 
     const peer = await provisionAgent({
@@ -165,14 +193,87 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
       expect(blocked.outbound).toEqual([]);
       expect(blocked.decisions).toContainEqual(expect.objectContaining({ outcome: "deny" }));
       const head = runtime.recordHead();
-      expect(ledgerStatus(directory)).toMatchObject({
+      expect(ledgerStatus(directory)).toEqual({
+        ok: true,
         head,
         ledgerHead: head,
-        ledger: { ok: true },
+        ledger: expect.objectContaining({ ok: true }),
       });
+      checkpoint = { state: readFileSync(stateFile(directory)), head };
+      // A second recorded refusal, whose state save is rolled back below like a crash would.
+      await runtime.startNegotiation({
+        operation: PREQUAL_OP,
+        peer: { actor: card.actor, party: card.party },
+        models: [MODEL_MONTHLY],
+        terms: applicationTermsFor(owner, 450000, 380000),
+        configuration: CONFIG_ED25519,
+        discover: false,
+      });
+      expect(runtime.recordHead().seq).toBeGreaterThan(head.seq);
     } finally {
       runtime.close();
     }
+    const saved = checkpoint;
+    if (!saved) throw new Error("Missing checkpoint");
+    writeFileSync(stateFile(directory), saved.state);
+    const tail = ledgerStatus(directory);
+    expect(tail).toMatchObject({
+      ok: false,
+      head: saved.head,
+      ledger: { ok: true },
+      uncommitted: { fromSeq: saved.head.seq + 1, recoverable: true },
+    });
+    expect(tail.ledgerHead.seq).toBeGreaterThan(saved.head.seq);
+    expect(tail.uncommitted?.toSeq).toBe(tail.ledgerHead.seq);
+    expect(tail.uncommitted?.rows).toBe(tail.ledgerHead.seq - saved.head.seq);
+    // The engine agrees: it reloads at the saved checkpoint and does not count the tail.
+    const reloaded = await AgentRuntime.create({
+      identity: pinned.identity,
+      actorKeys: [pinned.actorKey],
+      accepted: pinned.identity.accepted,
+      trust,
+      mandateJws: signed,
+      handlers: [],
+      store: new FileStateStore(stateFile(directory)),
+      ledger: new FileLedger(ledgerFile(directory)),
+    });
+    try {
+      expect(reloaded.recordHead()).toEqual(saved.head);
+    } finally {
+      reloaded.close();
+    }
+    // A row past the checkpoint stored physically before it: the engine refuses that prefix.
+    const original = readFileSync(ledgerFile(directory), "utf8");
+    const blocks: string[] = [];
+    let block = "";
+    for (const line of original.split(/(?<=\n)/)) {
+      block += line;
+      if (line.includes("<https://w3id.org/jeswr/awp#entryHash>")) {
+        blocks.push(block);
+        block = "";
+      }
+    }
+    const at = new FileLedger(ledgerFile(directory))
+      .entries()
+      .findIndex(({ seq }) => seq === saved.head.seq);
+    const [moved] = blocks.splice(at + 1, 1);
+    blocks.splice(at, 0, moved ?? "");
+    writeFileSync(ledgerFile(directory), blocks.join("") + block);
+    expect(ledgerStatus(directory)).toMatchObject({
+      ok: false,
+      ledger: { ok: false },
+      uncommitted: { recoverable: false },
+    });
+    writeFileSync(ledgerFile(directory), original);
+    expect(ledgerStatus(directory)).toMatchObject({ uncommitted: { recoverable: true } });
+    // Without any saved checkpoint every row is uncommitted and the engine cannot resume.
+    rmSync(stateFile(directory));
+    expect(ledgerStatus(directory)).toMatchObject({
+      ok: false,
+      head: { seq: 0 },
+      ledger: { ok: true },
+      uncommitted: { fromSeq: 1, recoverable: false },
+    });
     appendFileSync(ledgerFile(directory), "not a record\n");
     expect(() => ledgerStatus(directory)).toThrow();
   } finally {

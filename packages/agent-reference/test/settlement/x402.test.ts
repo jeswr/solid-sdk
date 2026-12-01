@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)
 import { expect, it, vi } from "vitest";
 import { recoverAuthorization, signAuthorization } from "../../src/settlement/eip3009.js";
 import { base64, base64url, decodeBase64, header } from "../../src/settlement/http.js";
@@ -59,6 +60,14 @@ it("round trips all three x402 v2 base64 JSON headers and produces a 402 exchang
   expect(parsePaymentRequired(header(exchange.headers, "payment-required") as string)).toEqual(
     required,
   );
+});
+it("preserves the JSON errors from the x402 payment-required header parser", () => {
+  const parse = (json: string) => parsePaymentRequired(base64(json));
+  expect(() => parse('{"x402Version":2,"x402Version":')).toThrow(
+    expect.objectContaining({ name: "SyntaxError", message: "Unexpected end of JSON input" }),
+  );
+  expect(() => parse('{"x402Version":2,"\\u0078402Version":2}')).toThrow("duplicate JSON member");
+  expect(() => parse('{"x402Version":2,"amount":1e999}')).toThrow("non-finite JSON number");
 });
 it("verifies without consuming the nonce, then settles once with the entry digest as transaction", () => {
   const { ledger, payload, facilitator } = setup();
