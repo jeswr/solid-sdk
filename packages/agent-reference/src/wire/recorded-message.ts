@@ -1,8 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 /** Original full-document proofs carried inside payment contracts and record disclosures. */
 
-import { canonicalJson } from "../core/canonical.js";
+import { canonicalJson, digestBytes } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import { TYP } from "../mechanisms/statements.js";
@@ -56,9 +59,10 @@ async function verifyDecodedProof(
   proof: string,
   packet: MessagePacket | undefined,
   trust: TrustStore,
+  at: string,
   ownKey?: (kid: string) => PinnedKey | undefined,
 ) {
-  const resolveActor = (kid: string) => trust.resolver("actor")(kid) ?? ownKey?.(kid);
+  const resolveActor = trust.actorResolver(trust.receiptTime(digestBytes(proof), at), ownKey);
   if (packet) {
     try {
       const declared = documentConfiguration(packet);
@@ -94,18 +98,20 @@ async function verifyDecodedProof(
 async function readRecordedMessage(
   proof: string,
   trust: TrustStore,
+  at: string,
   ownKey?: (kid: string) => PinnedKey | undefined,
 ) {
   const decoded = decodeRecordedProof(proof);
-  return decoded && verifyDecodedProof(proof, decoded.packet, trust, ownKey);
+  return decoded && verifyDecodedProof(proof, decoded.packet, trust, at, ownKey);
 }
 
 export async function verifyRecordedMessage(
   proof: string,
   trust: TrustStore,
+  at: string,
   ownKey?: (kid: string) => PinnedKey | undefined,
 ) {
-  const read = await readRecordedMessage(proof, trust, ownKey);
+  const read = await readRecordedMessage(proof, trust, at, ownKey);
   return read && { message: read.node.live, pinned: read.pinned };
 }
 
@@ -132,7 +138,11 @@ export class RecordedMessageRestore {
     this.#entries.clear();
   }
 
-  async #checked(proof: string, trust: TrustStore): Promise<VerifiedRecord | undefined> {
+  async #checked(
+    proof: string,
+    trust: TrustStore,
+    at: string,
+  ): Promise<VerifiedRecord | undefined> {
     const prior = this.#entries.get(proof);
     let verification = prior;
     if (!verification) {
@@ -141,20 +151,20 @@ export class RecordedMessageRestore {
         this.#entries.size >= RESTORE_ENTRIES ||
         this.#proofChars + proof.length > RESTORE_PROOF_CHARS
       ) {
-        return readRecordedMessage(proof, trust);
+        return readRecordedMessage(proof, trust, at);
       }
       const decoded = decodeRecordedProof(proof);
       if (!decoded) return undefined;
       const { packet, byteLength } = decoded;
       if (this.#decodedBytes + byteLength > RESTORE_DECODED_BYTES) {
-        return verifyDecodedProof(proof, packet, trust);
+        return verifyDecodedProof(proof, packet, trust, at);
       }
       // Reserve the decoded packet (including attachment carriage) before verification
       // yields, so simultaneous restores share the same limit.
       this.#proofChars += proof.length;
       this.#decodedBytes += byteLength;
       let retained = false;
-      verification = verifyDecodedProof(proof, packet, trust)
+      verification = verifyDecodedProof(proof, packet, trust, at)
         .then((read) => {
           if (!read) return undefined;
           const key = canonicalJson(read.pinned);
@@ -172,19 +182,30 @@ export class RecordedMessageRestore {
     const checked = await verification;
     if (!checked && !prior) return undefined;
     if (checked) {
-      const pinned = trust.resolver("actor")(checked.read.pinned.kid);
+      // The receipt and pin are specific to the runtime requesting this proof.
+      const keyAt = trust.receiptTime(digestBytes(proof), at);
+      const pinned = trust.actorResolver(keyAt)(checked.read.pinned.kid);
       if (pinned && canonicalJson(pinned) === checked.key) return { ...checked.read, pinned };
     }
-    return readRecordedMessage(proof, trust);
+    return readRecordedMessage(proof, trust, at);
   }
 
-  async read(proof: string, trust: TrustStore): ReturnType<typeof verifyRecordedMessage> {
-    const read = await this.#checked(proof, trust);
+  async read(
+    proof: string,
+    trust: TrustStore,
+    at: string,
+  ): ReturnType<typeof verifyRecordedMessage> {
+    const read = await this.#checked(proof, trust, at);
     return read && { message: cloneMessage(read.node).live, pinned: read.pinned };
   }
 
-  async inspectOutgoing(packet: MessagePacket, proof: string | undefined, trust: TrustStore) {
-    const checked = proof?.startsWith(PREFIX) ? await this.#checked(proof, trust) : undefined;
+  async inspectOutgoing(
+    packet: MessagePacket,
+    proof: string | undefined,
+    trust: TrustStore,
+    at: string,
+  ) {
+    const checked = proof?.startsWith(PREFIX) ? await this.#checked(proof, trust, at) : undefined;
     // A checked record already passed document, attachment and shape admission. Reuse
     // its graph only when the entire packet, including all carried bytes, matches.
     if (checked?.packet && isDeepStrictEqual(checked.packet, packet)) {

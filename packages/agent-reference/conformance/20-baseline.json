@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
   "schema": "agent-conformance/0.1",
   "document": "20-baseline.md",
   "requirements": [
@@ -126,7 +126,7 @@
       ],
       "traces": ["mortgage-main--meaning-plain-language-upgrade.json"],
       "reasons": ["unsupported-configuration"],
-      "note": "Tests cover signed discovery, local ranking and closing notices with unfamiliar configuration IDs. The committed corpus lacks a discovery refusal that demonstrates selection of a different configuration."
+      "note": "Tests cover signed discovery, local ranking and the refusal when selection differs from the discovery configuration, but that refusal is an unsupported notice from the core, which the scenario engine cannot judge as a gate decision, so no committed trace shows it."
     },
     {
       "id": "BL-9",
@@ -162,16 +162,21 @@
     },
     {
       "id": "BL-11",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/runtime/carriage-gate.ts",
         "src/bindings/email-mime.ts",
-        "src/bindings/email-footer.ts"
+        "src/bindings/email-footer.ts",
+        "src/engine/carriage.ts"
       ],
-      "tests": ["test/transport-bindings.test.ts"],
-      "traces": ["mortgage-main--email-readable-copy-differs--transport-email.json"],
+      "tests": ["test/transport-bindings.test.ts", "test/behaviour-scenarios.test.ts"],
+      "traces": [
+        "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+        "mortgage-selection-refusals--altered-footer-only--transport-email.json",
+        "mortgage-main--email-readable-copy-differs--transport-email.json"
+      ],
       "reasons": ["bad-signature"],
-      "note": "Tests show that signature failure takes precedence over altered footer text, but the committed email branch exercises only a parity failure with a valid signature."
+      "note": "Under the email transport, a changed signed message whose footer was also edited is refused at integrity with bad-signature, while a footer edit alone gives the readable-copy parity failure."
     },
     {
       "id": "BL-12",

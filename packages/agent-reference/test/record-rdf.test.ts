@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
@@ -112,6 +114,16 @@ const records = [
     duties: [{ kind: "delete", items: ["urn:item"] }],
     at,
   })),
+  {
+    type: "agreement-voided",
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    withdrawal: "urn:withdrawal",
+    effects: [{ activity: "urn:activity", key: "urn:key", attempts: 1, outcome: "completed" }],
+    duties: [{ id: "urn:duty", status: "discharged" }],
+    released: ["urn:acceptance", "urn:delivery"],
+    at,
+  },
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
   {
@@ -252,7 +264,18 @@ it("falls back to a shape-valid untyped record when the payload timestamp is inv
   );
 });
 
+const withdrawal = {
+  type: "offer-withdrawn",
+  conversation: "urn:conversation",
+  offer: "urn:offer",
+  termsDigest: digest,
+  by: "self",
+  withdrawal: "urn:withdrawal",
+  at,
+};
+
 it.each([
+  ["OfferWithdrawnRecord", withdrawal],
   ["DuplicateRecord", { type: "duplicate", message: "urn:message", interrupted: false, at }],
   [
     "RejectionRecord",
@@ -309,8 +332,10 @@ it.each([
   );
 });
 
-it("still reads the canonical legacy untyped encoding of a newly typed record", () => {
-  const record = { type: "duplicate", message: "urn:message", interrupted: false, at };
+it.each([
+  { type: "duplicate", message: "urn:message", interrupted: false, at },
+  withdrawal,
+])("still reads the canonical legacy untyped encoding of $type", (record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
   const encoded = recordEntryDataset(entry);
