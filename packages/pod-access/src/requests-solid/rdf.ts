@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { escapeIri } from "@jeswr/rdf-serialize";
 import type { DatasetCore, Quad, Quad_Subject, Term } from "@rdfjs/types";
 import { LiteralFrom, NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
@@ -52,8 +53,11 @@ const LANGUAGE_TAG = /^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/;
  * be escaped, language tags must be well formed, and only the default graph is accepted. Blank
  * node labels come from foreign documents (JSON-LD allows any label), so every blank node is
  * relabelled to a generated `b<n>` label, preserving identity within the document.
+ *
+ * `relativeTo` names the one IRI written as the empty relative reference `<>`, for a document
+ * whose URL the receiving server assigns (an LDN POST).
  */
-export async function turtle(dataset: DatasetCore): Promise<string> {
+export async function turtle(dataset: DatasetCore, relativeTo?: string): Promise<string> {
   const copy = canonicalizeAccmDataset(dataset, DataFactory);
   const labels = new Map<string, string>();
   const safe = <T extends Term>(term: T): T => {
@@ -76,6 +80,8 @@ export async function turtle(dataset: DatasetCore): Promise<string> {
       }
       return DataFactory.blankNode(label) as unknown as T;
     }
+    if (term.termType === "NamedNode" && term.value === relativeTo)
+      return DataFactory.namedNode("") as unknown as T;
     return term;
   };
   const quads: Quad[] = [];

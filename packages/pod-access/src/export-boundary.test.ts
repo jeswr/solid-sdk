@@ -77,7 +77,7 @@ describe("public export boundary", () => {
       const roles = await load("@jeswr/pod-access/roles");
       assert.deepEqual(Object.keys(roles).sort(),
         [
-          "addGrant", "ensurePrivateContainerAccess", "grantsWithRoles", "isGrantableTarget",
+          "addGrant", "decide", "ensurePrivateContainerAccess", "grantsWithRoles", "isGrantableTarget",
           "isRoleError", "isSealed", "modesToRole", "movePreservingAccess", "readAccessModes",
           "readGrants", "readScopedGrants", "removeGrant", "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants",
           "unsealAccess", "verifyPrivateDemoAccess",
@@ -90,6 +90,7 @@ describe("public export boundary", () => {
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
         "decide", "deriveGrantId", "listRequests", "previewDecision",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
+        "MAX_REQUEST_TYPES", "request",
       ].sort());
       for (const entry of entries) {
         assert.equal("RdfNode" in entry, false);

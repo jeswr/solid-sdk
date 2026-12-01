@@ -3,14 +3,18 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // Conditional apply, inherited ACL copying and lockout guard adapted from Drive
 // sharing/apply.ts (Codex), branch claude/project-thread-okz5l7.
 import type { Term } from "@rdfjs/types";
 import { Store } from "n3";
 import { serialize } from "../rdf.js";
+import { annotateReceipts } from "../requests-solid/receipts.js";
 import type { Mode } from "../types.js";
+import { type Announcement, announce, notification } from "./announce.js";
 import { roleError } from "./errors.js";
 import { load, request, requireOk, type Snapshot } from "./http.js";
+import { isLws, readLwsGrants, setLwsGrants } from "./lws.js";
 import { modesToRole, rolesToModes } from "./mapping.js";
 import {
   agentKey,
@@ -31,6 +35,8 @@ import type {
   AgentRef,
   GrantMutationOptions,
   GrantSnapshot,
+  LwsRolesOptions,
+  LwsSetGrantsOptions,
   PrincipalModes,
   Role,
   RoleGrant,
@@ -121,8 +127,14 @@ function project(snapshot: Snapshot, options: RolesOptions, comments?: Snapshot)
     }),
   );
 }
-/** Read explicit and governing inherited roles. Partial/odd grants are never promoted. */
-export async function grantsWithRoles(url: string, options: RolesOptions): Promise<RoleGrant[]> {
+/**
+ * Read explicit and governing inherited roles. Partial/odd grants are never promoted. With
+ * `receipts`, direct WebID rows carry the purpose and expiry of the owner's consent receipt.
+ */
+export async function grantsWithRoles(
+  url: string,
+  options: RolesOptions | LwsRolesOptions,
+): Promise<RoleGrant[]> {
   return (await readGrants(url, options)).grants;
 }
 /** Internal move snapshot: project own policy independently, refusing lossy role round trips. */
@@ -235,14 +247,21 @@ export async function readAccessModes(
   };
 }
 /** Read roles and an opaque serialisable token covering discovery, absence and source ETags. */
-export async function readGrants(url: string, options: RolesOptions): Promise<GrantSnapshot> {
+export async function readGrants(
+  url: string,
+  options: RolesOptions | LwsRolesOptions,
+): Promise<GrantSnapshot> {
+  if (isLws(options)) return readLwsGrants(url, options);
   const snapshot = await load(url, options);
   const comments = options.commentsContainer
     ? await load(options.commentsContainer, options)
     : undefined;
+  const grants = project(snapshot, options, comments);
   return {
     url,
-    grants: project(snapshot, options, comments),
+    grants: options.receipts
+      ? await annotateReceipts(url, grants, options.receipts.storage, options.fetch)
+      : grants,
     version: version(snapshot, options, comments),
   };
 }
@@ -425,6 +444,7 @@ async function prepare(
   grants: RoleGrant[],
   options: SetGrantsOptions,
   baseline?: Snapshot,
+  pending?: Announcement[],
 ): Promise<Write[]> {
   const snapshot = baseline ?? (await load(url, options));
   const comments = options.commentsContainer
@@ -530,6 +550,12 @@ async function prepare(
     if (snapshot.model === "acp" && grant.agent.type === "group")
       throw roleError("unsupported", url, "ACP groups require a membership snapshot");
     desired.set(agentKey(grant.agent), { agent: grant.agent, modes: values });
+    // Announce only a role this write gives or changes; an unchanged selection stays silent.
+    if (
+      grant.agent.type === "webid" &&
+      (!previous || !sameModes(previous.modes, values) || modes.comments.length > 0)
+    )
+      pending?.push({ url, agent: grant.agent.id, role: grant.role });
   }
   // A richer explicit policy cannot silently disappear through a lossy role projection.
   // A seal (ownOnly) drops every principal outside the selection by design, so a principal
@@ -593,13 +619,17 @@ async function prepare(
 /**
  * Full-set explicit role diff. Preflight every URL before any write; lockout and
  * unsupported metadata reject the batch. Other failures are reported per URL.
- * notify/message are recorded only; SDK-APP-07 will deliver notifications.
+ * With `notify`, each new or changed WebID role on an applied URL is announced through
+ * `./notify`; delivery failures are reported in `notification.deliveries` and never throw.
+ * LWS options (`storage`, `storageId`) apply the same diff to ODRL grants, where
+ * `expiresAt` and `purpose` are supported and manager is not.
  */
 export async function setGrants(
   urls: string[],
   grants: RoleGrant[],
-  options: SetGrantsOptions,
+  options: SetGrantsOptions | LwsSetGrantsOptions,
 ): Promise<SetGrantsResult> {
+  if (isLws(options)) return setLwsGrants(urls, grants, options);
   const seen = new Set<string>();
   for (const grant of grants) {
     validateMetadata(grant);
@@ -607,7 +637,13 @@ export async function setGrants(
     if (seen.has(key)) throw roleError("invalid-response", "", "Duplicate role grant");
     seen.add(key);
   }
-  return applyBatch(urls, options, (url) => prepare(url, grants, options));
+  const pending: Announcement[] = [];
+  return applyBatch(
+    urls,
+    options,
+    (url) => prepare(url, grants, options, undefined, pending),
+    pending,
+  );
 }
 function validateMetadata(grant: RoleGrant): void {
   if (grant.expiresAt !== undefined || grant.purpose !== undefined)
@@ -707,7 +743,19 @@ export async function addGrant(
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
   validateMetadata(grant);
-  return applyBatch(urls, options, (url) => prepareAgent(url, grant.agent, options, grant));
+  const pending: Announcement[] = [];
+  return applyBatch(
+    urls,
+    options,
+    async (url) => {
+      const writes = await prepareAgent(url, grant.agent, options, grant);
+      // A replay at an equal or higher role writes nothing and announces nothing.
+      if (writes.length && grant.agent.type === "webid")
+        pending.push({ url, agent: grant.agent.id, role: grant.role });
+      return writes;
+    },
+    pending,
+  );
 }
 /**
  * Plan `addGrant` for each URL without writing: throws the first refusal (`owner-lockout`,
@@ -1005,15 +1053,12 @@ async function applyBatch(
   urls: string[],
   options: GrantMutationOptions,
   prepareUrl: (url: string) => Promise<Write[]>,
+  pending: readonly Announcement[] = [],
 ): Promise<SetGrantsResult> {
   const result: SetGrantsResult = {
     applied: [],
     failed: [],
-    notification: {
-      requested: options.notify ?? false,
-      delivered: false,
-      ...(options.message !== undefined ? { message: options.message } : {}),
-    },
+    notification: notification(options),
   };
   const plans: { url: string; writes: Write[] }[] = [];
   for (const url of new Set(urls)) {
@@ -1053,5 +1098,7 @@ async function applyBatch(
       result.failed.push({ url, error });
     }
   }
+  // Access is written first; announcing it can neither change it nor fail the batch.
+  await announce(result, pending, options);
   return result;
 }

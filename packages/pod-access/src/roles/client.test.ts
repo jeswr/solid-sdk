@@ -47,7 +47,22 @@ for (const model of ["wac", "acp"] as const)
       expect(await setGrants([resource, resource], [manager, selection("editor")], opts)).toEqual({
         applied: [resource],
         failed: [],
-        notification: { requested: true, message: "Welcome", delivered: false },
+        // SDK-APP-07 delivery is attempted and reported; bob's host is refused without DNS pinning.
+        notification: {
+          requested: true,
+          message: "Welcome",
+          delivered: false,
+          deliveries: [
+            {
+              url: resource,
+              agent: bob,
+              role: "editor",
+              delivered: false,
+              inbox: null,
+              reason: "invalid-target",
+            },
+          ],
+        },
       });
       expect(new Headers(mem.writes()[0]?.init.headers).get("if-match")).toBe('"1"');
       expect(

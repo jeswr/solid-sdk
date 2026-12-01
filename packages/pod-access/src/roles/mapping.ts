@@ -1,10 +1,18 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Fable 5.2
 import type { Mode } from "../types.js";
 import { roleError } from "./errors.js";
-import type { ResourceKind, Role, RoleContext, RoleModes } from "./types.js";
+import type { OdrlRoleContext, ResourceKind, Role, RoleContext, RoleModes } from "./types.js";
 
-/** Map roles using the trusted dialect's management target. Defaults to CSS/WAC. */
-export function rolesToModes(role: Role, kind: ResourceKind, ctx: RoleContext): RoleModes {
+/**
+ * Map roles using the trusted dialect's management target. Defaults to CSS/WAC. LWS ODRL
+ * grants (`model: "odrl-grants"`) cannot express Control, so manager is `unsupported` there.
+ */
+export function rolesToModes(
+  role: Role,
+  kind: ResourceKind,
+  ctx: RoleContext | OdrlRoleContext,
+): RoleModes {
   const result: { resource: Mode[]; comments: Mode[]; acr: Mode[] } = {
     resource: ["read"],
     comments: [],
@@ -24,6 +32,8 @@ export function rolesToModes(role: Role, kind: ResourceKind, ctx: RoleContext): 
     result.resource.push("append");
   }
   if (role === "manager") {
+    if (ctx.model === "odrl-grants")
+      throw roleError("unsupported", "", "LWS ODRL grants cannot express the manager role");
     if (ctx.model === "acp" && ctx.implementation === "ess") result.acr.push("read", "write");
     else result.resource.push("control");
   }
@@ -34,7 +44,7 @@ export function rolesToModes(role: Role, kind: ResourceKind, ctx: RoleContext): 
 export function modesToRole(
   modes: Iterable<Mode> | RoleModes,
   kind: ResourceKind,
-  ctx: RoleContext = {},
+  ctx: RoleContext | OdrlRoleContext = {},
 ): Role | undefined {
   const split = "resource" in modes ? modes : { resource: [...modes], comments: [], acr: [] };
   const resource = new Set(split.resource);
@@ -42,6 +52,8 @@ export function modesToRole(
   const comments = new Set(split.comments);
   const acr = new Set(split.acr);
   if (!resource.has("read")) return undefined;
+  // LWS ODRL grants have no management form: Control or ACR modes never project to a role.
+  if (ctx.model === "odrl-grants" && (resource.has("control") || acr.size > 0)) return undefined;
   const edits = kind === "chatroom" ? resource.has("append") : resource.has("write");
   const management =
     ctx.model === "acp" && ctx.implementation === "ess"

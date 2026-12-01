@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import {
   ACTION_IRI,
   type OdrlConstraint,
@@ -28,7 +29,8 @@ const BUILD_ACTIONS = {
   delete: "delete",
 } as const;
 
-function iri(value: unknown): asserts value is string {
+/** A clean absolute HTTP(S) identifier, as every LWS agent, purpose and target must be. */
+export function iri(value: unknown): asserts value is string {
   if (typeof value !== "string") throw new TypeError("Expected an absolute HTTP(S) identifier");
   let parsed: URL;
   try {
@@ -366,6 +368,23 @@ export function createLwsAccess({ storage, storageId, identity }: AccessClientOp
     },
     async requests(): Promise<readonly AccessRequest[]> {
       return (await records("AccessRequest")).flatMap((r) => r.grants);
+    },
+    /**
+     * Remove one listed request record with its own ETag. The id is resolved through the
+     * advertised request listing, so an arbitrary URL is never deleted; false when not listed.
+     */
+    async dismiss(id: string): Promise<boolean> {
+      scoped(id);
+      const record = (await records("AccessRequest")).find((r) => r.id === id);
+      if (record === undefined) return false;
+      if (record.etag === null || record.etag.trim() === "" || record.etag.trim() === "*")
+        throw new StorageError("precondition-required", {
+          url: record.id,
+          method: "DELETE",
+          status: 428,
+        });
+      await storage.delete(record.id, { ifMatch: record.etag });
+      return true;
     },
     async request(value: AccessRequest): Promise<{ url: string }> {
       const endpoint = service("accessRequests");

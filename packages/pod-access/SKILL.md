@@ -3,6 +3,7 @@ name: pod-access
 description: Use when maintaining @jeswr/pod-access Solid WAC/ACP or LWS ODRL sharing, access grants and requests, offline policy translation, bounded access proofs or notification delivery and inbox reading.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 
 # @jeswr/pod-access
@@ -221,6 +222,13 @@ Pin each grant to its detected model; refuse changed/mixed/unknown models with
 keeps the roles layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs,
 `acp:*` modes and `access`/`memberAccess` management are unsupported and must refuse before grants.
 WAC/ACP expiry is receipt metadata only: report `expiryEnforced: false`, never imply revocation.
+`RolesOptions.receipts: { storage }` annotates direct WebID rows with the newest live receipt's
+purpose/expiry (matched through `accm:grantRef`, grant target, recipient, not revoked); it is
+display-only, bounded to 200 grant records, never throws and never enters the version token.
+`request(req, options)` POSTs a self-describing (`<>`) `odrl:Offer`/`as:Offer` to the owner's
+inbox through `./notify` discovery and transport; validate everything before I/O, mint no new
+`accm:` class, and keep it readable by `listRequests`. Approvals keep using single-agent
+`addGrant`, never full-set `setGrants` (see README for why).
 Delivery through unauthenticated `publicFetch` is best effort and cannot roll back committed decisions;
 it never falls back to global fetch, and requester URLs must be public HTTPS (a URL check only: in
 Node pass a DNS-checking `publicFetch`, e.g. `createGuardedFetch()` from `@jeswr/guarded-fetch`).
@@ -383,7 +391,24 @@ preflight/results and conditional conflict contract, with no automatic 412 retry
 expiry/purpose before any I/O. Test snapshots after JSON round trips, stale own/source validators,
 absence races, preservation of unrelated RDF, creation/replacement preconditions and replay no-ops.
 
-`notify`/`message` only record a no-op delivery hook (SDK-APP-07). `decide()` lives in `./requests-solid`.
+With `notify`, `setGrants`/`addGrant` announce each new or changed WebID role through `./notify`
+(`shareNotification`, `message` as `as:content`) only after that URL's access was written; never
+the caller, an unchanged selection, a removal or a non-WebID principal. Keep delivery non-fatal:
+record every attempt in `notification.deliveries` (`unavailable` without a notifier), never throw,
+never roll back access. `notifier` overrides the default `createNotify({ webId, fetch })`.
+`decide()` in `./roles` dispatches on `options.storage`: a URL string runs `./requests-solid`
+unchanged; an LWS storage client approves by POSTing one AccessGrant per requested resource and
+denies by deleting the listed request with its ETag.
+
+LWS roles (`{ storage, storageId }` options; `src/roles/lws.ts`) cover `readGrants`,
+`grantsWithRoles`, `setGrants` and `decide` only, through `createLwsAccess` share/revoke. Mapping
+uses `{ model: "odrl-grants" }`: manager is `unsupported`, Control/ACR never project, Delete maps
+to no role. `expiresAt`/`purpose` are supported there (still refused before I/O on WAC/ACP).
+Group by agent+purpose+expiry; no inheritance; validate the whole selection before any request;
+re-read before applying (`conflict`); revoke before share; refuse records holding several grants
+and partial grants rather than rounding or splitting. LWS approvals re-read the request, never
+exceed requested actions or role, refuse public requests, and replay idempotently. Do not add
+fields to the LWS envelope without the spec text: the strict decoder rejects unknown fields.
 `movePreservingAccess` is exported from `./roles` (see README.md). The root remains the migrator's offline API;
 its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an existing
 workspace runtime dependency for role HTTP parsing. Keep exactOptionalPropertyTypes enabled.

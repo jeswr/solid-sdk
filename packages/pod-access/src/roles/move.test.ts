@@ -394,7 +394,7 @@ test("the exact 2000-resource boundary succeeds", async () => {
   vi.spyOn(client, "setGrants").mockImplementation(async (urls) => ({
     applied: urls,
     failed: [],
-    notification: { requested: false, delivered: false },
+    notification: { requested: false, delivered: false, deliveries: [] },
   }));
   // Stop at the first staged write: the boundary is the discovery cap, and copying 2,000
   // resources through the memory backend takes minutes under CI coverage load.

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 /** Role mapping and conditional Solid sharing; the offline root API remains independent. */
 
 export {
@@ -14,6 +15,8 @@ export {
   setGrants,
   setScopedGrants,
 } from "./client.js";
+export type { LwsDecideOptions, LwsDecision, LwsDecisionResult } from "./decide.js";
+export { decide } from "./decide.js";
 export { isRoleError } from "./errors.js";
 export { modesToRole, rolesToModes } from "./mapping.js";
 export type {
@@ -31,6 +34,9 @@ export type {
   AgentRef,
   GrantMutationOptions,
   GrantSnapshot,
+  LwsRolesOptions,
+  LwsSetGrantsOptions,
+  OdrlRoleContext,
   PrincipalModes,
   ResourceKind,
   Role,
@@ -43,4 +49,5 @@ export type {
   ScopedGrantSnapshot,
   SetGrantsOptions,
   SetGrantsResult,
+  ShareDelivery,
 } from "./types.js";

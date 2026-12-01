@@ -3,6 +3,9 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
+import type { StorageClient } from "@jeswr/storage-client";
+import type { Notify, NotifyResult } from "../notify.js";
 import type { Mode, PodImplementation } from "../types.js";
 
 /** Application roles, ordered by the permissions they require. */
@@ -84,18 +87,46 @@ export interface RoleContext {
   /** Trusted dialect, default CSS: resource Control; ESS: own-ACR Read+Write; NSS: WAC defaultForNew. */
   implementation?: PodImplementation;
 }
+/**
+ * Mapping context for LWS ODRL grants (`accessControl.detail.model === "odrl-grants"`): Read,
+ * Write (LWS modify) and Append (LWS create) only. Manager is `unsupported`, as LWS grants
+ * cannot express Control.
+ */
+export interface OdrlRoleContext {
+  model: "odrl-grants";
+  commentsContainer?: string;
+}
 /** All HTTP uses the caller's guarded, authenticated fetch. */
 export interface RolesOptions extends RoleContext {
   fetch: typeof globalThis.fetch;
   kind?: ResourceKind;
   /** Bounds ancestor discovery. Defaults to the resource's origin root. */
   root?: string;
+  /**
+   * Read-only: annotate direct WebID rows with `purpose` and `expiresAt` from the owner's
+   * consent receipts under `<storage>settings/access-records/` (written by `./requests-solid`
+   * `decide`, looked up through `accm:grantRef`). WAC and ACP never enforce that expiry.
+   * Unreadable or mismatched records leave rows unannotated. Remove both fields before passing
+   * rows to `setGrants`, which still refuses them on Solid.
+   */
+  receipts?: { storage: string };
 }
-/** Notification delivery is deferred to SDK-APP-07; these values are only recorded. */
+/**
+ * With `notify`, `setGrants` and `addGrant` announce each new or changed role to its WebID
+ * agent through `./notify` once that resource's access was written. Delivery never changes
+ * access and never fails the batch: every attempt is reported in `notification.deliveries`.
+ */
 export interface GrantMutationOptions extends RolesOptions {
   webId: string;
   notify?: boolean;
+  /** Sent as the announcement's `as:content`. */
   message?: string;
+  /**
+   * The session's notifier (`createNotify` from `./notify`), created for `webId`. Defaults to
+   * `createNotify({ webId, fetch })`; pass one to supply `pinningFetch`, `recipientProtocol` or
+   * development options.
+   */
+  notifier?: Notify;
 }
 /** Optional read-modify-write baseline; a version map must cover every selected URL. */
 export interface SetGrantsOptions extends GrantMutationOptions {
@@ -107,7 +138,45 @@ export interface SetGrantsOptions extends GrantMutationOptions {
 export interface SetGrantsResult {
   applied: string[];
   failed: { url: string; error: unknown }[];
-  notification: { requested: boolean; message?: string; delivered: false };
+  notification: {
+    requested: boolean;
+    message?: string;
+    /** True when at least one announcement was sent and every attempt was delivered. */
+    delivered: boolean;
+    /**
+     * Every announcement attempt. This package always sets it; it is optional only so results
+     * built by callers (test doubles written before delivery existed) keep type-checking.
+     */
+    deliveries?: ShareDelivery[];
+  };
+}
+/** One share announcement attempt. `unavailable` means no notifier or sender WebID was given. */
+export interface ShareDelivery {
+  url: string;
+  agent: string;
+  role: Role;
+  delivered: boolean;
+  inbox: string | null;
+  reason?: NonNullable<NotifyResult["reason"]> | "unavailable";
+}
+/**
+ * Role operations over an LWS storage whose access control is `odrl-grants`. Grants are read
+ * and written through the storage's advertised AccessGrantService (`share`/`revoke`).
+ */
+export interface LwsRolesOptions {
+  storage: StorageClient;
+  /** Canonical storage identifier (`description.id`); it can differ from `storage.root`. */
+  storageId: string;
+  kind?: ResourceKind;
+  commentsContainer?: string;
+}
+/** LWS full-set options. `webId` and `notifier` are needed only to deliver announcements. */
+export interface LwsSetGrantsOptions extends LwsRolesOptions {
+  webId?: string;
+  notify?: boolean;
+  message?: string;
+  notifier?: Notify;
+  expected?: GrantSnapshot | Readonly<Record<string, GrantSnapshot["version"]>>;
 }
 /** Typed refusals without an exported mutable error prototype. */
 export interface RoleError extends Error {
