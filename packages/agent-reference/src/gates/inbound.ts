@@ -15,6 +15,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 
 import {
   type AccessPointer,
@@ -2202,11 +2203,12 @@ export class InboundGate {
         evaluator: this.deps.identity.actor,
         receiver: this.deps.identity.party ?? this.deps.identity.actor,
         acceptsSource: (issuer, kind) => acceptsSource(issuer, kind, c?.subject ?? subject),
-        checkResultMetadata: (policy, presentation) =>
+        checkResultMetadata: (policy, presentation, publisherPins) =>
           admittedResultPolicy(
             this.deps.memory,
             policy,
             presentation,
+            publisherPins,
             this.deps.gate.proofIssuerKeys ?? [],
             {
               agent: this.deps.identity.actor,

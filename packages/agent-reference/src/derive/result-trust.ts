@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /** Research-grade, unaudited; sparq commitment-signed credentials (not standard VCs);
  * test-only issuer keys. Authenticate public inputs from admitted statements. */
 import { z } from "zod";
@@ -15,6 +16,7 @@ import {
   resultVerificationMethod,
   SPARQ_ZK_RESULT,
 } from "./adapters/sparq-zk-result.js";
+import type { ResultStatusPublisher } from "./verifiers.js";
 
 const keyStatement = z.strictObject({
   method: z.literal(SPARQ_ZK_RESULT.method),
@@ -24,6 +26,13 @@ const keyStatement = z.strictObject({
 });
 const snapshotStatement = resultSnapshot.extend({ method: z.literal(SPARQ_ZK_RESULT.method) });
 const snapshotsByIssuer = z.array(z.strictObject({ issuer: z.string(), snapshot: resultSnapshot }));
+export const resultStatusPublisherPins = z.array(
+  z.strictObject({
+    issuer: z.string().min(1),
+    statusList: resultSnapshot.shape.status_list,
+    version: resultSnapshot.shape.version,
+  }),
+);
 
 export function resultRequestPolicy(
   gate: GateContext,
@@ -36,18 +45,25 @@ export function resultRequestPolicy(
       ? [{ issuer, verificationMethod: resultVerificationMethod(issuer), ...parsed.data }]
       : [];
   });
-  const snapshots = snapshotsByIssuer
+  const pinnedSnapshots = snapshotsByIssuer
     .parse(gate.proofStatusPolicy?.resultSnapshots ?? [])
-    .filter(({ issuer }) => members.some((member) => member.issuer === issuer))
-    .map(({ snapshot }) => snapshot);
+    .filter(({ issuer }) => members.some((member) => member.issuer === issuer));
+  const snapshots = pinnedSnapshots.map(({ snapshot }) => snapshot);
   if (!members.length || !snapshots.length)
     throw new Error("No trusted result issuer or status snapshot");
   return {
-    trustedIssuers: [...new Set(members.map((member) => member.publicKey))],
-    trustMembers: members,
-    snapshots,
-    minVersion: Math.min(...snapshots.map((snapshot) => snapshot.version)),
-    maxVersion: Math.max(...snapshots.map((snapshot) => snapshot.version)),
+    policy: {
+      trustedIssuers: [...new Set(members.map((member) => member.publicKey))],
+      trustMembers: members,
+      snapshots,
+      minVersion: Math.min(...snapshots.map((snapshot) => snapshot.version)),
+      maxVersion: Math.max(...snapshots.map((snapshot) => snapshot.version)),
+    },
+    resultStatusPublishers: pinnedSnapshots.map(({ issuer, snapshot }) => ({
+      issuer,
+      statusList: snapshot.status_list,
+      version: snapshot.version,
+    })),
   };
 }
 
@@ -71,6 +87,7 @@ export function admittedResultPolicy(
   memory: GateMemory,
   candidate: unknown,
   presentation: unknown,
+  publisherPins: readonly ResultStatusPublisher[],
   keys: readonly { issuer: string; key: unknown }[],
   use: { agent: string; purpose?: string; at: string; reliance?: RelianceProfile },
 ) {
@@ -82,6 +99,21 @@ export function admittedResultPolicy(
       detail: "Receiver policy is not an authenticated result-proof policy.",
     };
   const policy = parsed.data;
+  if (
+    !policy.snapshots.length ||
+    publisherPins.length !== policy.snapshots.length ||
+    policy.snapshots.some(
+      (snapshot, index) =>
+        publisherPins[index]?.statusList !== snapshot.status_list ||
+        publisherPins[index]?.version !== snapshot.version,
+    )
+  )
+    return {
+      ok: false as const,
+      reason: "source-not-accepted",
+      detail:
+        "A result status snapshot has no matching publisher in the receiver's issued request.",
+    };
   const usedKeys = issuedResultIssuerKeys(policy.trustedIssuers, presentation);
   const facts = [...memory.facts.values()].filter(
     (fact) =>
@@ -133,16 +165,16 @@ export function admittedResultPolicy(
     detail: "A result status snapshot has no admitted statement from its bound issuer.",
   };
   const requiredKeys = new Set(usedKeys);
-  const statusPublishers = new Set<string>();
   // The native verifier selects by list ID and version. A credential can use a
   // snapshot published by an issuer whose key is absent from the issuer slots.
-  for (const snapshot of policy.snapshots) {
+  for (const [index, snapshot] of policy.snapshots.entries()) {
     const bound = [...bindings.values()].filter((b) =>
       b.value.statusLists.includes(snapshot.status_list),
     );
     const [binding] = bound;
     if (
       !binding ||
+      binding.issuer !== publisherPins[index]?.issuer ||
       bound.length !== 1 ||
       !facts.some((f) => {
         const value = snapshotStatement.safeParse(f.statement?.value);
@@ -165,9 +197,7 @@ export function admittedResultPolicy(
     )
       return missingStatus;
     requiredKeys.add(binding.value.publicKey);
-    statusPublishers.add(binding.issuer);
   }
-  if (!statusPublishers.size) return missingStatus;
   if (
     policy.trustMembers?.some((member) => {
       if (!requiredKeys.has(member.publicKey)) return false;
@@ -179,5 +209,5 @@ export function admittedResultPolicy(
     })
   )
     return missingKey;
-  return { ok: true as const, policy, statusPublishers };
+  return { ok: true as const };
 }

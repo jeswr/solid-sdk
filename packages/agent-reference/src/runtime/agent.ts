@@ -31,6 +31,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -94,8 +95,13 @@ import type {
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
 import { evaluateRule, isBooleanRule, queryFor } from "../derive/rules.js";
-import { contributorUpperBound, proofPolicy } from "../derive/verification.js";
-import type { DerivedRequest, FixedJointSession, ProofBinds } from "../derive/verifiers.js";
+import { contributorUpperBound, proofRequestPolicy } from "../derive/verification.js";
+import type {
+  DerivedRequest,
+  FixedJointSession,
+  ProofBinds,
+  StoredDerivedRequest,
+} from "../derive/verifiers.js";
 import { checkApprovalRelease } from "../gates/approval-release.js";
 import { checkOrganisationApprovals, organisationApprovalSchema } from "../gates/approvals.js";
 import {
@@ -912,7 +918,7 @@ export class AgentRuntime {
       ...(options.gates ?? {}),
       derivedRequests: this.state.domain.derivedRequests as unknown as Record<
         string,
-        DerivedRequest
+        StoredDerivedRequest
       >,
       fixedJointSessions: this.state.domain.fixedJointSessions as unknown as Record<
         string,
@@ -3546,19 +3552,20 @@ export class AgentRuntime {
     const rule = this.options.gates?.rules?.find((r) => r.id === input.rule);
     if (!rule) throw new Error("rule-not-accepted");
     const gate = this.options.gates ?? {};
-    const requests = this.state.domain.derivedRequests as unknown as Record<string, DerivedRequest>;
+    const requests = this.state.domain.derivedRequests as unknown as Record<
+      string,
+      StoredDerivedRequest
+    >;
     let nonce = this.newId();
     for (let attempts = 0; requests[nonce]; attempts++) {
       if (attempts >= 32) throw new Error("replay-conflict");
       nonce = this.newId();
     }
-    const request: DerivedRequest = {
-      ...input,
-      ruleDigest: digestOf(rule),
-      nonce,
-      query: queryFor(rule),
-      consumed: false,
-      policy: proofPolicy(gate, rule, input.subject, (source, claimType) => {
+    const { policy, resultStatusPublishers } = proofRequestPolicy(
+      gate,
+      rule,
+      input.subject,
+      (source, claimType) => {
         const query = {
           evaluator: this.identity.actor,
           source,
@@ -3571,11 +3578,20 @@ export class AgentRuntime {
             "accepted" &&
           (!gate.claimSources?.[claimType] || gate.claimSources[claimType].includes(source))
         );
-      }),
+      },
+    );
+    const request: DerivedRequest = {
+      ...input,
+      ruleDigest: digestOf(rule),
+      nonce,
+      query: queryFor(rule),
+      consumed: false,
+      policy,
     };
-    (this.state.domain.derivedRequests as unknown as Record<string, DerivedRequest>)[
-      request.nonce
-    ] = copyData(request);
+    requests[nonce] = copyData({
+      ...request,
+      ...(resultStatusPublishers && { resultStatusPublishers }),
+    });
     this.persist(); // Before the caller can send this nonce.
     return copyData(request);
   }

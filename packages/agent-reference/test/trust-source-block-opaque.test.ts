@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
@@ -12,13 +13,22 @@ import {
   SparqZkResult,
 } from "../src/derive/adapters/sparq-zk-result.js";
 import { queryFor, ruleSchema } from "../src/derive/rules.js";
-import { proofPolicy } from "../src/derive/verification.js";
-import { type ProofBinds, type ProofSystem, verifierRegistry } from "../src/derive/verifiers.js";
+import { proofRequestPolicy } from "../src/derive/verification.js";
+import {
+  type ProofBinds,
+  type ProofSystem,
+  type StoredDerivedRequest,
+  verifierRegistry,
+} from "../src/derive/verifiers.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
-import { signClaim } from "../src/scenarios/common.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
+import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore } from "../src/store/state.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { deferred } from "./helpers/deferred.js";
@@ -161,7 +171,7 @@ async function proofCheck({
     assurances: [assurance],
     query: queryFor(rule),
     policy: blockRegisterAfterIssuance
-      ? proofPolicy({ proofIssuerKeys, sourceAliases }, rule, subject, allowsIssuer)
+      ? proofRequestPolicy({ proofIssuerKeys, sourceAliases }, rule, subject, allowsIssuer).policy
       : {},
     consumed: false,
   };
@@ -376,6 +386,55 @@ it.each([
     blocked: alternateIssuer,
     accepted: false,
   },
+  {
+    name: "names blocked B when its key is absent and A claims B's snapshot",
+    statusPublisher: alternateIssuer,
+    blocked: alternateIssuer,
+    omittedPublisher: alternateIssuer,
+    omittedClaim: "proof.issuer-key",
+    conflictingPublisher: true,
+    accepted: false,
+  },
+  {
+    name: "refuses A's status metadata when the request pinned B",
+    statusPublisher: alternateIssuer,
+    omittedPublisher: alternateIssuer,
+    omittedClaim: "proof.issuer-key",
+    conflictingPublisher: true,
+    accepted: false,
+  },
+  {
+    name: "names blocked B whose status statement is missing",
+    statusPublisher: alternateIssuer,
+    blocked: alternateIssuer,
+    omittedPublisher: alternateIssuer,
+    accepted: false,
+  },
+  {
+    name: "refuses status reliance when the own-list resolver is omitted",
+    statusPublisher: alternateIssuer,
+    blocked: alternateIssuer,
+    omitResolver: true,
+    accepted: false,
+  },
+  {
+    name: "refuses a stored request with no snapshot publishers",
+    statusPublisher: alternateIssuer,
+    omitPublisherPins: true,
+    accepted: false,
+  },
+  {
+    name: "names B blocked during successful result verification",
+    statusPublisher: alternateIssuer,
+    duringVerification: "success",
+    accepted: false,
+  },
+  {
+    name: "names B blocked during unsuccessful result verification",
+    statusPublisher: alternateIssuer,
+    duringVerification: "failure",
+    accepted: false,
+  },
   { name: "refuses A without a status statement", omittedPublisher: issuer, accepted: false },
   {
     name: "refuses B without a status statement",
@@ -404,6 +463,10 @@ it.each([
   omittedPublisher,
   omittedClaim = "proof.status",
   omitASnapshot = false,
+  conflictingPublisher = false,
+  omitResolver = false,
+  omitPublisherPins = false,
+  duringVerification,
 }) => {
   const block = blocked ? { party: blocked, tasks: [], block: true } : undefined;
   const ownList: OwnListEntry[] = blockBeforeIssue && block ? [block] : [];
@@ -424,10 +487,17 @@ it.each([
   );
   const sources = issuers.map(({ issuer }) => issuer);
   const metadataKinds = ["proof.issuer-key", "proof.status"];
+  const clock = () => new Date(at);
+  const receiver = await new Cast(clock).add(
+    { name: "receiver", actor: `${owner}:actor`, party: owner },
+    mandateOf("proof", [], []),
+    [],
+  );
   const trust = await TrustStore.load({
     version: 1,
     owner,
     keys: [
+      ...receiver.trust.keys,
       {
         kid: holderKey.kid,
         alg: holderKey.alg,
@@ -461,9 +531,17 @@ it.each([
     assurances: ["attested"],
   });
   const statusRef = { status_list: `${statusPublisher}:status`, version: 1, index: 0 };
+  const entered = deferred();
+  const resume = deferred();
   // The native verifier resolves the credential's private status reference by list ID and version.
   const verify = vi.fn<ResultPackage["verify"]>(
     async ({ policy, presentation, nonce, seenNonces }) => {
+      if (duringVerification) {
+        entered.resolve();
+        await resume.promise;
+        if (duringVerification === "failure")
+          return { verified: false, released: [], reason: "proof did not verify" };
+      }
       const snapshot = policy.snapshots.find(
         ({ status_list, version }) =>
           status_list === statusRef.status_list && version === statusRef.version,
@@ -519,26 +597,44 @@ it.each([
       ),
     },
   };
-  const acceptsSource = (source: string, claimType: string) =>
-    resolver.resolveSource({ evaluator: owner, source, claimType, subject, at }).outcome ===
-    "accepted";
-  const policy = proofPolicy(gate, rule, subject, acceptsSource);
+  const store = new MemoryStateStore();
+  const runtime = await AgentRuntime.create({
+    identity: receiver.identity,
+    actorKeys: [receiver.actorKey],
+    trust,
+    mandateJws: receiver.mandateJws,
+    representationJws: receiver.representationJws,
+    accepted: [CONFIG_ED25519],
+    handlers: [],
+    store,
+    ledger: new MemoryLedger(),
+    now: clock,
+    gates: gate,
+  });
+  const issued = runtime.issueDerivationRequest({
+    rule: rule.id,
+    subject,
+    purpose,
+    assurances: ["attested"],
+  });
+  const { nonce, ruleDigest, policy } = issued;
   expect(policy.trustedIssuers).toEqual(
     blockBeforeIssue ? ["key-a", "key-c"] : ["key-a", "key-b", "key-c"],
   );
-  const nonce = "test-result-nonce";
-  const ruleDigest = digestOf(rule);
-  const request = {
-    rule: rule.id,
-    ruleDigest,
-    subject,
-    purpose,
-    nonce,
-    assurances: ["attested" as const],
-    query: queryFor(rule),
-    policy,
-    consumed: false,
-  };
+  const stored = (
+    store.load().domain.derivedRequests as unknown as Record<string, StoredDerivedRequest>
+  )[nonce];
+  if (!stored) throw new Error("The result request was not persisted before issuance");
+  expect(issued).not.toHaveProperty("resultStatusPublishers");
+  expect(stored).toEqual({
+    ...issued,
+    resultStatusPublishers: issuers.flatMap(({ issuer, snapshot }) =>
+      snapshot && !(blockBeforeIssue && issuer === blocked)
+        ? [{ issuer, statusList: snapshot.status_list, version: snapshot.version }]
+        : [],
+    ),
+  });
+  const request = omitPublisherPins ? issued : stored;
   const events: TraceEventInput[] = [];
   const memory = new GateMemory();
   const saveDerivationState = vi.fn();
@@ -551,6 +647,7 @@ it.each([
     memory,
     gate: {
       ...gate,
+      resolver: omitResolver ? undefined : resolver,
       derivedRequests: { [nonce]: request },
       saveDerivationState,
       reliance: {
@@ -568,25 +665,32 @@ it.each([
     agreementTerms: () => undefined,
   });
   const opts = { task: "urn:proof:task", purpose };
-  for (const { issuer, publicKey, signingKey, snapshot } of issuers) {
-    if (blockBeforeIssue && issuer === blocked) continue;
+  for (const { issuer: publisher, publicKey, signingKey } of issuers) {
+    if (blockBeforeIssue && publisher === blocked) continue;
+    const snapshots = issuers.flatMap(({ issuer: source, snapshot }) =>
+      snapshot &&
+      (source === publisher ||
+        (conflictingPublisher && publisher === issuer && source === alternateIssuer))
+        ? [snapshot]
+        : [],
+    );
     for (const [claimType, value] of [
       [
         "proof.issuer-key",
         {
           method,
           publicKey,
-          verificationMethod: resultVerificationMethod(issuer),
-          statusLists: snapshot ? [snapshot.status_list] : [],
+          verificationMethod: resultVerificationMethod(publisher),
+          statusLists: snapshots.map(({ status_list }) => status_list),
         },
       ],
-      ...(snapshot ? ([["proof.status", { method, ...snapshot }]] as const) : []),
+      ...snapshots.map((status) => ["proof.status", { method, ...status }] as const),
     ] as const) {
-      if (issuer === omittedPublisher && claimType === omittedClaim) continue;
+      if (publisher === omittedPublisher && claimType === omittedClaim) continue;
       const jws = await signClaim(signingKey, {
-        id: `${issuer}:${claimType}`,
-        subject: issuer,
-        issuer,
+        id: `${publisher}:${claimType}${"status_list" in value ? `:${value.status_list}` : ""}`,
+        subject: publisher,
+        issuer: publisher,
         claimType,
         value,
         method: "recorded-by-authority",
@@ -630,16 +734,47 @@ it.each([
     },
   };
   const jws = await signClaim(holderKey, statement);
-  expect(
-    await inbound.admitStatements([{ jws, format: "derivation+jws" }], { ...opts, subject }),
-  ).toEqual(accepted ? { admitted: 1, refused: 0 } : { admitted: 0, refused: 1 });
+  const admission = inbound.admitStatements([{ jws, format: "derivation+jws" }], {
+    ...opts,
+    subject,
+  });
+  if (duringVerification) {
+    await Promise.race([
+      entered.promise,
+      admission.then(() => {
+        throw new Error("Admission ended before result verification was pending");
+      }),
+    ]);
+    ownList.push({ party: alternateIssuer, tasks: [], block: true });
+    resume.resolve();
+  }
+  expect(await admission).toEqual(
+    accepted ? { admitted: 1, refused: 0 } : { admitted: 0, refused: 1 },
+  );
   expect(memory.facts.has(String(statement.id))).toBe(accepted);
-  expect(verify).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  expect(verify).toHaveBeenCalledTimes(accepted || duringVerification ? 1 : 0);
   expect(saveDerivationState).toHaveBeenCalledTimes(accepted ? 1 : 0);
   expect(request.consumed).toBe(accepted);
   if (accepted) expect(verify.mock.calls[0]?.[0].policy).toEqual(policy);
-  else if (blocked) expect(events).toContainEqual(blockedSource(blocked, "DER-18"));
-  else
+  else if (omitResolver)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        check: "source",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        rule: expect.objectContaining({ id: "DER-18" }),
+        caption: expect.stringContaining("own-list resolver is unavailable"),
+      }),
+    );
+  else if (blocked || duringVerification) {
+    expect(events).toContainEqual(blockedSource(blocked ?? alternateIssuer, "DER-18"));
+    expect(events).not.toContainEqual(
+      expect.objectContaining({
+        verdict: "fail",
+        rule: expect.objectContaining({ id: "DER-key-binding" }),
+      }),
+    );
+  } else
     expect(events).toContainEqual(
       expect.objectContaining({
         check: "source",

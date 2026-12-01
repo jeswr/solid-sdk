@@ -7,6 +7,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
 import { instantAtOrBefore } from "../core/schema.js";
@@ -34,9 +35,16 @@ import {
   type admittedResultPolicy,
   issuedResultIssuerKeys,
   resultRequestPolicy,
+  resultStatusPublisherPins,
 } from "./result-trust.js";
 import { type DerivationRule, isBooleanRule, queryFor, ruleInputs } from "./rules.js";
-import type { FixedJointSession, JointOutcome, ProofBinds } from "./verifiers.js";
+import type {
+  FixedJointSession,
+  JointOutcome,
+  ProofBinds,
+  ResultStatusPublisher,
+  StoredDerivedRequest,
+} from "./verifiers.js";
 
 // Claims are held across every asynchronous verifier and source check.
 const inFlight = new WeakSet<object>();
@@ -245,12 +253,12 @@ export function opaqueDerivation(statement: JsonObject): boolean {
   const d = statement.derivation as JsonObject | undefined;
   return !!d && (!!d.proof || d.assurance === "joint" || d.assurance === "proved");
 }
-export function proofPolicy(
+export function proofRequestPolicy(
   gate: GateContext,
   rule: DerivationRule,
   subject: string,
   accepted: (issuer: string, kind: string) => boolean,
-): JsonObject {
+): Pick<StoredDerivedRequest, "policy" | "resultStatusPublishers"> {
   const kinds = ruleInputs(rule);
   const sources = rule.inputsFrom.map((source) => gate.sourceAliases?.[source] ?? source);
   if (
@@ -273,9 +281,11 @@ export function proofPolicy(
     });
     if (!members.length) throw new Error("No trusted query issuer for the rule");
     return {
-      ...queryPolicyOptions.parse(dataset.policy),
-      trustedIssuers: [...new Set(members.map(({ publicKey }) => publicKey))],
-      trustMembers: [...new Map(members.map((member) => [digestOf(member), member])).values()],
+      policy: {
+        ...queryPolicyOptions.parse(dataset.policy),
+        trustedIssuers: [...new Set(members.map(({ publicKey }) => publicKey))],
+        trustMembers: [...new Map(members.map((member) => [digestOf(member), member])).values()],
+      },
     };
   }
   if (
@@ -288,21 +298,25 @@ export function proofPolicy(
       kinds.every((kind) => claimTypes.includes(kind) && accepted(issuer, kind)),
     );
   return {
-    issuerKeys: (gate.proofIssuerKeys ?? [])
-      .filter((k) => kinds.some((kind) => k.claimTypes.includes(kind) && accepted(k.issuer, kind)))
-      .map((k) => k.key),
-    claims: Object.fromEntries(
-      kinds.map((kind) => [
-        kind,
-        (gate.proofIssuerKeys ?? [])
-          .filter((k) => k.claimTypes.includes(kind) && accepted(k.issuer, kind))
-          .map((k) => k.key),
-      ]),
-    ),
-    status: gate.proofStatusPolicy ?? {},
-    ...(gate.proofDatasets?.find((d) => d.rule === rule.id)
-      ? { dataset: gate.proofDatasets.find((d) => d.rule === rule.id) as unknown as JsonObject }
-      : {}),
+    policy: {
+      issuerKeys: (gate.proofIssuerKeys ?? [])
+        .filter((k) =>
+          kinds.some((kind) => k.claimTypes.includes(kind) && accepted(k.issuer, kind)),
+        )
+        .map((k) => k.key),
+      claims: Object.fromEntries(
+        kinds.map((kind) => [
+          kind,
+          (gate.proofIssuerKeys ?? [])
+            .filter((k) => k.claimTypes.includes(kind) && accepted(k.issuer, kind))
+            .map((k) => k.key),
+        ]),
+      ),
+      status: gate.proofStatusPolicy ?? {},
+      ...(gate.proofDatasets?.find((d) => d.rule === rule.id)
+        ? { dataset: gate.proofDatasets.find((d) => d.rule === rule.id) as unknown as JsonObject }
+        : {}),
+    },
   };
 }
 
@@ -368,6 +382,7 @@ export async function verifyOpaqueDerivation(input: {
   checkResultMetadata?: (
     policy: unknown,
     presentation: unknown,
+    publisherPins: readonly ResultStatusPublisher[],
   ) => ReturnType<typeof admittedResultPolicy>;
   verifyAttestations?: VerifyAttestations;
   event: (step: DerivationStep) => void;
@@ -414,9 +429,9 @@ export async function verifyOpaqueDerivation(input: {
   const verifier = gate.proofSystems?.get(method),
     protocol = gate.jointProtocols?.get(method);
   const realQuery = method === SPARQ_ZK_QUERY.method && verifier?.kind === "real";
+  const realResult = method === SPARQ_ZK_RESULT.method && verifier?.kind === "real";
   const booleanQuery = realQuery && isBooleanRule(rule);
-  const resultSubject =
-    method === SPARQ_ZK_RESULT.method && verifier?.kind === "real" && isBooleanRule(rule);
+  const resultSubject = realResult && isBooleanRule(rule);
   const methodAccepted =
     d.assurance === "joint"
       ? !!protocol && !!jointEntry
@@ -660,27 +675,35 @@ export async function verifyOpaqueDerivation(input: {
           knownIssuers.add(ref.issuer);
       }
     }
-    if (issuerBlocked(knownIssuers)) return fail("source-not-authoritative");
-    if (
-      method === SPARQ_ZK_RESULT.method &&
-      verifier.kind === "real" &&
-      input.checkResultMetadata
-    ) {
-      const metadata = input.checkResultMetadata(request.policy, presentation);
-      if (!metadata.ok) {
+    const publisherPins = realResult
+      ? (resultStatusPublisherPins.safeParse(request.resultStatusPublishers).data ?? [])
+      : [];
+    const statusPublishers = publisherPins.map(({ issuer }) => issuer);
+    const statusPublisherCheckFailed = () => {
+      if (!realResult) return false;
+      if (gate.resolver) return issuerBlocked(statusPublishers);
+      step(
+        "DER-18",
+        false,
+        "source-not-authoritative",
+        "The receiver's own-list resolver is unavailable for the result status publishers.",
+      );
+      return true;
+    };
+    if (statusPublisherCheckFailed() || issuerBlocked(knownIssuers))
+      return fail("source-not-authoritative");
+    if (realResult) {
+      const metadata = input.checkResultMetadata?.(request.policy, presentation, publisherPins);
+      if (!metadata?.ok) {
+        const reason = metadata?.reason ?? "source-not-accepted";
         event({
           clause: "DER-key-binding",
           ok: false,
-          reason: metadata.reason,
-          text: metadata.detail,
+          reason,
+          text: metadata?.detail ?? "The receiver's result-proof metadata check is unavailable.",
         });
-        return fail(metadata.reason);
+        return fail(reason);
       }
-      const publishers = [...metadata.statusPublishers].filter(
-        (issuer) => !knownIssuers.has(issuer),
-      );
-      if (issuerBlocked(publishers)) return fail("source-not-authoritative");
-      for (const issuer of publishers) knownIssuers.add(issuer);
     }
 
     // Hold the native verifier's nonce claim in flight until the authority and output checks
@@ -706,6 +729,7 @@ export async function verifyOpaqueDerivation(input: {
     } catch {
       checked = { ok: false, reason: "verifier failed" };
     }
+    if (statusPublisherCheckFailed()) return fail("source-not-authoritative");
     if (
       !step(
         "DER-17",
