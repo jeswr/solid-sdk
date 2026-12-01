@@ -357,6 +357,27 @@ navigating the tab to another origin writes nothing. Profile/address-book discov
 30-second loading timeout; once open, the preview allows review until you decide, with only
 a 24-hour safety cap. Forms are never filled on page load or submitted by the extension.
 
+**Where the address comes from.** Contact details always come from your profile and linked
+address book. Address does too, unless the profile's `pim:storage` (on one of the profile's
+pod origins) holds a personal knowledge graph at `private/pkg/`. Then the address comes
+*only* from that graph's facts (`private/pkg/mcp/<uuid>.trig`, the `@jeswr/pkg-memory`
+layout), and only from a fact that is definitely true and Current by pkg-memory's belief
+rules: not retracted, superseded, historical, invalidated or contradicted; recorded as
+`Documented`, or as `SelfReportedExplicit` / `DocumentedViaSummary` with no unresolved
+contradiction. Hedged, third-party, inferred and merely mentioned facts are never used, nor
+is an address outside its `schema:validFrom`..`validThrough` period. Of several qualifying
+addresses the extension takes one whole: a `vcard:Home` address first, then the most
+recently published, then the lowest nanopublication IRI.
+
+If the graph exists but has no qualifying address, the Address category is empty: the
+extension does not fall back to the profile address, which may be the one a fact was
+retracted to replace. The same happens if the graph cannot be read completely: an error
+other than 403/404/410 on `private/pkg/`, a redirect, an unexpected media type, malformed
+data, or more than 128 facts, 1 MiB, 50,000 quads or 10 seconds across the graph. A 403,
+404 or 410 on `private/pkg/` means there is no graph and the profile address is used as
+before. The reader (`src/background/core/formfill-pkg.ts`) is a small vendored copy of the
+pkg-memory rules, pinned to the real package by `test/formfill-pkg-drift.test.ts`.
+
 Form-fill consent is independent of app/API consent. Ordinary sites can use it without
 calling `window.solid`; it never enables that API or discloses your profile identifier.
 The worker stores only `{origin, profileId, categories, createdAt, expiresAt?}` in the separate

@@ -524,6 +524,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.0
         version: 2.5.3
+      '@jeswr/pkg-memory':
+        specifier: workspace:*
+        version: link:../../packages/pkg-memory
       '@playwright/test':
         specifier: ^1.49.0
         version: 1.61.1

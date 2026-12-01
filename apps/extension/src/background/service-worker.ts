@@ -66,7 +66,7 @@ import {
 import { safePathUrl } from './core/class-path';
 import { normaliseAccessRequest } from './core/class-request';
 import { ResolutionBudget } from './core/class-resolution-budget';
-import { type ResolveFetch, resolveClassTargets } from './core/class-resolve';
+import { resolveClassTargets } from './core/class-resolve';
 import { createInternalRead } from './core/class-resolve-read';
 import type { ResolvedTarget } from './core/class-resolve-sai';
 import {
@@ -102,7 +102,7 @@ import { filterResponseHeaders } from './core/response-headers';
 import { SingleFlight } from './core/single-flight';
 import { parseWebIdProfile } from './core/webid';
 import { FormFillWorker, registerFormFillMenu } from './formfill';
-import { loadFormFillData } from './formfill-data-loader';
+import { type FormFillFetch, loadFormFillData } from './formfill-data-loader';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import {
@@ -1453,8 +1453,8 @@ function makeFormFillFetch(
   webId: string,
   signal = new AbortController().signal,
   beforeRequest: (url: string, authenticated: boolean) => Promise<void> = async () => {},
-): ResolveFetch {
-  return async (url, useCredentials) => {
+): FormFillFetch {
+  return async (url, useCredentials, accept = 'text/turtle') => {
     try {
       const authenticated = useCredentials && url !== webId;
       const fetchImpl: typeof fetch = (input, init) =>
@@ -1471,14 +1471,14 @@ function makeFormFillFetch(
         ? await authenticatedFetch(session, {
             url,
             method: 'GET',
-            headers: { Accept: 'text/turtle' },
+            headers: { Accept: accept },
             body: null,
             nonce: undefined,
             fetchImpl,
             signal,
           })
         : await fetchWithRedirects(
-            { url, method: 'GET', headers: { Accept: 'text/turtle' } },
+            { url, method: 'GET', headers: { Accept: accept } },
             async ({ url, ...init }) => ({
               response: await fetchImpl(url, { ...init, redirect: 'manual' }),
             }),
@@ -1490,7 +1490,14 @@ function makeFormFillFetch(
       const text = response.ok ? await cancellable(signal, () => response.text()) : '';
       await beforeRequest(result.url, authenticated);
       signal.throwIfAborted();
-      return { ok: response.ok, text, url: result.url };
+      return {
+        ok: response.ok,
+        text,
+        url: result.url,
+        // PKG reads tell an absent container from a failed read, and check the media type.
+        status: response.status,
+        contentType: response.headers.get('content-type') ?? undefined,
+      };
     } catch {
       return { ok: false, text: '', url };
     }
