@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
@@ -6,6 +7,9 @@ import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import * as quality from "../src/gates/quality.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
+import { qualityCertificatePolicySchema } from "../src/suites/reliance-certificate.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -233,3 +237,110 @@ it("requires independent bank credits within tolerance and refuses the same root
     ),
   ).toBe(false);
 }, 300_000);
+
+it("falls back to per-record freshness when the index blocks its quality certifier", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-main");
+  const configuration = "reliance-quality-certificate";
+  const entry = scenario.configurations.find((c) => c.id === configuration)!;
+  const { certifier } = qualityCertificatePolicySchema.parse(entry.world.qualityCertificate);
+  entry.world.branches = [];
+  const admission = scenario.script.findIndex((step) => step.id === "index-admission");
+  const run = async () => {
+    const [main] = await runScenario(
+      profile,
+      { ...scenario, script: scenario.script.slice(0, admission + 1) },
+      { configuration, compare: false },
+    );
+    return main?.trace?.events.filter(({ agent }) => agent === "index") ?? [];
+  };
+  const certified = (event: Awaited<ReturnType<typeof run>>[number]) =>
+    event.check === "fitness" &&
+    event.verdict === "pass" &&
+    event.caption.includes("no per-record freshness");
+  const northProduct = (event: Awaited<ReturnType<typeof run>>[number]) =>
+    event.fact?.id === "urn:awp:product:northbank-fixed-5";
+  const control = await run();
+  expect(control.some(certified)).toBe(true);
+  expect(control.some(northProduct)).toBe(true);
+
+  scenario.trust.ownLists["index-agent"] = [
+    ...(scenario.trust.ownLists["index-agent"] ?? []),
+    { party: certifier, tasks: [], block: true },
+  ];
+  const blocked = await run();
+  expect(
+    blocked.find(({ caption }) => caption.includes("cannot rely on this quality certifier")),
+  ).toMatchObject({
+    check: "source",
+    verdict: "fail",
+    reason: "source-not-authoritative",
+    refs: expect.arrayContaining([expect.objectContaining({ id: certifier })]),
+    resolution: expect.objectContaining({
+      path: [
+        expect.objectContaining({
+          kind: "own-list",
+          says: expect.stringContaining("quality certifier"),
+        }),
+      ],
+    }),
+  });
+  expect(
+    blocked.some(
+      (event) =>
+        event.check === "fitness" && event.verdict === "fail" && event.reason === "stale-data",
+    ),
+  ).toBe(true);
+  expect(blocked.some(certified)).toBe(false);
+  expect(blocked.some(northProduct)).toBe(false);
+}, 180_000);
+
+it("withholds a queued negotiated acceptance after its platform is blocked across restart", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-main");
+  const configuration = "meaning-negotiated";
+  scenario.configurations.find((c) => c.id === configuration)!.world.branches = [];
+  const sam = scenario.parties.find(({ id }) => id === "sam-agent")!.actor;
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  let saved: AgentRuntimeOptions | undefined;
+  const capture = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+    if (options.identity.actor === sam && options.gates?.negotiatedMeaning) {
+      saved = { ...options, trackHandOff: true };
+      return create(saved);
+    }
+    return create(options);
+  });
+  try {
+    await runScenario(profile, scenario, { configuration, compare: false });
+  } finally {
+    capture.mockRestore();
+  }
+  if (!saved?.gates?.negotiatedMeaning) throw new Error("Missing Sam's negotiated runtime");
+  const { platform } = saved.gates.negotiatedMeaning;
+  const control = await create(saved);
+  const queued = control.undeliveredOutbound().find(({ message }) => message.kind === "accept");
+  expect(queued?.message.to?.party).toBe("https://northbank.example/#org");
+  const events: unknown[] = [];
+  const restarted = await create({
+    ...saved,
+    gates: {
+      ...saved.gates,
+      negotiatedMeaning: undefined,
+      resolver: new TrustResolver({
+        principal: "Sam",
+        name: String,
+        trust: saved.trust,
+        ownList: [{ party: platform, tasks: [], block: true }],
+      }),
+      sink: { agent: sam!, emit: (event) => events.push(event) },
+    },
+  });
+  expect(restarted.undeliveredOutbound().map(({ id }) => id)).not.toContain(queued?.id);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      verdict: "fail",
+      reason: "not-authorised",
+      resolution: expect.objectContaining({
+        path: [{ at: "Sam's own list", kind: "own-list", says: `${platform} is blocked.` }],
+      }),
+    }),
+  );
+}, 180_000);

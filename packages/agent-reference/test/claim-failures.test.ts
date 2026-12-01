@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { expect, it } from "vitest";
@@ -18,12 +19,13 @@ import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
 const OP = "urn:test:claim-operation";
 const PURPOSE = "urn:test:purpose";
 const ISSUER = "urn:test:accepted-assessor";
-async function fixture(claims = ["assessment"], precedence = false) {
+async function fixture(claims = ["assessment"], precedence = false, ownList?: OwnListEntry[]) {
   let now = AT;
   const cast = new Cast(() => new Date(AT));
   await cast.add(
@@ -45,6 +47,9 @@ async function fixture(claims = ["assessment"], precedence = false) {
   const recorder = new TraceRecorder();
   const sources = { assessment: [ISSUER] };
   const gate: GateContext = {
+    ...(ownList
+      ? { resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList }) }
+      : {}),
     taskId: "urn:test:task",
     sink: recorder.sink("receiver"),
     actionClaims: [{ action: OP, claims }],
@@ -334,6 +339,69 @@ it("covers required kinds with this message or same-task fit evidence; missing a
       expect(coverage?.caption).toContain("recorded-by-authority");
     }
   }
+});
+
+it.each([
+  "inbound",
+  "outbound",
+] as const)("rechecks the source of retained evidence before counting it for %s coverage", async (direction) => {
+  const blocks: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], false, blocks);
+  expect(
+    await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
+      task: "urn:test:task",
+      taskId: "urn:test:task",
+      purpose: PURPOSE,
+    }),
+  ).toEqual({ admitted: 1, refused: 0 });
+
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  const release = () =>
+    f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+  if (direction === "inbound") {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    blocks.push({ party: ISSUER, tasks: [], block: true });
+    expect(await messageAdmission(f, [])).toMatchObject({
+      ok: false,
+      askMore: true,
+      reason: "source-not-authoritative",
+      detail: expect.stringContaining(ISSUER),
+    });
+  } else {
+    expect(release().outcome).toBe("go");
+    blocks.push({ party: ISSUER, tasks: [], block: true });
+    expect(release()).toMatchObject({
+      outcome: "stop",
+      decision: { reason: "source-not-authoritative" },
+    });
+  }
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      part: `${direction}-gate`,
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      resolution: expect.objectContaining({
+        path: [{ at: "Receiver's own list", kind: "own-list", says: `${ISSUER} is blocked.` }],
+      }),
+    }),
+  );
+  expect(f.memory.facts.has(String(f.claim.id))).toBe(true);
 });
 
 it("retains passing statements on a partial request and keeps a failed required statement's more specific reason", async () => {

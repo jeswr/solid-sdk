@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 /** Reputation tightens ordinary register/own-list acceptance. It can never create it. */
@@ -40,6 +41,8 @@ export class ReputationResolver extends TrustResolver {
     at: string,
     record: <T extends { type: string }>(entry: T) => void,
   ) {
+    if (this.blockedBy(this.policy.service, "May the agent rely on this ratings service?", at))
+      return;
     for (const item of evidence.filter(
       (e) => e.role === "membership" && e.format === "agent-reputation+jws",
     )) {
@@ -78,6 +81,7 @@ export class ReputationResolver extends TrustResolver {
         score.string("actor") !== target.actor ||
         score.string("subjectKey") !== target.kid ||
         authority.outcome !== "accepted" ||
+        this.blockedBy(this.policy.service, "May the agent rely on this ratings service?", at) ||
         Date.parse(score.string("issuedAt")!) > Date.parse(at) ||
         Date.parse(score.string("validUntil")!) <= Date.parse(at) ||
         score.string("method") !== "evidence-reviewed-agent-behaviour"
@@ -114,6 +118,12 @@ export class ReputationResolver extends TrustResolver {
           },
         ],
       };
+    const blocked = this.blockedBy(
+      this.policy.service,
+      `May the agent rely on ${this.policy.service} for the required reputation score?`,
+      at,
+    );
+    if (blocked) return blocked;
     const score = this.scores.get(party),
       ok =
         !!score &&
@@ -131,6 +141,7 @@ export class ReputationResolver extends TrustResolver {
             : "No current accepted score meets the principal’s minimum.",
         },
       ],
+      ...(ok ? { authorities: [...(result.authorities ?? []), this.policy.service] } : {}),
       outcome: ok ? "accepted" : "not-accepted",
       answer: ok ? result.answer : "The principal’s minimum reputation score is not met.",
     };

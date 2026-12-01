@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -84,6 +85,8 @@ export interface OutboxEntry {
   readonly createdAt: string;
   /** Set when a binding confirmed it took the message (only with hand-off tracking). */
   readonly handedOff?: string;
+  /** Parties whose identities or authority this release relied on. */
+  readonly authorities?: readonly Iri[];
   /**
    * The action authorised when this message was emitted (propose/accept/invoke/deliver
    * under the mandate). Provider transmission re-authorises exactly this intent.
@@ -123,6 +126,8 @@ export interface EffectState {
   readonly basis: Iri;
   readonly params: Json;
   readonly intentDigest: string;
+  /** Parties whose identities or authority were checked before executing this effect. */
+  readonly authorities?: readonly Iri[];
   readonly activityType?: string;
   readonly status: "planned" | "attempting" | "concluded";
   readonly conclusion?: OutcomeConclusion;

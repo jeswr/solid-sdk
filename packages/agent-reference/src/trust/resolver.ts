@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -72,6 +73,8 @@ export interface Resolution {
   readonly outcome: ResolutionOutcome;
   readonly checkedAt: string;
   readonly expires?: string;
+  /** Supporting parties whose authority an accepted answer depends on. */
+  readonly authorities?: readonly Iri[];
   /** The rule or register entry the answer rests on. */
   readonly rule?: { readonly id: string; readonly version?: string };
 }
@@ -563,6 +566,7 @@ export class TrustResolver {
         expires:
           entry.expiresAt ?? new Date(Date.parse(input.at) + register.answerTtlMs).toISOString(),
         rule: { id: entry.id },
+        ...(ok ? { authorities: [root.id, register.id] } : {}),
       },
       entry,
     );
@@ -690,6 +694,9 @@ export class TrustResolver {
           checkedAt: input.at,
           expires: registration.expiresAt,
           rule: { id: registration.id },
+          ...(valid && registration.root && registration.register
+            ? { authorities: [registration.root, registration.register] }
+            : {}),
         },
         registration,
       );
@@ -754,6 +761,7 @@ export class TrustResolver {
         checkedAt: input.at,
         expires,
         rule: { id: entry.id },
+        ...(ok ? { authorities: [root.id, register.id] } : {}),
       },
       entry,
     );

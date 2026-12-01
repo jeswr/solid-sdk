@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -6400,12 +6401,14 @@ export class AgentRuntime {
         .filter((e): e is OutboxEntry => Boolean(e))
         .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
-      // Each cached response is a new handoff and must pass the current recipient block check.
+      // Each cached response is a new handoff under the current own list.
       this.admission = undefined;
       for (const response of responses) {
-        const blocked = this.recipientBlocked(response.message);
-        if (!blocked) continue;
-        const detail = blocked.path[0]?.says ?? blocked.answer;
+        const entry = this.state.outbox[response.id]!;
+        const refusal = this.queuedReleaseRefusal(entry, response.message);
+        if (!refusal) continue;
+        const { detail } = refusal;
+        this.outbound.refuseQueuedRelease(response.message, refusal);
         this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
         this.persist();
         return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
@@ -9144,9 +9147,12 @@ export class AgentRuntime {
         if (previous) {
           if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
           const message = peekWire(previous.wire);
-          // CORE-K-3: a stored duty message is not handed off again to a blocked recipient.
-          if (message && this.recipientBlocked(message)) continue;
           if (message) {
+            const refusal = this.queuedReleaseRefusal(previous, message);
+            if (refusal) {
+              this.outbound.refuseQueuedRelease(message, refusal);
+              continue;
+            }
             this.dutyExecutor().sent(duty.id, previous.id, conversation);
             outbound.push(this.outboundFromEntry(previous, message));
             continue;
@@ -9349,7 +9355,7 @@ export class AgentRuntime {
     }
   }
 
-  private async redeemForEffect(plan: EffectPlan): Promise<boolean> {
+  private async redeemForEffect(plan: EffectPlan, authorities: Set<Iri>): Promise<boolean> {
     const gates = this.options.gates;
     const policy = gates?.singleUse;
     const rules = policy?.actions.filter((r) => r.action === plan.intent.action) ?? [];
@@ -9441,8 +9447,24 @@ export class AgentRuntime {
         });
         this.persist();
       }
+      authorities.add(rule.register);
     }
     return true;
+  }
+
+  private effectAuthorityRefusal(
+    plan: EffectPlan,
+    authorities: readonly Iri[],
+  ): string | undefined {
+    const refusal = this.outbound.checkAuthorityBlocks(authorities, this.now());
+    if (!refusal) return undefined;
+    for (const verdict of this.outbound.rejectEffect(
+      plan.intent,
+      "source-not-authoritative",
+      refusal.block,
+    ))
+      this.record(verdict);
+    return refusal.detail;
   }
 
   private markApprovalConsumed(intent: ActionIntent): (() => void) | undefined {
@@ -9685,7 +9707,8 @@ export class AgentRuntime {
         "direct-response",
       );
     }
-    if (!(await this.redeemForEffect(plan))) {
+    const authorities = new Set(this.outbound.actionAuthorities(plan.intent));
+    if (!(await this.redeemForEffect(plan, authorities))) {
       if (expiryGrant) return [];
       return this.conclude(
         planned,
@@ -9710,8 +9733,18 @@ export class AgentRuntime {
         "direct-response",
       );
     }
+    const authorityRefusal = this.effectAuthorityRefusal(plan, [...authorities]);
+    if (authorityRefusal) {
+      if (expiryGrant) return [];
+      return this.conclude(
+        planned,
+        { conclusion: "not-executed", reason: authorityRefusal },
+        "direct-response",
+      );
+    }
     const attempting: EffectState = {
       ...planned,
+      authorities: [...authorities],
       status: "attempting",
       attempts: planned.attempts + 1,
       startedAt: at,
@@ -9896,9 +9929,35 @@ export class AgentRuntime {
           }
         }
       }
-      if (decision?.outcome === "permit") {
+      if (plan && decision?.outcome === "permit") {
+        // Older attempts may have recorded the redeeming authority only in the ledger.
+        const firstAuthorities =
+          effect.authorities ??
+          this.auditEntries().flatMap(({ record }) => {
+            if (record.type !== "single-use-answer" || record.effect !== effect.key) return [];
+            const statement = record.statement as JsonObject | undefined;
+            return typeof statement?.issuer === "string" ? [statement.issuer] : [];
+          });
+        const currentRegisters =
+          this.options.gates?.singleUse?.actions
+            .filter(({ action }) => action === plan.intent.action)
+            .map(({ register }) => register) ?? [];
+        const authorities = [
+          ...new Set([
+            ...firstAuthorities,
+            ...currentRegisters,
+            ...this.outbound.actionAuthorities(plan.intent),
+          ]),
+        ];
+        const authorityRefusal = this.effectAuthorityRefusal(plan, authorities);
+        if (authorityRefusal)
+          return this.conclude(
+            effect,
+            { conclusion: "not-executed", reason: authorityRefusal },
+            "reconciliation",
+          );
         this.countAction(effect.conversation);
-        const retrying: EffectState = { ...effect, attempts: effect.attempts + 1 };
+        const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
         this.persist();
         const retry = await this.callAdapter(
@@ -10015,16 +10074,39 @@ export class AgentRuntime {
   // ---------------------------------------------------------------- hand-off & retention
 
   /**
-   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only). An entry
-   * whose recipient the principal now blocks is withheld (CORE-K-3).
+   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only).
+   * The recipient and the release's supporting authorities must clear the current own list.
    */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
       .filter((e) => !e.handedOff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((e) => this.outboundFromEntry(e))
-      .filter((out) => !this.recipientBlocked(out.message));
+      .flatMap((entry) => {
+        const out = this.outboundFromEntry(entry);
+        const refusal = this.queuedReleaseRefusal(entry, out.message);
+        if (!refusal) return [out];
+        this.outbound.refuseQueuedRelease(out.message, refusal);
+        return [];
+      });
+  }
+
+  private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
+    const block = this.recipientBlocked(message);
+    if (block) return { detail: block.path[0]?.says ?? block.answer, block, recipient: true };
+    let authorities = entry.authorities;
+    const meaning = this.options.gates?.negotiatedMeaning;
+    if (!authorities && meaning) {
+      // Older queued acceptances can identify the platform from their operation's policy.
+      const operation = this.state.conversations[entry.conversation]?.operation?.id;
+      if (
+        (message.kind === "accept" &&
+          (operation ?? entry.intent?.operation) === meaning.operation) ||
+        (entry.intent?.action === "distribute" && entry.intent.operation === meaning.operation)
+      )
+        authorities = [meaning.platform];
+    }
+    return this.outbound.checkAuthorityBlocks(authorities ?? [], this.now());
   }
 
   /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
@@ -10475,10 +10557,8 @@ export class AgentRuntime {
     if (unlisted) return unlisted;
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
-    // CORE-K-3: every handoff or resend rechecks the stored envelope's recipient against the
-    // blocks in force now, also when no saved intent exists.
-    const blocked = this.recipientBlocked(message);
-    if (blocked) return ["not-authorised", blocked.path[0]?.says ?? blocked.answer];
+    const refusal = this.queuedReleaseRefusal(entry, message);
+    if (refusal) return ["not-authorised", refusal.detail];
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {
@@ -12429,6 +12509,7 @@ export class AgentRuntime {
         wire,
         message: copyData(message),
         createdAt: message.createdAt,
+        ...(release.authorities ? { authorities: release.authorities } : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };

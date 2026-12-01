@@ -1030,6 +1030,11 @@
         "test/trust-own-list-block.test.ts",
         "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
+        "test/trust-federation-proofs.test.ts",
+        "test/trust-reputation-proofs.test.ts",
+        "test/meaning-reliance-alternatives.test.ts",
+        "test/meaning-reliance-adversarial.test.ts",
+        "test/claim-failures.test.ts",
         "test/trust-index-proofs.test.ts",
         "test/trust-source-block.test.ts",
         "test/trust-source-block-opaque.test.ts",
@@ -1040,7 +1045,7 @@
       ],
       "traces": [],
       "reasons": [],
-      "note": "Unit and runtime tests cover exact block expiry, source and recipient resolution, signed inbound senders and duplicates, federation and reputation, queued and outbound releases, ambiguous actor-only addresses, and scoped handler source assessments. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and deliberation. Settlement ingress remains outside this coverage. This entry has no committed trace."
+      "note": "Unit and runtime tests cover exact block expiry, source and recipient resolution, signed inbound senders and duplicates, ambiguous actor-only addresses, scoped handler source assessments, online and offline roots and registers, attesters and their verified parties, proof inputs, pod references, mapping and index publishers, federation anchors and superiors, live and cached ratings, freshness certification, retained claim coverage, queued release authorities and single-use effect recovery. Settlement ingress remains outside this coverage. This entry has no committed trace."
     },
     {
       "id": "CORE-K-4",

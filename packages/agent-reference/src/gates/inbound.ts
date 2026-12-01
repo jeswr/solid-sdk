@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -1805,6 +1806,18 @@ export class InboundGate {
           verifier: this.deps.identity.actor,
           evaluatorParty: this.deps.identity.party,
           carriedBy,
+          blockPolicy: this.deps.gate.resolver,
+          currentTime: () => this.deps.now(),
+          onBlock: (block) =>
+            this.verdictEvent(
+              "source",
+              "fail",
+              "The receiver cannot rely on this quality certifier.",
+              {
+                reason: "source-not-authoritative",
+                ...resolutionTrace(block, this.deps.gate),
+              },
+            ),
           record: this.deps.record,
         })
       : false;
@@ -3217,12 +3230,13 @@ export class Admission {
     task: string,
     subject: string | undefined,
     purpose?: string,
-  ): string[] {
+  ): { missing: string[]; blocked: ReadonlyMap<string, Resolution> } {
     const covered = new Set(
       this.admittedClaims
         .filter((c) => subject !== undefined && c.subject === subject)
         .map((c) => c.claimType),
     );
+    const blocked = new Map<string, Resolution>();
     for (const item of this.deps.memory.contexts[task] ?? []) {
       const fact = this.deps.memory.facts.get(item.id);
       if (
@@ -3251,9 +3265,27 @@ export class Admission {
         }).verdict !== "pass"
       )
         continue;
+      const block = this.deps.gate.resolver?.resolveBlock({
+        party: fact.source,
+        at: this.deps.now(),
+        question: `May the receiver still rely on ${fact.source} for ${fact.claimType}?`,
+      });
+      if (block) {
+        blocked.set(fact.claimType, block);
+        continue;
+      }
       covered.add(fact.claimType);
     }
-    return required.filter((kind) => !covered.has(kind));
+    const missing = required.filter((kind) => !covered.has(kind));
+    for (const kind of missing) {
+      const block = blocked.get(kind);
+      if (block)
+        this.gate.verdictEvent("source", "fail", `The retained ${kind} has a blocked source.`, {
+          reason: "source-not-authoritative",
+          ...resolutionTrace(block, this.deps.gate),
+        });
+    }
+    return { missing, blocked };
   }
 
   /** The operation may concern a referenced item (for example a material lot), not its sender. */
@@ -3295,6 +3327,12 @@ export class Admission {
       subjects.values().next().value ??
       (msg.kind === "deliver" ? this.deps.identity.party : msg.from.onBehalfOf)
     );
+  }
+
+  private coverageRequest(kind: string, block?: Resolution): string {
+    return block
+      ? `Required claim: ${kind}. ${block.path[0]?.says ?? block.answer}`
+      : claimRequest(this.deps.gate, kind, undefined, "label");
   }
 
   private coverageRefs(kinds: readonly string[]): NonNullable<TraceEventInput["refs"]> {
@@ -3344,7 +3382,14 @@ export class Admission {
         reason: result.reason,
       };
       this.deps.record(evaluation);
-      if (msg.from.onBehalfOf === federation.policy.subject) {
+      if (msg.from.onBehalfOf === federation.policy.subject && result.block) {
+        const detail = result.block.path[0]?.says ?? result.block.answer;
+        this.gate.verdictEvent("source", "fail", detail, {
+          ...resolutionTrace(result.block, { ...this.deps.gate, resolver: federation }),
+          reason: "not-authorised",
+        });
+        this.sourceFailure = { reason: "not-authorised", detail };
+      } else if (msg.from.onBehalfOf === federation.policy.subject) {
         this.gate.verdictEvent(
           "source",
           result.ok ? "pass" : result.reason === "lookup-failed" ? "indeterminate" : "fail",
@@ -3804,10 +3849,10 @@ export class Admission {
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
-        const missing = this.missingClaims(required, task, subject, need.purpose);
+        const { missing, blocked } = this.missingClaims(required, task, subject, need.purpose);
         const other = missing.filter((kind) => kind !== claimType);
         if (other.length) {
-          detail += ` ${other.map((kind) => claimRequest(this.deps.gate, kind, undefined, "label")).join(" ")}`;
+          detail += ` ${other.map((kind) => this.coverageRequest(kind, blocked.get(kind))).join(" ")}`;
           this.gate.verdictEvent("fitness", "ask-more", detail, {
             reason,
             refs: this.coverageRefs(missing),
@@ -3838,7 +3883,7 @@ export class Admission {
       this.deps.memory.facts.has(c.id ?? digestOf(c)),
     );
     if (required.length > 0) {
-      const missing = this.missingClaims(required, task, subject, need.purpose);
+      const { missing, blocked } = this.missingClaims(required, task, subject, need.purpose);
       const sources = this.deps.gate.claimSources;
       const content = new Map(
         missing.flatMap((kind) => {
@@ -3849,13 +3894,18 @@ export class Admission {
           return letter ? [[kind, letter] as const] : [];
         }),
       );
-      const reason = content.size ? "structured-form-required" : "evidence-missing";
+      const reason = missing.some((kind) => blocked.has(kind))
+        ? "source-not-authoritative"
+        : content.size
+          ? "structured-form-required"
+          : "evidence-missing";
       const detail = missing
         .map((kind) => {
+          const block = blocked.get(kind);
           const letter = content.get(kind);
-          return letter
+          return letter && !block
             ? `Ask ${letter.issuer} for structured evidence. ${claimRequest(this.deps.gate, kind, [letter.issuer])}`
-            : claimRequest(this.deps.gate, kind, undefined, "label");
+            : this.coverageRequest(kind, block);
         })
         .join(" ");
       const refs = this.coverageRefs([

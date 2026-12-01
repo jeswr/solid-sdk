@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -13,9 +14,10 @@ import { LocalSingleUseRegister } from "../src/mechanisms/single-use.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
-import { AgentRuntime } from "../src/runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 async function fixture(store: StateStore = new MemoryStateStore()) {
   const keys = await Promise.all(["register", "a", "b"].map((x) => testKey(`once/${x}`)));
@@ -214,6 +216,97 @@ it("stops before querying or redeeming when the runtime has no block policy", as
     missingPolicy.mockRestore();
   }
 });
+
+it.each([
+  false,
+  true,
+])("recovery rechecks the first attempt's single-use register (blocked: %s)", async (blocked) => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+  scenario.branches = [];
+  scenario.expect = [];
+  const register = required(scenario.parties.find(({ id }) => id === "escrow")).identity;
+  const owner = required(scenario.parties.find(({ id }) => id === "owner-agent")).actor;
+  const execute = vi
+    .fn()
+    .mockResolvedValueOnce({ conclusion: "uncertain", reason: "provider timed out" })
+    .mockResolvedValue({ conclusion: "completed", observed: {} });
+  const reconcile = vi.fn().mockResolvedValue({
+    conclusion: "not-executed",
+    reason: "provider confirmed absence",
+  });
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  let saved: AgentRuntimeOptions | undefined;
+  const capture = vi.spyOn(AgentRuntime, "create").mockImplementation((options) => {
+    if (options.identity.actor !== owner || !options.gates?.singleUse) return create(options);
+    saved = {
+      ...options,
+      effects: options.effects?.map((effect) =>
+        effect.id === "urn:scenario:effect" ? { ...effect, execute, reconcile } : effect,
+      ),
+    };
+    return create(saved);
+  });
+  const requests = vi.spyOn(LocalSingleUseRegister.prototype, "request");
+  try {
+    await runScenario(profile, scenario, { compare: false });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(reconcile).not.toHaveBeenCalled();
+    const options = required(saved);
+    expect(Object.values(options.store.load().effects)).toContainEqual(
+      expect.objectContaining({
+        status: "attempting",
+        attempts: 1,
+      }),
+    );
+
+    const events: unknown[] = [];
+    const runtime = await create({
+      ...options,
+      gates: {
+        ...options.gates,
+        singleUse: undefined,
+        resolver: new TrustResolver({
+          principal: "Owner",
+          name: String,
+          trust: options.trust,
+          ownList: [
+            { party: options.identity.party!, tasks: ["urn:op:sell-a-car"] },
+            ...(blocked ? [{ party: register, tasks: [], block: true }] : []),
+          ],
+        }),
+        sink: { agent: "owner", emit: (event) => events.push(event) },
+      },
+    });
+    await runtime.recover();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(blocked ? 1 : 2);
+    if (blocked)
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          check: "evidence",
+          verdict: "fail",
+          reason: "source-not-authoritative",
+          resolution: expect.objectContaining({
+            path: [{ at: "Owner's own list", kind: "own-list", says: `${register} is blocked.` }],
+          }),
+        }),
+      );
+    else expect(execute.mock.calls[1]).toEqual(execute.mock.calls[0]);
+
+    expect(Object.values(options.store.load().effects)).toContainEqual(
+      expect.objectContaining({
+        status: "concluded",
+        conclusion: blocked ? "not-executed" : "completed",
+        attempts: blocked ? 1 : 2,
+      }),
+    );
+  } finally {
+    requests.mockRestore();
+    capture.mockRestore();
+  }
+}, 60_000);
 
 it("checks all escrow conditions, both acceptances, exact effect parameters and current issuer standing", async () => {
   for (const attack of [

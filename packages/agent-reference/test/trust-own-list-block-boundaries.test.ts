@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6 (Brief 60-80g, review round 3)
 /**
@@ -319,6 +320,20 @@ describe("inbound federation admission", () => {
     expect(source[0]).toMatchObject({ verdict: "pass", reason: "source-accepted" });
   });
 
+  it.each([
+    "authority",
+    "superior",
+  ])("refuses a valid inbound chain through a blocked %s", async (role) => {
+    const party = `https://federation.example/${role}`;
+    const { source, records } = await admit([{ party, tasks: [], block: true }]);
+    expectOwnListBlock(source[0], "not-authorised");
+    expect(source[0]?.resolution?.path[0]?.says).toContain(party);
+    expect(source.some((event) => event.verdict === "pass")).toBe(false);
+    expect(records).toContainEqual(
+      expect.objectContaining({ type: "federation-chain-check", outcome: "refused" }),
+    );
+  });
+
   it("refuses a blocked lender before the chain counts, with the own-list path", async () => {
     const { source, records } = await admit([
       { party: "https://lender.example/", tasks: [], block: true },
@@ -632,6 +647,43 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
       status: "refused",
       reason: "not-authorised",
     });
+  });
+
+  it.each([
+    "root",
+    "register",
+  ])("withholds a queued release after blocking its original %s", async (role) => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const register = {
+      id: "urn:register:catalogue",
+      name: "Catalogue register",
+      answersFor: "catalogue operators",
+      answerTtlMs: 60_000,
+      entries: [
+        {
+          id: "urn:register:entry",
+          party: sender.party,
+          authorizedFor: [operation.id],
+          status: "authorized" as const,
+        },
+      ],
+    };
+    const root = { id: "urn:root:catalogue", name: "Catalogue root", delegates: [register] };
+    const initial = await f.make({ gates: { resolver: resolverFor(trust, [], root) } });
+    const started = await f.start(initial);
+    const queued = required(initial.undeliveredOutbound()[0]);
+    expect(started.outbound.map(({ id }) => id)).toEqual([queued.id]);
+
+    const party = role === "root" ? root.id : register.id;
+    const resolver = resolverFor(trust, [accepting, { party, tasks: [], block: true }]);
+    const restarted = await f.make({ gates: { sink: f.trace.sink("receiver"), resolver } });
+    expect(restarted.undeliveredOutbound()).toEqual([]);
+    const event = f.trace
+      .events()
+      .findLast(({ messageId, verdict }) => messageId === queued.id && verdict === "fail");
+    expectOwnListBlock(event, "not-authorised");
+    expect(event?.resolution?.path[0]?.says).toBe(`${party} is blocked.`);
   });
 
   it("refuses the transmission of a queued message that has no saved intent", async () => {
