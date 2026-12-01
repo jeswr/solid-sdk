@@ -23,12 +23,13 @@
     },
     {
       "id": "TF-3",
-      "status": "met",
+      "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
       "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": ["mortgage-main--trust-federation.json"],
       "reasons": [],
-      "note": "The reference run verifies against an independently held anchor, and apps/agent-daemon/test/trust-registers.test.ts covers operator confirmation of named roots and lookup against their pinned key thumbprints."
+      "note": "apps/agent-daemon/test/trust-registers.test.ts covers operator confirmation of named roots against out-of-band key thumbprints, but no committed trace shows the principal or operator accepting or declining a trusted root.",
+      "bead": "sst-ans.333"
     },
     {
       "id": "TF-4",
