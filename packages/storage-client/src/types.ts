@@ -245,8 +245,10 @@ export interface StorageClient {
   metadata(url: string, opts?: { signal?: AbortSignal }): Promise<Metadata>;
   /**
    * Read-modify-write of the metadata document. The signal is checked before, and passed to,
-   * every request of the flow; an abort before the PATCH rejects without writing. Once the
-   * PATCH has committed the call resolves (only the best-effort etag follow-up is skipped).
+   * every request of the flow. An abort before the PATCH is sent rejects without writing. An
+   * abort while the PATCH is in flight rejects, and the write may or may not have been applied.
+   * Once the PATCH response has arrived the call resolves; if the response carried no ETag and
+   * the signal has fired, the follow-up HEAD is skipped and `etag` is `null`.
    */
   setMetadata(
     url: string,

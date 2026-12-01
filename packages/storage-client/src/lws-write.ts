@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Conditional LWS mutations (ADR-003 §7, T-024).
 import type { Quad, Term } from "@jeswr/fetch-rdf";

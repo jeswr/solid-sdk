@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // Solid mutations (ADR-003 §6, T-022); the read side stays in solid-backend.ts.
 import type { DatasetCore, Quad } from "@jeswr/fetch-rdf";

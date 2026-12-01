@@ -32,6 +32,12 @@ interface Harness {
   afterResponse: Map<string, () => void>;
   /** Stalls the matching request until its signal aborts. */
   stall: Set<string>;
+  /** Answers the matching request with headers and a body that never closes. */
+  hangBody: Set<string>;
+  /** Resolves once something starts reading a hanging body. */
+  bodyRequested: Promise<void>;
+  /** When set, PATCH answers without an ETag. */
+  flags: { patchNoEtag: boolean };
 }
 
 function harness(kind: "solid" | "lws"): Harness {
@@ -40,6 +46,12 @@ function harness(kind: "solid" | "lws"): Harness {
   const seen: string[] = [];
   const afterResponse = new Map<string, () => void>();
   const stall = new Set<string>();
+  const hangBody = new Set<string>();
+  const flags = { patchNoEtag: false };
+  let readStarted = () => {};
+  const bodyRequested = new Promise<void>((resolve) => {
+    readStarted = resolve;
+  });
   const solidHead: Handler = () =>
     new Response(null, {
       status: 200,
@@ -71,7 +83,12 @@ function harness(kind: "solid" | "lws"): Harness {
           );
     }
     if (call.method === "PATCH" && call.url === meta)
-      return new Response(null, { status: 204, headers: { etag: '"m2"' } });
+      return new Response(null, {
+        status: 204,
+        headers: flags.patchNoEtag ? {} : { etag: '"m2"' },
+      });
+    if (call.method === "HEAD" && call.url === meta)
+      return new Response(null, { status: 200, headers: { etag: '"m3"' } });
     return new Response(null, { status: 404 });
   };
   const fetch = vi.fn<AuthFetch>((input, init) => {
@@ -85,13 +102,22 @@ function harness(kind: "solid" | "lws"): Harness {
     }
     const response = handler(call);
     afterResponse.get(key)?.();
-    return Promise.resolve(response);
+    return respond(key, response);
   });
+  const respond = async (key: string, response: Response): Promise<Response> => {
+    const hang = hangBody.has(key);
+    if (!hang) return response;
+    const body = new ReadableStream<Uint8Array>(
+      { pull: () => readStarted() },
+      { highWaterMark: 0 },
+    );
+    return new Response(body, { status: response.status, headers: response.headers });
+  };
   const client =
     kind === "solid"
       ? createSolidBackend({ root: CSS_ROOT, fetch })
       : createLwsBackend({ root: LWS_ROOT, fetch });
-  return { client, fetch, url, seen, afterResponse, stall };
+  return { client, fetch, url, seen, afterResponse, stall, hangBody, bodyRequested, flags };
 }
 
 const ops = (kind: "solid" | "lws") =>
@@ -207,7 +233,7 @@ describe.each([
     expect(h.seen).toEqual([c.head]);
   });
 
-  test("setMetadata: abort between the read and the PATCH never writes and never succeeds", async () => {
+  test("setMetadata: abort once the document response arrives never writes and never succeeds", async () => {
     const h = harness(kind);
     const c = metaCall(h);
     const controller = new AbortController();
@@ -219,6 +245,90 @@ describe.each([
     );
     expect(h.seen).toEqual([c.head, c.get]);
     expect(h.seen.some((key) => key.startsWith("PATCH"))).toBe(false);
+  });
+
+  test("setMetadata: abort once the document is fully read stops at the PATCH pre-check", async () => {
+    const h = harness(kind);
+    const c = metaCall(h);
+    const controller = new AbortController();
+    const reason = new Error("after-read");
+    // ifMatch is next read after the document body has been consumed, just before the PATCH.
+    const opts = {
+      signal: controller.signal,
+      get ifMatch() {
+        if (h.seen.includes(c.get)) controller.abort(reason);
+        return '"m1"';
+      },
+    };
+    await expectAborted(h.client.setMetadata(h.url, ops(kind), opts), reason);
+    expect(h.seen).toEqual([c.head, c.get]);
+  });
+
+  test("metadata: abort while the document body stalls rejects", async () => {
+    const h = harness(kind);
+    const c = metaCall(h);
+    const controller = new AbortController();
+    const reason = new Error("stalled-body");
+    h.hangBody.add(c.get);
+    const pending = h.client.metadata(h.url, { signal: controller.signal });
+    await h.bodyRequested;
+    controller.abort(reason);
+    await expectAborted(pending, reason);
+  });
+
+  test("setMetadata: abort while the document body stalls rejects without writing", async () => {
+    const h = harness(kind);
+    const c = metaCall(h);
+    const controller = new AbortController();
+    const reason = new Error("stalled-body");
+    h.hangBody.add(c.get);
+    const pending = h.client.setMetadata(h.url, ops(kind), {
+      ifMatch: '"m1"',
+      signal: controller.signal,
+    });
+    await h.bodyRequested;
+    controller.abort(reason);
+    await expectAborted(pending, reason);
+    expect(h.seen).toEqual([c.head, c.get]);
+  });
+
+  test("setMetadata: an ETag-less PATCH response sends the follow-up HEAD with the signal", async () => {
+    const h = harness(kind);
+    const c = metaCall(h);
+    const controller = new AbortController();
+    h.flags.patchNoEtag = true;
+    expect(
+      await h.client.setMetadata(h.url, ops(kind), {
+        ifMatch: '"m1"',
+        signal: controller.signal,
+      }),
+    ).toEqual({ etag: '"m3"' });
+    expect(h.seen).toEqual([c.head, c.get, c.patch, `HEAD ${h.url}.meta`]);
+    expect(h.fetch.mock.calls.at(-1)?.[1]?.signal).toBe(controller.signal);
+  });
+
+  test("setMetadata: an abort after the PATCH response resolves with etag null and skips the follow-up", async () => {
+    const h = harness(kind);
+    const c = metaCall(h);
+    const controller = new AbortController();
+    h.flags.patchNoEtag = true;
+    h.afterResponse.set(c.patch, () => controller.abort(new Error("after-patch")));
+    expect(
+      await h.client.setMetadata(h.url, ops(kind), {
+        ifMatch: '"m1"',
+        signal: controller.signal,
+      }),
+    ).toEqual({ etag: null });
+    expect(h.seen).toEqual([c.head, c.get, c.patch]);
+  });
+
+  test("metadata: bad input rejects instead of throwing synchronously", async () => {
+    const h = harness(kind);
+    let pending: Promise<unknown> | undefined;
+    expect(() => {
+      pending = h.client.metadata(h.url, null as never);
+    }).not.toThrow();
+    await expect(pending).rejects.toBeInstanceOf(TypeError);
   });
 
   test("setMetadata: abort during the PATCH is an abort error, not a conflict", async () => {
@@ -310,7 +420,7 @@ describe.each([
     const controller = new AbortController();
     const blocker = client.write(url, "y", { contentType: "text/plain", ifMatch: "*" });
     const pending = client.setMetadata(url, [{ op: "add", rel, href: "urn:new" }], {
-      ifMatch: "*",
+      ifMatch: etag,
       signal: controller.signal,
     });
     controller.abort(reason);
