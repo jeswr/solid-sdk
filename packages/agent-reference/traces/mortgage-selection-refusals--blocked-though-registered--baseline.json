@@ -75,9 +75,9 @@
     }
   ],
   "generated": {
-    "commit": "5082a04e475713c0a8467018a965e0cc42ba365d",
+    "commit": "4182a416fa409c45fd1f64016c39d090bef232d5",
     "core": "scripted",
-    "statement": "sha-256:fa99c70f1e242702249c28b62eeb2abfb66cd2acc5db99eb843cd7d6fd53aeae"
+    "statement": "sha-256:3713e7703bbd7bb38bed54db377af8b04fe644799fb37cd175218fce238b4a31"
   },
   "standIns": [
     {
@@ -113,39 +113,6 @@
       },
       "part": "outbound-gate",
       "kind": "check",
-      "check": "mandate",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-signed",
-          "clause": "CORE-OUT-2"
-        },
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-2"
-        }
-      ],
-      "reason": "no-action",
-      "caption": "This protocol message proposes no additional action.",
-      "gateRun": 1
-    },
-    {
-      "seq": 3,
-      "step": 3,
-      "agent": "sams-agent",
-      "actionDigest": "sha-256:bb62c3048598a5d87a09b1403aab334183f224fb9ce27a1b40d0add5bd91a255",
-      "actionScope": {
-        "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "conversation": "urn:awp:engine-mortgage-selection-refusals-blocked-though-registered:sam-agent:0001",
-        "recipient": "https://northbank.example/#org",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "recipient",
       "verdict": "fail",
       "refs": [
@@ -162,7 +129,7 @@
       ],
       "reason": "not-authorised",
       "resolution": {
-        "question": "Is The fictional lender a party I can send Mortgage decision in principle to?",
+        "question": "Is The fictional lender a party I can send this message to?",
         "path": [
           {
             "at": "Sam, the fictional applicant's own list",
@@ -179,7 +146,7 @@
       ]
     },
     {
-      "seq": 4,
+      "seq": 3,
       "step": 3,
       "agent": "sams-agent",
       "actionDigest": "sha-256:bb62c3048598a5d87a09b1403aab334183f224fb9ce27a1b40d0add5bd91a255",
@@ -196,11 +163,11 @@
       "verdict": "fail",
       "outcome": "stop",
       "reason": "not-authorised",
-      "caption": "The recipient is not established; nothing leaves.",
+      "caption": "The principal blocked this recipient; nothing leaves.",
       "gateRun": 1,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:b598ed4d2ae696087fe5065614bb537fa87804cfd3c065a12cd5e4bd2888a64f"
+        "sha-256:d70d97b09fb1fa5d897d6931a0e8b53e4dc917bc92dce39738859f12c6aac862"
       ]
     }
   ],
