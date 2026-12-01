@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6
 /**
  * Brief 32 §3: the record audit. It reads an agent's own hash-chained record and judges
  * every action the outbound gate released against the mandate in force when it was
@@ -8,8 +10,8 @@
  *
  * - A released action is a `gate-decision` entry from the outbound gate with outcome `go`.
  *   A candidate action starts at an `authorisation-decision` and ends at the next outbound
- *   `gate-decision`. A check declaring no action, or ambiguous message evidence, clears
- *   the candidate. A `go` without a candidate is reported as `unjudged`.
+ *   `gate-decision` or `message-release-aborted`. A check declaring no action or ambiguous
+ *   message evidence clears the candidate. A `go` without a candidate is reported as `unjudged`.
  * - Inside: the recomputed outcome is `permit`, or it is `approval-required` and the
  *   recorded decision names an approval, recorded in the same chain, for that exact action
  *   digest. Outside: anything else.
@@ -92,6 +94,13 @@ export async function auditReleases(
     if (record.type === "approval" && typeof record.id === "string")
       approvals.set(record.id, entry);
     if (record.type === "approval-consumed" && typeof record.id === "string") spent.add(record.id);
+    if (record.type === "message-release-aborted") {
+      // Checks and authorisation for an aborted release must not judge a later release.
+      pending = undefined;
+      message = undefined;
+      checks = [];
+      continue;
+    }
     if (record.type === "authorisation-decision") {
       // Keep message evidence until the gate decides. A later authorisation
       // cannot establish which action the earlier message released.

@@ -62,7 +62,11 @@ function purchaseGates(events: readonly TraceEvent[], orderRef: string | undefin
 
 export type TraceLink = Pick<ActivityEntry, "filter" | "traceSeq" | "digest" | "orderRef">;
 
-export function traceChecks(events: readonly TraceEvent[], entry: TraceLink): ActivityChecks {
+export function traceChecks(
+  events: readonly TraceEvent[],
+  entry: TraceLink,
+  savedThrough = 0,
+): ActivityChecks {
   const errand = events.filter(({ agent }) => agent === "errand");
   const purchase = entry.filter === "purchases";
   const gates = purchase ? purchaseGates(errand, entry.orderRef) : undefined;
@@ -117,7 +121,16 @@ export function traceChecks(events: readonly TraceEvent[], entry: TraceLink): Ac
         verdict !== "pass" ||
         /^P[1-8]$/.test(check) ||
         check === "receipt")
-        ? [{ seq, check, verdict, reason, caption }]
+        ? [
+            {
+              seq,
+              check,
+              verdict,
+              reason,
+              caption,
+              ...(seq <= savedThrough && verdict === "pass" ? { savedHistory: true } : {}),
+            },
+          ]
         : [],
     );
   };

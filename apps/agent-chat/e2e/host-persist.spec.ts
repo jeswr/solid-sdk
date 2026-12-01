@@ -43,7 +43,9 @@ test("the engine checkpoint survives a page reload and a second tab cannot write
     try {
       return await host.tools.explainRules();
     } finally {
-      await host.startOver();
+      // The page's own app holds the standard-mode lock, so Start over (which clears both modes)
+      // is refused here by design (brief 60-37 item 6). Each test gets fresh storage anyway.
+      await host.close();
     }
   }, hostModule);
   expect(restored).toMatchObject([{ used: { minor: 1200 }, remaining: { minor: 800 } }]);

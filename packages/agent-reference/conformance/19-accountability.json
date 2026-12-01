@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)",
   "schema": "agent-conformance/0.1",
   "document": "19-accountability.md",
   "requirements": [
@@ -115,20 +115,20 @@
     {
       "id": "AC-10",
       "status": "partly",
-      "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
-      "tests": ["test/forum-range.test.ts"],
+      "code": ["src/mechanisms/forum.ts", "src/runtime/agent.ts"],
+      "tests": ["test/forum-range.test.ts", "test/forum.test.ts"],
       "traces": [],
-      "reasons": [],
-      "note": "The forum does not yet refuse to find fault on a respondent for a missing range whose end point only the claimant's own receipt attests (sst-ans.160)."
+      "reasons": ["record-unavailable"],
+      "note": "The forum refuses receipts from the subject's own party. It leaves respondent fault unsettled and reports the requested endpoint when only the claimant's receipt attests the missing response range. It may find fault when a pinned independent witness attests the endpoint. No committed trace covers this rule."
     },
     {
       "id": "AC-11",
       "status": "partly",
       "code": ["src/mechanisms/forum.ts", "src/mechanisms/implementation-record.ts"],
-      "tests": ["test/forum-range.test.ts"],
+      "tests": ["test/forum-range.test.ts", "test/forum.test.ts"],
       "traces": [],
-      "reasons": [],
-      "note": "The reference forum verifies both receipts and the chain from anchor to terminal and attributes each entry to the statement in force; no committed trace shows a witnessed range."
+      "reasons": ["record-unavailable"],
+      "note": "The forum verifies both receipts and the chain, attributes entries to their statements, and leaves fault unsettled when the anchor is unordered or receipts conflict at one sequence. No committed trace covers these refusals."
     },
     {
       "id": "AC-12",
@@ -137,7 +137,7 @@
       "tests": ["test/forum-range.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Limits what a verifier may conclude from a witnessed range. The forum's result does not yet report the statements in force, so a reader of a decision cannot apply AC-13 from it (sst-ans.161)."
+      "note": "Limits what a verifier may conclude from a witnessed range, including the statement digests the forum reports in a signed decision."
     },
     {
       "id": "AC-13",
@@ -146,7 +146,7 @@
       "tests": ["test/forum-range.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The forum starts a range with no statement in force when the anchor receipt carries no digest and fails an entry that names a statement before the first activation; no committed trace."
+      "note": "The forum starts a range with no statement in force when the anchor carries no digest. Signed decisions report the digest or null at the anchor, first entry, terminal and cited record entries so readers can apply AC-13. No committed trace covers this rule."
     },
     {
       "id": "AC-14",
@@ -155,7 +155,7 @@
       "tests": ["test/forum-range.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The forum verifies every disclosed activation entry against an actor key pinned for the subject's actor and party; no committed trace."
+      "note": "The forum verifies every disclosed activation and every entry proof against keys pinned for the subject's actor and party. No committed trace covers this rule."
     },
     {
       "id": "AC-15",

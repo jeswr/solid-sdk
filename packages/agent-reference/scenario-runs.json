@@ -14486,7 +14486,7 @@
           "outcome": "admit"
         },
         {
-          "seq": 598,
+          "seq": 597,
           "agent": "sams-agent",
           "outcome": "go"
         }
@@ -14513,28 +14513,28 @@
       },
       "consequences": [
         {
-          "seq": 608,
+          "seq": 607,
           "agent": "sams-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 620,
+          "seq": 619,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 631,
+          "seq": 630,
           "agent": "gate-operator-agent",
           "outcome": "admit"
         },
         {
-          "seq": 640,
+          "seq": 639,
           "agent": "gate-operator-agent",
           "outcome": "go"
         },
         {
-          "seq": 648,
+          "seq": 647,
           "agent": "sams-agent",
           "outcome": "admit"
         }

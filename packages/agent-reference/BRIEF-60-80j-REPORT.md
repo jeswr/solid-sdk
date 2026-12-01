@@ -221,3 +221,40 @@ package. The mounted archive failed the installer's pinned SHA-256 check. The
 the committed events apart from the linked evidence references in the main
 mortgage scenario, whose core statement includes the scenario digest. The
 working tree's traces, outlines, and scenario manifest match `HEAD`.
+
+## Merge with main (round 2)
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+- `outbound.ts` retains both mirror recovery policies. A recovered relay keeps
+  its authorisation run open. Other mirrored non-pointer releases still record
+  the failed flush and close the run with `ask-more` if recovery fails.
+- `agent.ts` uses `message-release-intended` as the mirrored relay's write-ahead
+  record. Both relay barriers and binding rechecks still run, with payment and
+  transfer compensation on refusal. The outbox insertion precedes the
+  `message-out` append, and the runtime settles the release before emitting
+  carriage. The next mirror flush copies the `message-out` row.
+- `record-audit.ts` clears aborted releases as well as ambiguous or no-action
+  authorisation candidates. `record-audit.test.ts` retains both sides' cases
+  and covers aborts with both write-ahead record types.
+- The relay tests verify the first and second mirror barriers, rollback, and
+  carriage after recovery. They also verify that a refused release has no
+  `message-out` row and that a successful one is queued when the row is appended.
+
+Both builds, both package typechecks and Biome passed. The broader reference
+run passed 214 of 215 tests. The focused rerun passed all 91 tests after the
+outbox assertion was scoped to the relay. The full adapter suite passed 71 of
+73 tests. The sandbox returned `EINVAL` on `chown` and `EPERM` on `spawnSync`.
+Direct CLI help and both error cases behaved as expected.
+
+Schema export and the full scenario sequence passed. The runner executed 282
+live paths and retained 10 SHA-verified recordings, with zero disagreements.
+Five additional paths were blocked by the missing `sparq-zk-result/5` adapter.
+The existing mortgage citation resolved without a scenario edit.
+
+I restored generated files from `HEAD` with a temporary Git index and kept
+the Pod mirror, vendor-fault, regulator-claim and reputation-post trace groups.
+They show the added release-intent rows, one fewer judged release on each
+vendor-fault path, and the fee notice cited by the forum. I kept the three
+updated vendor-fault outlines, their manifest sequence numbers and their
+trace-index event counts.

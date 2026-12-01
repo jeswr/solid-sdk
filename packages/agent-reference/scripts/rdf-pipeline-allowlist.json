@@ -231,13 +231,6 @@
     "reason": "The forum still validates legacy record-segment and dispute decision objects. Graph record/decision models and the existing record-signature bridge are unfinished."
   },
   {
-    "file": "src/mechanisms/forum.ts",
-    "function": "LocalForum.segment",
-    "rule": "json-signature",
-    "count": 2,
-    "reason": "The forum still validates legacy record-segment and dispute decision objects. Graph record/decision models and the existing record-signature bridge are unfinished."
-  },
-  {
     "file": "src/mechanisms/joint.ts",
     "function": "JointParty",
     "rule": "json-signature",

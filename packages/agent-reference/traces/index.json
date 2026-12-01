@@ -7488,7 +7488,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 598
+    "events": 597
   },
   {
     "file": "mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json",
@@ -7538,7 +7538,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 648
+    "events": 647
   },
   {
     "file": "mortgage-main--fault-was-the-principals--accountability-vendor-fault.json",
@@ -7588,7 +7588,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 605
+    "events": 604
   },
   {
     "file": "mortgage-main--accountability-reputation-post.json",

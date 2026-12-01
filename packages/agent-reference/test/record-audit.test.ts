@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6
 // Brief 32 test 5: the record audit on synthetic ledgers.
 import { describe, expect, it } from "vitest";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
@@ -183,6 +185,26 @@ describe("record audit", () => {
     expect(report.judged).toEqual([
       expect.objectContaining({ verdict: "inside", release: expect.objectContaining({ seq: 8 }) }),
     ]);
+  });
+
+  it.each([
+    "message-out",
+    "message-release-intended",
+  ])("clears an aborted release after a %s write-ahead record", async (type) => {
+    const report = await audit(
+      ledger(
+        decision("other"),
+        check,
+        { ...message, type, id: "urn:test:aborted", kind: "invoke" },
+        { type: "message-release-aborted", id: "urn:test:aborted", reason: "stale-data" },
+        { ...check, verdict: "not-applicable" },
+        go,
+      ),
+      evaluate,
+    );
+    expect(report.judged).toEqual([]);
+    expect(report.unjudged).toHaveLength(1);
+    expect(report.unjudged[0]?.checks).toEqual(["mandate:not-applicable"]);
   });
 
   it("refuses to judge a broken chain", async () => {

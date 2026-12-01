@@ -1,0 +1,1272 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+// AUTHORED-BY Codex GPT-6
+import type { OdrlRule } from "@jeswr/solid-odrl";
+import { expect, it } from "vitest";
+import { digestContent, digestOf } from "../src/core/canonical.js";
+import type { EvidenceItem, JsonObject } from "../src/core/types.js";
+import { ruleSchema } from "../src/derive/rules.js";
+import { declaredPurpose } from "../src/gates/outbound.js";
+import { signMandate } from "../src/mechanisms/mandate.js";
+import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
+import { signStatement } from "../src/mechanisms/statements.js";
+import type { MessageNode } from "../src/model/message-nodes.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { testKey } from "../src/reference/keys.js";
+import type { AgentRuntime, AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
+import type { OperationHandler, ReplyPlan } from "../src/runtime/operations.js";
+import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { EvidencePod } from "../src/standins/pod-access.js";
+import { PodRecordMirror } from "../src/standins/pod-mirror.js";
+import { FictionalSolidStorage } from "../src/standins/storage.js";
+import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
+
+const purpose = "urn:purpose:catalogue";
+const otherPurpose = "urn:purpose:archive";
+const source = "urn:party:publisher";
+const subject = "urn:catalogue:public";
+const claimType = "unstructured-content";
+const listing = "catalogue.listing";
+const method = "recorded-by-authority";
+const part = {
+  id: "urn:part:catalogue",
+  mediaType: "text/plain",
+  bytes: "The catalogue opens on Tuesday.",
+  digest: digestContent("The catalogue opens on Tuesday."),
+};
+const statusRef = "urn:status:publisher";
+const releaseConversation = "urn:conversation:catalogue-release";
+const otherConversation = "urn:conversation:catalogue-other";
+const service = { ...operation, version: "0.2" };
+const invoice = "urn:invoice:catalogue";
+const account = "urn:account:catalogue";
+const paymentRule = "urn:rule:pay-catalogue";
+const derivationRule = ruleSchema.parse({
+  id: "urn:rule:catalogue-listing",
+  template: "annualise-consecutive-months",
+  params: { input: listing, months: 12 },
+  output: claimType,
+  inputsFrom: [source],
+  assurances: ["by-source"],
+});
+
+type Gates = NonNullable<AgentRuntimeOptions["gates"]>;
+type Controls = Awaited<ReturnType<typeof controlsFixture>>;
+type Admission = { purpose?: string; taskId?: string | null; subject?: string };
+
+async function fixture({
+  expiringAuthority = false,
+  withStatus = false,
+  scopedSource = false,
+  derived = false,
+  precedence = false,
+  prose = false,
+  otherSigner = false,
+  payment = false,
+  intentParameters = {} as JsonObject,
+  gates = (_f: Controls): Partial<Gates> => ({}),
+} = {}) {
+  const f = await controlsFixture();
+  const at = f.now().toISOString();
+  const nextTick = new Date(f.now().getTime() + 1000).toISOString();
+  const until = "2026-12-01T00:00:00Z";
+  const issuerKey = f.peer.ownerKey;
+  const registrarKey = f.receiver.ownerKey;
+  f.cast.pinIssuer(principal.name, source, issuerKey);
+  // A key the receiver trusts, but only for another issuer.
+  const otherKey = await testKey("outbound-content-binding/other-publisher");
+  if (otherSigner) f.cast.pinIssuer(principal.name, "urn:party:other-publisher", otherKey);
+  f.cast.rule(principal.name, {
+    id: "urn:rule:catalogue-source",
+    version: "1",
+    source,
+    claimTypes: payment ? [claimType, "payee-account"] : [claimType],
+    subjects: scopedSource ? [subject] : "any",
+    ...(expiringAuthority ? { validUntil: nextTick } : {}),
+  });
+  if (derived)
+    // The listing the derived catalogue was computed from loses its source authority first.
+    f.cast.rule(principal.name, {
+      id: "urn:rule:catalogue-listing-source",
+      version: "1",
+      source,
+      claimTypes: [listing],
+      subjects: "any",
+      validUntil: nextTick,
+    });
+  const documents: Record<string, string> = {};
+  const setStatus = async (status: "active" | "withdrawn") => {
+    documents[statusRef] = await signStatement(issuerKey, "awp-status-list+jws", {
+      type: "StatusList",
+      id: statusRef,
+      issuer: source,
+      issuedAt: f.now().toISOString(),
+      validUntil: until,
+      entries: { catalogue: status },
+    });
+  };
+  if (withStatus) {
+    documents[source] = await signStatement(registrarKey, "awp-organization-identifier+jws", {
+      type: "OrganizationIdentifier",
+      id: source,
+      issuer: principal.party,
+      subject: source,
+      validFrom: at,
+      validUntil: until,
+      keys: [{ kid: issuerKey.kid, subject: source, role: "issuer" }],
+    });
+    await setStatus("active");
+  }
+  const mandateJws = await signMandate(
+    f.receiver.ownerKey,
+    mandateOf("catalogue-release", [
+      permit("use", operation.id, [purpose], [sender.party]),
+      permit("distribute", operation.id, [purpose], [sender.party]),
+      ...(payment
+        ? [
+            permit(
+              "pay" as OdrlRule["action"],
+              operation.id,
+              [purpose],
+              [sender.party],
+              paymentRule,
+            ),
+          ]
+        : []),
+    ])({ owner: principal.party, actor: principal.actor, validFrom: at, validUntil: until }),
+  );
+  const agreementHandler: OperationHandler = {
+    ...f.handler,
+    description: { ...f.handler.description, ...service, pattern: "negotiate" },
+    contentProfile: {
+      identifiers: [purpose, invoice, sender.party],
+      vocabulary: {
+        "terms.service": { type: "term", values: ["Catalogue"] },
+        "terms.compensation.amount": { type: "term", values: ["5"] },
+        "terms.compensation.currency": { type: "code", values: ["GBP"] },
+        "terms.compensation.payee": { type: "identifier" },
+        "terms.invoice": { type: "identifier" },
+        "terms.validFrom": { type: "date" },
+        "terms.validUntil": { type: "date" },
+        "terms.purpose": { type: "identifier" },
+      },
+    },
+    intentForProposal: (ctx) => ({
+      action: "use",
+      operation: service.id,
+      target: service.id,
+      recipient: ctx.peer.party,
+      conversation: ctx.conversation.id,
+      purpose,
+      parameters: {},
+    }),
+    onProposal: (ctx) => ({
+      type: "accept",
+      intent: required(agreementHandler.intentForProposal?.(ctx, {})),
+    }),
+    onAgreement: (ctx, agreement, role) => ({
+      requiredOutcomes: [],
+      ...(role === "offeror"
+        ? {
+            messages: [
+              {
+                kind: "receipt",
+                body: {
+                  ref: required(ctx.message).id,
+                  activity: agreement.id,
+                  outcome: "completed",
+                  final: false,
+                },
+              },
+            ],
+          }
+        : {}),
+    }),
+  };
+  let paymentParameters: JsonObject | undefined;
+  const extraGates = gates(f);
+  const make = () =>
+    f.make({
+      mandateJws,
+      handlers: [
+        {
+          ...f.handler,
+          ...(prose ? { onInvoke: () => ({ type: "none" as const }) } : {}),
+          contentProfile: {
+            vocabulary: {},
+            ...(prose ? { proseReply: { maxBytes: 1024 } } : {}),
+            reliance: {
+              id: "urn:reliance:catalogue",
+              rules: [
+                {
+                  id: "urn:rule:catalogue-fitness",
+                  claimType,
+                  methods: [method, "derived"],
+                  maxAgeDays: 1,
+                  text: "Current catalogue.",
+                  ...(precedence
+                    ? { precedence: { sources: [source], freshness: "newer-first" as const } }
+                    : {}),
+                },
+                ...(payment
+                  ? [
+                      {
+                        id: "urn:rule:catalogue-payee-fitness",
+                        claimType: "payee-account",
+                        methods: [method],
+                        maxAgeDays: 1,
+                        text: "Current payee account.",
+                      },
+                    ]
+                  : []),
+                ...(derived
+                  ? [
+                      {
+                        id: "urn:rule:catalogue-listing-fitness",
+                        claimType: listing,
+                        methods: [method],
+                        maxAgeDays: 1,
+                        text: "Current listing.",
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          },
+          intentForInvoke: (ctx) => ({
+            action: paymentParameters ? "pay" : "use",
+            operation: operation.id,
+            target: operation.id,
+            recipient: ctx.peer.party,
+            conversation: ctx.conversation.id,
+            purpose,
+            parameters: paymentParameters ?? { ...intentParameters },
+          }),
+        },
+        ...(payment ? [agreementHandler] : []),
+      ],
+      gates: {
+        sink: f.trace.sink("receiver"),
+        purposes: { [purpose]: payment ? [claimType, "payee-account"] : [claimType] },
+        ...(payment ? { identifiers: [invoice, sender.party] } : {}),
+        ...(derived ? { rules: [derivationRule] } : {}),
+        ...(withStatus
+          ? {
+              organizations: {
+                policy: {
+                  registrar: principal.party,
+                  statusClaims: [claimType],
+                  maxStatusAgeSeconds: 3600,
+                  requiredRoles: {},
+                },
+                resolver: new LocalDocumentResolver(documents),
+              },
+            }
+          : {}),
+        ...extraGates,
+      },
+    });
+  const runtime = await make();
+  if (payment) {
+    const supplier = (await f.cast.runtime(sender.name, [agreementHandler])).runtime;
+    const offer = await supplier.startNegotiation({
+      peer: principal,
+      operation: service,
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+      terms: {
+        service: "Catalogue",
+        compensation: { amount: "5", currency: "GBP", payee: sender.party },
+        invoice,
+        purpose,
+        validFrom: at,
+        validUntil: until,
+      },
+    });
+    const accepted = await runtime.receive(required(offer.outbound[0]).wire);
+    const confirmed = await supplier.receive(required(accepted.outbound[0]).wire);
+    expect((await runtime.receive(required(confirmed.outbound[0]).wire)).disposition).toBe(
+      "accepted",
+    );
+    supplier.close();
+    const binding = "urn:statement:catalogue-payee";
+    const jws = await signClaim(issuerKey, {
+      id: binding,
+      issuer: source,
+      subject: sender.party,
+      claimType: "payee-account",
+      method,
+      asOf: at,
+      payee: sender.party,
+      account,
+      reference: invoice,
+      validUntil: until,
+      terms: {
+        policy: {
+          id: `${binding}#terms`,
+          permissions: [
+            permit("use", binding, [purpose]),
+            permit("distribute", binding, [purpose], [sender.party]),
+          ],
+        },
+      },
+    });
+    const admitted = await runtime.admitStatements([{ jws }], {
+      task: releaseConversation,
+      taskId: releaseConversation,
+      purpose,
+    });
+    expect(admitted).toEqual({
+      admitted: 1,
+      refused: 0,
+    });
+    paymentParameters = {
+      agreement: required(runtime.agreements()[0]).termsDigest,
+      amount: 5,
+      currency: "GBP",
+      payee: sender.party,
+      account,
+      reference: invoice,
+      validUntil: until,
+    };
+  }
+  const statement = (id: string, fields: JsonObject = {}, key = issuerKey) =>
+    signClaim(key, {
+      id,
+      issuer: source,
+      claimType,
+      method,
+      issuedAt: at,
+      contentDigest: part.digest,
+      ...(withStatus ? { status: { ref: statusRef, id: "catalogue" } } : {}),
+      terms: {
+        policy: {
+          id: `${id}#terms`,
+          permissions: [
+            permit("use", id, [purpose, otherPurpose]),
+            permit("distribute", id, [purpose], [sender.party]),
+          ],
+        },
+      },
+      ...fields,
+    });
+  const admitJws = async (jws: string, { taskId = releaseConversation, ...rest }: Admission = {}) =>
+    runtime.admitStatements([{ jws }], {
+      task: "catalogue",
+      purpose,
+      ...(scopedSource ? { subject } : {}),
+      ...(taskId === null ? {} : { taskId }),
+      ...rest,
+    });
+  const credential = (jws: string): EvidenceItem => ({
+    role: "credential",
+    format: "jws-compact",
+    value: jws,
+  });
+  const admit = async (
+    id: string,
+    fields: JsonObject = {},
+    admission: Admission = {},
+  ): Promise<EvidenceItem> => {
+    const jws = await statement(id, fields);
+    expect(await admitJws(jws, admission)).toEqual({ admitted: 1, refused: 0 });
+    return credential(jws);
+  };
+  const send = (
+    evidence: EvidenceItem,
+    {
+      agent = runtime,
+      conversation = releaseConversation,
+      planPurpose = purpose,
+    }: { agent?: AgentRuntime; conversation?: string; planPurpose?: string } = {},
+  ) =>
+    agent.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose: planPurpose,
+      models: [],
+      content: [part],
+      evidence: [evidence],
+      configuration: CONFIG_ED25519,
+      discover: false,
+      conversation,
+    });
+  const restart = async () => {
+    runtime.close();
+    return make();
+  };
+  return {
+    ...f,
+    runtime,
+    make,
+    restart,
+    statement,
+    admitJws,
+    credential,
+    admit,
+    send,
+    setStatus,
+    at,
+    nextTick,
+    otherKey,
+  };
+}
+
+function refused(result: StepResult, reason: string, runtime?: AgentRuntime) {
+  expect(result).toMatchObject({ disposition: "rejected", reason, outbound: [] });
+  if (runtime) expect(runtime.undeliveredOutbound()).toEqual([]);
+}
+
+function released(result: StepResult, evidence: EvidenceItem) {
+  expect(result.disposition).toBe("local");
+  expect(result.outbound).toHaveLength(1);
+  expect(result.outbound[0]?.message.content).toEqual([part]);
+  expect(result.outbound[0]?.message.evidence).toContainEqual(evidence);
+}
+
+function ledgerTypes(f: Controls): string[] {
+  return f.ledger.entries().map(({ record }) => String((record as JsonObject).type));
+}
+
+it("refuses an attachment outside credential verification as a content binding", async () => {
+  const f = await fixture();
+  const admitted = await f.admit("urn:statement:catalogue");
+  refused(await f.send({ ...admitted, format: "opaque-attachment" }), "evidence-invalid");
+});
+
+it.each([
+  ["validUntil", false, "stale-data"],
+  ["max age", true, "stale-data"],
+  ["source authority", false, "source-not-authoritative"],
+  ["organisation status", false, "status-withdrawn"],
+] as const)("refuses content after %s lapses (restored: %s)", async (check, restore, reason) => {
+  const f = await fixture({
+    expiringAuthority: check === "source authority",
+    withStatus: check === "organisation status",
+  });
+  const admitted = await f.admit("urn:statement:catalogue", {
+    ...(check === "validUntil" ? { validUntil: f.nextTick } : {}),
+    ...(check === "max age"
+      ? { asOf: new Date(f.now().getTime() - 2 * 86_400_000 + 1000).toISOString() }
+      : {}),
+  });
+  f.advance(1000);
+  if (check === "organisation status") await f.setStatus("withdrawn");
+  const runtime = restore ? await f.restart() : f.runtime;
+  refused(await f.send(admitted, { agent: runtime }), reason, runtime);
+});
+
+it.each([
+  [{ purpose: otherPurpose }, "purpose-not-permitted"],
+  [{ taskId: "urn:task:other" }, "excessive-scope"],
+] as const)("refuses content admitted under a different scope %j", async (admission, reason) => {
+  const f = await fixture();
+  const admitted = await f.admit("urn:statement:catalogue", {}, admission);
+  refused(await f.send(admitted, { agent: await f.restart() }), reason);
+});
+
+it("binds same-byte content to the ID of the attached statement", async () => {
+  const f = await fixture({ scopedSource: true });
+  await f.admit("urn:statement:first");
+  const attached = await f.admit("urn:statement:second");
+  released(await f.send(attached, { agent: await f.restart() }), attached);
+});
+
+it("refuses a release whose plan and intent name different purposes", async () => {
+  const f = await fixture();
+  const admitted = await f.admit("urn:statement:catalogue");
+  refused(
+    await f.send(admitted, { planPurpose: otherPurpose }),
+    "purpose-not-permitted",
+    f.runtime,
+  );
+  expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it("refuses a statement that expires while the recipient is verified", async () => {
+  let advanceOnCheck = false;
+  const f = await fixture({
+    gates: (controls) => ({
+      webId: {
+        resolve: async () => undefined,
+        recipient: async () => {
+          if (advanceOnCheck) controls.advance(1000);
+          return undefined;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue", { validUntil: f.nextTick });
+  advanceOnCheck = true;
+  refused(await f.send(admitted), "stale-data", f.runtime);
+  // The wait recheck refuses before anything is staged for the record.
+  expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it("refuses a statement that expires while the record mirror flushes the staged release", async () => {
+  let flushes = 0;
+  let advanceOn: number | undefined;
+  const f = await fixture({
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          flushes++;
+          if (flushes === advanceOn) controls.advance(1000);
+          return true;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue", { validUntil: f.nextTick });
+  // The second flush of this release mirrors the staged records just before the outbox.
+  advanceOn = flushes + 2;
+  refused(await f.send(admitted), "stale-data", f.runtime);
+  expect(flushes).toBe(advanceOn);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "message-release-aborted", reason: "stale-data" }),
+  );
+  expect(f.store.load().outbox).toEqual({});
+});
+
+it("keeps every admission scope instead of the last one written", async () => {
+  const f = await fixture();
+  const jws = await f.statement("urn:statement:catalogue");
+  const evidence = f.credential(jws);
+  // Admitted for this conversation, then again by the host without a task.
+  expect(await f.admitJws(jws)).toEqual({ admitted: 1, refused: 0 });
+  expect(await f.admitJws(jws, { taskId: null })).toEqual({ admitted: 1, refused: 0 });
+  // A re-admission in another conversation for another purpose adds only that scope.
+  expect(await f.admitJws(jws, { taskId: otherConversation, purpose: otherPurpose })).toEqual({
+    admitted: 1,
+    refused: 0,
+  });
+  const runtime = await f.restart();
+  refused(
+    await f.send(evidence, { agent: runtime, conversation: otherConversation }),
+    "excessive-scope",
+    runtime,
+  );
+  released(await f.send(evidence, { agent: runtime }), evidence);
+  const scopes = Object.values(f.store.load().contextItems)
+    .flat()
+    .filter((item) => item.id === "urn:statement:catalogue")
+    .map((item) => item.contentAdmission?.scopes);
+  expect(scopes.at(-1)).toEqual([
+    { task: releaseConversation, purpose },
+    { task: otherConversation, purpose: otherPurpose },
+  ]);
+});
+
+it("records no wildcard task for an admission without one, also after a restart", async () => {
+  const f = await fixture();
+  const admitted = await f.admit("urn:statement:catalogue", {}, { taskId: null });
+  refused(await f.send(admitted), "excessive-scope", f.runtime);
+  const runtime = await f.restart();
+  refused(
+    await f.send(admitted, { agent: runtime, conversation: otherConversation }),
+    "excessive-scope",
+  );
+});
+
+it("binds a statement admitted in one conversation only in that conversation", async () => {
+  const f = await fixture();
+  const admitted = await f.admit("urn:statement:catalogue", {}, { taskId: otherConversation });
+  refused(await f.send(admitted), "excessive-scope", f.runtime);
+  const runtime = await f.restart();
+  refused(
+    await f.send(admitted, { agent: runtime, conversation: "urn:conversation:catalogue-third" }),
+    "excessive-scope",
+  );
+  released(await f.send(admitted, { agent: runtime, conversation: otherConversation }), admitted);
+});
+
+it("refuses relayed content on a release that asks for pod access", async () => {
+  const f = await fixture({
+    intentParameters: { access: [] },
+    gates: (controls) => {
+      const storage = new FictionalSolidStorage(
+        "https://storage.example",
+        "urn:test:storage",
+        controls.receiver.ownerKey,
+        () => controls.now().toISOString(),
+      );
+      return {
+        accessPod: new EvidencePod(
+          storage,
+          principal.party,
+          principal.actor,
+          controls.receiver.actorKey,
+        ),
+      };
+    },
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  refused(await f.send(admitted), "evidence-invalid", f.runtime);
+});
+
+it("rechecks the inputs of a derived statement at release", async () => {
+  const f = await fixture({ derived: true });
+  const value = 12;
+  const admitted = await f.admit("urn:statement:derived-catalogue", {
+    method: "derived",
+    asOf: f.at,
+    value,
+    derivation: {
+      rule: derivationRule.id,
+      ruleDigest: digestOf(derivationRule),
+      assurance: "by-source",
+      deriver: source,
+      params: derivationRule.params,
+      at: f.at,
+      inputs: [
+        {
+          id: "urn:statement:listing",
+          digest: digestOf({ listing: "fictional" }),
+          issuer: source,
+          claimType: listing,
+          method,
+          asOf: f.at,
+        },
+      ],
+      basis: [method],
+      outputDigest: digestOf(value),
+    },
+  });
+  f.advance(1000);
+  refused(await f.send(admitted), "source-not-authoritative", f.runtime);
+});
+
+it("refuses content whose binding credential leaves the prepared message", async () => {
+  const stripping = {
+    offer: async (message: MessageNode) => {
+      message.evidence = [];
+      return undefined;
+    },
+    check: async () => ({ state: "not-applicable" as const }),
+  } as unknown as AgreementCredentialProtocol;
+  const f = await fixture({ gates: () => ({ agreementCredential: stripping }) });
+  const admitted = await f.admit("urn:statement:catalogue");
+  refused(await f.send(admitted), "evidence-invalid", f.runtime);
+});
+
+it("refuses content whose statement terms deny the actual recipient", async () => {
+  const f = await fixture();
+  const id = "urn:statement:catalogue";
+  const admitted = await f.admit(id, {
+    terms: {
+      policy: {
+        id: `${id}#terms`,
+        permissions: [
+          permit("use", id, [purpose]),
+          permit("distribute", id, [purpose], ["urn:party:elsewhere"]),
+        ],
+      },
+    } as unknown as JsonObject,
+  });
+  refused(await f.send(admitted), "not-authorised", f.runtime);
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({ part: "outbound-gate", check: "data-terms", verdict: "fail" }),
+  );
+});
+
+it("refuses a binding credential with a bad signature or the wrong signer", async () => {
+  const f = await fixture({ otherSigner: true });
+  const admitted = await f.admit("urn:statement:catalogue");
+  const [header, payload, signature] = admitted.value.split(".");
+  const flipped = `${required(signature).startsWith("A") ? "B" : "A"}${required(signature).slice(1)}`;
+  refused(
+    await f.send({ ...admitted, value: `${header}.${payload}.${flipped}` }),
+    "evidence-invalid",
+    f.runtime,
+  );
+  // The same statement signed by a key pinned for another issuer.
+  const resigned = f.credential(await f.statement("urn:statement:catalogue", {}, f.otherKey));
+  const claimOf = (jws: string) =>
+    JSON.parse(Buffer.from(required(jws.split(".")[1]), "base64url").toString());
+  expect(digestOf(claimOf(resigned.value))).toBe(digestOf(claimOf(admitted.value)));
+  refused(
+    await f.send(resigned, { conversation: otherConversation }),
+    "evidence-invalid",
+    f.runtime,
+  );
+});
+
+it("refuses changed statement bytes under the admitted identifier before any release check", async () => {
+  const f = await fixture();
+  await f.admit("urn:statement:catalogue");
+  const changed = f.credential(
+    await f.statement("urn:statement:catalogue", { issuedAt: f.nextTick }),
+  );
+  refused(await f.send(changed), "evidence-invalid", f.runtime);
+  expect(f.trace.events()).not.toContainEqual(
+    expect.objectContaining({
+      caption: "The outgoing statement differs from the one admitted under this identifier.",
+    }),
+  );
+});
+
+it("refuses a statement superseded by a newer one", async () => {
+  const f = await fixture({ precedence: true });
+  const older = await f.admit("urn:statement:older", {
+    asOf: new Date(f.now().getTime() - 3_600_000).toISOString(),
+  });
+  await f.admit("urn:statement:newer", {
+    asOf: f.at,
+    contentDigest: digestContent("The catalogue opens on Wednesday."),
+  });
+  refused(await f.send(older), "evidence-invalid", f.runtime);
+});
+
+it("refuses an authored reply that copies held relayed content", async () => {
+  const f = await fixture({ prose: true });
+  await f.admit("urn:statement:catalogue");
+  const incoming = await f.runtime.receive(await f.signed(1));
+  expect(incoming).toMatchObject({ disposition: "accepted", admitted: true });
+  const reply = (text: string): ReplyPlan => {
+    const conversation = required(incoming.conversation);
+    const inReplyTo = required(incoming.messageId);
+    return {
+      kind: "reply",
+      inReplyTo,
+      digest: required(incoming.messageDigest),
+      text,
+      intent: {
+        action: "use",
+        operation: operation.id,
+        recipient: sender.party,
+        target: operation.id,
+        conversation,
+        purpose,
+        parameters: { inReplyTo, contentDigest: digestContent(text) },
+      },
+    };
+  };
+  const conversation = required(incoming.conversation);
+  refused(await f.runtime.sendMessage(conversation, reply(part.bytes)), "evidence-invalid");
+  const own = await f.runtime.sendMessage(conversation, reply("We open on Tuesday."));
+  // Prose the core wrote itself reaches the ordinary context check instead.
+  expect(own).toMatchObject({ reason: "context-not-clear" });
+});
+
+function records(f: Controls): JsonObject[] {
+  return f.ledger.entries().map(({ record }) => record as JsonObject);
+}
+
+/** Rewrites the saved admission of a statement into the single-scope shape of c21cd6d28. */
+function saveLegacyAdmission(
+  f: Controls,
+  id: string,
+  legacy: { task: string; sourceSubject?: string },
+  delivery?: { receipt: string; task: string },
+) {
+  const state = f.store.load();
+  for (const items of Object.values(state.contextItems))
+    for (const item of items as unknown as Record<string, unknown>[])
+      if (item.id === id) {
+        item.contentAdmission = legacy;
+        if (delivery) item.admittingDelivery = delivery;
+      }
+  f.store.save(state);
+}
+
+it.each([
+  { failure: "expiry", reason: "stale-data" },
+  { failure: "unavailable", reason: "record-unavailable" },
+  { failure: "rejected flush", reason: "record-unavailable" },
+])("leaves an approved release unstaged on final flush $failure", async ({ failure, reason }) => {
+  let armed = false;
+  const f = await fixture({
+    gates: (controls) => ({
+      // The principal decides every use, so the release consumes an approval when announced.
+      personDecisions: [{ action: "use", decider: "principal" as const }],
+      recordMirror: {
+        flush: async () => {
+          // Fail the write-ahead flush, before the release effects are staged.
+          if (armed && ledgerTypes(controls).includes("message-release-intended")) {
+            armed = false;
+            if (failure === "unavailable") return false;
+            if (failure === "rejected flush") throw new Error("mirror unavailable");
+            controls.advance(1000);
+          }
+          return true;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue", {
+    subject,
+    validUntil: f.nextTick,
+  });
+  const held = await f.send(admitted);
+  const pending = required(held.pendingApproval);
+  const approval = await f.cast.approval(
+    principal.name,
+    pending.actionDigest,
+    pending.intent.conversation,
+  );
+  const eventsBefore = f.trace.events().length;
+  const before = f.store.load();
+  expect(before.domain[`_purpose:${releaseConversation}`]).toBeUndefined();
+  armed = true;
+  refused(await f.runtime.submitApproval(approval), reason, f.runtime);
+  expect(armed).toBe(false);
+  const types = ledgerTypes(f);
+  expect(types).toContain("message-release-intended");
+  expect(types).not.toContain("message-out");
+  expect(records(f)).toContainEqual(
+    expect.objectContaining({ type: "message-release-aborted", reason }),
+  );
+  expect(types).not.toContain("item-released");
+  // No go decision, no consumed approval and no carriage event for the packet.
+  expect(records(f)).not.toContainEqual(
+    expect.objectContaining({ type: "gate-decision", gate: "outbound-gate", outcome: "go" }),
+  );
+  expect(types).not.toContain("approval-consumed");
+  const id = required(records(f).find((record) => record.type === "approval")?.id as string);
+  const after = f.store.load();
+  expect(after.usedApprovals[id]).toBeUndefined();
+  expect(f.trace.events().slice(eventsBefore)).not.toContainEqual(
+    expect.objectContaining({ part: "transport", kind: "message-out" }),
+  );
+  expect(after.outbox).toEqual({});
+  expect(after.taskBudgets).toEqual(before.taskBudgets);
+  expect(after.conversations).toEqual(before.conversations);
+  expect(after.domain[`_purpose:${releaseConversation}`]).toBeUndefined();
+  expect(after.recordMessages).toEqual(before.recordMessages);
+  expect(after.duties.transfers).toEqual(before.duties.transfers);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
+});
+
+it("audits a relayed release after the final record flush recovers", async () => {
+  let finalFlushes = 0;
+  let recoveries = 0;
+  const f = await fixture({
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          if (!ledgerTypes(controls).includes("message-release-intended")) return true;
+          if (ledgerTypes(controls).includes("item-released")) return true;
+          finalFlushes++;
+          return finalFlushes > 1;
+        },
+        recover: async () => {
+          recoveries++;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const result = await f.send(evidence);
+  released(result, evidence);
+  expect(finalFlushes).toBe(2);
+  expect(recoveries).toBe(1);
+  const message = required(result.outbound[0]).id;
+  expect(records(f)).toContainEqual(
+    expect.objectContaining({
+      type: "item-released",
+      message,
+      subject,
+      to: { actor: sender.actor, party: sender.party },
+    }),
+  );
+  const state = f.store.load();
+  expect(state.recordMessages[message]?.direction).toBe("out");
+  expect(state.domain[`_purpose:${releaseConversation}`]).toEqual({
+    owner: releaseConversation,
+    value: purpose,
+  });
+  expect(await f.runtime.auditRecord()).toMatchObject({
+    ok: true,
+    judged: 1,
+    inside: 1,
+    unjudged: 0,
+    outside: [],
+  });
+});
+
+it.each([
+  false,
+  true,
+])("gates paid relayed carriage on the second mirror flush (retry recovers: %s)", async (recovers) => {
+  let mirror: PodRecordMirror | undefined;
+  let message: string | undefined;
+  let flushesAfterReservation = 0;
+  let recoveries = 0;
+  const carriage: { message: string | undefined; mirrored: number }[] = [];
+  const providerKey = await testKey("outbound-content-binding/mirror-provider");
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => {
+      const origin = "https://record-provider.example";
+      const storage = new FictionalSolidStorage(origin, `${origin}/#provider`, providerKey, () =>
+        controls.now().toISOString(),
+      );
+      const pod = new PodRecordMirror(
+        storage,
+        "https://operator.example/agent",
+        "https://principal.example/#me",
+        controls.receiver.actorKey,
+        controls.receiver.ownerKey,
+        () => controls.ledger,
+      );
+      mirror = pod;
+      const setup = pod.setup();
+      const sink = controls.trace.sink("receiver");
+      return {
+        sink: {
+          ...sink,
+          emit: (event, observation) => {
+            if (message && event.part === "transport" && event.kind === "message-out")
+              carriage.push({ message: event.messageId, mirrored: pod.count });
+            sink.emit(event, observation);
+          },
+        },
+        recordMirror: {
+          flush: async () => {
+            await setup;
+            const rows = records(controls);
+            const writeAhead = rows.find(
+              (row) =>
+                row.type === "message-release-intended" && row.conversation === releaseConversation,
+            );
+            if (writeAhead && !message) {
+              expect(rows.some((row) => row.type === "payment-reserved")).toBe(false);
+              expect(await pod.flush()).toBe(true);
+              message = writeAhead.id as string;
+              storage.available = false;
+              return true;
+            }
+            if (rows.some((row) => row.type === "payment-reserved" && row.releaseId === message))
+              flushesAfterReservation++;
+            return pod.flush();
+          },
+          recover: async () => {
+            recoveries++;
+            if (recovers) storage.available = true;
+          },
+        },
+      };
+    },
+  });
+  const pod = required(mirror);
+  const item = "urn:statement:catalogue";
+  const evidence = await f.admit(item, { subject });
+  const before = f.store.load();
+  const queuedAtDelivery: boolean[] = [];
+  const append = f.ledger.append.bind(f.ledger);
+  f.ledger.append = (record, ...args) => {
+    if (
+      record.type === "message-out" &&
+      "conversation" in record &&
+      record.conversation === releaseConversation &&
+      "id" in record
+    ) {
+      const deliveryId = record.id;
+      queuedAtDelivery.push(f.runtime.undeliveredOutbound().some(({ id }) => id === deliveryId));
+    }
+    return append(record, ...args);
+  };
+  const result = await f.send(evidence);
+  expect(message, result.reason ?? result.decisions.at(-1)?.reason).toBeDefined();
+  const id = required(message);
+  const entries = f.ledger.entries();
+  const writeAhead = required(
+    entries.find(({ record }) => record.type === "message-release-intended" && record.id === id),
+  );
+  const signing = required(
+    entries.find(
+      ({ seq, record }) =>
+        seq > writeAhead.seq &&
+        record.type === "gate-check" &&
+        record.gate === "outbound-gate" &&
+        record.check === "evidence" &&
+        record.verdict === "pass",
+    ),
+  );
+  const reserved = required(
+    entries.find(({ record }) => record.type === "payment-reserved" && record.releaseId === id),
+  );
+  const transfer = required(
+    entries.find(({ record }) => record.type === "item-released" && record.message === id),
+  );
+  expect(transfer.record).toMatchObject({
+    item,
+    subject,
+    to: { actor: sender.actor, party: sender.party },
+  });
+  const after = f.store.load();
+  const expectedMirrorEntries = [writeAhead, signing, reserved, transfer];
+  const delivery = entries.find(({ record }) => record.type === "message-out" && record.id === id);
+  if (recovers) {
+    released(result, evidence);
+    const delivered = required(delivery);
+    expect(flushesAfterReservation).toBe(2);
+    expect(recoveries).toBe(1);
+    expect(carriage).toHaveLength(1);
+    expect(carriage[0]).toMatchObject({ message: id });
+    expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(transfer.seq);
+    expect(delivered.seq).toBeGreaterThan(required(carriage[0]).mirrored);
+    expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
+    expect(queuedAtDelivery).toEqual([true]);
+    expect(await pod.flush()).toBe(true);
+    expectedMirrorEntries.push(delivered);
+    expect(Object.keys(after.paymentReservations)).toEqual([id]);
+    expect(after.conversations[releaseConversation]?.phase).toBe("invoked");
+    expect(f.runtime.undeliveredOutbound().filter((outbound) => outbound.id === id)).toHaveLength(
+      1,
+    );
+  } else {
+    expect(result.disposition).toBe("rejected");
+    expect(result).toMatchObject({
+      reason: "record-unavailable",
+      outbound: [],
+    });
+    expect(carriage).toEqual([]);
+    expect(delivery).toBeUndefined();
+    expect(queuedAtDelivery).toEqual([]);
+    expect(f.trace.events()).not.toContainEqual(
+      expect.objectContaining({ kind: "decision", outcome: "go", messageId: id }),
+    );
+    expect(f.runtime.undeliveredOutbound().some((outbound) => outbound.id === id)).toBe(false);
+    expect(after.outbox).toEqual(before.outbox);
+    expect(after.conversations[releaseConversation]?.phase).toBe("open");
+    expect(after.recordMessages).toEqual(before.recordMessages);
+    expect(after.duties.transfers).toEqual(before.duties.transfers);
+    expect(after.paymentTotals).toEqual(before.paymentTotals);
+    expect(after.paymentOrders).toEqual(before.paymentOrders);
+    expect(after.paymentOrderKeys).toEqual(before.paymentOrderKeys);
+    expect(after.paymentReleases).toEqual(before.paymentReleases);
+    expect(after.paymentReservations).toEqual(before.paymentReservations);
+    expect(pod.count).toBe(writeAhead.seq);
+    pod.storage.available = true;
+    expect(await pod.flush()).toBe(true);
+    for (const expected of [
+      { type: "payment-reservation-released", releaseId: id, amountMinor: 500, totalMinor: 0 },
+      { type: "item-release-aborted", message: id, item },
+      { type: "message-release-aborted", id },
+    ]) {
+      const compensation = required(entries.find(({ record }) => record.type === expected.type));
+      expect(compensation.record).toMatchObject({ ...expected, reason: "record-unavailable" });
+      expectedMirrorEntries.push(compensation);
+    }
+  }
+  for (const entry of expectedMirrorEntries) {
+    const response = await pod.principalRead(entry.seq);
+    expect(response.status).toBe(200);
+    expect(decodeCompactPayload(await response.text())).toEqual(entry);
+  }
+});
+
+it("refuses content whose distribution terms lapse while the recipient is verified", async () => {
+  let advanceOnCheck = false;
+  const f = await fixture({
+    gates: (controls) => ({
+      webId: {
+        resolve: async () => undefined,
+        recipient: async () => {
+          if (advanceOnCheck) controls.advance(1000);
+          return undefined;
+        },
+      },
+    }),
+  });
+  const id = "urn:statement:catalogue";
+  const distribute = permit("distribute", id, [purpose], [sender.party]);
+  const admitted = await f.admit(id, {
+    terms: {
+      policy: {
+        id: `${id}#terms`,
+        permissions: [
+          permit("use", id, [purpose]),
+          {
+            ...distribute,
+            constraints: [
+              ...(distribute.constraints ?? []),
+              { leftOperand: "dateTime", operator: "lt", rightOperand: f.nextTick },
+            ],
+          },
+        ],
+      },
+    } as unknown as JsonObject,
+  });
+  advanceOnCheck = true;
+  refused(await f.send(admitted), "not-authorised", f.runtime);
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({ part: "outbound-gate", check: "data-terms", verdict: "pass" }),
+  );
+  expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it("restores a host admission saved in the single-scope shape", async () => {
+  const f = await fixture();
+  const id = "urn:statement:catalogue";
+  const jws = await f.statement(id);
+  const evidence = f.credential(jws);
+  expect(await f.admitJws(jws)).toEqual({ admitted: 1, refused: 0 });
+  f.runtime.close();
+  saveLegacyAdmission(f, id, { task: releaseConversation });
+  let runtime = await f.make();
+  refused(
+    await f.send(evidence, { agent: runtime, conversation: otherConversation }),
+    "excessive-scope",
+    runtime,
+  );
+  // A later admission in another conversation keeps the restored scope beside its own.
+  expect(
+    await runtime.admitStatements([{ jws }], {
+      task: "catalogue",
+      purpose: otherPurpose,
+      taskId: otherConversation,
+    }),
+  ).toEqual({ admitted: 1, refused: 0 });
+  runtime.close();
+  runtime = await f.make();
+  released(await f.send(evidence, { agent: runtime }), evidence);
+  const scopes = Object.values(f.store.load().contextItems)
+    .flat()
+    .filter((item) => item.id === id)
+    .map((item) => item.contentAdmission?.scopes);
+  expect(scopes.at(-1)).toEqual([
+    { task: releaseConversation, purpose },
+    { task: otherConversation, purpose: otherPurpose },
+  ]);
+});
+
+it("restores a host admission saved under the single-scope wildcard as no scope", async () => {
+  const f = await fixture();
+  const id = "urn:statement:catalogue";
+  const admitted = await f.admit(id);
+  f.runtime.close();
+  saveLegacyAdmission(f, id, { task: "*" });
+  const runtime = await f.make();
+  refused(await f.send(admitted, { agent: runtime }), "excessive-scope", runtime);
+});
+
+it("restores a delivered admission saved in the single-scope shape with its source subject", async () => {
+  const f = await fixture({ scopedSource: true });
+  const id = "urn:statement:catalogue";
+  const admitted = await f.admit(id);
+  f.runtime.close();
+  // The delivery fallback alone would lose the subject the source rule is scoped to.
+  saveLegacyAdmission(
+    f,
+    id,
+    { task: releaseConversation, sourceSubject: subject },
+    { receipt: "urn:receipt:catalogue", task: releaseConversation },
+  );
+  const runtime = await f.make();
+  released(await f.send(admitted, { agent: runtime }), admitted);
+});
+
+it("refuses an authored reply that copies a content part held without a statement", async () => {
+  const f = await fixture({ prose: true });
+  const incoming = await f.runtime.receive(
+    await craftSigned(f.peer, { ...f.message(1, true), content: [part] }),
+  );
+  expect(incoming).toMatchObject({ disposition: "accepted", admitted: true });
+  expect(
+    Object.values(f.store.load().contextItems)
+      .flat()
+      .some((item) => item.kind === "content" && item.digest === part.digest),
+  ).toBe(true);
+  const conversation = required(incoming.conversation);
+  const inReplyTo = required(incoming.messageId);
+  const plan: ReplyPlan = {
+    kind: "reply",
+    inReplyTo,
+    digest: required(incoming.messageDigest),
+    text: part.bytes,
+    intent: {
+      action: "use",
+      operation: operation.id,
+      recipient: sender.party,
+      target: operation.id,
+      conversation,
+      purpose,
+      parameters: { inReplyTo, contentDigest: part.digest },
+    },
+  };
+  refused(await f.runtime.sendMessage(conversation, plan), "evidence-invalid");
+});
+
+it("relays content when any admission scope still satisfies the source rule", async () => {
+  const f = await fixture({ scopedSource: true, expiringAuthority: true });
+  const otherSubject = "urn:catalogue:archive";
+  // A second, lasting rule covers only the other subject.
+  f.cast.rule(principal.name, {
+    id: "urn:rule:catalogue-archive-source",
+    version: "1",
+    source,
+    claimTypes: [claimType],
+    subjects: [otherSubject],
+  });
+  const runtime = await f.restart();
+  const jws = await f.statement("urn:statement:catalogue");
+  for (const admitted of [subject, otherSubject])
+    expect(
+      await runtime.admitStatements([{ jws }], {
+        task: "catalogue",
+        purpose,
+        subject: admitted,
+        taskId: releaseConversation,
+      }),
+    ).toEqual({ admitted: 1, refused: 0 });
+  // The first scope's rule lapses; the second scope's rule still holds.
+  f.advance(1000);
+  const evidence = f.credential(jws);
+  released(await f.send(evidence, { agent: runtime }), evidence);
+});
+
+it("refuses a plan message whose body and intent name different purposes at the gate", async () => {
+  const f = await fixture();
+  // A refused start leaves the conversation open for a plan message.
+  const admitted = await f.admit("urn:statement:catalogue");
+  refused(await f.send(admitted, { planPurpose: otherPurpose }), "purpose-not-permitted");
+  const sent = (bodyPurpose: string) =>
+    f.runtime.sendMessage(releaseConversation, {
+      kind: "invoke",
+      body: { operation, input: {}, basis: { kind: "public" }, purpose: bodyPurpose },
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        recipient: sender.party,
+        conversation: releaseConversation,
+        purpose,
+        parameters: {},
+      },
+    });
+  const before = records(f).length;
+  const conflicting = await sent(otherPurpose);
+  expect(conflicting.outbound).toEqual([]);
+  expect(records(f).slice(before)).toContainEqual(
+    expect.objectContaining({
+      type: "gate-decision",
+      gate: "outbound-gate",
+      outcome: "stop",
+      reason: "purpose-not-permitted",
+    }),
+  );
+  expect((await sent(purpose)).outbound).toHaveLength(1);
+});
+
+it("reads the declared release purpose from the body, never from proposed terms", () => {
+  expect(declaredPurpose({ purpose, terms: { purpose: otherPurpose } })).toBe(purpose);
+  // The terms name the agreement's purpose, which a counter-proposal may set apart from its
+  // own action's purpose (mortgage-over-ask, checked by test/traces.test.ts).
+  expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
+});

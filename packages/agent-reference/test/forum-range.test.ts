@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
 // Brief 31 item 4: range-proving record segments. A segment may carry only the entries
 // after an anchor entry, with the anchor's chain hash and the other party's receipt for it.
 import { expect, it } from "vitest";
@@ -35,6 +36,11 @@ type Attack =
   | "wrong-anchor"
   | "gap"
   | "forged-anchor"
+  | "reversed-receipts"
+  | "same-sequence-receipts"
+  | "same-point-receipts"
+  | "own-respondent"
+  | "other-party-entry"
   | "unlinked"
   | "empty"
   | "truncated"
@@ -69,7 +75,11 @@ function legacyRow(from: LedgerHead, record: LedgerEntry["record"]): LedgerEntry
 
 async function fixture(
   attack: Attack,
-  options: { activation?: Activation; terminalStatement?: "last" | "other" | "unbacked" } = {},
+  options: {
+    activation?: Activation;
+    terminalStatement?: "last" | "other" | "unbacked";
+    termsDiffer?: boolean;
+  } = {},
 ) {
   const keys = await Promise.all(["forum", "a", "b", "issuer"].map((id) => testKey(`forum/${id}`)));
   const statementKey = await testKey("forum/b-statement");
@@ -148,7 +158,11 @@ async function fixture(
     kind: "accept",
     from: { actor: "urn:actor:2", onBehalfOf: "urn:party:2" },
     to: { actor: "urn:actor:1", party: "urn:party:1" },
-    body: { proposal: "urn:offer", termsDigest: digestOf(terms), agreement: "urn:agreement" },
+    body: {
+      proposal: "urn:offer",
+      termsDigest: digestOf(options.termsDiffer ? { fee: 1 } : terms),
+      agreement: "urn:agreement",
+    },
   };
   const fee = attack.startsWith("fee-");
   const observation = await signStatement(required(keys[3]), TYP.statement, {
@@ -195,7 +209,7 @@ async function fixture(
     messages.map((m) => signStatement(required(keys[Number(m.from.actor.at(-1))]), TYP.message, m)),
   );
   async function segment(actor: number) {
-    const peer = actor === 1 ? 2 : 1;
+    const peer = actor === 1 && attack !== "own-respondent" ? 2 : 1;
     const ledger = new MemoryLedger();
     // Negative cases are measured on the respondent's side.
     const victim = actor === 2;
@@ -292,7 +306,11 @@ async function fixture(
     const entries = await Promise.all(
       exported.map(async (entry) => ({
         entry: structuredClone(entry),
-        proof: await signStatement(required(keys[actor]), "awp-record-entry+jws", entry),
+        proof: await signStatement(
+          attack === "other-party-entry" && victim ? otherPartyKey : required(keys[actor]),
+          "awp-record-entry+jws",
+          entry,
+        ),
       })),
     );
     if (attack === "gap" && victim) entries.splice(1, 1);
@@ -303,19 +321,26 @@ async function fixture(
       victim && (attack === "v2-no-statement" || attack === "v2-legacy-after")
         ? undefined
         : statement;
-    const receipt = await signStatement(required(keys[witness]), "awp-record-anchor+jws", {
-      type: "RecordAnchorReceipt",
-      ...(anchorStatement && { statement: anchorStatement }),
-      actor: `urn:actor:${witness}`,
-      party: `urn:party:${witness}`,
-      subject: `urn:actor:${actor}`,
-      subjectParty: `urn:party:${actor}`,
-      seq: head.seq,
-      // "unlinked": the peer attests a hash that is not the entry the range follows.
-      hash:
-        attack === "unlinked" && victim ? required(ledger.entries()[head.seq - 2]).hash : head.hash,
-      at: AT,
-    });
+    const ownPartyWitness = attack === "own-respondent" && !victim;
+    const receipt = await signStatement(
+      ownPartyWitness ? otherPartyKey : required(keys[witness]),
+      "awp-record-anchor+jws",
+      {
+        type: "RecordAnchorReceipt",
+        ...(anchorStatement && { statement: anchorStatement }),
+        actor: `urn:actor:${ownPartyWitness ? 2 : witness}`,
+        party: `urn:party:${witness}`,
+        subject: `urn:actor:${actor}`,
+        subjectParty: `urn:party:${actor}`,
+        seq: head.seq,
+        // "unlinked": the peer attests a hash that is not the entry the range follows.
+        hash:
+          attack === "unlinked" && victim
+            ? required(ledger.entries()[head.seq - 2]).hash
+            : head.hash,
+        at: AT,
+      },
+    );
     const anchor = {
       seq: head.seq,
       hash:
@@ -336,15 +361,15 @@ async function fixture(
           : victim && options.terminalStatement === "last"
             ? activeStatement
             : undefined;
-    const terminal = {
-      ...end,
+    const witnessedEnd = async (point: LedgerHead) => ({
+      ...point,
       receipt: await signStatement(required(keys[peer]), "awp-record-anchor+jws", {
         type: "RecordAnchorReceipt",
         actor: `urn:actor:${peer}`,
         party: `urn:party:${peer}`,
         subject: `urn:actor:${actor}`,
         subjectParty: `urn:party:${actor}`,
-        ...end,
+        ...point,
         ...(terminalStatement && { statement: terminalStatement }),
         at: AT,
         interval: {
@@ -352,7 +377,14 @@ async function fixture(
           from: ranged ? { seq: anchor.seq, hash: anchor.hash } : LEDGER_GENESIS,
         },
       }),
+    });
+    const terminal = await witnessedEnd(end);
+    const unorderedEnds: Partial<Record<Attack, LedgerHead>> = {
+      "reversed-receipts": { seq: 2, hash: required(ledger.entries()[1]).hash },
+      "same-sequence-receipts": { seq: head.seq, hash: digestOf("different chain point") },
+      "same-point-receipts": head,
     };
+    const unorderedEnd = victim && unorderedEnds[attack];
     return {
       terminal,
       signed: await signStatement(required(keys[actor]), "awp-record-segment+jws", {
@@ -361,7 +393,7 @@ async function fixture(
         party: `urn:party:${actor}`,
         conversation: common.conversation,
         ...(ranged ? { anchor } : {}),
-        terminal,
+        terminal: unorderedEnd ? await witnessedEnd(unorderedEnd) : terminal,
         entries,
         messages: archived,
       }),
@@ -374,7 +406,7 @@ async function fixture(
     id: "urn:case",
     actor: "urn:actor:1",
     party: "urn:party:1",
-    respondent: "urn:party:2",
+    respondent: attack === "own-respondent" ? "urn:party:1" : "urn:party:2",
     conversation: common.conversation,
     segment: claimant.signed,
     answerThrough: respondent.terminal,
@@ -391,9 +423,27 @@ async function fixture(
     segment: respondent.signed,
     at: AT,
   });
+  async function decision() {
+    const jws = forum.decisionFor("urn:case");
+    if (!jws) throw Error("no decision");
+    return (
+      await verifyStatement(jws, {
+        trust,
+        typ: TYP.statement,
+        role: "issuer",
+        schema: z.record(z.string(), z.unknown()),
+        limits: RECORD_LIMITS,
+        at: AT,
+        verifier: "urn:reader",
+      })
+    ).payload;
+  }
+  const submit = () => forum.submit(claim);
   return {
+    submit,
+    decision,
     async run() {
-      expect(await forum.submit(claim), attack).toMatchObject({ ok: true });
+      expect(await submit(), attack).toMatchObject({ ok: true });
       const response = await signStatement(required(keys[2]), "awp-forum-answer+jws", {
         ...(
           await verifyStatement(answer, {
@@ -409,19 +459,7 @@ async function fixture(
         request: forum.requestFor("urn:case"),
       });
       await forum.answer(response);
-      const jws = forum.decisionFor("urn:case");
-      if (!jws) throw Error("no decision");
-      return (
-        await verifyStatement(jws, {
-          trust,
-          typ: TYP.statement,
-          role: "issuer",
-          schema: z.record(z.string(), z.unknown()),
-          limits: RECORD_LIMITS,
-          at: AT,
-          verifier: "urn:reader",
-        })
-      ).payload;
+      return decision();
     },
   };
 }
@@ -434,8 +472,8 @@ it("decides a range segment as it decides the whole record, and refuses a bad an
     "forged-anchor": { reason: "evidence-invalid", problem: "anchor-not-attested" },
     gap: { reason: "record-unavailable", problem: "sequence gap" },
     unlinked: { reason: "record-unavailable", problem: "anchor link" },
-    empty: { reason: "record-unavailable", problem: "missing range terminal" },
-    truncated: { reason: "record-unavailable", problem: "range does not match its terminal" },
+    empty: { reason: "record-unavailable", problem: "self-attested-response-terminal" },
+    truncated: { reason: "record-unavailable", problem: "self-attested-response-terminal" },
   };
   for (const [attack, wanted] of Object.entries(outcomes) as [
     Attack,
@@ -448,6 +486,35 @@ it("decides a range segment as it decides the whole record, and refuses a bad an
         wanted.problem,
       );
   }
+});
+
+it.each([
+  ["reversed-receipts", "anchor-not-before-terminal"],
+  ["same-sequence-receipts", "conflicting-witness-receipts"],
+  ["same-point-receipts", "conflicting-witness-receipts"],
+] as const)("refuses %s without finding fault", async (attack, problem) => {
+  expect(await (await fixture(attack)).run()).toMatchObject({
+    reason: "record-unavailable",
+    fault: "unsettled",
+    settled: false,
+    point: { problem, sequence: 3 },
+  });
+});
+
+it("refuses its own party's witness receipt even when the claimant names that party as respondent", async () => {
+  const f = await fixture("own-respondent");
+  expect(await f.submit()).toMatchObject({ ok: false, reason: "evidence-invalid" });
+  expect(await f.decision()).toMatchObject({
+    point: { problem: "anchor-not-attested", sequence: 3 },
+  });
+});
+
+it("binds entry proofs to both the segment actor and the segment party", async () => {
+  expect(await (await fixture("other-party-entry")).run()).toMatchObject({
+    reason: "evidence-invalid",
+    fault: "urn:party:2",
+    point: { problem: "entry-signature", sequence: 4 },
+  });
 });
 
 it("checks the first range entry against the anchor and the chain after it", () => {
@@ -512,10 +579,53 @@ it("AC-13 accepts legacy rows after an anchor that omits the statement", () => {
 it("AC-13 accepts legacy forum rows only when the anchor omits its statement", async () => {
   expect(await (await fixture("v2-legacy-after")).run()).toMatchObject({
     reason: "evidence-missing",
+    recordStatements: expect.arrayContaining([
+      expect.objectContaining({
+        party: "urn:party:2",
+        anchor: expect.objectContaining({ sequence: 4, statement: null }),
+        first: expect.objectContaining({ sequence: 5, statement: null }),
+        terminal: expect.objectContaining({ sequence: 8, statement: null }),
+      }),
+    ]),
   });
   expect(await (await fixture("v2-legacy-with-statement")).run()).toMatchObject({
     reason: "record-unavailable",
     point: { problem: "legacy entry after implementation activation" },
+  });
+});
+
+it("reports the implementation statement at each record point used to decide a terms dispute", async () => {
+  const { kid } = await testKey("forum/b-statement");
+  const anchor = digestOf("anchor implementation");
+  const updated = digestOf({ id: "urn:implementation:updated", issuer: "urn:actor:2", key: kid });
+  const f = await fixture("v2-anchor", { activation: "valid", termsDiffer: true });
+  expect(await f.run()).toMatchObject({
+    reason: "terms-digest-mismatch",
+    point: { message: "urn:accept" },
+    recordStatements: [
+      {
+        actor: "urn:actor:1",
+        party: "urn:party:1",
+        anchor: { sequence: 4, statement: anchor },
+        first: { sequence: 5, statement: anchor },
+        terminal: { sequence: 8, statement: anchor },
+        evidence: [
+          { message: "urn:accept", sequence: 6, statement: anchor },
+          { message: "urn:offer", sequence: 5, statement: anchor },
+        ],
+      },
+      {
+        actor: "urn:actor:2",
+        party: "urn:party:2",
+        anchor: { sequence: 4, statement: anchor },
+        first: { sequence: 5, statement: updated },
+        terminal: { sequence: 9, statement: updated },
+        evidence: [
+          { message: "urn:accept", sequence: 7, statement: updated },
+          { message: "urn:offer", sequence: 6, statement: updated },
+        ],
+      },
+    ],
   });
 });
 
