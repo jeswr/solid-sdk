@@ -175,6 +175,9 @@ test("opens the installed app's launch routes offline and falls back only for un
     await expect(page.locator("main#main-content"), path).toBeVisible();
     await expect(page.getByRole("heading", { name: offlineHeading }), path).toHaveCount(0);
     await expect(page.getByText("Application error", { exact: false })).toHaveCount(0);
+    // The error boundary and the public layout render the same landmark, so rule both out.
+    await expect(page.getByText("Something went wrong", { exact: false }), path).toHaveCount(0);
+    expect(new URL(page.url()).pathname, path).not.toBe("/signin");
   }
   await page.goto("/home");
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();

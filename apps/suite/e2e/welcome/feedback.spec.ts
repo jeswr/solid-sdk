@@ -529,9 +529,9 @@ for (const outcome of [
       } else {
         // The retry reads the stored issue number, else scans at most 20 pages of the issue list, so
         // its GitHub traffic stays bounded however many unrelated issues exist.
-        expect(github.calls.length - firstCalls).toBeLessThanOrEqual(
-          outcome === "lost response" ? 30 : 12,
-        );
+        const retryCalls = github.calls.length - firstCalls;
+        expect(retryCalls).toBeGreaterThan(0);
+        expect(retryCalls).toBeLessThanOrEqual(outcome === "lost response" ? 30 : 12);
       }
       await route.fulfill({
         status: response.status,

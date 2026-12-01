@@ -76,12 +76,17 @@ describe("PWA manifest", () => {
 
   it("precaches the page each launch route redirects to", () => {
     const targets = [manifest().start_url, ...(manifest().shortcuts ?? []).map(({ url }) => url)];
+    let landings = 0;
     for (const target of targets) {
       const file = resolve("src/app/(suite)", String(target).slice(1), "page.tsx");
       if (!existsSync(file)) continue;
       const landing = /redirect\(\s*[`"'](\/[^`"'?$]+)/.exec(readFileSync(file, "utf8"))?.[1];
-      if (landing) expect(SHELL_ROUTES, `${target} -> ${landing}`).toContain(landing);
+      if (!landing) continue;
+      landings += 1;
+      expect(SHELL_ROUTES, `${target} -> ${landing}`).toContain(landing);
     }
+    // Mail, Calendar and Tasks redirect today; fewer means this test stopped seeing them.
+    expect(landings).toBeGreaterThanOrEqual(3);
   });
 
   it("precaches the page a signed-out launch lands on", () => {
