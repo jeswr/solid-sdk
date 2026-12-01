@@ -101,11 +101,12 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // Brief 60-03 adds five runnable scenarios in baseline and data integrity, ten runs in all;
   // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
   // mortgage-main step-down-refused run. Brief 60-14 adds five named mortgage baseline paths.
-  // Brief 60-28 adds two mortgage deposit branches. Brief 60-36 adds fourteen baseline
-  // refusal paths. Brief 60-38 and its follow-ups add seven baseline and four email paths.
-  expect(manifest.paths).toHaveLength(327);
-  expect(traces).toBe(322 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(201 - missingPaths.length);
+  // Brief 60-28 adds two mortgage deposit branches; brief 60-36 adds three refusal scenarios
+  // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths. Brief 60-38
+  // and its follow-ups add seven baseline and four email paths.
+  expect(manifest.paths).toHaveLength(338);
+  expect(traces).toBe(333 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(212 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

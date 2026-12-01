@@ -5832,6 +5832,11 @@
           "actsFor": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "maxStepsPerTask": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 128
           }
         },
         "required": [
@@ -12804,10 +12809,28 @@
             },
             "required": [
               "outcome",
-              "check",
               "reason"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "check"
+                ]
+              },
+              {
+                "properties": {
+                  "outcome": {
+                    "const": "refuse"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "continues"
+                  ]
+                }
+              }
+            ]
           },
           "catalogueExpected": {
             "type": "object",
@@ -13522,6 +13545,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d)",
   "$id": "urn:agent-reference:schema:agent-scenario:0.2"
 }
