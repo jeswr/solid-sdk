@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 # @jeswr/shacl-forms
 
 > **Experimental, AI-agent-generated.** Security-critical runtime in the
@@ -33,20 +34,34 @@ const editableShapes = formToShapes(form);
   shapes and RDF lists are supported; name an anonymous root before compiling it.
 - `validate(form, values: FormValues): ValidationResult` reports `{ valid, issues }`.
   Each issue has `key`, predicate `path`, `message`, and `severity`. Only violations
-  make `valid` false. Nested keys use `parent.child` / `parent[index].child`.
+  make `valid` false. Nested keys use `parent.child` for a bare object and
+  `parent[index].child` for an array, where `index` is the entry's position in the
+  array you passed (also for a one-element array). The values object is copied once
+  before any check: each property is read a single time, so getters and Proxies see
+  one read and cannot change the answer between validation and writing.
 - `build(form, subject, values): Store` throws on any violation; invalid advisory
-  scalar values are omitted. It writes via `@rdfjs/wrapper`, using model-runtime
+  scalar values are omitted, and a nested child with any issue at any severity is
+  omitted whole (see [Advisory values](#advisory-values-and-merging)). It writes via `@rdfjs/wrapper`, using model-runtime
   datatype mappers, `applyScalarGuards`, and `sanitizeText`. Class-constrained IRI
   values are explicitly typed on writes. Nested subjects are minted in the response
   document from the subject's own fragment (`doc#r1` mints `doc#r1-form-node-1`; a
   fragment-less subject mints `doc#form-node-1`), skipping the subject and supplied IRI
-  identities, so sibling responses in one document never share children.
-- `parse(form, subject, data: DatasetCore): FormValues` never throws. It drops invalid
+  identities, so sibling responses in one document never share children. The
+  subject is split as text at its `#` and never rewritten, so children stay in the
+  document exactly as the caller spelled it.
+- `parse(form, subject, data: DatasetCore, options?: { graph?: Term }): FormValues`
+  never throws. It reads one graph of `data`: the default graph, or the named graph
+  given as `options.graph`. Statements in other graphs are ignored, for values and
+  for class membership. Returned objects have no prototype (`Object.create(null)`),
+  so a field named `hasOwnProperty` or `toString` is plain data; use
+  `Object.hasOwn(values, key)` on them. It drops invalid
   raw values, checks exact literal datatypes/lexical forms and raw cardinality, and
   retains valid siblings. Below a minimum, or above a maximum, the field drops.
   A nested node must satisfy all present constraints and every minimum, independent
   of severity, matching model-runtime's strict `sh:node` policy. Actual link targets
   are followed, and `sh:targetClass` does not require a child type assertion.
+  A nested link is followed to an HTTP(S) IRI or to a blank node; a link that also
+  carries `sh:class` is followed only to an IRI.
 - `serialize(store: Store): Promise<string>` uses `n3.Writer` and the reviewed
   model-runtime term and serialization round-trip checks.
 - `formToShapes(form: FormModel): Store` emits the descriptor's SHACL graph, then
@@ -68,9 +83,11 @@ value keys are ignored (SHACL shapes are open).
 `groups`, and optional `prefixes`. Fields have the brief's path/key, display metadata,
 kind/datatype/options, cardinalities, minimum length, inclusive numeric bounds,
 severity and optional nested `form`. Group descriptors have `iri`, `label`, `order`.
-Keys derive from `sh:name` or the predicate local name and get `_2`, `_3`, … suffixes
-in displayed order. Fields/groups sort by `sh:order`, retaining declaration order
-for ties and putting unspecified orders last.
+Keys derive from `sh:name` or the predicate local name. Colliding keys get `_2`,
+`_3`, … suffixes by `sh:order`, then by predicate IRI, so a key never depends on the
+order of the quads. Fields/groups sort by `sh:order` for display, putting unspecified
+orders last; ties keep the order the quads arrived in, which a re-serialised graph
+may change, so set `sh:order` where layout matters.
 
 The following descriptor additions preserve constraints during designer edits:
 `name` retains original `sh:name` independently of `key` and display `label`;
@@ -102,9 +119,10 @@ prefix declarations.
 | `minInclusive`, `maxInclusive` | Finite numeric bounds on numeric fields only; precision loss rejected |
 | `sh:pattern` | Exactly `^https?://`, `^https://` on IRIs, or `\S` on string projections; imported scalar guards check the original spelling |
 | `sh:severity` | One of Violation (default), Warning, Info |
-| `rdfs:label`, `sh:name`, `description`, `order`, `group`, `message` | Display metadata and issue messages; groups require `sh:PropertyGroup`. Labels and other text parameters must be plain `xsd:string`; language-tagged labels are rejected |
+| `rdfs:label`, `sh:name`, `description`, `order`, `group`, `message` | Display metadata and issue messages; groups require `sh:PropertyGroup`. `rdfs:label`, `sh:name`, `sh:description` and `sh:message` take one plain `xsd:string` and/or one value per language tag; the plain value is used, else `en`, else the lowest tag. Two values for one language are rejected. Designer round trips write the chosen text as a plain literal |
 | Field keys (`sh:name`, else predicate local name) | Must not contain `.`, `[` or `]` (issue-key separators) or be a prototype key |
 | Non-SHACL predicates | Shapes, property shapes and groups admit only `rdf:type`, `rdfs:label`, `rdfs:comment` (plus `dash:singleLine` on property shapes); prefix declarations admit only `rdf:type`. Every other predicate, including other `dash:*` and `owl:imports`, is rejected |
+| Other shapes with the same `sh:targetClass` | Rejected (`competing class target`) when another shape targets a class `build` writes on the form's own nodes: the target class of the root or a nested shape, or the `sh:class` of a nested link. Such a shape would apply to the output but is not part of the form |
 | Other `sh:*`, implicit class targets, complex paths, inline node shapes | Rejected, including orphan unsupported constraints |
 
 Parity is with the reviewed **constraint subset**, not the generator's ontology
@@ -114,6 +132,25 @@ rejected. HTTP(S)-only response subjects and IRI values are mandatory form polic
 other safe absolute IRIs may identify shapes, predicates, classes and datatypes.
 IRI enums retain lexical identity. Plain IRI values use model-runtime normalization.
 Nested forms and UI metadata supply the form-specific projections.
+
+## Advisory values and merging
+
+- `validate().valid` means "no Violation-graded issue for the named shape", not
+  "conforms to the shapes graph". SHACL conformance counts results of every severity,
+  so a strict validator can still report Warning or Info results for built data.
+- `build` leaves out a scalar that fails a Warning or Info constraint, and leaves out
+  a whole nested child when the child has any issue at any severity. One advisory
+  issue on an optional child field therefore drops that child's other values too.
+  Check `validate().issues` (all severities) before building if nothing may be lost.
+- `build` returns only the form's own predicates, and nested children get new IRIs.
+  Merge its output for those predicates; do not replace a resource with it, or
+  triples the form does not model are deleted.
+- An `xsd:anyURI` field is a text field: its values are checked lexically and may
+  use any scheme (`mailto:`, `javascript:`, …). Treat them as untrusted text and
+  never use one as a link target without your own scheme check. Fields that hold
+  IRIs (`sh:nodeKind sh:IRI`, `sh:class`) are HTTP(S) only.
+- Shapes targeting the `sh:class` of a plain IRI field are not enforced on the
+  linked resource; only the named shape and its nested shapes are.
 
 **Parity gap:** `sh:maxLength` is not admitted by federation-codegen today and is
 rejected here too. There is no `maxLength` descriptor. Multiline comes only from
@@ -129,7 +166,8 @@ characters per response scalar, 10,000 values per operation, and 100,000
 `rdf:type`/`rdfs:subClassOf` reads shared by every class walk in one `compileForm` or
 `parse` call (each walk also keeps model-runtime's 10,000-read cap). An exhausted class
 budget rejects the shapes graph during compilation and stops recognising class-checked
-values during parsing. Reads over budget
+values during parsing. A compile-time walk that answers "not a class" after reading
+its whole per-walk cap is treated as unknown and rejected too. Reads over budget
 return an empty result; write/validation budget failures are violations. These caps
 bound untrusted input in addition to the shared guards. A supplied DatasetCore's
 own eager `match()` allocation cannot be bounded by a consumer; n3 Stores use lazy

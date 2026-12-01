@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   applyScalarGuards,
   type ClassWalkBudget,
@@ -16,7 +17,7 @@ import {
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { LIMIT, objects, put, RDF, termId, withPrefixes } from "./rdf.js";
+import { graphView, LIMIT, objects, put, RDF, termId, withPrefixes } from "./rdf.js";
 import { checkedForm, isIriField } from "./shapes.js";
 import type {
   FieldDescriptor,
@@ -59,6 +60,17 @@ function optionTerm(
     ? DataFactory.namedNode(option.value)
     : DataFactory.literal(option.value, DataFactory.namedNode(field.datatype ?? `${XSD}string`));
 }
+/** Enumeration members by term identity, computed once per admitted (frozen) field. */
+const optionIds = new WeakMap<FieldDescriptor, Set<string>>();
+function isOption(field: FieldDescriptor, term: Term): boolean {
+  if (!field.options) return true;
+  let ids = optionIds.get(field);
+  if (!ids) {
+    ids = new Set(field.options.map((option) => termId(optionTerm(field, option))));
+    optionIds.set(field, ids);
+  }
+  return ids.has(termId(term));
+}
 /** `dash:singleLine true` admits no line breaks (sanitizeText keeps CR/LF). */
 const breaksLine = (field: FieldDescriptor, value: unknown): boolean =>
   field.singleLine === true && typeof value === "string" && /[\r\n]/.test(value);
@@ -92,8 +104,7 @@ function writeTerm(field: FieldDescriptor, value: unknown): Term | undefined {
       mapped = readLiteral(term);
     }
     if (applyScalarGuards(manifestField(field), mapped) === undefined) return undefined;
-    if (field.options && !field.options.some((option) => term.equals(optionTerm(field, option))))
-      return undefined;
+    if (!isOption(field, term)) return undefined;
     return term;
   });
 }
@@ -105,8 +116,7 @@ function readTerm(
 ): FormValue | undefined {
   return tryRead(() => {
     if (term.value.length > LIMIT.text) return undefined;
-    if (field.options && !field.options.some((option) => term.equals(optionTerm(field, option))))
-      return undefined;
+    if (!isOption(field, term)) return undefined;
     if (isIriField(field)) {
       if (
         term.termType !== "NamedNode" ||
@@ -146,12 +156,56 @@ function visit(budget: Budget): void {
   if (++budget.reads > LIMIT.values)
     throw new TypeError("response exceeds the 10,000-value budget");
 }
-export function validate(form: FormModel, values: FormValues): ValidationResult {
-  form = checkedForm(form);
+/** Stands in for an input that is not a value: never a record and never a valid scalar. */
+class Unreadable {}
+const UNREADABLE = Object.freeze(new Unreadable());
+const CYCLIC = Object.freeze(new Unreadable());
+/**
+ * Copy the caller's values into plain null-prototype data, reading each property once.
+ * Every later pass (validation, identity collection, writing) runs over this copy, so a
+ * getter, Proxy or concurrent mutation cannot show one pass different values from another.
+ * Only the form's own keys are copied; depth is bounded by the form.
+ */
+function snapshot(
+  model: FormModel,
+  input: unknown,
+  budget: Budget,
+  ancestors: Set<object>,
+): unknown {
+  if (!record(input)) return UNREADABLE;
+  if (ancestors.has(input)) return CYCLIC;
+  const next = new Set(ancestors).add(input);
+  const copy: Record<string, unknown> = Object.create(null);
+  const entry = (field: FieldDescriptor, value: unknown): unknown => {
+    visit(budget);
+    if (field.form) return snapshot(field.form, value, budget, next);
+    if (value instanceof Date) {
+      try {
+        return new Date(Date.prototype.getTime.call(value));
+      } catch {
+        return UNREADABLE;
+      }
+    }
+    return value !== null && typeof value === "object" ? UNREADABLE : value;
+  };
+  for (const field of model.fields) {
+    const value = Object.hasOwn(input, field.key) ? input[field.key] : undefined;
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      const entries: unknown[] = [];
+      const length = value.length;
+      for (let i = 0; i < length; i++) entries.push(entry(field, value[i]));
+      copy[field.key] = entries;
+    } else copy[field.key] = entry(field, value);
+  }
+  return copy;
+}
+/** Validate an already snapshotted values tree. */
+function inspect(form: FormModel, values: unknown): ValidationResult {
   const issues: FormIssue[] = [];
   const budget = { reads: 0 };
-  const walk = (model: FormModel, input: unknown, prefix: string, ancestors: Set<object>): void => {
-    if (!record(input) || ancestors.has(input)) {
+  const walk = (model: FormModel, input: unknown, prefix: string): void => {
+    if (!record(input)) {
       issues.push({
         key: prefix || "$",
         path: model.shape,
@@ -160,64 +214,79 @@ export function validate(form: FormModel, values: FormValues): ValidationResult 
       });
       return;
     }
-    const next = new Set(ancestors).add(input);
     for (const field of model.fields) {
       const key = prefix + field.key;
       const issue = (message: string, severity = field.severity): void => {
         issues.push({ key, path: field.path, message: field.message ?? message, severity });
       };
-      const inputValue = Object.hasOwn(input, field.key) ? input[field.key] : undefined;
-      const entries =
-        inputValue === undefined ? [] : Array.isArray(inputValue) ? inputValue : [inputValue];
+      const inputValue = input[field.key];
+      const listed = Array.isArray(inputValue);
+      const entries: unknown[] = inputValue === undefined ? [] : listed ? inputValue : [inputValue];
       // Count the RDF values that will actually be emitted, not duplicate JS entries.
-      const distinct = new Map<string, unknown>();
-      for (const entry of entries) {
+      const distinct = new Set<string>();
+      // Nested entries keep the index they had in the caller's array.
+      const nested: [index: number, entry: unknown][] = [];
+      for (const [index, entry] of entries.entries()) {
         visit(budget);
-        if (field.kind === "node") {
-          if (!record(entry)) {
+        if (field.form) {
+          if (entry !== CYCLIC && !record(entry)) {
             issue("Expected nested form values");
             continue;
           }
-          distinct.set(String(distinct.size), entry);
+          distinct.add(String(index));
+          nested.push([index, entry]);
         } else {
           const term = writeTerm(field, entry);
           if (!term) {
             issue("Value does not satisfy the field constraints");
             continue;
           }
-          distinct.set(termId(term), entry);
+          distinct.add(termId(term));
         }
       }
       if (distinct.size < field.minCount) issue(`Expected at least ${field.minCount} value(s)`);
       if (field.maxCount !== undefined && distinct.size > field.maxCount)
         issue(`Expected at most ${field.maxCount} value(s)`);
-      if (field.form) {
-        let i = 0;
-        for (const entry of distinct.values()) {
+      if (field.form)
+        for (const [index, entry] of nested) {
           const before = issues.length;
-          walk(field.form, entry, `${key}${entries.length > 1 ? `[${i++}]` : ""}.`, next);
+          walk(field.form, entry, `${key}${listed ? `[${index}]` : ""}.`);
           if (issues.length > before) issue("Nested value does not conform to its shape");
         }
-      }
     }
   };
   try {
-    walk(form, values, "", new Set());
+    walk(form, values, "");
   } catch {
-    issues.push({
-      key: "$",
-      path: form.shape,
-      message: "Response budget exceeded or unreadable values",
-      severity: "violation",
-    });
+    issues.push(unreadable(form));
   }
   return { valid: !issues.some((issue) => issue.severity === "violation"), issues };
+}
+const unreadable = (form: FormModel): FormIssue => ({
+  key: "$",
+  path: form.shape,
+  message: "Response budget exceeded or unreadable values",
+  severity: "violation",
+});
+/** Snapshot once, then validate the snapshot; `values` is absent when it could not be read. */
+function check(form: FormModel, input: unknown): { result: ValidationResult; values?: unknown } {
+  let values: unknown;
+  try {
+    values = snapshot(form, input, { reads: 0 }, new Set());
+  } catch {
+    return { result: { valid: false, issues: [unreadable(form)] } };
+  }
+  return { result: inspect(form, values), values };
+}
+export function validate(form: FormModel, values: FormValues): ValidationResult {
+  return check(checkedForm(form), values).result;
 }
 export function build(form: FormModel, subject: string, values: FormValues): Store {
   if (!safeSubject(subject)) throw new TypeError("subject must be a safe absolute http(s) URL");
   form = checkedForm(form);
-  const result = validate(form, values);
-  if (!result.valid)
+  // Every pass below reads this one snapshot, never the caller's object again.
+  const { result, values: snap } = check(form, values);
+  if (!result.valid || !record(snap))
     throw new TypeError(
       result.issues
         .filter((issue) => issue.severity === "violation")
@@ -230,14 +299,20 @@ export function build(form: FormModel, subject: string, values: FormValues): Sto
   const occupied = new Set([subject]);
   // Children extend the subject's own fragment, so sibling responses in one document
   // (doc#r1, doc#r2) mint disjoint IRIs (doc#r1-form-node-1, doc#r2-form-node-1).
-  const base = new URL(subject);
-  const stem = base.hash.length > 1 ? `${base.hash.slice(1)}-form-node-` : "form-node-";
+  // The subject is split as text, never re-serialised through URL: children must stay in
+  // the document the caller named, with the caller's own spelling of it.
+  const hash = subject.indexOf("#");
+  const base = hash < 0 ? subject : subject.slice(0, hash);
+  const fragment = hash < 0 ? "" : subject.slice(hash + 1);
+  const stem = fragment ? `${fragment}-form-node-` : "form-node-";
+  const list = (input: FormValues, field: FieldDescriptor): unknown[] => {
+    const value = input[field.key];
+    return value === undefined ? [] : Array.isArray(value) ? value : [value];
+  };
   // Collect caller-supplied IRI identities before minting child subjects.
   const collect = (model: FormModel, input: FormValues): void => {
     for (const field of model.fields) {
-      const value = Object.hasOwn(input, field.key) ? input[field.key] : undefined;
-      const entries = value === undefined ? [] : Array.isArray(value) ? value : [value];
-      for (const entry of entries) {
+      for (const entry of list(input, field)) {
         visit(budget);
         if (field.form && record(entry)) collect(field.form, entry);
         else {
@@ -247,27 +322,22 @@ export function build(form: FormModel, subject: string, values: FormValues): Sto
       }
     }
   };
-  collect(form, values);
+  collect(form, snap);
   budget.reads = 0;
   const walk = (model: FormModel, id: string, input: FormValues): void => {
     const node = DataFactory.namedNode(id);
     if (model.targetClass) put(store, node, `${RDF}type`, DataFactory.namedNode(model.targetClass));
     for (const field of model.fields) {
-      const value = Object.hasOwn(input, field.key) ? input[field.key] : undefined;
-      const entries = value === undefined ? [] : Array.isArray(value) ? value : [value];
       let emitted = 0;
       const emittedTerms = new Set<string>();
-      for (const entry of entries) {
+      for (const entry of list(input, field)) {
         visit(budget);
         if (field.maxCount !== undefined && emitted >= field.maxCount) break;
         if (field.form) {
-          if (!record(entry) || validate(field.form, entry).issues.length > 0) continue;
+          if (!record(entry) || inspect(field.form, entry).issues.length > 0) continue;
           let child: string;
-          do {
-            const url = new URL(base.href);
-            url.hash = `${stem}${++childId}`;
-            child = url.href;
-          } while (occupied.has(child));
+          do child = `${base}#${stem}${++childId}`;
+          while (occupied.has(child));
           occupied.add(child);
           const term = DataFactory.namedNode(child);
           put(store, node, field.path, term);
@@ -286,31 +356,53 @@ export function build(form: FormModel, subject: string, values: FormValues): Sto
       }
     }
   };
-  walk(form, subject, values);
+  walk(form, subject, snap);
   if (store.size > LIMIT.quads) throw new TypeError("response quad limit exceeded");
   return store;
 }
-export function parse(form: FormModel, subject: string, data: DatasetCore): FormValues {
+export interface ParseOptions {
+  /**
+   * The one graph of `data` to read. Defaults to the default graph; statements in any
+   * other graph are ignored, for values and for class membership alike.
+   */
+  graph?: Term;
+}
+/** Parsed values have no prototype, so a shape-chosen key can never shadow an Object method. */
+const empty = (): FormValues => Object.create(null);
+export function parse(
+  form: FormModel,
+  subject: string,
+  data: DatasetCore,
+  options: ParseOptions = {},
+): FormValues {
   try {
-    if (!safeSubject(subject)) return {};
+    if (!safeSubject(subject)) return empty();
     form = checkedForm(form);
+    const graph = options.graph ?? DataFactory.defaultGraph();
+    if (
+      graph.termType !== "DefaultGraph" &&
+      !(graph.termType === "NamedNode" && isSafeAbsoluteIri(graph.value))
+    )
+      return empty();
+    const scoped = graphView(data, graph);
     const budget = { reads: 0 };
     // One class-walk budget for the whole parse: exhaustion drops the remaining class-checked values.
     const classBudget: ClassWalkBudget = { reads: 0, limit: LIMIT.classReads };
     const walk = (
       model: FormModel,
-      id: string,
+      node: Term,
       strict: boolean,
       ancestors: Set<string>,
     ): { values: FormValues; conforms: boolean } => {
-      if (ancestors.has(id)) return { values: {}, conforms: false };
+      const id = termId(node);
+      if (ancestors.has(id)) return { values: empty(), conforms: false };
       const next = new Set(ancestors).add(id);
-      const values: FormValues = {};
+      const values = empty();
       let conforms = true;
       for (const field of model.fields) {
         const raw = new Map<string, Term>();
         let overflow = false;
-        for (const term of objects(data, DataFactory.namedNode(id), field.path)) {
+        for (const term of objects(scoped, node, field.path)) {
           visit(budget);
           raw.set(termId(term), term);
           if (field.maxCount !== undefined && raw.size > field.maxCount) {
@@ -323,21 +415,24 @@ export function parse(form: FormModel, subject: string, data: DatasetCore): Form
           for (const term of raw.values()) {
             let value: FormValue | undefined;
             if (field.form) {
-              if (
-                term.termType === "NamedNode" &&
-                safeSubject(term.value) &&
-                (!field.hasClass ||
-                  hasDatasetClass(
-                    new TermWrapper(term, data, DataFactory),
-                    term.value,
-                    [field.hasClass],
-                    classBudget,
-                  ))
-              ) {
-                const child = walk(field.form, term.value, true, next);
+              // A blank node has no IRI for the class walk to start from, so a
+              // class-constrained link is followed only to an http(s) IRI.
+              const follow =
+                term.termType === "NamedNode"
+                  ? safeSubject(term.value) &&
+                    (!field.hasClass ||
+                      hasDatasetClass(
+                        new TermWrapper(term, scoped, DataFactory),
+                        term.value,
+                        [field.hasClass],
+                        classBudget,
+                      ))
+                  : term.termType === "BlankNode" && !field.hasClass;
+              if (follow) {
+                const child = walk(field.form, term, true, next);
                 if (child.conforms) value = child.values;
               }
-            } else value = readTerm(field, term, data, classBudget);
+            } else value = readTerm(field, term, scoped, classBudget);
             if (value !== undefined) valid.push(value);
           }
         const bad = overflow || valid.length < field.minCount || valid.length !== raw.size;
@@ -348,8 +443,8 @@ export function parse(form: FormModel, subject: string, data: DatasetCore): Form
       }
       return { values, conforms };
     };
-    return walk(form, subject, false, new Set()).values;
+    return walk(form, DataFactory.namedNode(subject), false, new Set()).values;
   } catch {
-    return {};
+    return empty();
   }
 }
