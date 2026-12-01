@@ -1,5 +1,17 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6
 
 import {
   type AccessPointer,
@@ -10,6 +22,7 @@ import {
   referenceTerms,
   verifyAccessPointer,
 } from "../mechanisms/access-pointer.js";
+import { Buffer } from "../platform/index.js";
 import { readCarried } from "../settlement/carried.js";
 
 // AUTHORED-BY Codex GPT-6
@@ -33,8 +46,10 @@ import { confidenceFitness } from "../suites/reliance-confidence.js";
 import { corroborateIncome } from "../suites/reliance-corroboration.js";
 import { checkIndexReceipt } from "../suites/trust-index.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
+import { checkCarriageSize } from "../wire/attachments.js";
 import {
   declaredJwsKid,
+  declaredSender,
   documentConfiguration,
   isMessagePacket,
   nativeDocumentLimits,
@@ -58,12 +73,20 @@ import { checkReceipt } from "./payment.js";
  * for replacement evidence, while an optional rejected claim is removed from the message.
  */
 
+import { decodeJwt } from "jose";
 import { z } from "zod";
 import { digestBytes, digestContent, digestOf } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
-import { BoundsError, jointLimits, type PilotLimits, parseBoundedJson } from "../core/limits.js";
-import { validateMessage } from "../core/schema.js";
+import {
+  BoundsError,
+  JOINT_ATTESTATION_MAX_BYTES,
+  jointLimits,
+  type PilotLimits,
+  parseBoundedJson,
+} from "../core/limits.js";
+import { instantClockTick, validateMessage } from "../core/schema.js";
 import type {
+  ActionIntent,
   AnyMessage,
   EvidenceItem,
   Iri,
@@ -81,7 +104,12 @@ import {
   verifyOpaqueDerivation,
 } from "../derive/verification.js";
 import { AuthorityChainChecks } from "../mechanisms/authority-chain.js";
-import { type KeyAlg, verifyCompact } from "../mechanisms/jws.js";
+import {
+  type AttestationCheck,
+  attestationMatches,
+  type JointContributions,
+} from "../mechanisms/joint-attestation.js";
+import { type KeyAlg, peekHeader, verifyCompact } from "../mechanisms/jws.js";
 import { OrganizationChecks } from "../mechanisms/organizations.js";
 import {
   MECHANISM_ID,
@@ -89,21 +117,33 @@ import {
   TYP,
   verifyStatement,
 } from "../mechanisms/statements.js";
-import type { TrustStore } from "../mechanisms/trust.js";
-import { configurationById } from "../profile/configurations.js";
+import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
+import {
+  CONFIG_ENTRY_EMAIL,
+  CONFIG_WEBID,
+  CONFIGURATION_STEP_DOWN,
+  configurationAtLeast,
+  configurationById,
+  ENTRY_EMAIL_LAYERS,
+  UNKNOWN_EVICTED_CONFIGURATION,
+} from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
+import { AWP } from "../profile/vocabulary.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import type { OperationHandler } from "../runtime/operations.js";
+import { BASELINE } from "../suites/baseline.js";
 import { packetView } from "../trace/packet.js";
-import type { TraceObservation, VerifiedStatement } from "../trace/recorder.js";
+import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import type { Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
+  type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
   checkRefs,
   claimRequest,
+  contentScopesOf,
   defaultName,
   type GateContext,
   type GateMemory,
@@ -113,7 +153,13 @@ import {
   refsFor,
   resolutionTrace,
 } from "./common.js";
-import { acceptsOfferedTerms, evaluateItemTerms, fitnessOf, termsSummary } from "./quality.js";
+import {
+  acceptsOfferedTerms,
+  evaluateItemTerms,
+  fitnessOf,
+  qualityTimesWellFormed,
+  termsSummary,
+} from "./quality.js";
 
 const QUERY_CONDITION_FALSE =
   "The verified query released false. The requested condition is unmet.";
@@ -136,6 +182,8 @@ export interface InboundDeps {
   ) => { order: PaymentFacts; provider: string } | undefined;
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
+  readonly configurationFloor?: (message: AnyMessage) => string | undefined;
+  readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
 }
 
 export type IntegrityResult =
@@ -143,7 +191,7 @@ export type IntegrityResult =
       readonly ok: true;
       readonly message: AnyMessage;
       readonly verification: VerificationResult;
-      readonly signedBy?: { readonly subject: Iri; readonly alg: KeyAlg; readonly kid: string };
+      readonly signedBy?: VerifiedSender;
     }
   | {
       readonly ok: false;
@@ -153,7 +201,39 @@ export type IntegrityResult =
       /** Set once the payload parsed, so the runtime can bind the rejection to its id. */
       readonly message?: AnyMessage;
       readonly kid?: string;
+      readonly rateRefused?: true;
+      readonly unverified?: true;
+      readonly configurationFloorMismatch?: true;
+      readonly unsupportedSender?: VerifiedSender;
     };
+
+interface VerifiedSender {
+  readonly subject: Iri;
+  readonly party?: Iri;
+  readonly alg: KeyAlg;
+  readonly kid: string;
+}
+
+/**
+ * Body timestamps that the runtime later compares as instants: a challenge's expiry, and
+ * the validity window of a payment offer, whose RDF offer must repeat these term mirrors
+ * exactly. A graph body reads them as lexical date-times, which may lack an offset.
+ */
+function bodyInstants(msg: AnyMessage): string[] {
+  if (msg.kind === "challenge") return [String(msg.body.needs.expiresAt ?? "")];
+  if (msg.kind === "propose" && msg.body.terms.compensation !== undefined)
+    return [msg.body.terms.validFrom, msg.body.terms.validUntil]
+      .filter((value) => value !== undefined)
+      .map((value) => (typeof value === "string" ? value : ""));
+  return [];
+}
+
+export const INBOUND_RATE_REFUSAL = {
+  ok: false,
+  reason: "bounds-exceeded",
+  detail: "bounds-exceeded",
+  rateRefused: true,
+} as const satisfies IntegrityResult;
 
 /** The minimum a relayed claim must say for the gate to ask who stands behind it. */
 export const claimSchema = z
@@ -236,6 +316,10 @@ export class InboundGate {
 
   constructor(private readonly deps: InboundDeps) {}
 
+  statementFitness(quality: StatementQualityNode, at: string) {
+    return fitnessOf(quality, this.deps.gate.reliance, at);
+  }
+
   private organizations(): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
     return organizations
@@ -278,6 +362,8 @@ export class InboundGate {
           carriageSummary: `Arrived over ${binding ?? "an unnamed binding"}.`,
           name: this.name,
           vocabulary: this.deps.gate.vocabulary,
+          inbound: true,
+          jointPolicy: this.deps.gate,
         }),
         ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,
@@ -291,6 +377,115 @@ export class InboundGate {
     );
   }
 
+  /** Select a bucket without proof verification, identity discovery or payload admission. */
+  senderHint(wire: unknown): { signed: boolean; kid?: string } {
+    if (isMessagePacket(wire)) return declaredSender(wire, nativeDocumentLimits(this.deps.limits));
+    if (
+      wire &&
+      typeof wire === "object" &&
+      "format" in wire &&
+      wire.format === "awp-jws-compact/0.1" &&
+      "jws" in wire &&
+      typeof wire.jws === "string"
+    ) {
+      const header = wire.jws.slice(0, 2733);
+      const separator = header.indexOf(".");
+      return {
+        signed: true,
+        kid: separator > 0 ? peekHeader(header.slice(0, separator)).kid : undefined,
+      };
+    }
+    return { signed: false };
+  }
+
+  /** Digest bounded wire bytes for exact redelivery budgeting and refusal audits. */
+  replayDigest(wire: unknown): string | undefined {
+    const limits = this.deps.limits;
+    if (isMessagePacket(wire)) {
+      if (wire.jsonld.length > nativeDocumentLimits(limits).maxEnvelopeBytes) return undefined;
+      try {
+        checkCarriageSize(wire.jsonld, wire.attachments);
+        return digestOf([wire.jsonld, wire.attachments]);
+      } catch {
+        return undefined;
+      }
+    }
+    if (!wire || typeof wire !== "object") return undefined;
+    const { format, jws, payload } = wire as Record<string, unknown>;
+    const bytes =
+      format === "awp-jws-compact/0.1"
+        ? jws
+        : format === "awp-unsigned-json/0.1"
+          ? payload
+          : undefined;
+    if (
+      typeof bytes !== "string" ||
+      bytes.length > limits.maxEnvelopeBytes ||
+      Buffer.byteLength(bytes) > limits.maxEnvelopeBytes
+    )
+      return undefined;
+    return digestBytes(bytes);
+  }
+
+  /** When discovery is throttled, only an exact proof under a known key gets to continue. */
+  async provesSender(wire: unknown, key: PinnedKey): Promise<boolean> {
+    const resolve = (id: string) => (id.replace(/^urn:awp:key:/, "") === key.kid ? key : undefined);
+    const limits = this.deps.limits;
+    if (isMessagePacket(wire)) {
+      let configuration: string;
+      try {
+        configuration = documentConfiguration(wire).configuration;
+      } catch {
+        return false;
+      }
+      const config = configurationById(configuration);
+      const suite =
+        config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
+          ? "data-integrity"
+          : "jws";
+      return (
+        await verifyMessagePacket(wire, {
+          suite,
+          resolve,
+          limits: nativeDocumentLimits(limits),
+        })
+      ).ok;
+    }
+    const jws = (wire as { jws: string }).jws;
+    return (
+      (
+        await verifyCompact(jws, {
+          resolve,
+          typ: TYP.message,
+          allowedAlgs: ["EdDSA", "ES256"],
+          limits,
+        })
+      ).outcome === "valid"
+    );
+  }
+
+  rateRefused(sink: TraceSink | undefined): void {
+    // The runtime checkpoints a single aggregate record with bounded refusal details.
+    const caption = "Inbound rate limit exceeded.";
+    sink?.emit({
+      part: "inbound-gate",
+      kind: "check",
+      check: "integrity",
+      verdict: "fail",
+      ...checkRefs(this.deps.gate, "integrity"),
+      reason: "bounds-exceeded",
+      caption,
+    });
+    sink?.emit({
+      part: "inbound-gate",
+      kind: "decision",
+      verdict: OUTCOME_VERDICT.refuse,
+      outcome: "refuse",
+      reason: "bounds-exceeded",
+      caption,
+    });
+  }
+
   /**
    * Integrity: bounds, signature and pinned-key attribution, schema, sender/key binding,
    * configuration/algorithm binding, audience, time window and evidence bounds (the pilot's
@@ -300,16 +495,28 @@ export class InboundGate {
     wire: unknown,
     meta: { binding?: string },
     answersOurs: (id: Iri) => boolean,
+    rate?: {
+      allowDiscovery?: () => boolean;
+      recordFailure?: (verification: VerificationResult) => void;
+      verified: (key: PinnedKey) => void;
+      charge: (message: AnyMessage, kid?: string) => boolean;
+    },
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
     if (!wire || typeof wire !== "object")
       return { ok: false, reason: "malformed", detail: "wire message is not an object" };
+    const recordFailure =
+      rate?.recordFailure ?? ((verification: VerificationResult) => this.deps.record(verification));
     const w = wire as Record<string, unknown>;
     let payload: unknown;
     let verification: VerificationResult;
-    let signedBy: { subject: Iri; alg: KeyAlg; kid: string } | undefined;
+    let signedBy: VerifiedSender | undefined;
     const rawDigest = digestBytes(JSON.stringify(w).slice(0, limits.maxEnvelopeBytes * 2));
+    const directory = this.deps.gate.webId;
+    const selectsDiscovery = (configuration: unknown) =>
+      typeof configuration === "string" &&
+      (configuration === CONFIG_WEBID || configuration === directory?.configuration);
 
     let graphMessage: AnyMessage | undefined;
     let webId: Awaited<ReturnType<NonNullable<GateContext["webId"]>["resolve"]>>;
@@ -328,9 +535,11 @@ export class InboundGate {
       // Brief 26b resolver seam, on the document path: the declared kid is a routing hint
       // only; the fetched WebID key must still verify the exact signed document below.
       const hint = declared.signed && suite === "jws" ? declaredJwsKid(wire) : undefined;
-      webId = hint
-        ? await this.deps.gate.webId?.resolveDeclared?.(declared.configuration, hint)
-        : undefined;
+      if (hint && directory?.resolveDeclared) {
+        if (selectsDiscovery(declared.configuration) && rate?.allowDiscovery?.() === false)
+          return INBOUND_RATE_REFUSAL;
+        webId = await directory.resolveDeclared(declared.configuration, hint);
+      }
       if (webId && !webId.ok)
         return {
           ok: false,
@@ -366,7 +575,7 @@ export class InboundGate {
             outcome: checked.reason === "bad-signature" ? "invalid" : "unknown-key",
             limitations: [checked.detail],
           };
-          this.deps.record(failure);
+          recordFailure(failure);
         }
         return { ok: false, reason: checked.reason, detail: checked.detail };
       }
@@ -376,7 +585,15 @@ export class InboundGate {
       const pinned = checked.kid ? resolve(checked.kid) : undefined;
       if (declared.signed && !pinned)
         return { ok: false, reason: "unknown-key", detail: "message key is not pinned" };
-      if (pinned) signedBy = { subject: pinned.subject, alg: pinned.alg, kid: pinned.kid };
+      if (pinned) {
+        signedBy = {
+          subject: pinned.subject,
+          party: pinned.party,
+          alg: pinned.alg,
+          kid: pinned.kid,
+        };
+        rate?.verified(pinned);
+      }
       verification = {
         type: "verification",
         protectedObject: digestBytes(wire.jsonld),
@@ -394,10 +611,19 @@ export class InboundGate {
             : "integrity and pinned-key attribution only; not source authority",
         ],
       };
-      this.deps.record(verification);
     } else if (w.format === "awp-jws-compact/0.1" && typeof w.jws === "string") {
       // Brief 26b resolver seam: selected WebID exchanges verify with fetched profile material.
-      webId = await this.deps.gate.webId?.resolve(w.jws);
+      if (directory && rate?.allowDiscovery?.() === false) {
+        // A local proof can only establish possession. Selected identity discovery still
+        // needs a current register and profile, so refuse before contacting the directory.
+        if (Buffer.byteLength(w.jws) > limits.maxEnvelopeBytes) return INBOUND_RATE_REFUSAL;
+        try {
+          if (selectsDiscovery(decodeJwt(w.jws).configuration)) return INBOUND_RATE_REFUSAL;
+        } catch {
+          return INBOUND_RATE_REFUSAL;
+        }
+      }
+      webId = await directory?.resolve(w.jws);
       if (webId && !webId.ok)
         return {
           ok: false,
@@ -434,8 +660,8 @@ export class InboundGate {
               ]
             : [v.detail],
       };
-      this.deps.record(verification);
       if (v.outcome !== "valid") {
+        recordFailure(verification);
         return {
           ok: false,
           reason: v.reason === "bounds-exceeded" ? "bounds-exceeded" : v.reason,
@@ -443,8 +669,9 @@ export class InboundGate {
           extra: { binding: meta.binding ?? "unknown", digest: v.digest },
         };
       }
+      rate?.verified(v.pinned);
       payload = v.payload;
-      signedBy = { subject: v.pinned.subject, alg: v.alg, kid: v.kid };
+      signedBy = { subject: v.pinned.subject, party: v.pinned.party, alg: v.alg, kid: v.kid };
     } else if (w.format === "awp-unsigned-json/0.1" && typeof w.payload === "string") {
       try {
         payload = parseBoundedJson(w.payload, limits);
@@ -470,7 +697,6 @@ export class InboundGate {
           "unsigned: no integrity or attribution; acceptable only for anonymous public requests",
         ],
       };
-      this.deps.record(verification);
     } else {
       return {
         ok: false,
@@ -483,6 +709,9 @@ export class InboundGate {
     const checked = graphMessage
       ? { ok: true as const, message: graphMessage }
       : validateMessage(payload);
+    if (checked.ok && rate && !rate.charge(checked.message, signedBy?.kid))
+      return INBOUND_RATE_REFUSAL;
+    this.deps.record(verification);
     if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };
     const msg = checked.message;
     const envelope = msg instanceof MessageNode ? msg : MessageEnvelopeNode.fromMessage(msg);
@@ -495,23 +724,17 @@ export class InboundGate {
 
     // Sender ↔ key binding and configuration ↔ mechanism binding.
     const config = configurationById(envelope.configuration ?? "");
-    if (!alternativeInstalled(this.deps.gate, envelope.configuration ?? ""))
-      return fail(
-        "unsupported-configuration",
-        "The selected identity or authority adapter is not installed.",
-      );
-    if (
-      config?.acceptedDidMethods &&
-      [sender.actor, sender.onBehalfOf, sender.operator].some(
-        (id) =>
-          id &&
-          (!id.startsWith("did:") || !config.acceptedDidMethods!.includes(id.split(":")[1] ?? "")),
-      )
-    )
-      return fail(
-        "unsupported-configuration",
-        "The declared identity method is not listed in this configuration.",
-      );
+    const methods = config?.acceptedDidMethods;
+    const unsupported = !alternativeInstalled(this.deps.gate, msg.configuration)
+      ? "The selected identity or authority adapter is not installed."
+      : methods &&
+          [sender.actor, sender.onBehalfOf, sender.operator].some(
+            (id) => id && (!id.startsWith("did:") || !methods.includes(id.split(":")[1] ?? "")),
+          )
+        ? "The declared identity method is not listed in this configuration."
+        : undefined;
+    if (unsupported && (!signedBy || sender.actor !== signedBy.subject))
+      return fail("unsupported-configuration", unsupported);
     if (signedBy) {
       if (sender.actor !== signedBy.subject) {
         return fail(
@@ -613,18 +836,123 @@ export class InboundGate {
 
     // Time window.
     const now = Date.parse(at);
-    const created = Date.parse(envelope.createdAt ?? "");
-    const expires = Date.parse(envelope.expiresAt ?? "");
+    // Both the compact message and the RDF envelope retain the written timestamps.
+    const timestamps = msg instanceof MessageNode ? envelope : msg;
+    const created = instantClockTick(timestamps.createdAt ?? "");
+    const expires = instantClockTick(timestamps.expiresAt ?? "");
+    if (!Number.isFinite(created) || !Number.isFinite(expires))
+      return fail("malformed", "createdAt and expiresAt must be explicitly offset instants");
+    if (!Number.isFinite(now)) return fail("malformed", "invalid receiving clock");
     if (created > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
     if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
+    // The envelope rule for the body times the runtime later compares (sst-ans.113).
+    if (bodyInstants(msg).some((value) => !Number.isFinite(instantClockTick(value))))
+      return fail("malformed", "body timestamps must be explicitly offset instants");
     if ((msg.evidence ?? []).length > limits.maxEvidenceItems) {
       return fail("bounds-exceeded", "too many evidence items");
     }
+    const floor = this.deps.configurationFloor?.(msg);
+    if (floor && !configurationAtLeast(msg.configuration, floor)) {
+      return {
+        ...fail(
+          "configuration-mismatch",
+          "the offered configuration does not meet the conversation configuration floor",
+        ),
+        configurationFloorMismatch: true,
+      };
+    }
+    if (unsupported) {
+      return { ...fail("unsupported-configuration", unsupported), unsupportedSender: signedBy };
+    }
     return { ok: true, message: msg, verification, ...(signedBy ? { signedBy } : {}) };
+  }
+
+  configurationDecision(
+    message: AnyMessage,
+    digest: string,
+    party: Iri,
+    comparison: string,
+    previous?: string,
+  ): ActionIntent {
+    const stack = (id: string) => {
+      const gate = this.deps.gate;
+      const installed =
+        gate.configurations?.[id] ??
+        (gate.configuration?.pilotConfiguration === id ? gate.configuration : undefined);
+      if (installed) return installed.layers;
+      if (id === CONFIG_ENTRY_EMAIL) return { ...BASELINE.layers, ...ENTRY_EMAIL_LAYERS };
+
+      const layers = { ...BASELINE.layers };
+      const name = id.split("/").at(-2) ?? "";
+      for (const layer of Object.keys(layers) as (keyof typeof layers)[]) {
+        if (name.startsWith(`${layer}-`)) layers[layer] = name.slice(layer.length + 1);
+      }
+      const integrity = configurationById(id)?.integrity;
+      if (integrity?.status === "selected" && integrity.alg !== "EdDSA")
+        layers.authenticity = `${integrity.mechanism}/${integrity.alg}`;
+      return layers;
+    };
+    const before = comparison === UNKNOWN_EVICTED_CONFIGURATION ? undefined : stack(comparison);
+    const after = stack(message.configuration);
+    const layers = before
+      ? (Object.keys(before) as (keyof typeof before)[])
+          .filter((layer) => before[layer] !== after[layer])
+          .map((layer) => ({
+            layer,
+            ...(previous ? { previous: before[layer] } : { stronger: before[layer] }),
+            offered: after[layer],
+          }))
+      : [];
+    return {
+      action: "use",
+      target: CONFIGURATION_STEP_DOWN,
+      operation: CONFIGURATION_STEP_DOWN,
+      recipient: party,
+      conversation: message.conversation,
+      parameters: {
+        party,
+        ...(previous ? { previous } : { stronger: comparison }),
+        offered: message.configuration,
+        layers,
+        message: digest,
+      },
+    };
+  }
+
+  askConfigurationDecision(intent: ActionIntent, digest: string): void {
+    const { party, previous, stronger, offered, layers } = intent.parameters;
+    const changes = (
+      layers as { layer: string; previous?: string; stronger?: string; offered: string }[]
+    )
+      .map((change) => `${change.layer}: ${change.previous ?? change.stronger} → ${change.offered}`)
+      .join(", ");
+    const rule = {
+      id: CONFIGURATION_STEP_DOWN,
+      text: "A weaker configuration in a new conversation requires the principal’s approval.",
+    };
+    this.verdictEvent("authority", "ask-principal", rule.text, { reason: "approval-required" });
+    this.decisionEvent("ask-principal", rule.text, "approval-required");
+    this.emit({
+      part: "principal",
+      kind: "ask-principal",
+      reason: "approval-required",
+      actionDigest: digest,
+      rule,
+      chat: {
+        who: "agent",
+        text:
+          previous === UNKNOWN_EVICTED_CONFIGURATION
+            ? `Allow ${party} to use ${offered}? An older eviction record did not identify the previous configuration.`
+            : previous
+              ? `Allow ${party} to use ${offered} after ${previous}? ${changes}`
+              : `Allow ${party} to use ${offered}? The host accepts the stronger ${stronger}. ${changes}`,
+      },
+      caption: rule.text,
+    });
   }
 
   /**
@@ -693,6 +1021,23 @@ export class InboundGate {
         reason: "representation-invalid",
       });
     }
+    const mandate = this.deps.gate.representationMandate?.(s.party, s.actor, s.mandateId);
+    if (
+      (mandate !== undefined || s.mandateId !== undefined || s.mandateVersion !== undefined) &&
+      (!mandate ||
+        s.mandateId === undefined ||
+        s.mandateId !== mandate.id ||
+        s.mandateVersion !== mandate.version ||
+        Date.parse(s.validFrom) < Date.parse(mandate.validFrom) ||
+        Date.parse(s.validUntil) > Date.parse(mandate.validUntil))
+    )
+      return done({
+        ...base,
+        party: s.party,
+        statement: s.id,
+        outcome: "not-accepted",
+        reason: "representation-invalid",
+      });
     const now = Date.parse(at);
     if (now < Date.parse(s.validFrom) || now >= Date.parse(s.validUntil)) {
       return done({
@@ -875,7 +1220,10 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
-  resolvePrecedence(purpose: string | undefined): string | undefined {
+  resolvePrecedence(
+    purpose: string | undefined,
+    task = this.deps.gate.taskId ?? "*",
+  ): string | undefined {
     for (const rule of this.deps.gate.reliance?.rules ?? []) {
       if (!rule.precedence) continue;
       const facts = [...this.deps.memory.facts.values()].filter(
@@ -938,13 +1286,8 @@ export class InboundGate {
         if (!winner) {
           const ids = group.map((f) => f.id);
           for (const fact of group) {
-            this.deps.memory.facts.delete(fact.id);
-            this.deps.memory.precedenceHolds[fact.id] = { ...fact, disputedWith: ids };
+            this.deps.memory.holdForPrecedence(fact, { disputedWith: ids }, task);
             this.deps.memory.refusals[`statement:${fact.id}`] = "completeness-not-established";
-            for (const [scope, items] of Object.entries(this.deps.memory.contexts))
-              this.deps.memory.contexts[scope] = items.map((i) =>
-                i.id === fact.id ? { ...i, accepted: false, disputedWith: ids } : i,
-              );
           }
           const detail = `Conflicting statements require an order: ${group.map((f) => `${f.id} from ${f.source}`).join("; ")}.`;
           const record = { type: "precedence-unresolved", statements: ids, purpose };
@@ -956,13 +1299,21 @@ export class InboundGate {
         }
         for (const fact of group) {
           if (fact.id === winner.id || digestOf(value(fact)) === digestOf(value(winner))) continue;
-          this.deps.memory.facts.delete(fact.id);
-          this.deps.memory.precedenceHolds[fact.id] = { ...fact, supersededBy: winner.id };
+          this.deps.memory.holdForPrecedence(
+            fact,
+            {
+              supersededBy: winner.id,
+              ...(fact.admittingDelivery &&
+                winner.digest && {
+                  supersedingRevision: {
+                    digest: winner.digest,
+                    ...(winner.admittingDelivery && { receipt: winner.admittingDelivery.receipt }),
+                  },
+                }),
+            },
+            task,
+          );
           this.deps.memory.refusals[`statement:${fact.id}`] = "superseded-by-better-source";
-          for (const [scope, items] of Object.entries(this.deps.memory.contexts))
-            this.deps.memory.contexts[scope] = items.map((i) =>
-              i.id === fact.id ? { ...i, accepted: false, supersededBy: winner.id } : i,
-            );
           const record = {
             type: "statement-superseded",
             statement: fact.id,
@@ -1067,6 +1418,7 @@ export class InboundGate {
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
+    subjectOfOrRequiredRole?: ((claim: Claim) => Iri | undefined) | "party",
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1076,6 +1428,9 @@ export class InboundGate {
     resolution?: Resolution;
     rule?: { id: string; text: string };
   }> {
+    const subjectOf =
+      typeof subjectOfOrRequiredRole === "function" ? subjectOfOrRequiredRole : undefined;
+    const requiredRole = subjectOfOrRequiredRole === "party" ? subjectOfOrRequiredRole : undefined;
     const at = this.deps.now();
     if (item.format === "origin-hosted") {
       const node = await this.deps.gate.originHosted?.verify(
@@ -1133,10 +1488,11 @@ export class InboundGate {
             at,
             this.deps.identity.actor,
           )) as import("../mechanisms/statements.js").StatementCheck<Claim>)
-        : await verify("issuer");
+        : await verify(requiredRole ?? "issuer");
     // A party pinned at its introduction (an organization's own key) may also make statements.
-    if (check.verification.outcome === "unknown-key") check = await verify("party");
-    if (check.verification.outcome === "unknown-key") {
+    if (!requiredRole && check.verification.outcome === "unknown-key")
+      check = await verify("party");
+    if (!requiredRole && check.verification.outcome === "unknown-key") {
       const reading = await verify("actor");
       if (
         reading.verification.outcome === "valid" &&
@@ -1212,7 +1568,7 @@ export class InboundGate {
       ((s.derivation as JsonObject).assurance === "recomputed" || opaqueDerivation(s as JsonObject))
     )
       return { verdict: "pass", reason: "source-accepted", claim: s };
-    const about = sourceSubject ?? subject;
+    const about = sourceSubject ?? (subjectOf ? subjectOf(s) : subject);
     const input = {
       evaluator: this.deps.identity.actor,
       source: issuer,
@@ -1261,18 +1617,22 @@ export class InboundGate {
     verdict: Verdict,
     caption: string,
     extra: Partial<TraceEventInput> = {},
+    observation?: TraceObservation,
   ): void {
-    this.emit({
-      part: "inbound-gate",
-      kind: "check",
-      check,
-      verdict,
-      ...checkRefs(this.deps.gate, check),
-      // Every verdict carries a code; a pass without one of its own takes the check's pass code.
-      ...(verdict === "pass" && !extra.reason ? { reason: PASS_CODE[check] } : {}),
-      ...extra,
-      caption,
-    });
+    this.emit(
+      {
+        part: "inbound-gate",
+        kind: "check",
+        check,
+        verdict,
+        ...checkRefs(this.deps.gate, check),
+        // Every verdict carries a code; a pass without one of its own takes the check's pass code.
+        ...(verdict === "pass" && !extra.reason ? { reason: PASS_CODE[check] } : {}),
+        ...extra,
+        caption,
+      },
+      observation,
+    );
   }
 
   /** A paid acceptance is an agreement only when both native credential proofs verify. */
@@ -1468,6 +1828,105 @@ export class InboundGate {
     return ok;
   }
 
+  async checkInputAttestations(
+    fixed: import("../derive/verifiers.js").FixedJointSession,
+    contributions: JointContributions,
+    tokens: unknown,
+    /**
+     * Who sent the tokens: one sender for all (an outcome message), or each token's sender
+     * (contribute messages). A failure is blamed on the sender, never on the party a token
+     * names, which the sender chose. Without senders no party is blamed.
+     */
+    senders?: string | readonly string[],
+  ): Promise<AttestationCheck> {
+    const holders = (fixed.session.roster as JsonObject[]).filter((p) => p.computeOnly !== true);
+    const senderOf = (index: number) => (typeof senders === "string" ? senders : senders?.[index]);
+    const result = await (async (): Promise<AttestationCheck> => {
+      const blame = (party: string | undefined) => (party ? { partyAtFault: party } : {});
+      if (
+        !Array.isArray(tokens) ||
+        tokens.length > holders.length ||
+        (Array.isArray(senders) && senders.length !== tokens.length)
+      )
+        return {
+          ok: false,
+          ...blame(typeof senders === "string" ? senders : undefined),
+          detail: "Unexpected input attestations.",
+        };
+      const verified = new Map<string, NonNullable<ReturnType<typeof attestationMatches>>>();
+      for (const [index, token] of tokens.entries()) {
+        const sender = senderOf(index);
+        if (typeof token !== "string" || token.length > JOINT_ATTESTATION_MAX_BYTES)
+          return { ok: false, ...blame(sender), detail: "Input attestation is out of bounds." };
+        const checked = await this.assessClaim(
+          { role: "credential", format: "derivation+jws", value: token },
+          fixed.question.subject,
+          "party",
+        );
+        const party = checked.claim?.issuer;
+        const contribution = contributions.find((c) => c?.party === party);
+        const holder = holders.find((entry) => entry.party === party);
+        const identityBinding = holder?.keyBinding;
+        const statement =
+          checked.verdict === "pass" &&
+          party &&
+          holder &&
+          // A contributor may send only its own attestation.
+          (!Array.isArray(senders) || party === sender) &&
+          (typeof identityBinding !== "string" ||
+            peekHeader(token)?.kid === peekHeader(identityBinding)?.kid) &&
+          !verified.has(party) &&
+          contribution &&
+          attestationMatches(checked.claim, fixed, contribution, party);
+        if (!statement)
+          return { ok: false, ...blame(sender), detail: "Input attestation did not verify." };
+        verified.set(statement.issuer, statement);
+      }
+      const missing = holders.find((holder) => !verified.has(String(holder.party)));
+      // A holder that sent nothing is at fault; on an outcome, the sender dropped it.
+      if (missing)
+        return {
+          ok: false,
+          ...blame(typeof senders === "string" ? senders : senders && String(missing.party)),
+          detail: "Missing input attestation.",
+        };
+      return {
+        ok: true,
+        attestations: [...verified.values()].sort((a, b) => a.issuer.localeCompare(b.issuer)),
+      };
+    })();
+    this.verdictEvent(
+      "source",
+      result.ok ? "pass" : "fail",
+      result.ok
+        ? "Each holder attested the fixed question and its own contribution."
+        : result.detail,
+      {
+        reason: result.ok ? "source-accepted" : "derivation-not-verified",
+        rule: { id: "DER-14", text: "Verify each holder's identity-signed input attestation." },
+      },
+    );
+    return result;
+  }
+
+  private acceptsDerivationSource(
+    issuer: string,
+    claimType: string,
+    subject: string | undefined,
+  ): boolean {
+    const lookup = {
+      evaluator: this.deps.identity.actor,
+      source: issuer,
+      claimType,
+      subject,
+      at: this.deps.now(),
+    };
+    const assessed =
+      this.deps.gate.resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
+    const permitted = this.deps.gate.claimSources?.[claimType];
+    return assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
+  }
+
   async claimChecks(
     item: EvidenceItem,
     subject: Iri | undefined,
@@ -1477,8 +1936,12 @@ export class InboundGate {
       task: string;
       taskId?: string;
       carriedBy?: string;
+      authenticatedSender?: string;
+      jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
+      /** The task a content statement admitted without a task id may later be relayed in. */
+      contentTask?: string;
     },
     phase: "source" | "terms" | "fitness",
     cache: Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>,
@@ -1515,6 +1978,39 @@ export class InboundGate {
     const opaque = !!c?.derivation && opaqueDerivation(c as JsonObject);
     if (
       phase === "source" &&
+      c?.claimType === "joint.message" &&
+      need.jointOperation === "urn:op:joint:open" &&
+      this.deps.gate.jointOpeningFailure
+    ) {
+      const value = c.value as JsonObject | undefined;
+      const failure =
+        r.verdict !== "pass" || c.issuer !== need.carriedBy || !value
+          ? "requester"
+          : this.deps.gate.jointOpeningFailure(c.issuer, value);
+      const caption = failure
+        ? "The holder refuses this opening."
+        : "The holder accepts the fixed question.";
+      this.verdictEvent("source", failure ? "fail" : "pass", caption, {
+        reason: failure ? "rule-not-accepted" : "source-accepted",
+        rule: { id: "DA-8", text: "The holder checks the opening against its own policy." },
+      });
+      if (failure) {
+        const entry = {
+          type: "joint-message",
+          operation: need.jointOperation,
+          sender: c.issuer,
+          session: value?.sessionId ?? null,
+          reason: "rule-not-accepted",
+          failedTest: failure,
+        };
+        this.deps.record(entry);
+        cache.set(item.value, { ...r, verdict: "fail", reason: "rule-not-accepted" });
+        this.failedClaim(c, "rule-not-accepted", need.taskId ?? need.task);
+        return false;
+      }
+    }
+    if (
+      phase === "source" &&
       c &&
       (!opaque || r.verdict === "pass") &&
       (c.claimType === "joint.message" ||
@@ -1531,7 +2027,7 @@ export class InboundGate {
         this.failedClaim(c, "source-not-accepted", need.taskId ?? need.task);
         return false;
       }
-      if (session?.wire && value && c.claimType === "joint.message") {
+      if (session && value && c.claimType === "joint.message") {
         const kind =
           "partial" in value
             ? "partial"
@@ -1545,7 +2041,7 @@ export class InboundGate {
             JSON.stringify(value),
             jointLimits(kind, (session.roster as JsonObject[]).length),
           );
-          if (kind === "partial") {
+          if (session.wire && kind === "partial") {
             const index = (session.roster as JsonObject[]).findIndex(
               (p) => p.party === this.deps.identity.party,
             );
@@ -1556,16 +2052,38 @@ export class InboundGate {
               throw new Error("private routing mismatch");
           }
           if (kind === "outcome") {
-            const checked = await verifyJointMessageOutcome(
-              this.deps.gate,
-              value,
-              need.purpose ?? "",
-            );
+            const receiver = this.deps.identity.party ?? this.deps.identity.actor;
+            const checked =
+              fixed?.question?.receiver === receiver
+                ? await verifyJointMessageOutcome(
+                    this.deps.gate,
+                    value,
+                    (fixed, contributions, tokens) =>
+                      this.checkInputAttestations(
+                        fixed,
+                        contributions,
+                        tokens,
+                        need.authenticatedSender,
+                      ),
+                    (issuer, kind, subject) => this.acceptsDerivationSource(issuer, kind, subject),
+                    need.purpose ?? "",
+                    this.deps.now(),
+                    (step) =>
+                      this.verdictEvent("source", step.ok ? "pass" : "fail", step.text, {
+                        reason: step.reason,
+                        rule: { id: step.clause, text: step.text },
+                      }),
+                  )
+                : {
+                    ok: false,
+                    reason: "derivation-not-verified",
+                    detail: "The fixed question names a different receiver.",
+                  };
             this.verdictEvent(
               "source",
               checked.ok ? "pass" : "fail",
               checked.ok
-                ? "The real research-grade, unaudited outcome verifier checked the complete ordered contribution set before core admission."
+                ? "The joint outcome verifier checked the complete contribution and attestation set before core admission."
                 : `Joint outcome refused: ${checked.detail ?? checked.reason}.`,
               {
                 reason: checked.ok ? "source-accepted" : checked.reason,
@@ -1576,6 +2094,16 @@ export class InboundGate {
               },
             );
             if (!checked.ok) {
+              if (checked.partyAtFault) {
+                const entry = {
+                  type: "joint-message",
+                  operation: "urn:op:joint:outcome",
+                  session: value.sessionId,
+                  reason: checked.reason,
+                  partyAtFault: checked.partyAtFault,
+                };
+                this.deps.record(entry);
+              }
               cache.set(item.value, { ...r, verdict: "fail", reason: checked.reason });
               this.failedClaim(
                 c,
@@ -1626,19 +2154,11 @@ export class InboundGate {
         statement: c as JsonObject,
         gate: this.deps.gate,
         purpose: need.purpose ?? "",
-        acceptsSource: (issuer, kind) => {
-          const lookup = {
-            evaluator: this.deps.identity.actor,
-            source: issuer,
-            claimType: kind,
-            subject: c?.subject ?? subject,
-            at: this.deps.now(),
-          };
-          const assessed =
-            this.deps.gate.resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
-          const permitted = this.deps.gate.claimSources?.[kind];
-          return assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
-        },
+        at: this.deps.now(),
+        receiver: this.deps.identity.party ?? this.deps.identity.actor,
+        acceptsSource: (issuer, kind) =>
+          this.acceptsDerivationSource(issuer, kind, c?.subject ?? subject),
+        verifyAttestations: this.checkInputAttestations.bind(this),
         event: (event) =>
           this.verdictEvent("source", event.ok ? "pass" : "fail", event.text, {
             reason: event.reason,
@@ -1755,6 +2275,7 @@ export class InboundGate {
           ...(r.rule ? { rule: r.rule } : {}),
           ...(r.resolution ? resolutionTrace(r.resolution, this.deps.gate, r.rule?.id) : {}),
         },
+        r.verdict !== "pass" ? { kind: "withheld-statement", evidence: item, claim: c } : undefined,
       );
       if (c && r.reason === "source-unknown" && this.deps.gate.resolver?.pinnedOnly)
         this.deps.gate.sink?.emit({
@@ -1910,14 +2431,15 @@ export class InboundGate {
         },
       });
     }
-    const certified = await this.qualityIsCertified(c, at, need.carriedBy);
-    const f = certified
-      ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
-      : fitnessOf(
-          StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method }),
-          this.deps.gate.reliance,
-          at,
-        );
+    const quality = StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method });
+    // A certificate exempts per-record freshness, never the timestamp syntax (sst-ans.113).
+    const wellFormed = qualityTimesWellFormed(quality);
+    const certified = wellFormed && (await this.qualityIsCertified(c, at, need.carriedBy));
+    const f = !wellFormed
+      ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
+      : certified
+        ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
+        : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
@@ -1929,7 +2451,9 @@ export class InboundGate {
             ? `${label} is too old for ${need.task}.`
             : f.reason === "method-not-accepted"
               ? `${label} was not produced in a way ${need.task} accepts.`
-              : `No reliance rule covers ${label}.`,
+              : f.reason === "malformed"
+                ? `${label} states a validity time without an explicit offset.`
+                : `No reliance rule covers ${label}.`,
       { ...(f.reason ? { reason: f.reason } : {}), ...(f.rule ? { rule: f.rule } : {}) },
     );
     if (termsOk.get(item.value) !== true || f.verdict !== "pass") {
@@ -2101,6 +2625,9 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
+      ...(typeof c.contentDigest === "string" && {
+        contentAdmission: { scopes: this.contentScopes(c, subject, need) },
+      }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
       id: c.id ?? digestOf(c),
@@ -2128,6 +2655,28 @@ export class InboundGate {
       `${this.deps.gate.taskId ?? need.taskId ?? need.task}|${fact.id}`
     ];
     return true;
+  }
+
+  /**
+   * The scopes a content statement may be relayed under: one per real admission, never a
+   * wildcard. A re-admission of the same statement bytes adds its own scope and keeps the
+   * earlier ones; an admission with no task (a host admission without a task id) adds none.
+   */
+  private contentScopes(
+    c: Claim,
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string; contentTask?: string },
+  ): ContentAdmissionScope[] {
+    const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const scopes = prior?.digest === digestOf(c) ? [...contentScopesOf(prior)] : [];
+    const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
+    if (!task) return scopes;
+    const scope: ContentAdmissionScope = {
+      task,
+      ...(need.purpose ? { purpose: need.purpose } : {}),
+      ...(!c.subject && subject ? { sourceSubject: subject } : {}),
+    };
+    return scopes.some((s) => digestOf(s) === digestOf(scope)) ? scopes : [...scopes, scope];
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
@@ -2191,6 +2740,7 @@ export class InboundGate {
       readonly taskId?: Iri;
       readonly operation?: Iri;
       readonly policyMetadata?: boolean;
+      readonly contentTask?: Iri;
       readonly reference?: {
         pointer: AccessPointer;
         conversation: string;
@@ -2262,6 +2812,7 @@ export class InboundGate {
           purpose: opts.purpose,
           at: this.deps.now(),
         }).verdict === "pass" &&
+        qualityTimesWellFormed(StatementQualityNode.from(c)) &&
         ((await this.qualityIsCertified(c, this.deps.now())) ||
           fitnessOf(StatementQualityNode.from(c), this.deps.gate.reliance, this.deps.now())
             .verdict === "pass")
@@ -2455,7 +3006,10 @@ export class InboundGate {
       }
       admitted++;
     }
-    const conflict = this.resolvePrecedence(opts.purpose);
+    const conflict = this.resolvePrecedence(
+      opts.purpose,
+      this.deps.gate.taskId ?? opts.taskId ?? "*",
+    );
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     return { admitted, refused };
   }
@@ -2463,7 +3017,10 @@ export class InboundGate {
 
 /** One message's passage through the inbound gate. */
 export class Admission {
+  /** The principal approved this message against the verified party's unknown floor. */
+  approvedUnknownConfigurationFloor = false;
   private outcome: InboundOutcome | undefined;
+  private signedBy?: VerifiedSender;
   private readonly done = new Set<InboundCheck>();
   private readonly sources = new Map<string, Verdict>();
   private readonly claimCache = new Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>();
@@ -2529,6 +3086,7 @@ export class Admission {
 
   passIntegrity(result: Extract<IntegrityResult, { ok: true }>): void {
     this.done.add("integrity");
+    this.signedBy = result.signedBy;
     const m = result.message;
     const signer = result.signedBy
       ? `signed with ${this.name(result.signedBy.subject)}'s pinned key (${result.signedBy.alg})`
@@ -2680,7 +3238,23 @@ export class Admission {
         this.deps.record(entry),
       );
     const federation = this.deps.gate.federation;
-    if (
+    // CORE-K-3: a presented chain cannot make a sender the principal blocked an authority.
+    const federationBlock =
+      federation && msg.from.onBehalfOf === federation.policy.subject
+        ? federation.resolveBlock({
+            party: msg.from.onBehalfOf,
+            at: this.deps.now(),
+            question: "Is the presented lender authoritative for this statement?",
+          })
+        : undefined;
+    if (federationBlock) {
+      const detail = federationBlock.path[0]?.says ?? federationBlock.answer;
+      this.gate.verdictEvent("source", "fail", detail, {
+        ...resolutionTrace(federationBlock, this.deps.gate),
+        reason: "not-authorised",
+      });
+      this.sourceFailure = { reason: "not-authorised", detail };
+    } else if (
       federation &&
       ((msg.evidence ?? []).some((e) => e.format === "openid-entity-statement+jwt") ||
         msg.from.onBehalfOf === federation.policy.subject)
@@ -2710,6 +3284,10 @@ export class Admission {
           };
       }
     }
+    const jointOperation =
+      msg.kind === "invoke" && msg.body.operation.id.startsWith("urn:op:joint:")
+        ? msg.body.operation.id
+        : undefined;
     const claims = this.claims(msg);
     if (claims.length === 0) {
       this.gate.verdictEvent(
@@ -2754,6 +3332,8 @@ export class Admission {
           task: "",
           taskId: msg.conversation,
           carriedBy: msg.from.onBehalfOf,
+          authenticatedSender: this.signedBy?.party ?? this.signedBy?.subject,
+          jointOperation,
           messageEvidence: msg.evidence,
           purpose:
             typeof this.deps.agreementTerms(msg.conversation)?.purpose === "string"
@@ -2775,12 +3355,29 @@ export class Admission {
           `${r.claim.issuer}|${r.claim.claimType}|${msg.from.onBehalfOf ?? ""}`,
           r.verdict,
         );
+      if (
+        !ok &&
+        jointOperation &&
+        (r?.claim?.claimType === "joint.message" || jointOperation === "urn:op:joint:outcome")
+      ) {
+        this.sourceFailure = {
+          reason: (jointOperation === "urn:op:joint:open"
+            ? "rule-not-accepted"
+            : (r?.reason ?? "derivation-not-verified")) as ReasonCode,
+          detail: "The joint invocation failed its evidence checks.",
+        };
+        return;
+      }
       if (!ok) this.claimsAdmitted = false;
     }
   }
 
   /** A source assessment made by the core after admission (shown, not repeated). */
-  sourceAssessed(a: SourceAuthorityAssessment): void {
+  /** `blocked` carries the own-list resolution when the principal blocked the source. */
+  sourceAssessed(
+    a: SourceAuthorityAssessment,
+    blocked?: Pick<TraceEventInput, "resolution" | "linkedInputs">,
+  ): void {
     const key = `${a.source}|${a.claimType}|${a.subject ?? ""}`;
     if (this.sources.has(key)) return;
     const verdict: Verdict =
@@ -2807,8 +3404,18 @@ export class Admission {
               },
             }
           : {}),
+        ...blocked,
       },
     );
+  }
+
+  private rememberConfiguration(msg: AnyMessage, representedParty?: Iri): void {
+    const sender = this.signedBy;
+    if (!sender || msg.kind === "unsupported") return;
+    // The key binding or an accepted representation can identify the party.
+    if (representedParty && sender.party && representedParty !== sender.party) return;
+    const party = sender.party ?? representedParty;
+    if (party) this.deps.rememberConfiguration?.(party, msg.configuration);
   }
 
   /** Authority: the representation statement (the pilot's check). Runs source first. */
@@ -2901,6 +3508,7 @@ export class Admission {
         );
         return rep;
       }
+      this.rememberConfiguration(msg, rep.party);
       if (rep.statement)
         this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
       this.gate.verdictEvent(
@@ -2911,6 +3519,7 @@ export class Admission {
       );
       return rep;
     }
+    if (ok) this.rememberConfiguration(msg, rep.party);
     if (ok && rep.statement)
       this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
     this.gate.verdictEvent(
@@ -2937,14 +3546,18 @@ export class Admission {
   async complete(
     conv: ConversationState,
     msg: AnyMessage,
-  ): Promise<{ ok: true } | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean }> {
+  ): Promise<
+    | { ok: true }
+    | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean; claim?: string }
+  > {
     if (this.decided) return { ok: true };
     await this.source(msg);
     if (this.sourceFailure) {
       this.refuse(this.sourceFailure.reason, this.sourceFailure.detail);
       return { ok: false, ...this.sourceFailure };
     }
-    if (!this.done.has("authority")) {
+    const noAuthorityCheck = !this.done.has("authority");
+    if (noAuthorityCheck) {
       this.done.add("authority");
       const earlier = this.authorityByConversation.get(conv.id);
       if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
@@ -3079,15 +3692,37 @@ export class Admission {
             digest: digestOf(c),
           });
       }
+    // The negotiated evidence disclosure has a mandate target distinct from the
+    // wire operation. Its rule requests replacement evidence on a curable failure.
+    const evidenceRequest =
+      msg.kind === "deliver" &&
+      conv.phase === "agreed" &&
+      msg.body.basis.kind === "agreement" &&
+      msg.body.ref === msg.body.basis.agreement
+        ? this.deps.agreementTerms(conv.id)?.evidenceRequest
+        : undefined;
     for (const r of this.claimCache.values()) {
       if (!r.claim || this.admittedClaims.includes(r.claim)) continue;
+      const claimType = r.claim.claimType;
+      const agreementDisclosure =
+        Array.isArray(evidenceRequest) &&
+        evidenceRequest.some(
+          (entry) =>
+            (entry as JsonObject | null)?.claimType === claimType &&
+            (entry as JsonObject | null)?.optional !== true,
+        );
       const reason = this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`];
-      let detail = reason && this.gate.requiredFailure(r.claim, reason, operation);
+      let detail =
+        reason &&
+        (this.gate.requiredFailure(r.claim, reason, operation) ??
+          (agreementDisclosure
+            ? this.gate.requiredFailure(r.claim, reason, `${AWP}op/evidence-disclosure`)
+            : undefined));
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
         const missing = this.missingClaims(required, task, subject, need.purpose);
-        const other = missing.filter((kind) => kind !== r.claim!.claimType);
+        const other = missing.filter((kind) => kind !== claimType);
         if (other.length) {
           detail += ` ${other.map((kind) => claimRequest(this.deps.gate, kind, undefined, "label")).join(" ")}`;
           this.gate.verdictEvent("fitness", "ask-more", detail, {
@@ -3101,10 +3736,16 @@ export class Admission {
         }
         this.outcome = "ask-more";
         this.gate.decisionEvent("ask-more", detail, reason);
-        return { ok: false, reason: reason as ReasonCode, detail, askMore: true };
+        return {
+          ok: false,
+          reason: reason as ReasonCode,
+          detail,
+          askMore: true,
+          ...(agreementDisclosure && other.length === 0 ? { claim: claimType } : {}),
+        };
       }
     }
-    const conflict = this.gate.resolvePrecedence(need.purpose);
+    const conflict = this.gate.resolvePrecedence(need.purpose, task);
     if (conflict) {
       this.outcome = "ask-more";
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
@@ -3261,6 +3902,8 @@ export class Admission {
       }
       if (receipt) this.deps.recordReceipt?.(receipt, claim.payment);
     }
+    if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
+      this.rememberConfiguration(msg);
     this.outcome = "admit";
     this.gate.decisionEvent(
       "admit",

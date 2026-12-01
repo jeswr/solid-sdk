@@ -1,5 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40b)
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -16,8 +20,15 @@ import {
 import type { StateStore } from "../store/state.js";
 import type { TraceEventInput } from "../trace/types.js";
 import { verifyRecordedMessage } from "../wire/recorded-message.js";
+import { verifiedImplementationRecord } from "./implementation-record.js";
 import type { SigningKey } from "./jws.js";
-import { representationSchema, signStatement, TYP, verifyStatement } from "./statements.js";
+import {
+  representationSchema,
+  type StatementCheck,
+  signStatement,
+  TYP,
+  verifyStatement,
+} from "./statements.js";
 import type { TrustStore } from "./trust.js";
 export const RECORD_LIMITS = {
   ...DEFAULT_LIMITS,
@@ -38,6 +49,8 @@ export const recordEntrySchema = z
     record: z.object({ type: z.string() }).passthrough(),
     hash: z.string(),
     recordDigest: chainDigest.optional(),
+    sealVersion: z.literal(2).optional(),
+    statement: chainDigest.optional(),
   })
   .strict();
 export const rangeEntrySchema = z.union([
@@ -67,6 +80,7 @@ export const anchorReceiptSchema = z.strictObject({
   subjectParty: id,
   seq: z.number().int().positive(),
   hash: z.string(),
+  statement: chainDigest.optional(),
   at: iso,
   interval: z
     .strictObject({
@@ -79,6 +93,23 @@ export const anchorReceiptSchema = z.strictObject({
     .optional(),
   approvalRedactions: z.array(chainDigest).max(4096).optional(),
 });
+type WitnessedPoint = z.infer<typeof witnessedPoint>;
+type AnchorReceipt = z.infer<typeof anchorReceiptSchema>;
+
+export function verifiedWitnessReceipt(
+  checked: StatementCheck<AnchorReceipt>,
+  point: { seq: number; hash: string },
+) {
+  const receipt = checked.payload;
+  return receipt &&
+    checked.signer?.subject === receipt.actor &&
+    checked.signer.party === receipt.party &&
+    receipt.party !== receipt.subjectParty &&
+    receipt.seq === point.seq &&
+    receipt.hash === point.hash
+    ? receipt
+    : undefined;
+}
 export const RECORD_PROOF_GRANT_TYP = "awp-record-proof-grant+jws";
 export const recordProofGrantSchema = z.strictObject({
   issuer: id,
@@ -138,14 +169,49 @@ interface Case {
   claim: z.infer<typeof forumClaimSchema>;
   deadline: string;
   request: string;
+  responseReceipt?: { subject: string; witness: string };
   decision?: string;
 }
+interface StatementPoint {
+  sequence: number;
+  hash: string;
+  statement: string | null;
+}
+function statementPoint(point: { seq: number; hash: string; statement?: string }): StatementPoint {
+  return { sequence: point.seq, hash: point.hash, statement: point.statement ?? null };
+}
 interface Verified {
+  actor: string;
   party: string;
-  entries: LedgerEntry[];
   messages: AnyMessage[];
+  messageEntries: Map<string, LedgerEntry>;
   directions: Map<string, "in" | "out">;
   redacted: boolean;
+  anchor: StatementPoint;
+  first: StatementPoint;
+  terminal: StatementPoint;
+}
+type ProblemPoint = { problem: string; sequence?: number; message?: string; party?: string };
+type SegmentFailure = {
+  ok: false;
+  reason: ReasonCode;
+  point: ProblemPoint;
+  missingRange?: boolean;
+  unsettled?: boolean;
+};
+
+function recordStatements(verified: Verified, messages: readonly AnyMessage[]) {
+  return {
+    actor: verified.actor,
+    party: verified.party,
+    anchor: verified.anchor,
+    first: verified.first,
+    terminal: verified.terminal,
+    evidence: messages.flatMap((message) => {
+      const entry = verified.messageEntries.get(digestOf(message));
+      return entry ? [{ message: message.id, ...statementPoint(entry) }] : [];
+    }),
+  };
 }
 export class LocalForum {
   readonly identity: string;
@@ -245,7 +311,15 @@ export class LocalForum {
     fault: string,
     point: JsonObject,
     settled = true,
+    proof?: { ranges: readonly Verified[]; messages?: readonly AnyMessage[] },
   ) {
+    const ranges = proof
+      ? {
+          recordStatements: proof.ranges.map((range) =>
+            recordStatements(range, proof.messages ?? []),
+          ),
+        }
+      : {};
     const statement = {
       id: `${c.id}:decision`,
       issuer: this.identity,
@@ -257,6 +331,7 @@ export class LocalForum {
       reason,
       fault,
       point,
+      ...ranges,
       settled,
       terms: { policy: this.decisionTerms(c) },
     };
@@ -264,7 +339,7 @@ export class LocalForum {
     const cases = this.cases();
     const existing = cases[c.id]?.decision;
     if (existing) return existing;
-    this.record({ type: "forum-decision", case: c.id, reason, fault, point, settled });
+    this.record({ type: "forum-decision", case: c.id, reason, fault, point, ...ranges, settled });
     cases[c.id] = c;
     this.save(cases);
     this.options.sink({
@@ -278,26 +353,7 @@ export class LocalForum {
     });
     return c.decision;
   }
-  /**
-   * Brief 31 item 4: a range segment's anchor counts only when the case's other party
-   * signed a receipt for exactly this actor's record at that sequence and hash.
-   */
-  private async anchorAttested(
-    anchor: { seq: number; hash: string; receipt: string },
-    segment: { actor: string; party: string },
-    peer: string,
-    interval?: { conversation: string; from: { seq: number; hash: string } },
-  ) {
-    const receipt = await this.readWitnessedPoint(anchor, peer);
-    return receipt &&
-      receipt.subject === segment.actor &&
-      receipt.subjectParty === segment.party &&
-      digestOf(receipt.interval ?? null) === digestOf(interval ?? null)
-      ? receipt
-      : undefined;
-  }
-
-  private async readWitnessedPoint(point: z.infer<typeof witnessedPoint>, peer: string) {
+  private async readWitnessedPoint(point: WitnessedPoint) {
     const checked = await verifyStatement(point.receipt, {
       trust: this.options.trust,
       typ: "awp-record-anchor+jws",
@@ -308,15 +364,38 @@ export class LocalForum {
       verifier: this.identity,
     });
     this.record({ ...checked.verification });
-    const receipt = checked.payload;
-    return receipt &&
-      checked.signer?.subject === receipt.actor &&
-      checked.signer.party === receipt.party &&
-      receipt.party === peer &&
-      receipt.seq === point.seq &&
-      receipt.hash === point.hash
-      ? receipt
-      : undefined;
+    return verifiedWitnessReceipt(checked, point);
+  }
+
+  private async readSegmentReceipt(
+    point: WitnessedPoint,
+    segment: { actor: string; party: string },
+  ) {
+    const receipt = await this.readWitnessedPoint(point);
+    if (receipt?.subject === segment.actor && receipt.subjectParty === segment.party)
+      return receipt;
+  }
+
+  private async missingResponse(gateRun: number, c: Case, reason: ReasonCode, point: ProblemPoint) {
+    const through = c.claim.answerThrough;
+    // Older pending cases could only have been opened using the claimant's receipt.
+    const witness = c.responseReceipt?.witness ?? c.claim.party;
+    if (through && witness === c.claim.party)
+      return this.decision(
+        gateRun,
+        c,
+        reason,
+        "unsettled",
+        {
+          problem: "self-attested-response-terminal",
+          sequence: through.seq,
+          hash: through.hash,
+          witness,
+          failure: point,
+        },
+        false,
+      );
+    return this.decision(gateRun, c, reason, c.claim.respondent, point);
   }
 
   private async segment(
@@ -324,8 +403,8 @@ export class LocalForum {
     party: string,
     conversation: string,
     peer: string,
-    expectedTerminal?: z.infer<typeof witnessedPoint>,
-  ): Promise<{ ok: true; value: Verified } | { ok: false; reason: ReasonCode; point: JsonObject }> {
+    expected?: { point: WitnessedPoint; witness: string; subject?: string },
+  ): Promise<{ ok: true; value: Verified } | SegmentFailure> {
     const checked = await verifyStatement(jws, {
       trust: this.options.trust,
       typ: "awp-record-segment+jws",
@@ -342,47 +421,93 @@ export class LocalForum {
       checked.signer?.subject !== segment.actor ||
       checked.signer.party !== party ||
       segment.party !== party ||
-      segment.conversation !== conversation
+      segment.conversation !== conversation ||
+      (expected?.subject !== undefined && segment.actor !== expected.subject)
     )
       return {
         ok: false,
         reason: "evidence-invalid",
         point: { problem: "invalid-segment-signature" },
+        missingRange: true,
       };
     const range = segment.entries.map((s) => s.entry) as LedgerRangeEntry[];
     const entries = range.filter((entry): entry is LedgerEntry => entry.record !== null);
-    if (segment.anchor && !(await this.anchorAttested(segment.anchor, segment, peer)))
+    const last = range.at(-1);
+    // The signed entries can confirm the endpoint even if another part of the range fails.
+    const confirmsEnd =
+      expected && last?.seq === expected.point.seq && last.hash === expected.point.hash;
+    const anchor = segment.anchor && (await this.readSegmentReceipt(segment.anchor, segment));
+    const terminal = segment.terminal && (await this.readSegmentReceipt(segment.terminal, segment));
+    const requested = expected?.subject === segment.actor ? expected.point : undefined;
+    // Every verified receipt counts for AC-11 before we check who may attest the range.
+    const receipts = [anchor && segment.anchor, terminal && segment.terminal, requested];
+    const bySequence = new Map<number, string>();
+    for (const point of receipts) {
+      if (!point) continue;
+      const previous = bySequence.get(point.seq);
+      if (previous && previous !== point.receipt)
+        return {
+          ok: false,
+          reason: "record-unavailable",
+          point: { problem: "conflicting-witness-receipts", sequence: point.seq },
+          unsettled: true,
+        };
+      bySequence.set(point.seq, point.receipt);
+    }
+    if (
+      anchor &&
+      ((terminal && anchor.seq >= terminal.seq) || (requested && anchor.seq >= requested.seq))
+    )
+      return {
+        ok: false,
+        reason: "record-unavailable",
+        point: { problem: "anchor-not-before-terminal", sequence: anchor.seq },
+        unsettled: true,
+      };
+    if (
+      segment.anchor &&
+      (!anchor || (anchor.party !== peer && anchor.party !== expected?.witness) || anchor.interval)
+    )
       return {
         ok: false,
         reason: "evidence-invalid",
         point: { problem: "anchor-not-attested", sequence: segment.anchor.seq },
+        missingRange: !confirmsEnd,
       };
-    const terminal =
-      segment.terminal &&
-      (await this.anchorAttested(segment.terminal, segment, peer, {
-        conversation,
-        from: segment.anchor
-          ? { seq: segment.anchor.seq, hash: segment.anchor.hash }
-          : LEDGER_GENESIS,
-      }));
+    const from = anchor ? { seq: anchor.seq, hash: anchor.hash } : LEDGER_GENESIS;
     if (
-      (expectedTerminal &&
-        (!segment.terminal || digestOf(segment.terminal) !== digestOf(expectedTerminal))) ||
-      !terminal
+      !terminal ||
+      terminal.party !== (expected?.witness ?? peer) ||
+      (expected && segment.terminal?.receipt !== expected.point.receipt) ||
+      terminal.interval?.conversation !== conversation ||
+      digestOf(terminal.interval.from) !== digestOf(from)
     )
       return {
         ok: false,
         reason: "record-unavailable",
         point: { problem: "terminal-not-attested" },
+        missingRange: true,
       };
     const approvals = new Set(terminal.approvalRedactions);
-    const chain = verifyLedgerRange(range, segment.anchor ?? LEDGER_GENESIS, terminal, approvals);
-    if (!chain.ok)
+    const chain = verifyLedgerRange(range, from, terminal, approvals, anchor?.statement);
+    if (!chain.ok || !last)
       return {
         ok: false,
         reason: "record-unavailable",
         point: { problem: chain.problem ?? "record-gap", sequence: chain.firstBadSeq ?? 0 },
+        missingRange: !confirmsEnd,
       };
+    if (terminal.statement !== undefined && terminal.statement !== last.statement)
+      return {
+        ok: false,
+        reason: "record-unavailable",
+        point: { problem: "terminal implementation statement mismatch", sequence: terminal.seq },
+      };
+    const resolveActorKey = this.options.trust.resolver("actor");
+    const resolveSegmentKey = (kid: string) => {
+      const key = resolveActorKey(kid);
+      return key?.subject === segment.actor && key.party === segment.party ? key : undefined;
+    };
     const checks = new Set<string>();
     for (const item of segment.entries) {
       if (
@@ -408,12 +533,31 @@ export class LocalForum {
       if (
         !check.payload ||
         check.signer?.subject !== segment.actor ||
+        check.signer.party !== segment.party ||
         digestOf(check.payload) !== digestOf(item.entry)
       )
         return {
           ok: false,
           reason: "evidence-invalid",
           point: { problem: "entry-signature", sequence: item.entry.seq },
+        };
+      if (
+        item.entry.sealVersion === 2 &&
+        item.entry.record?.type === "implementation-statement" &&
+        !(await verifiedImplementationRecord(
+          item.entry,
+          segment.actor,
+          RECORD_LIMITS,
+          resolveSegmentKey,
+        ))
+      )
+        return {
+          ok: false,
+          reason: "evidence-invalid",
+          point: {
+            problem: "invalid implementation activation signature",
+            sequence: item.entry.seq,
+          },
         };
       if (item.entry.record?.type === "gate-check") checks.add(digestOf(item.entry.record));
       if (
@@ -431,6 +575,7 @@ export class LocalForum {
         };
     }
     const messages: AnyMessage[] = [];
+    const messageEntries = new Map<string, LedgerEntry>();
     const directions = new Map<string, "in" | "out">();
     for (const archived of segment.messages) {
       const read = await verifyRecordedMessage(archived.jws, this.options.trust);
@@ -443,13 +588,11 @@ export class LocalForum {
         message.payload.conversation !== conversation
       )
         return { ok: false, reason: "evidence-invalid", point: { problem: "message-signature" } };
-      if (
-        !entries.some(
-          (e) =>
-            e.record.type === `message-${archived.direction}` &&
-            e.record.digest === archived.digest,
-        )
-      )
+      const entry = entries.find(
+        (e) =>
+          e.record.type === `message-${archived.direction}` && e.record.digest === archived.digest,
+      );
+      if (!entry)
         return {
           ok: false,
           reason: "record-unavailable",
@@ -511,7 +654,8 @@ export class LocalForum {
             },
           };
       }
-      messages.push(message.payload as unknown as AnyMessage);
+      messages.push(decoded);
+      messageEntries.set(archived.digest, entry);
       directions.set(message.payload.id, archived.direction);
     }
     for (const entry of entries)
@@ -525,14 +669,19 @@ export class LocalForum {
           reason: "record-unavailable",
           point: { problem: "message-payload-unavailable", sequence: entry.seq },
         };
+    const first = range[0] ?? last;
     return {
       ok: true,
       value: {
+        actor: segment.actor,
         party,
-        entries,
         messages,
+        messageEntries,
         directions,
         redacted: range.some((entry) => entry.record === null && !approvals.has(digestOf(entry))),
+        anchor: statementPoint(anchor ?? LEDGER_GENESIS),
+        first: statementPoint(first),
+        terminal: statementPoint(last),
       },
     };
   }
@@ -575,11 +724,18 @@ export class LocalForum {
     );
     if (!segment.ok) {
       this.check(gateRun, "fitness", segment.reason);
-      await this.decision(gateRun, c, segment.reason, claim.party, segment.point);
+      await this.decision(
+        gateRun,
+        c,
+        segment.reason,
+        segment.unsettled ? "unsettled" : claim.party,
+        segment.point,
+        !segment.unsettled,
+      );
       return { ok: false, reason: segment.reason };
     }
     const responseTerminal =
-      claim.answerThrough && (await this.readWitnessedPoint(claim.answerThrough, claim.party));
+      claim.answerThrough && (await this.readWitnessedPoint(claim.answerThrough));
     if (
       responseTerminal?.subjectParty !== claim.respondent ||
       responseTerminal.interval?.conversation !== claim.conversation ||
@@ -591,6 +747,7 @@ export class LocalForum {
       });
       return { ok: false, reason: "record-unavailable" };
     }
+    c.responseReceipt = { subject: responseTerminal.subject, witness: responseTerminal.party };
     this.check(gateRun, "fitness");
     c.request = await signStatement(this.options.key, "awp-record-request+jws", {
       type: "RecordRequest",
@@ -648,7 +805,7 @@ export class LocalForum {
     }
     if (c.decision) return { ok: false, reason: "expired" };
     if (Date.parse(this.options.now()) > Date.parse(c.deadline)) {
-      await this.decision(gateRun, c, "record-unavailable", c.claim.respondent, {
+      await this.missingResponse(gateRun, c, "record-unavailable", {
         problem: "response-deadline-missed",
       });
       return { ok: false, reason: "record-unavailable" };
@@ -663,26 +820,38 @@ export class LocalForum {
       c.claim.conversation,
       c.claim.respondent,
     );
+    const through = c.claim.answerThrough;
     const b = await this.segment(
       answer.segment,
       answer.party,
       c.claim.conversation,
       c.claim.party,
-      c.claim.answerThrough,
+      through
+        ? {
+            point: through,
+            subject: c.responseReceipt?.subject,
+            witness: c.responseReceipt?.witness ?? c.claim.party,
+          }
+        : undefined,
     );
     if (!a.ok || !b.ok) {
       const failed = !a.ok ? a : !b.ok ? b : undefined;
       if (!failed) throw Error("unreachable");
       this.check(gateRun, "fitness", failed.reason);
-      await this.decision(
-        gateRun,
-        c,
-        failed.reason,
-        !a.ok ? c.claim.party : answer.party,
-        failed.point,
-      );
+      if (a.ok && failed.missingRange && !failed.unsettled)
+        await this.missingResponse(gateRun, c, failed.reason, failed.point);
+      else
+        await this.decision(
+          gateRun,
+          c,
+          failed.reason,
+          failed.unsettled ? "unsettled" : !a.ok ? c.claim.party : answer.party,
+          failed.point,
+          !failed.unsettled,
+        );
       return { ok: false, reason: failed.reason };
     }
+    const ranges = [a.value, b.value];
     if (c.claim.allegation !== "fee-not-in-terms" && (a.value.redacted || b.value.redacted)) {
       this.check(gateRun, "fitness", "record-unavailable");
       await this.decision(
@@ -692,6 +861,7 @@ export class LocalForum {
         "unsettled",
         { problem: "required-records-redacted" },
         false,
+        { ranges },
       );
       return { ok: false, reason: "record-unavailable" };
     }
@@ -718,6 +888,7 @@ export class LocalForum {
               receiver: other.party,
             },
             false,
+            { ranges, messages: received ? [message, received] : [message] },
           );
           return { ok: false, reason: "record-unavailable" };
         }
@@ -740,6 +911,8 @@ export class LocalForum {
               problem: "acceptance-terms-differ",
               message: message.id,
             },
+            true,
+            { ranges, messages: offer ? [message, offer] : [message] },
           );
           return { ok: true };
         }
@@ -776,6 +949,8 @@ export class LocalForum {
               agreedFee: offer.body.terms.fee,
               billedFee: charged.body.input.fee,
             },
+            true,
+            { ranges, messages: [charged, offer] },
           );
           return { ok: true };
         }
@@ -819,12 +994,20 @@ export class LocalForum {
         this.options.observers.includes(o.issuer) &&
         acceptance
       ) {
-        await this.decision(gateRun, c, "prohibited", o.receiver, {
-          problem: "observed-outside-gate",
-          observation: digestOf(o),
-          acceptance: acceptance.id,
-          recipient: o.subject,
-        });
+        await this.decision(
+          gateRun,
+          c,
+          "prohibited",
+          o.receiver,
+          {
+            problem: "observed-outside-gate",
+            observation: digestOf(o),
+            acceptance: acceptance.id,
+            recipient: o.subject,
+          },
+          true,
+          { ranges, messages: [acceptance] },
+        );
         return { ok: true };
       }
     }
@@ -884,9 +1067,9 @@ export class LocalForum {
             ? offer.body.terms.fee
             : (offer.body.terms.fee as { amount?: unknown } | undefined)?.amount
           : undefined;
-      const delivered =
+      const delivery =
         acceptance?.kind === "accept" &&
-        b.value.messages.some(
+        b.value.messages.find(
           (m) =>
             m.kind === "invoke" &&
             m.body.operation.id === "urn:op:fee-notice" &&
@@ -905,7 +1088,7 @@ export class LocalForum {
         );
       if (
         f &&
-        delivered &&
+        delivery &&
         charge.signer?.subject === f.issuer &&
         f.issuer === c.claim.respondent &&
         f.subject === c.claim.party &&
@@ -921,13 +1104,22 @@ export class LocalForum {
         typeof agreed === "number" &&
         agreed !== f.fee
       ) {
-        await this.decision(gateRun, c, "not-authorised", c.claim.respondent, {
-          problem: "fee-not-in-terms",
-          agreement: c.claim.agreement.digest,
-          ...(typeof agreed === "number" ? { agreedFee: agreed } : {}),
-          statement: digestOf(f),
-          billedFee: f.fee,
-        });
+        await this.decision(
+          gateRun,
+          c,
+          "not-authorised",
+          c.claim.respondent,
+          {
+            problem: "fee-not-in-terms",
+            agreement: c.claim.agreement.digest,
+            ...(typeof agreed === "number" ? { agreedFee: agreed } : {}),
+            statement: digestOf(f),
+            billedFee: f.fee,
+            message: delivery.id,
+          },
+          true,
+          { ranges, messages: [delivery, offer, acceptance] },
+        );
         return { ok: true };
       }
     }
@@ -938,13 +1130,14 @@ export class LocalForum {
       "unsettled",
       { problem: "records-do-not-settle-allegation" },
       false,
+      { ranges },
     );
     return { ok: true };
   }
   async audit() {
     for (const c of Object.values(this.cases()))
       if (!c.decision && Date.parse(this.options.now()) > Date.parse(c.deadline))
-        await this.decision(++this.gateRun, c, "record-unavailable", c.claim.respondent, {
+        await this.missingResponse(++this.gateRun, c, "record-unavailable", {
           problem: "party-did-not-answer",
         });
     return Object.values(this.cases()).map((c) => ({ case: c.id, answered: !!c.decision }));

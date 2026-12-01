@@ -1,0 +1,26 @@
+{
+  "name": "@jeswr/agent-gate-adapter",
+  "version": "0.0.1",
+  "private": true,
+  "securityCritical": true,
+  "description": "Source preview of a stdio MCP adapter for the reference agent gates.",
+  "x-authored-by": "Codex GPT-6.2 Sol",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "answerable-adapter": "./bin/adapter.mjs",
+    "answerable-approve": "./bin/approve.mjs"
+  },
+  "scripts": {
+    "build": "pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.build.json",
+    "typecheck": "pnpm -w exec tsc -p packages/agent-gate-adapter/tsconfig.json --noEmit",
+    "lint": "pnpm -w exec biome check packages/agent-gate-adapter",
+    "test": "pnpm -w exec vitest run --root packages/agent-gate-adapter"
+  },
+  "dependencies": {
+    "@jeswr/agent-reference": "workspace:*",
+    "@jeswr/guarded-fetch": "workspace:*"
+  }
+}

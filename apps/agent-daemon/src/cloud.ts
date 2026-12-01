@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import { CredentialStore } from "@jeswr/agent-credentials";
 import { DOCUMENT_MEDIA_TYPE, LEGACY_MEDIA_TYPE } from "@jeswr/agent-reference/wire/carriage";
 import { createServer, IncomingMessage, type Server, type ServerResponse } from "http";
@@ -16,9 +17,13 @@ import type { Gate } from "./gate.js";
 import { createLocalState, createProcessLease } from "./local.js";
 import type { Daemon } from "./types.js";
 
-/** Explicitly cloud-capable bindings only; linked-device and process bindings stay local. */
+/**
+ * Explicitly cloud-capable bindings only; linked-device and process bindings stay local.
+ * "mcp" names the local subprocess tool binding; "mcp-http" is the remote MCP send carriage.
+ */
 const cloudBindings = new Set([
   "a2a",
+  "mcp-http",
   "direct",
   "email-mime",
   "gmail",

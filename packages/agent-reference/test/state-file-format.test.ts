@@ -358,7 +358,9 @@ it.each([
   writeFileSync(path, writeNQuads(dataset));
   const start = performance.now();
   expect(() => store.load()).toThrow(/invalid scoped item terms/i);
-  expect(performance.now() - start).toBeLessThan(500);
+  // About 100 ms locally for 40 entries; 660 ms on a loaded two-vCPU gate runner. The bound only
+  // has to catch the walk revisiting the shared chain, which grows with 2^12 paths.
+  expect(performance.now() - start).toBeLessThan(2_000);
 });
 
 // Three holds of 3,000 references each exceed the 8,192 expanded-reference limit in total but

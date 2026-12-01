@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Provider transmission: the effect boundary for sending an already-signed outbound message
  * through an external provider (e.g. Gmail `users.messages.send`).
@@ -140,6 +142,8 @@ export function providerLookupResultOf(value: unknown): ProviderLookupResult | u
 }
 
 export type TransmissionRefusal =
+  | "unsupported-operation"
+  | "stopped-by-principal"
   | "unknown-message"
   | "wire-mismatch"
   | "expired"
