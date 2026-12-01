@@ -1,0 +1,10 @@
+{
+  "@context": [
+    "https://w3id.org/jeswr/awp/context/v1",
+    {
+      "@protected": true,
+      "accepted": "https://w3id.org/jeswr/awp#acceptedConfigurations"
+    }
+  ],
+  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-11)"
+}

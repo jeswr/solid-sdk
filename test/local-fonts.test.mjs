@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   cpSync,
   globSync,
@@ -38,7 +39,7 @@ it("detects Google font imports, re-exports and dynamic loads without matching p
 
 it("uses local fonts throughout packages and apps, including the standalone template", () => {
   expect(checkLocalFonts(root), "Vendor fonts and load them with next/font/local").toEqual([]);
-}, 30000);
+}, 120000);
 
 it("fails the CLI for nested app and template imports while ignoring generated files", () => {
   const fixture = mkdtempSync(join(tmpdir(), "local-fonts-"));

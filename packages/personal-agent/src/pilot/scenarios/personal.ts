@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * Two separately configured personal agents (Alice, Bob) with their own owners, keys,
  * mandates, trust stores, synthetic calendars and persistent stores. Used by the tests,
@@ -166,6 +167,7 @@ export async function startAgent(
     representationJws: p.representationJws,
     accepted: opts.accepted,
     handlers: [new SchedulingHandler(calendar)],
+    core: { id: "urn:jeswr:personal-agent:pilot-scheduling", version: "0.0.1", kind: "program" },
     effects: [opts.wrapAdapter ? opts.wrapAdapter(adapter) : adapter],
     store,
     ledger,
@@ -177,13 +179,6 @@ export async function startAgent(
       ...(p.identity.email
         ? [{ id: "email-mime/0.1", endpoint: `mailto:${p.identity.email}` }]
         : []),
-    ],
-    conformance: [
-      {
-        claim: "scheduling negotiation over signed-ed25519/0.1 between two local agents",
-        level: "self-test-real-crypto",
-        evidence: "src/pilot/scheduling.test.ts; reports/pilot-demo-report.json",
-      },
     ],
   });
   return { provisioned: p, calendar, runtime, ledger };

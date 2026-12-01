@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /** Temporary legacy serializer boundary. Bindings also accept writeDocument's bytes unchanged. */
 
 import type { ByteMessage } from "../bindings/bytes.js";
@@ -13,7 +14,7 @@ export function carriageBytes(wire: unknown): ByteMessage {
     mediaType: isMessagePacket(wire) ? DOCUMENT_MEDIA_TYPE : LEGACY_MEDIA_TYPE,
   };
 }
-export function carriageWire(message: ByteMessage): unknown {
+export function carriageWire(message: ByteMessage, checkLegacyWrapper = false): unknown {
   if (message.mediaType === DOCUMENT_MEDIA_TYPE) {
     const wire = parseBoundedJson(
       new TextDecoder("utf-8", { fatal: true }).decode(message.bytes),
@@ -30,10 +31,23 @@ export function carriageWire(message: ByteMessage): unknown {
     throw new Error(
       "The current runtime requires its legacy signed serialization; the graph lane supplies the JSON-LD reader.",
     );
-  return parseBoundedJson(
+  const wire = parseBoundedJson(
     new TextDecoder("utf-8", { fatal: true }).decode(message.bytes),
     // The wire wrapper contains an encoded envelope, whose own decoded strings are
     // checked against maxStringLength by the ordinary inbound parser.
     resolveLimits({ maxStringLength: DEFAULT_LIMITS.maxEnvelopeBytes }),
   );
+  if (checkLegacyWrapper) {
+    if (!wire || typeof wire !== "object") throw new TypeError("Malformed legacy carriage");
+    const wrapper = wire as Record<string, unknown>;
+    if (
+      Object.keys(wrapper).length !== 2 ||
+      !(
+        (wrapper.format === "awp-jws-compact/0.1" && typeof wrapper.jws === "string") ||
+        (wrapper.format === "awp-unsigned-json/0.1" && typeof wrapper.payload === "string")
+      )
+    )
+      throw new TypeError("Malformed legacy carriage");
+  }
+  return wire;
 }

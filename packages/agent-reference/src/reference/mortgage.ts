@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 /** Compatibility entry points; the five reference journeys execute profile/scenario data. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { fileURLToPath } from "url";
+
 import type { Iri } from "../core/types.js";
 import { CLAIM, PREQUAL_OP, VALUATION_OP } from "../domains/mortgage.js";
 import { PAYMENT_OP } from "../domains/scheduling.js";
@@ -9,6 +8,7 @@ import { loadCase } from "../engine/load.js";
 import { runScenario } from "../engine/run.js";
 import { NORTH, SAM, VALUER } from "../fixtures/mortgage.js";
 import type { PrincipalLimits } from "../gates/common.js";
+import { fileURLToPath } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import type { AgentRuntime, OutboundMessage } from "../runtime/agent.js";
 import { BASELINE } from "../suites/baseline.js";

@@ -71,8 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:361aafdd409bb83765998e8b338dd49021d6a2406f6c098edb0f6487b4c41dbf"
   },
   "standIns": [
     {
@@ -246,7 +247,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:63b4e9182303eb13e8e9655f19125f564c142820a6541624a9d3665c90189b70"
+        "sha-256:7b1883d19c3e296a64441ddcd0526d137f319ab76d01964fc9172943cd45bd41"
       ]
     },
     {
@@ -542,7 +543,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:669f0ac3671f48346b13272669350a0b0ad668f9a9b10c2f565d16665aa29b08"
+        "sha-256:67c0fbe774a76253e307773c13d2cc774f77181a348db96b5a75591a63fbf4d7"
       ]
     },
     {
@@ -960,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6353ad55877dbe7e311fff8f528acc2c1520f416fdba3ce94e7f3884c8b0968d"
+        "sha-256:a15687a6b7b2a80be0d0edfa1b098f5977cb70c1fce665a05c77ec46513e383a"
       ]
     },
     {
@@ -1392,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:23b91e31472664b9545175b0ddd0ad4ae1e0c6f2e0e3043d314079b416f2ee0f"
+        "sha-256:4d5d30ceba2320bf7742d6a0609279c279468a2ad04f945a2eef4e7442993b21"
       ]
     },
     {
@@ -1940,7 +1941,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3cabec76b6d64312cd1cbce92120cff2512f7a5cd9cb08f324efe78fcca2668c"
+        "sha-256:602f2acce2f966005a53d66fad8abdbcebf3dca5ca6b568693edaf351ba75ab6"
       ]
     },
     {
@@ -2543,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84d221dcf759b9386e162cba7f081ca9f5ac7eecf9e1f747a06a936e63f69634"
+        "sha-256:9082e402b417d7c8818b3de99f5b774a04eab1a5b26884262536c6ba00983b8b"
       ]
     },
     {
@@ -2598,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac; claim repair booking.",
       "linked": [
-        "sha-256:daef1c565b60c6203745d0fb59de4865bcb4ae61c87a5b22b1a5295bd7de6cc3"
+        "sha-256:aedcb15fdc68ac4631666cc9c4cb7036820327689f731612e03c215094fffe5c"
       ]
     },
     {
@@ -2762,7 +2763,7 @@
       "caption": "The landlord’s agent's repair booking statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3f78a09718904e261818bf1a4f44f54b78b9c88c4d85351528ea62a18ca6c193"
+        "sha-256:290eb2909834bb93c0c0c52e74901c72dcb5a01676cce62d32665ddaba6c6ade"
       ]
     },
     {
@@ -2788,7 +2789,7 @@
       },
       "caption": "The landlord’s agent's repair booking statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7b6d61aa7b3003e7a7545164d2c7c02646686aa0498e8a72a4a7cc774eb9c309"
+        "sha-256:03899c04da56b6736e40bf74f5f5569d3e9dddee077a2dd465cef1d8c6d4c9d0"
       ]
     },
     {
@@ -2994,7 +2995,7 @@
       "caption": "The gate holds the action and asks The landlord.",
       "gateRun": 2,
       "linked": [
-        "sha-256:70cb6ec6dcd0f558a608b4aef4da6d06eac6a7ad44b8d22c2b0267b86fe5b7c2"
+        "sha-256:63d27553eef6b80317b8b6dfdaba00088920b01f2520b4ed52933e304370ae45"
       ]
     },
     {

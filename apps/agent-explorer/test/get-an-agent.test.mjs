@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -18,13 +19,35 @@ test('the setup page explains both routes and the fictional research preview', (
   assert.doesNotMatch(page.html({ a2a: true }), /Step through a run over MCP/);
 });
 
-test('the setup page contains only local links and no signup controls', () => {
+test('Route 1 describes the source preview and its limits', () => {
+  const html = page.html();
+  const route = html.split('Route 1.')[1].split('Route 2.')[0];
+  assert.match(route, /Preview, source only/);
+  assert.match(route, /both gates/);
+  assert.match(route, /MCP assistants only/);
+  assert.match(route, /no hosted service and no outside security review/);
+  assert.doesNotMatch(route, /What is missing|Being built/);
+  assert.match(html, /Neither is ready for everyday use yet/);
+});
+
+test('the setup page links locally or to the source repository and has no signup controls', () => {
   const html = page.html({ mcp: true, a2a: true, errand: true });
   assert.doesNotMatch(html, /<form|<input|<textarea|mailto:|\b(?:sign up now|join|waitlist|available now)\b/i);
   const links = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
   assert.ok(links.length > 0);
-  assert.ok(links.every((href) => href.startsWith('#/') || href === 'app/'));
+  assert.ok(links.every((href) => href.startsWith('#/') || href === 'app/' || href === 'https://github.com/jeswr/solid-sdk'));
   assert.match(html, /href="app\/">Open the Errand demo/);
+});
+
+test('the builder quickstart gives compile and replay commands and preserves the research status', () => {
+  const html = page.html().split('<h2>For builders. Run the reference agent.</h2>')[1];
+  assert.match(html, /href="https:\/\/github\.com\/jeswr\/solid-sdk"/);
+  assert.match(html, /cd packages\/agent-reference/);
+  assert.match(html, /pnpm exec tsc -p tsconfig\.build\.json/);
+  assert.match(html, /node scripts\/run-scenarios\.mjs --scenario=mortgage-core --configuration=baseline --no-linked/);
+  assert.match(html, /href="#\/conformance"/);
+  assert.match(html, /Source, research grade/);
+  assert.match(html, /It has not had an outside security review\./);
 });
 
 test('navigation points to setup and the footer explanation links to it', () => {

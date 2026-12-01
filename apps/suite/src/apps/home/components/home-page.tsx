@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
@@ -16,6 +17,7 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
 import {
   connectedSources,
@@ -35,6 +37,7 @@ import { HomeHeader } from "./home-header";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
+import { HomeAgentPermissions } from "./permissions/home-agent-permissions";
 
 export function HomePage({ domain }: { domain: string }) {
   const session = useHomeSession();
@@ -124,6 +127,8 @@ export function HomePage({ domain }: { domain: string }) {
         asOf={data.loadedAt}
         onRetry={retry}
       />
+      <HomeAgentPermissions />
+      <StartSomethingNew session={session} />
       <DomainNavigation
         domains={visibleDomains(data.items)}
         active={entry.id}
