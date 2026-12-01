@@ -434,7 +434,8 @@ function readSegment(path: string, allowIncompleteTail = false) {
   const prefix =
     cached && bytes.subarray(0, cached.bytes.length).equals(cached.bytes) ? cached : undefined;
   const suffix = bytes.subarray(prefix?.bytes.length ?? 0);
-  const unterminated = allowIncompleteTail && suffix.length > 0 && suffix[suffix.length - 1] !== 0x0a;
+  const unterminated =
+    allowIncompleteTail && suffix.length > 0 && suffix[suffix.length - 1] !== 0x0a;
   // A torn append can end inside a UTF-8 code point. The streaming decode still
   // rejects invalid bytes and leaves only an unfinished terminal code point buffered.
   const text = unterminated
