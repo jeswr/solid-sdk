@@ -166,11 +166,64 @@ export function historyFrom(dataset: DatasetCore): HistoryEntry[] {
   );
 }
 
+/** The owner's records folder: the only place a receipt or a grant record is trusted from. */
+export function recordsFolder(storage: string): string {
+  return new URL("settings/access-records/", storage).href;
+}
+
+/**
+ * The records folder isn't proven to be the owner's alone, so nothing in it is evidence of what
+ * the owner answered: anyone who can write there could have listed a real share as an approval.
+ */
+export class HistoryUntrustedError extends Error {
+  override name = "HistoryUntrustedError";
+  constructor() {
+    super("The access records folder couldn't be confirmed as private");
+  }
+}
+
+/** Says whether a folder is readable and writable by the owner alone. Fails closed. */
+export type OwnerOnlyCheck = (folder: string) => Promise<boolean>;
+
+async function requireOwnerOnly(storage: string, ownerOnly: OwnerOnlyCheck): Promise<void> {
+  let confirmed = false;
+  try {
+    confirmed = await ownerOnly(recordsFolder(storage));
+  } catch {
+    // A check that couldn't run proves nothing.
+  }
+  if (!confirmed) throw new HistoryUntrustedError();
+}
+
+/**
+ * Before an entry's records are changed: both the receipt and the grant must be documents directly
+ * inside the records folder, and the folder must pass the owner-only check.
+ */
+export async function assertTrustedRecords(
+  entry: Pick<ActiveHistoryEntry, "receipt" | "grant">,
+  storage: string,
+  ownerOnly: OwnerOnlyCheck,
+): Promise<void> {
+  const folder = recordsFolder(storage);
+  for (const url of [entry.receipt, entry.grant.url]) {
+    const name = url.startsWith(folder) ? url.slice(folder.length).split("#")[0] : "";
+    if (!name || /[/?]/.test(name)) throw new HistoryUntrustedError();
+  }
+  await requireOwnerOnly(storage, ownerOnly);
+}
+
+/**
+ * The answered requests in the owner's records. With `ownerOnly`, records are believed only when
+ * the folder holding them passes that check; an absent or empty folder has nothing to believe.
+ */
 export async function readAccessHistory(
   fetch: typeof globalThis.fetch,
   storage: string,
+  options: { ownerOnly?: OwnerOnlyCheck } = {},
 ): Promise<HistoryEntry[]> {
-  return historyFrom(await readRecordsDataset(fetch, storage));
+  const entries = historyFrom(await readRecordsDataset(fetch, storage));
+  if (entries.length && options.ownerOnly) await requireOwnerOnly(storage, options.ownerOnly);
+  return entries;
 }
 
 export function isActiveGrant(entry: HistoryEntry): entry is ActiveHistoryEntry {

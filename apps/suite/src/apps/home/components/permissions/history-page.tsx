@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 /**
@@ -19,13 +20,12 @@ import {
   Avatar,
   AvatarFallback,
   Button,
-  EmptyState,
   ErrorState,
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import {
   type ActiveHistoryEntry,
@@ -33,6 +33,7 @@ import {
   type HistoryEntry,
   HistoryRevokeError,
   HistoryUnfinishedError,
+  HistoryUntrustedError,
   isActiveGrant,
   placesText,
   type RevokeOutcome,
@@ -41,6 +42,7 @@ import {
   statusText,
 } from "../../lib/permissions/history";
 import { permissionDate, relativePath } from "../../lib/permissions/view";
+import { UnsupportedAccessError } from "../../lib/permissions/vocab";
 import { initials, targetRoleText } from "../../lib/requests/model";
 import { type HistoryBinding, useAccessHistory } from "../../state/history";
 import { useHomeSession } from "../home-app";
@@ -50,6 +52,42 @@ export const EMPTY_HISTORY = "No answered requests yet. Requests you approve or 
 export const PARTIAL_REVOKE =
   "Some of this access couldn't be removed, so it's still listed. Try again, or remove it from Permissions.";
 export const REVOKE_FAILED = "The access couldn't be removed. Try again.";
+/** Refusals no retry can change: the copy points somewhere that works instead. */
+export const REVOKE_UNSUPPORTED =
+  "This approval can't be removed from History. Change this access in Permissions instead.";
+export const RECORD_CHANGED =
+  "This record changed after the list was loaded, so nothing was removed. The list has been read again; check the entry before removing access.";
+export const RECORDS_UNTRUSTED =
+  "Your access records folder (settings/access-records/) couldn't be confirmed as private, so its entries aren't shown or changed here. Check who can use that folder in Permissions, then try again.";
+export const HISTORY_STALE = "This list couldn't be refreshed, so it may be out of date.";
+/** History is the owner's records, not a live reading of who can reach what. */
+export const ACTIVE_NOTE =
+  "Approvals you haven't removed here. This comes from your records: access you changed in Permissions since isn't reflected.";
+const DEFAULT_CHANGED = new HistoryChangedError().message;
+
+/** An expiry is the requested end only: nothing takes the access away on that date. */
+export function expiryText(expiresAt: string, now = Date.now()): string {
+  const passed = Date.parse(expiresAt) <= now;
+  return `Asked to end ${permissionDate(expiresAt)}${
+    passed ? " (date passed)" : ""
+  }; access stays until you remove it`;
+}
+
+function revokeErrorText(caught: unknown, storage: string): string {
+  if (caught instanceof HistoryUntrustedError) return RECORDS_UNTRUSTED;
+  if (caught instanceof UnsupportedAccessError) return REVOKE_UNSUPPORTED;
+  if (caught instanceof HistoryChangedError)
+    return caught.message === DEFAULT_CHANGED ? RECORD_CHANGED : caught.message;
+  if (caught instanceof HistoryUnfinishedError) return caught.message;
+  if (caught instanceof HistoryRevokeError)
+    return `${PARTIAL_REVOKE} Not removed: ${caught.failed.map(({ url }) => relativePath(url, storage)).join(", ")}.${
+      caught.removed.length
+        ? ` Removed: ${caught.removed.map((url) => relativePath(url, storage)).join(", ")}.`
+        : ""
+    }`;
+  console.error("Revoking access failed", caught);
+  return REVOKE_FAILED;
+}
 /** What a removal does and does not do, shown wherever removing is offered. */
 export const REVOKE_SCOPE =
   "This removes only the access this approval gave. They may still have access to these places another way: through a parent folder, a group, public sharing, or a copy kept inside a subfolder.";
@@ -82,14 +120,18 @@ export function ActiveGrantRow({
   storage,
   name: resolved,
   onRevoke,
+  focusAfter,
 }: {
   entry: ActiveHistoryEntry;
   storage: string;
   name?: string | undefined;
   onRevoke: (entry: ActiveHistoryEntry) => Promise<RevokeOutcome>;
+  /** Where focus goes once the row is removed, so it isn't dropped on the page body. */
+  focusAfter?: RefObject<HTMLElement | null> | undefined;
 }) {
   const name = recipientLabel(entry, resolved);
   const href = recipientHref(entry);
+  const mixed = new Set(Object.values(entry.grant.targetRoles)).size > 1;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const running = useRef(false);
@@ -107,22 +149,9 @@ export function ActiveGrantRow({
             : ""
         }`,
       );
+      focusAfter?.current?.focus();
     } catch (caught) {
-      if (caught instanceof HistoryChangedError || caught instanceof HistoryUnfinishedError)
-        setError(caught.message);
-      else {
-        if (!(caught instanceof HistoryRevokeError))
-          console.error("Revoking access failed", caught);
-        setError(
-          caught instanceof HistoryRevokeError
-            ? `${PARTIAL_REVOKE} Not removed: ${caught.failed.map(({ url }) => relativePath(url, storage)).join(", ")}.${
-                caught.removed.length
-                  ? ` Removed: ${caught.removed.map((url) => relativePath(url, storage)).join(", ")}.`
-                  : ""
-              }`
-            : REVOKE_FAILED,
-        );
-      }
+      setError(revokeErrorText(caught, storage));
     } finally {
       // A refresh that failed after a successful revoke must not leave the button stuck.
       running.current = false;
@@ -138,13 +167,17 @@ export function ActiveGrantRow({
         </p>
         <ul className="hm-request-targets" aria-label="Places shared">
           {entry.grant.targets.map((url) => (
-            <li key={url}>{relativePath(url, storage)}</li>
+            <li key={url}>
+              {relativePath(url, storage)}
+              {/* One role for every place is stated once above; differing roles per place. */}
+              {mixed && ` · ${targetRoleText(entry.grant.targetRoles[url] ?? entry.grant.role)}`}
+            </li>
           ))}
         </ul>
         {entry.purpose && <p>{entry.purpose.label}</p>}
         <p className="hm-request-muted">
           Approved {permissionDate(entry.decidedAt)}
-          {entry.expiresAt && ` · Recorded until ${permissionDate(entry.expiresAt)}`}
+          {entry.expiresAt && ` · ${expiryText(entry.expiresAt)}`}
         </p>
         <p className="hm-request-muted">
           Removing this takes away only what this approval gave.{" "}
@@ -220,15 +253,39 @@ export function HistoryRow({
 }
 
 export function HistoryLists({ history, storage }: { history: HistoryBinding; storage: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   if (history.status === "loading")
     return <LoadingSkeleton preset="list" count={3} label="Loading history" />;
   if (history.status === "error")
     return <ErrorState error="unreachable" actions={{ retry: () => void history.refresh() }} />;
+  if (history.status === "untrusted")
+    return (
+      <div role="alert">
+        <p>{RECORDS_UNTRUSTED}</p>
+        <Button variant="outline" onClick={() => void history.refresh()}>
+          Try again
+        </Button>
+      </div>
+    );
   const active = history.entries.filter(isActiveGrant);
   return (
     <>
+      {/* Mounted before it is filled, so the note is announced when a refresh fails. */}
+      <div role="status">
+        {history.stale && (
+          <p className="hm-request-muted">
+            {HISTORY_STALE}{" "}
+            <Button variant="outline" onClick={() => void history.refresh()}>
+              Refresh
+            </Button>
+          </p>
+        )}
+      </div>
       <section aria-labelledby="hm-history-active">
-        <h2 id="hm-history-active">Still shared</h2>
+        <h2 id="hm-history-active" ref={heading} tabIndex={-1}>
+          Still shared
+        </h2>
+        <p className="hm-request-muted">{ACTIVE_NOTE}</p>
         {active.length ? (
           <ul className="hm-request-list">
             {active.map((entry) => (
@@ -238,6 +295,7 @@ export function HistoryLists({ history, storage }: { history: HistoryBinding; st
                 storage={storage}
                 name={history.names[entry.recipient]}
                 onRevoke={history.revoke}
+                focusAfter={heading}
               />
             ))}
           </ul>
@@ -258,7 +316,7 @@ export function HistoryLists({ history, storage }: { history: HistoryBinding; st
             ))}
           </ul>
         ) : (
-          <EmptyState title={EMPTY_HISTORY} body="" />
+          <p className="hm-request-muted">{EMPTY_HISTORY}</p>
         )}
       </section>
     </>

@@ -102,6 +102,39 @@ it("protects a named imported record beside a blank-node primary record", async 
   }
 });
 
+// #551 F4: thirty imported records of a type Home has no card for went with the one card's delete.
+it("protects imported records Home shows no card for", async () => {
+  const { session, controller, pod, fetch } = await setup();
+  const target = `${root}integrations/netflix/media/mixed.ttl`;
+  const mixed = `@prefix s: <https://schema.org/>. @prefix prov: <http://www.w3.org/ns/prov#>.
+    <#film> a s:Movie; s:name "A film"; prov:wasGeneratedBy <runs.ttl#run>.
+    <#odd> a <https://vocab.example/Unrecognised>; s:name "Kept"; prov:wasGeneratedBy <runs.ttl#run>.`;
+  await pod.fetch(target, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: mixed,
+  });
+  try {
+    const { item } = await readItem(session, target, `${target}#film`);
+    expect(itemActions(item, root).map((action) => action.id)).not.toContain("delete");
+    expect(await controller.remove(item, vi.fn())).toBe(false);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+    expect(await (await pod.fetch(target)).text()).toBe(mixed);
+    // A single imported record, with its own provenance stamp, is still deletable.
+    const single = `${root}integrations/netflix/media/single.ttl`;
+    await pod.fetch(single, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `@prefix s: <https://schema.org/>. @prefix prov: <http://www.w3.org/ns/prov#>.
+        <#film> a s:Movie; s:name "A film"; prov:wasGeneratedBy <runs.ttl#run>.`,
+    });
+    const alone = (await readItem(session, single, `${single}#film`)).item;
+    expect(itemActions(alone, root).map((action) => action.id)).toContain("delete");
+  } finally {
+    controller.dispose();
+  }
+});
+
 it("protects every record when shared document subjects use URL aliases", async () => {
   const { session, controller, pod, fetch } = await setup();
   const target = `${root}integrations/netflix/media/viewing-history.ttl`;
