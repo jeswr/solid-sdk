@@ -3,12 +3,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
 /**
  * CM-7: an offeror withdraws its own open offer with a signed `refuse` that names the offer
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
 import { expect, it, vi } from "vitest";
+import { digestContent } from "../src/core/canonical.js";
 import { type ConversationState, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
@@ -20,14 +22,17 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
-import { Cast, craftSigned, mandateOf } from "../src/scenarios/common.js";
-import { MemoryLedger } from "../src/store/ledger.js";
+import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
 const offeror = { name: "offeror", actor: "urn:agent:offeror", party: "urn:party:offeror" };
 const offeree = { name: "offeree", actor: "urn:agent:offeree", party: "urn:party:offeree" };
+const relayPurpose = "urn:purpose:quote";
+const relayClaimType = "unstructured-content";
+const relayMethod = "recorded-by-authority";
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Missing withdrawal fixture value");
@@ -37,6 +42,7 @@ function required<T>(value: T | undefined): T {
 async function fixture(
   terms: JsonObject = { price: 450, currency: "GBP" },
   recordMirror?: GateContext["recordMirror"],
+  relay = false,
 ) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
@@ -55,6 +61,16 @@ async function fixture(
   await cast.add(offeror, mandateOf("offeror", [permission]), [operation.id]);
   await cast.add(offeree, mandateOf("offeree", [], [permission]), [operation.id]);
   cast.introduce(offeror.name, offeree.name);
+  if (relay) {
+    cast.pinIssuer(offeror.name, offeree.party, cast.get(offeree.name).ownerKey);
+    cast.rule(offeror.name, {
+      id: "urn:rule:quote-source",
+      version: "1",
+      source: offeree.party,
+      claimTypes: [relayClaimType],
+      subjects: "any",
+    });
+  }
   const intent = (ctx: HandlerContext): ActionIntent => ({
     action: "use",
     operation: operation.id,
@@ -76,10 +92,28 @@ async function fixture(
     },
     requiresRepresentation: false,
     contentProfile: {
+      ...(relay
+        ? {
+            identifiers: [relayPurpose],
+            reliance: {
+              id: "urn:reliance:quote",
+              rules: [
+                {
+                  id: "urn:rule:quote-notice",
+                  claimType: relayClaimType,
+                  methods: [relayMethod],
+                  maxAgeDays: 1,
+                  text: "Current quote notice.",
+                },
+              ],
+            },
+          }
+        : {}),
       vocabulary: {
         "terms.price": { type: "number", values: [450] },
         "terms.currency": { type: "code", values: ["GBP"] },
         "terms.validUntil": { type: "date" },
+        ...(relay ? { "terms.purpose": { type: "identifier" } } : {}),
       },
     },
     agreementDelivery: "acceptor",
@@ -110,6 +144,7 @@ async function fixture(
       trackHandOff: !!mirror,
       gates: {
         recordMirror: mirror,
+        ...(relay ? { purposes: { [relayPurpose]: [relayClaimType] } } : {}),
         ...(discoveryKey && {
           webId: {
             resolve: async () => ({ ok: true, key: discoveryKey }),
@@ -124,7 +159,7 @@ async function fixture(
   const started = await a.startNegotiation({
     peer: { actor: offeree.actor, party: offeree.party },
     operation,
-    terms,
+    terms: relay ? { ...terms, purpose: relayPurpose } : terms,
     models: [],
     discover: false,
     configuration: CONFIG_ED25519,
@@ -517,6 +552,141 @@ it("publishes a withdrawal only after its staged record is mirrored", async () =
       .map(({ record }) => record)
       .filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate");
     expect(retryDecisions.map(({ outcome }) => outcome)).toEqual(["go"]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("mirrors a relayed withdrawal before publication and compensates an aborted attempt", async () => {
+  const flush = vi.fn(async () => true);
+  const f = await fixture(undefined, { flush }, true);
+  const { ledger } = required(f.stores.get(offeror.name));
+  const bytes = "The quote has been withdrawn.";
+  const part = {
+    id: "urn:part:withdrawal-notice",
+    mediaType: "text/plain",
+    bytes,
+    digest: digestContent(bytes),
+  };
+  const statement = "urn:statement:withdrawal-notice";
+  try {
+    const jws = await signClaim(f.cast.get(offeree.name).ownerKey, {
+      id: statement,
+      issuer: offeree.party,
+      claimType: relayClaimType,
+      method: relayMethod,
+      issuedAt: f.now().toISOString(),
+      contentDigest: part.digest,
+      terms: {
+        policy: {
+          id: `${statement}#terms`,
+          permissions: [
+            permit("use", statement, [relayPurpose]),
+            permit("distribute", statement, [relayPurpose], [offeree.party]),
+          ],
+        },
+      },
+    });
+    expect(
+      await f.a.admitStatements([{ jws }], {
+        task: f.conversation,
+        taskId: f.conversation,
+        purpose: relayPurpose,
+      }),
+    ).toEqual({ admitted: 1, refused: 0 });
+    // withdrawOffer itself does not take relayed content. Exercise the shared release path.
+    const emit = (id: string) =>
+      f.a["emit"](
+        f.conversation,
+        "refuse",
+        { ref: f.offer.id, reason: "status-withdrawn", termsDigest: f.offerDigest },
+        {
+          id,
+          content: [part],
+          evidence: [{ role: "credential", format: "jws-compact", value: jws }],
+        },
+      );
+
+    const aborted = "urn:test:relayed-withdrawal-aborted";
+    const retried = "urn:test:relayed-withdrawal-retried";
+    let mirrored: LedgerEntry["record"][] = [];
+    const published: { outbox: string[]; withdrawals: unknown[] }[] = [];
+    const append = ledger.append.bind(ledger);
+    vi.spyOn(ledger, "append").mockImplementation((record, ...args) => {
+      if (record.type === "gate-decision" && "outcome" in record && record.outcome === "go")
+        published.push({
+          outbox: f.a.undeliveredOutbound().map(({ id }) => id),
+          withdrawals: mirrored
+            .filter((record) => record.type === "offer-withdrawn")
+            .map((record) => record.withdrawal),
+        });
+      return append(record, ...args);
+    });
+    flush.mockImplementation(async () => {
+      const delivered = records(ledger, "message-out").some(({ record }) => record.id === aborted);
+      const compensated = records(ledger, "message-release-aborted").some(
+        ({ record }) => record.id === aborted,
+      );
+      if (delivered && !compensated) return false;
+      expect.soft(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+      mirrored = ledger
+        .entries()
+        .map(({ record }) => record)
+        .filter(({ type }) => type === "offer-withdrawn" || type === "message-release-aborted");
+      return true;
+    });
+
+    await expect(emit(aborted)).rejects.toMatchObject({
+      result: { disposition: "rejected", reason: "record-unavailable" },
+    });
+    expect(mirrored).toEqual([
+      expect.objectContaining({ type: "offer-withdrawn", withdrawal: aborted }),
+      { type: "message-release-aborted", id: aborted, reason: "record-unavailable" },
+    ]);
+    expect(published).toEqual([]);
+    expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+
+    expect((await emit(retried)).id).toBe(retried);
+    expect(published).toEqual([{ outbox: [f.offer.id, retried], withdrawals: [aborted, retried] }]);
+    expect(f.a.conversation(f.conversation)?.phase).toBe("refused");
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it.each([
+  "flush",
+  "recovery",
+] as const)("cleans up a staged withdrawal when mirror %s rejects and allows a retry", async (failure) => {
+  const flush = vi.fn(async () => true);
+  const recover = vi.fn(async () => {});
+  const f = await fixture(undefined, { flush, recover });
+  const { ledger, store } = required(f.stores.get(offeror.name));
+  try {
+    const error = new Error(`mirror ${failure} failed`);
+    flush.mockResolvedValueOnce(true);
+    if (failure === "flush") flush.mockRejectedValueOnce(error);
+    else {
+      flush.mockResolvedValueOnce(false);
+      recover.mockRejectedValueOnce(error);
+    }
+    await expect(f.a.withdrawOffer(f.conversation)).rejects.toBe(error);
+    const aborted = required(records(ledger, "offer-withdrawn")[0]).record.withdrawal;
+    expect(records(ledger, "message-release-aborted").map(({ record }) => record)).toEqual([
+      { type: "message-release-aborted", id: aborted, reason: "record-unavailable" },
+    ]);
+    expect(Object.keys(f.a["state"].recordMessages)).toEqual([f.offer.id]);
+    expect([...f.a["retainedMessageViews"].keys()]).toEqual([f.offer.id]);
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+    expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+
+    const released = await f.a.withdrawOffer(f.conversation);
+    expect(released).toMatchObject({ disposition: "local", phase: "refused" });
+    const withdrawal = required(released.outbound[0]);
+    expect(withdrawal.id).not.toBe(aborted);
+    expect(Object.keys(store.load().recordMessages)).toEqual([f.offer.id, withdrawal.id]);
   } finally {
     f.a.close();
     f.b.close();

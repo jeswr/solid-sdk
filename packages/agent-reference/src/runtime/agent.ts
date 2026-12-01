@@ -38,6 +38,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -12857,6 +12858,7 @@ export class AgentRuntime {
     const relayed = bindings.length > 0;
     const recordRelayedAbort = async (reason: string, staged = false): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
+      // The message ID also compensates any staged offer withdrawal.
       this.record({ type: "message-release-aborted", id: message.id, reason });
       if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
       if (staged) {
@@ -13049,6 +13051,19 @@ export class AgentRuntime {
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
       const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      const recordWithdrawal = () => {
+        if (withdrawal && message.kind === "refuse") {
+          this.record({
+            type: "offer-withdrawn",
+            conversation: conv.id,
+            offer: message.body.ref,
+            termsDigest: message.body.termsDigest,
+            by: "self",
+            withdrawal: message.id,
+            at: this.now(),
+          });
+        }
+      };
       const mirroredRelease = !pointers && this.hasRecordMirror;
       if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
@@ -13089,22 +13104,24 @@ export class AgentRuntime {
             });
         };
         this.recordItemTransfer(message, conv, false);
-        // Signatures, reservations and transfers must reach the principal before carriage.
-        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        let failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (!failure && mirroredRelease) {
-          try {
+        let failure: string | undefined;
+        try {
+          recordWithdrawal();
+          // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
+          const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+          failure = ready ? recheckBindings(message) : "record-unavailable";
+          if (!failure && mirroredRelease) {
             recordDelivery();
-          } catch (error) {
-            rollback("execution-failed");
-            await recordRelayedAbort("execution-failed", true);
-            throw error;
+            // Require the principal's copy of the delivery row before exposing the packet.
+            const delivered = await this.outbound.ensureRecord(message.id, {
+              retryBeforeDecision: true,
+            });
+            failure = delivered ? recheckBindings(message) : "record-unavailable";
           }
-          // Require the principal's copy of the delivery row before exposing the packet.
-          const delivered = await this.outbound.ensureRecord(message.id, {
-            retryBeforeDecision: true,
-          });
-          failure = delivered ? recheckBindings(message) : "record-unavailable";
+        } catch (error) {
+          rollback("execution-failed");
+          await recordRelayedAbort("execution-failed", true);
+          throw error;
         }
         if (failure) {
           rollback(failure);
@@ -13160,22 +13177,15 @@ export class AgentRuntime {
       // Releases without relayed content mirror their staged records here.
       if (!relayed) {
         this.recordItemTransfer(message, conv, false);
-        if (withdrawal && message.kind === "refuse") {
-          this.record({
-            type: "offer-withdrawn",
-            conversation: conv.id,
-            offer: message.body.ref,
-            termsDigest: message.body.termsDigest,
-            by: "self",
-            withdrawal: message.id,
-            at: this.now(),
-          });
-        }
+        recordWithdrawal();
         // Mirror the staged records before exposing the message to carriage.
-        if (
-          !(await this.outbound.ensureRecord(message.id, { deferWaitDecision: mirroredRelease }))
-        ) {
-          if (withdrawal) {
+        let ready = false;
+        try {
+          ready = await this.outbound.ensureRecord(message.id, {
+            deferWaitDecision: mirroredRelease,
+          });
+        } finally {
+          if (withdrawal && !ready) {
             delete this.state.recordMessages[message.id];
             this.retainedMessageViews.delete(message.id);
             this.record({
@@ -13184,21 +13194,11 @@ export class AgentRuntime {
               reason: "record-unavailable",
             });
           }
+        }
+        if (!ready)
           throw new MessageReleaseError(
             this.result("rejected", { reason: "record-unavailable", outbound: [] }),
           );
-        }
-      } else if (withdrawal && message.kind === "refuse") {
-        // A relayed withdrawal passed both release barriers above.
-        this.record({
-          type: "offer-withdrawn",
-          conversation: conv.id,
-          offer: message.body.ref,
-          termsDigest: message.body.termsDigest,
-          by: "self",
-          withdrawal: message.id,
-          at: this.now(),
-        });
       }
       if (pointers || relayed || withdrawal) {
         if (opts.intent?.purpose)

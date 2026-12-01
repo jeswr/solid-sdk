@@ -474,3 +474,30 @@ New:
   have no conflict markers, and the published traces, outlines, and run
   manifest match the merge index. The lead still needs to stage the edits,
   commit the merge, and run `node scripts/check-no-trace-change.mjs`.
+
+## Withdrawal mirror order (60-38i)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i) -->
+
+- Relayed releases stage `offer-withdrawn` before the final record checks and
+  publish only after the mirror and binding checks succeed. An aborted release
+  compensates the staged withdrawal with `message-release-aborted` for the same
+  message ID and leaves the offer open.
+- A non-relayed withdrawal clears its staged proof and retained view and records
+  `message-release-aborted` when the final record check fails. A rejected flush
+  or recovery still propagates the original error. The action debit follows the
+  pre-existing rule for ordinary non-relayed releases, which retain the debit
+  after a failed final record check.
+- The regressions check the mirror and outbox at relayed publication, verify the
+  mirror receives the compensating abort, and exercise cleanup and a successful
+  retry after both a rejected flush and a rejected recovery.
+
+### Verification
+
+- Node 24 compilation, generated-file copy, typecheck, lint, and the agent-layer
+  guard passed. Lint reported 743 warnings and 767 informational diagnostics.
+  The RDF pipeline reported zero failures.
+- All 124 tests passed across the seven requested reference files. The 15 pod
+  mirror tests and the 61 matching gate-adapter tests also passed. Each run used
+  one worker and a 3 GB heap.
+- `git diff --check` passed. All requested work is complete in the worktree.
