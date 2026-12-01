@@ -258,3 +258,39 @@ They show the added release-intent rows, one fewer judged release on each
 vendor-fault path, and the fee notice cited by the forum. I kept the three
 updated vendor-fault outlines, their manifest sequence numbers and their
 trace-index event counts.
+
+## Review fixes (round 6)
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+A mirrored relay still flushes the write-ahead intent and the staged
+signing evidence, payment reservation and transfers. It now appends `message-out`
+and waits for the principal's mirror to accept that row before publishing to
+the outbox or announcing carriage. The final flush uses the relay recovery
+policy and rechecks the content bindings once the mirror is ready. Both
+earlier barriers can still refuse the release before the delivery append.
+
+If the delivery append throws, the runtime restores the action count,
+releases any payment reservation and removes staged transfers. It records the
+abort and propagates the append error. The conversation transition, retained
+message, purpose and outbox entry are committed only after the mirror accepts
+the delivery record.
+
+Two new tests reproduced the merge regressions. One takes the Pod mirror
+offline after it accepts the staged effects. The other fails the paid
+relay's delivery append and checks the resulting state and compensation
+records. The existing recovery test now verifies that the mirror has the
+actual delivery row when carriage is announced.
+
+The direct Node 24 build, package typecheck and Biome check passed. The
+focused Vitest runs passed all 268 tests across 13 files, including the
+outbound binding, record audit and Pod mirror suites.
+
+Schema export, baseline trace generation and the full scenario runner passed.
+The runner executed 282 live paths and retained 10 SHA-verified recordings,
+with zero disagreements. It reported five existing blocks and five additional
+paths that require the optional `sparq-zk-result/5` adapter.
+
+The two Pod mirror traces differed only in their generated commit stamp.
+Regeneration yielded no changes attributable to the relay fix, so the traces,
+outlines and scenario manifest were restored to `HEAD`.

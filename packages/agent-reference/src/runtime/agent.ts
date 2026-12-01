@@ -12195,7 +12195,7 @@ export class AgentRuntime {
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
     const relayed = bindings.length > 0;
-    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+    const recordRelayedAbort = async (reason: string, staged = false): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
       this.record({ type: "message-release-aborted", id: message.id, reason });
       if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
@@ -12206,9 +12206,12 @@ export class AgentRuntime {
           // The next successful flush includes the compensating entries.
         }
       }
+    };
+    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+      await recordRelayedAbort(reason, staged);
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     };
-    type PreparedPublication = { recordDelivery: () => void; announce: () => void };
+    type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
     const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
       const out = this.outboundFromEntry(entry, message);
       const publication: AgentRuntime["releasePublication"] = release
@@ -12217,8 +12220,8 @@ export class AgentRuntime {
       this.state.outbox[entry.id] = entry;
       this.releasePublication = publication;
       try {
-        // The state checkpoint pairs the outbox entry with the resulting ledger head.
-        release?.recordDelivery();
+        // Record any pending delivery row before settling the gate decision.
+        release?.recordDelivery?.();
         release?.announce();
         if (publication && !publication.recorded)
           throw new Error("The outbound release decision was not recorded");
@@ -12412,21 +12415,39 @@ export class AgentRuntime {
       });
       if (previousActions) {
         const transferStart = this.state.duties.transfers.length;
-        this.recordItemTransfer(message, conv, false);
-        // Signatures, reservations and transfers must reach the principal before carriage.
-        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) {
+        const rollback = (reason: string) => {
           this.taskBudget(conversationId).actions = previousActions;
-          abortPayment?.(failure);
-          for (const transfer of this.state.duties.transfers.splice(transferStart))
+          const transfers = this.state.duties.transfers.splice(transferStart);
+          abortPayment?.(reason);
+          for (const transfer of transfers)
             this.record({
               type: "item-release-aborted",
               item: transfer.item,
               message: transfer.message,
-              reason: failure,
+              reason,
               at: this.now(),
             });
+        };
+        this.recordItemTransfer(message, conv, false);
+        // Signatures, reservations and transfers must reach the principal before carriage.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        let failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (!failure && mirroredRelease) {
+          try {
+            recordDelivery();
+          } catch (error) {
+            rollback("execution-failed");
+            await recordRelayedAbort("execution-failed", true);
+            throw error;
+          }
+          // Require the principal's copy of the delivery row before exposing the packet.
+          const delivered = await this.outbound.ensureRecord(message.id, {
+            retryBeforeDecision: true,
+          });
+          failure = delivered ? recheckBindings(message) : "record-unavailable";
+        }
+        if (failure) {
+          rollback(failure);
           return abortRelayedRelease(failure, true);
         }
         rememberOffer();
@@ -12490,7 +12511,10 @@ export class AgentRuntime {
       if (replyState) this.saveConversation(replyState);
       if (!pointers && relayed && !mirroredRelease) announce();
       // Publish without yielding after the last binding recheck.
-      return finish(entry, mirroredRelease ? { recordDelivery, announce } : undefined);
+      return finish(
+        entry,
+        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
+      );
     };
 
     if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined)
