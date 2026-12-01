@@ -365,3 +365,13 @@ The approval binary printed help when invoked directly. Calling it via
 Biome passed on the changed files with three existing warnings and seven
 informational diagnostics. Vitest ran one suite at a time on Node 24 with two
 workers and the requested heap limit.
+
+### Round 7 review note (adjudicated)
+
+GPT noted that `recoverUncommittedSuffix` on a ledger opened without
+`allowIncompleteTail` now throws on a torn active tail, where an earlier commit on
+this branch tolerated it. On main the method always read strictly, so the default
+behaviour now matches main. Torn-tail recovery against a saved head is an
+explicit capability: the gate adapter's `serve` opts in. The daemon keeps its own
+repair path, which relies on the strict open. Claude accepted the note as
+intended behaviour.
