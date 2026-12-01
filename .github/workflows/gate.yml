@@ -7,6 +7,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A full run of every task (no `--affected`). It also refills the Turbo caches that pull
+  # requests restore, which pushes to main only fill with the tasks each push affected.
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 # A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
 concurrency:
@@ -52,26 +60,29 @@ jobs:
               --filter=!@jeswr/agent-gate-adapter
     env:
       TURBO_TELEMETRY_DISABLED: 1
+      AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
     steps:
+      # Two commits are enough for `--affected`: a pull request is checked out as its merge
+      # with the base, so the base is HEAD^1. A full clone took about a minute per job.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # diff-aware --affected needs history
-      # turbo --affected reads GITHUB_BASE_REF ("main") on pull_request events, but a
-      # PR checkout has no local `main` ref (only origin/main + the merge ref), so base
-      # resolution fails and turbo falls back to running EVERY task. Pin the documented
-      # TURBO_SCM_BASE override to the PR's base SHA — always resolvable under
-      # fetch-depth: 0. On a push to main, turbo takes the base from the push event's
-      # `before` commit, so the run covers what that push changed.
+          fetch-depth: 2
+      # turbo --affected reads GITHUB_BASE_REF ("main") on pull_request events, but the
+      # checkout has no local `main` ref, so base resolution fails and turbo falls back to
+      # running EVERY task. Pin the documented TURBO_SCM_BASE override to the merge
+      # commit's first parent. On a push to main, turbo takes the base from the push
+      # event's `before` commit (HEAD^1 for a merged pull request); when that commit is
+      # not in the two fetched, turbo runs every task.
       - name: Resolve --affected base (pull requests)
         if: github.event_name == 'pull_request'
-        run: echo "TURBO_SCM_BASE=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_ENV"
+        run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4 # reads packageManager from package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      # Turbo's local cache, per shard. Runs on main save it; pull requests only restore
-      # it, so a task whose inputs match main's (most dependency builds) is replayed
+      # Turbo's local cache, per shard. Runs on main (pushes and the full runs) save it;
+      # pull requests only restore it, so a task whose inputs match main's (most dependency builds) is replayed
       # instead of run, and pull requests cannot evict main's entries.
       - name: Restore Turbo cache
         uses: actions/cache/restore@v4
@@ -87,24 +98,24 @@ jobs:
         run: pnpm run lint:root
       - name: Lint affected packages
         if: matrix.root
-        run: pnpm exec turbo run lint --affected --only --concurrency=4
+        run: pnpm exec turbo run lint $AFFECTED --only --concurrency=4
       - name: Build and typecheck
-        run: pnpm exec turbo run build typecheck --affected ${{ matrix.filter }} --concurrency=4
+        run: pnpm exec turbo run build typecheck $AFFECTED ${{ matrix.filter }} --concurrency=4
       # Vitest starts one worker per core, so more than two suites at once oversubscribes
       # the four-core runner.
       - name: Test
         run: >-
           pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
-          --affected ${{ matrix.filter }} --concurrency=2
+          $AFFECTED ${{ matrix.filter }} --concurrency=2
       # Turbo never evicts, so drop entries older than a week before saving; a still-valid
       # one is rebuilt and saved again by the next run that needs it.
       - name: Prune Turbo cache
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name != 'pull_request'
         run: |
           mkdir -p .turbo/cache
           find .turbo/cache -type f -mtime +7 -delete
       - name: Save Turbo cache
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
         with:
           path: .turbo/cache
@@ -124,21 +135,49 @@ jobs:
   suite-native:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+      AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Resolve --affected base (pull requests)
+        if: github.event_name == 'pull_request'
+        run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The native export depends only on the Suite and the packages it builds from. When
+      # none of them changed, the remaining steps are skipped and the job passes.
+      - name: Check whether the Suite is affected
+        id: suite
+        run: |
+          pnpm exec turbo run build $AFFECTED --filter=@jeswr/app-suite --dry=json > "$RUNNER_TEMP/suite-plan.json"
+          count=$(node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");console.log(JSON.parse(t.slice(t.indexOf("{"))).packages.length)' "$RUNNER_TEMP/suite-plan.json")
+          echo "affected=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # The `suite` shard builds the same dependencies, so its cache serves this job too.
+      - name: Restore Turbo cache
+        if: steps.suite.outputs.affected == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .turbo/cache
+          key: turbo-suite-${{ github.sha }}
+          restore-keys: turbo-suite-
       - name: Build Suite workspace dependencies
+        if: steps.suite.outputs.affected == 'true'
         run: pnpm exec turbo run build --filter='@jeswr/app-suite^...'
       - name: Export native Suite (manifest and per-page CSP)
+        if: steps.suite.outputs.affected == 'true'
         run: pnpm --filter @jeswr/app-suite build:native
       - name: Scan fixtures, verify CSP, report bundle size (40 MB maximum)
+        if: steps.suite.outputs.affected == 'true'
         run: pnpm --filter @jeswr/app-suite check:native
       - name: Install Chromium for native export browser tests
+        if: steps.suite.outputs.affected == 'true'
         working-directory: apps/suite
         run: |
           # The runner image already carries Chromium's system libraries. If the
@@ -146,4 +185,5 @@ jobs:
           timeout 600 pnpm exec playwright install --with-deps chromium \
             || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
       - name: Exercise native export routing under the final CSP
+        if: steps.suite.outputs.affected == 'true'
         run: pnpm --filter @jeswr/app-suite test:native-browser
