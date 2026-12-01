@@ -993,7 +993,8 @@ describe("Pod client credentials", () => {
   });
 });
 
-describe("CLI import", () => {
+// CLI imports spawn real stores; 5 s is too tight on a loaded CI runner.
+describe("CLI import", { timeout: 30_000 }, () => {
   it("reports missing Twitch callbackPort as a configuration error before opening the browser", async () => {
     const path = await configPath();
     await writeFile(
