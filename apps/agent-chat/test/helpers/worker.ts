@@ -29,7 +29,9 @@ export function bundledWorker(module: string): ClientEndpoint {
     `
       const { parentPort, workerData } = require("node:worker_threads");
       globalThis.self = {
-        addEventListener: (_type, receive) => parentPort.on("message", (data) => receive({ data })),
+        addEventListener: (type, receive) => {
+          if (type === "message") parentPort.on("message", (data) => receive({ data }));
+        },
         postMessage: (message) => parentPort.postMessage(message),
       };
       import(workerData).catch((error) => { throw error; });
