@@ -2,6 +2,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
@@ -115,6 +118,39 @@ export interface ItemTerms {
   readonly recipientMustBe?: { readonly task: string; readonly label: string };
 }
 
+/**
+ * One real admission of a content statement: the task and purpose it was admitted for, and the
+ * subject its source was checked against when the statement names none.
+ */
+export interface ContentAdmissionScope {
+  readonly task: Iri;
+  readonly purpose?: Iri;
+  readonly sourceSubject?: Iri;
+}
+
+/**
+ * Every admission scope recorded for a content statement. The earlier single-scope shape
+ * reads as one scope with the fact's admitted purpose; facts saved before content admission
+ * was recorded fall back to the delivery that admitted them. A recorded `*` task is never a
+ * scope.
+ */
+export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionScope[] {
+  const admission = fact.contentAdmission;
+  if (admission?.scopes) return admission.scopes;
+  const purpose = fact.admittedPurpose ? { purpose: fact.admittedPurpose } : {};
+  if (admission?.task !== undefined)
+    return admission.task === "*"
+      ? []
+      : [
+          {
+            task: admission.task,
+            ...purpose,
+            ...(admission.sourceSubject ? { sourceSubject: admission.sourceSubject } : {}),
+          },
+        ];
+  return fact.admittingDelivery ? [{ task: fact.admittingDelivery.task, ...purpose }] : [];
+}
+
 /** A fact the inbound gate admitted, with its labels (shared with the outbound gate). */
 export interface AdmittedFact {
   /** Local correlation with a host's final receipt, when supplied by the incoming binding. */
@@ -141,6 +177,16 @@ export interface AdmittedFact {
   readonly terms?: ItemTerms;
   readonly identifiers?: readonly string[];
   readonly admittedPurpose?: string;
+  /**
+   * Admission scopes needed to recheck a relayed content statement (UNS-1). `task` and
+   * `sourceSubject` without `scopes` is the single-scope shape saved before scopes were kept;
+   * read it with `contentScopesOf`.
+   */
+  readonly contentAdmission?: {
+    readonly scopes?: readonly ContentAdmissionScope[];
+    readonly task?: Iri;
+    readonly sourceSubject?: Iri;
+  };
   readonly dataUseGrant?: import("@jeswr/solid-odrl").OdrlPolicy;
   readonly statement?: import("../core/types.js").JsonObject;
 }

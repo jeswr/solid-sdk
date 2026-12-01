@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40) -->
 # Accountability and redress
 
 Draft 0.6, 15 November 2026. Layer 7 of the paper's seven gaps.
@@ -82,10 +83,13 @@ follow one point of its record, up to a later point. A **point** is a sequence n
 the chain digest of the entry at that number. The first point is the **anchor** and the last
 is the **terminal**. The party whose record it is, is the **subject**.
 
-A range counts only when it is **witnessed**: the other party to the exchange has signed a
-receipt for the anchor and a receipt for the terminal. A receipt names the subject and the
-point, and the terminal's receipt also names the anchor it closes. A receipt that the
-subject signed for its own record is not a witness's receipt. A range that starts at the
+A range counts only when it is **witnessed**. In an exchange, the other party signs a receipt
+for the anchor and a receipt for the terminal. The reference forum can also accept a requested
+terminal from an independent witness whose actor key the forum has pinned. For that response,
+the claimant or the independent witness can sign the anchor receipt. A receipt names the
+subject and the point, and the terminal's receipt also names the anchor it closes. A verifier
+MUST refuse a receipt signed for the subject by anyone acting for the subject's own party,
+including when a claimant names its own party as respondent. A range that starts at the
 beginning of the record has no anchor receipt and needs only the terminal's.
 
 Each entry is sealed together with the digest of the statement of what the agent runs
@@ -104,12 +108,20 @@ is accepted only while nothing is in force.
   to it, at or before the time in the receipt. It carries no signature of the subject, so it
   is only as good as the witness: when the witness is a party to a dispute, its receipt is
   that party's claim, and a verifier MUST NOT find fault on the subject for failing to
-  produce a range ending at a point that only that party's receipt attests. When the receipt carries a statement digest, the digest is the subject's own
-  claim about what was in force at the point. The witness has not checked it and cannot. A
-  verifier MUST NOT treat a receipt as the witness's opinion of the subject's software, or
-  of any entry.
-- **AC-11. What a witnessed range shows.** When both receipts verify and the entries chain
-  from the anchor to the terminal, a verifier MAY conclude that:
+  produce a range ending at a point that only that party's receipt attests. This applies when
+  the answer omits that point, arrives late, or never arrives. The reference forum leaves fault
+  unsettled and identifies the requested sequence and hash. A receipt from a pinned independent
+  witness can support a finding for a missing response. When a receipt carries a statement
+  digest, the digest is the subject's own claim about what was in force at the point. The witness
+  has not checked it and cannot. A verifier MUST NOT treat a receipt as the witness's opinion of
+  the subject's software, or of any entry.
+- **AC-11. What a witnessed range shows.** The anchor MUST precede the terminal. The verifier
+  MUST refuse the range and leave fault unsettled if the anchor fails that check or if the
+  evidence gives different verified receipts for the same sequence of the same subject's
+  record, including receipts naming different chain digests. Repeating the same signed receipt
+  is allowed.
+  When the receipts verify and the entries chain from the anchor to the terminal, a verifier
+  MAY conclude that:
   1. the entries shown are the entries the subject's record held between the two points
      when the terminal was witnessed, in that order, with none changed, added or removed
      since;
@@ -133,7 +145,12 @@ is accepted only while nothing is in force.
   MUST NOT conclude that no statement was in force at the anchor. A subject that had
   already brought a statement into force can obtain a receipt without the digest. A verifier
   that needs to rule this out MUST require the digest in the anchor receipt, or MUST refuse
-  a range in which an entry after the anchor names no statement.
+  a range in which an entry after the anchor names no statement. For verified ranges in a
+  signed decision, the reference forum reports the actor and party and the sequence, chain
+  digest and implementation statement digest at the anchor, first entry, terminal and any
+  record entries cited by the decision. A `null` statement digest means the range established
+  no digest at that point. The first entry shows whether the disclosed range starts with entries
+  that name no statement, even when a later activation supplies one.
 - **AC-14. Activation entries in a range.** Chain verification checks the form of an
   activation entry: that it is sealed with the statement it brings into force, and that it is
   not labelled as written by the core. That check does not show that the statement was signed. A verifier
@@ -148,7 +165,8 @@ is accepted only while nothing is in force.
   well, or its ranges that contain activation entries fail. A verified activation shows that
   a key pinned for the subject signed a statement with that digest, identifier and issuer. It
   does not show which component wrote the entry, or that the signed statement describes what
-  the agent actually ran.
+  the agent actually ran. The reference forum also requires every entry proof to use a key
+  pinned for the segment's actor and party.
 - **AC-15. Activation entries are shown.** A subject that shows a range MUST show every
   activation entry in it in full, and MAY withhold the content of other entries that the
   case does not concern, leaving their seals. A range therefore shows each point between the

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 /**
  * Brief 32 §3: the record audit. It reads an agent's own hash-chained record and judges
  * every action the outbound gate released against the mandate in force when it was
@@ -8,8 +9,8 @@
  *
  * - A released action is a `gate-decision` entry from the outbound gate with outcome `go`.
  *   Its action is the last `authorisation-decision` recorded since the previous outbound
- *   `gate-decision`. A `go` with no such entry (a reply inside an agreed exchange) is
- *   `unjudged`: reported, not judged.
+ *   `gate-decision` or `message-release-aborted`. A `go` with no such entry (a reply inside
+ *   an agreed exchange) is `unjudged`: reported, not judged.
  * - Inside: the recomputed outcome is `permit`, or it is `approval-required` and the
  *   recorded decision names an approval, recorded in the same chain, for that exact action
  *   digest. Outside: anything else.
@@ -94,6 +95,14 @@ export async function auditReleases(
     if (record.type === "approval-consumed" && typeof record.id === "string") spent.add(record.id);
     if (record.type === "authorisation-decision") pending = entry;
     if (record.type === "message-out") message = entry;
+    if (record.type === "message-release-aborted") {
+      // A release refused after its write-ahead record released nothing: its decision and
+      // checks never reach a gate `go`, so they must not judge a later release.
+      pending = undefined;
+      message = undefined;
+      checks = [];
+      continue;
+    }
     if (record.type === "gate-check" && record.gate === "outbound-gate")
       checks.push(`${String(record.check)}:${String(record.verdict)}`);
     if (record.type !== "gate-decision" || record.gate !== "outbound-gate") continue;

@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import type { Authorize } from "../src/engine/engine.js";
 import type { ChatMessage } from "../src/engine/types.js";
-import { confirmDemo, send } from "./browser.ts";
+import { confirmDemo, openBackgroundPage, send } from "./browser.ts";
 
 for (const expired of [true, false]) {
   test(`reconciles saved purchase cards against restored pending requests (expired=${expired})`, async ({
@@ -104,11 +104,21 @@ test("a secondary tab preserves the writer's waiting cards and can approve after
   await send(page, "buy socks");
   const approve = page.getByRole("button", { name: "Approve once", exact: true });
   await expect(approve).toBeVisible();
+  const waiting = page.locator("button.stub").filter({ hasText: /^Waiting for you:/ });
+  const summary = (await waiting.innerText()).replace(/^Waiting for you:\s*/, "");
 
-  const secondary = await context.newPage();
+  const secondary = await openBackgroundPage(context);
   await secondary.goto("/?demo=1");
   await expect(secondary.getByText(/Errand is open in another tab/)).toBeVisible();
-  await expect(secondary.getByRole("button", { name: /^Waiting for you:/ })).toBeVisible();
+  const savedApproval = secondary.getByRole("button", { name: summary, exact: true });
+  await expect(savedApproval).toBeVisible();
+  await expect(savedApproval).toBeDisabled();
+  await expect(
+    secondary
+      .locator(".msg")
+      .filter({ has: savedApproval })
+      .getByText(/Shown from saved history/),
+  ).toBeVisible();
   await expect(secondary.locator(".progress .steps .asked")).toHaveCount(1);
   await expect(secondary.locator(".progress .steps .stopped")).toHaveCount(0);
   await expect(secondary.getByRole("button", { name: /^Expired:/ })).toHaveCount(0);
@@ -205,7 +215,13 @@ for (const outcome of ["restore", "expired", "expire", "approve", "deny", "stop"
         const legacyProgress = chats.flatMap(({ messages }) =>
           messages.filter((message) => message.type === "progress" && !message.requestId),
         );
-        await storage.saveChat?.(deviceKid, { ...saved, chats, activeChat: "other-chat" });
+        const owner = await storage.acquireOwnership();
+        await storage.saveChat?.(
+          deviceKid,
+          { ...saved, chats, activeChat: "other-chat" },
+          undefined,
+          owner,
+        );
         if (outcome === "expired") at += 24 * 60 * 60 * 1000;
         session = new Session(options);
         await session.engine.ready;

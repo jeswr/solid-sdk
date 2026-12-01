@@ -30,6 +30,8 @@ import {
   IDP,
   INDEX,
   issuerTerms,
+  LEDGER_GENESIS,
+  type LedgerEntry,
   LenderPrequalHandler,
   MODEL_MONTHLY,
   MORTGAGE_CONTENT,
@@ -62,14 +64,29 @@ import {
 import {
   CompactSign,
   calculateJwkThumbprint,
+  compactVerify,
   decodeJwt,
+  decodeProtectedHeader,
   exportJWK,
   generateKeyPair,
+  importJWK,
   type JWK,
 } from "jose";
 import { AGENT_NAME, PRINCIPAL } from "../presentation.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
-import { type EngineSnapshot, runtimeCursor } from "./persist.js";
+import {
+  type EngineSnapshot,
+  ledgerCommitment,
+  PAYMENT_TRANSFER,
+  paymentTransfers,
+  type RuntimeCursor,
+  runtimeCursor,
+  type SettledPurchase,
+  UnsignedLedgerError,
+  verifyStoreKeys,
+} from "./persist.js";
+import { displayableReceipt, sameReceipt } from "./receipt-match.js";
+import type { PurchaseReceipt } from "./tools.js";
 
 export interface Store {
   readonly id: string;
@@ -300,6 +317,11 @@ const cast = [
   },
 ];
 const accounts = stores.map(({ account }) => account);
+export const isMerchant = (id: string) => stores.some((store) => store.id === id);
+/** Fictional store parties, including Stride's website publisher, keep signing keys in memory only. */
+export const hasSessionKeys = (id: string) => isMerchant(id) || id === PAGE_PUBLISHER;
+type MerchantKeys = { actorKey: SigningKey; ownerKey: SigningKey };
+export type MerchantSessionKeys = Map<string, MerchantKeys>;
 
 type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 type Context = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[0];
@@ -427,11 +449,23 @@ export function newUrn(): string {
   return `urn:uuid:${crypto.randomUUID()}`;
 }
 
+export class PaymentHistoryError extends Error {
+  constructor(cause: unknown) {
+    super("The saved payment history could not be verified. No payment was made.", { cause });
+  }
+}
+
 export async function createWorld(
   principal: PrincipalSigner,
   recorder: TraceRecorder,
   now: () => Date,
   saved?: EngineSnapshot,
+  merchantKeys: MerchantSessionKeys = new Map(),
+  history?: {
+    ledger(runtime: string): Promise<readonly LedgerEntry[]>;
+    payments?(): Promise<readonly unknown[]>;
+    checkShopperStop?(cursor: RuntimeCursor): Promise<void>;
+  },
 ) {
   if (principal.publicKey.d !== undefined)
     throw new TypeError("The host requires a public principal key");
@@ -446,17 +480,54 @@ export async function createWorld(
   };
   if (saved && Object.keys(saved.runtimes).length !== cast.length)
     throw new Error("Incomplete runtime checkpoint");
+  if (
+    saved &&
+    cast.every(({ id }) => saved.runtimes[id] && saved.runtimes[id].ledgerHeadSeal === undefined)
+  )
+    throw new UnsignedLedgerError();
+  const ledgerCommit =
+    saved &&
+    ledgerCommitment(
+      Object.entries(saved.runtimes).map(([id, { ledgerFrom, entries }]) => [
+        id,
+        ledgerFrom ?? 1,
+        entries.at(-1) ?? LEDGER_GENESIS,
+      ]),
+    );
+  const cursorFor = (id: string) =>
+    runtimeCursor(saved?.runtimes[id], {
+      runtime: id,
+      principal: principalJwk,
+      ledgerCommit,
+      ...(id === SAM ? { receiptIssuer: PROVIDER } : {}),
+    });
+  const shopperCursor = saved && (await cursorFor(SAM));
+  if (shopperCursor) await history?.checkShopperStop?.(shopperCursor);
   const people = await Promise.all(
     cast.map(async (party) => {
       const checkpoint = saved?.runtimes[party.id];
-      if (saved && (!checkpoint || !!checkpoint.ownerKey !== (party.id !== SAM)))
+      const merchant = hasSessionKeys(party.id);
+      if (
+        saved &&
+        (!checkpoint ||
+          (merchant
+            ? !!checkpoint.actorKey !== !!checkpoint.ownerKey
+            : !checkpoint.actorKey || !!checkpoint.ownerKey !== (party.id !== SAM)))
+      )
         throw new Error("Missing runtime or counterparty key");
+      const cursor = (party.id === SAM && shopperCursor) || (await cursorFor(party.id));
+      if (checkpoint) cursor.restoreLedgerState(checkpoint.mandate);
+      const cached = merchant ? merchantKeys.get(party.id) : undefined;
+      const actorKey = checkpoint?.actorKey ?? cached?.actorKey ?? (await newKey());
+      const ownerKey =
+        checkpoint?.ownerKey ?? cached?.ownerKey ?? (party.id === SAM ? undefined : await newKey());
+      if (merchant && ownerKey) merchantKeys.set(party.id, { actorKey, ownerKey });
       return {
         ...party,
         checkpoint,
-        cursor: await runtimeCursor(checkpoint),
-        actorKey: checkpoint?.actorKey ?? (await newKey()),
-        ownerKey: checkpoint?.ownerKey ?? (party.id === SAM ? undefined : await newKey()),
+        cursor,
+        actorKey,
+        ownerKey,
       };
     }),
   );
@@ -467,6 +538,33 @@ export async function createWorld(
       ...(ownerKey ? [{ ...publicKey(ownerKey), role: "party" as const, subject: id }] : []),
     ]),
   ];
+  // A parked purchase (a trust question or a payment approval) holds messages the store
+  // signed before the reload. Keep that store's earlier public keys only when this device's
+  // principal sealed them for this checkout.
+  const purchase = saved?.purchase;
+  const merchant =
+    purchase && people.find(({ id }) => id === productById(purchase.productId).store);
+  const carried =
+    purchase &&
+    merchant &&
+    isMerchant(merchant.id) &&
+    (await verifyStoreKeys(purchase.storeKeys, principalJwk, {
+      store: merchant.id,
+      checkout: purchase.checkout,
+    }));
+  if (merchant && carried) {
+    const { actor, source } = carried;
+    if (actor.kid !== merchant.actorKey.kid)
+      keys.push({
+        ...actor,
+        alg: "EdDSA",
+        role: "actor",
+        subject: merchant.actor,
+        party: merchant.id,
+      });
+    if (source.kid !== merchant.ownerKey?.kid)
+      keys.push({ ...source, alg: "EdDSA", role: "party", subject: merchant.id });
+  }
 
   const retailRoot: TrustResolverOptions["root"] = {
     id: "urn:errand:retail-root",
@@ -680,25 +778,47 @@ export async function createWorld(
     : undefined;
   let currentMandate = savedShopperMandate;
   const settlement = new RdfOrderSuite();
-  const paymentLedger = new PaymentLedger();
-  paymentLedger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
-  for (const account of accounts) paymentLedger.createAccount(account);
   recorder.settlement(settlement);
-  for (const row of saved?.payments ?? []) {
-    const restored = paymentLedger.transfer(
-      row.from,
-      row.to,
-      row.amount,
-      row.currency,
-      row.onceKey,
-    );
-    if (
-      restored.digest !== row.digest ||
-      restored.sequence !== row.sequence ||
-      restored.previous !== row.previous
-    )
-      throw new Error("Invalid fictional payment ledger");
-  }
+
+  const providerCursor = people.find(({ id }) => id === PROVIDER)?.cursor;
+  if (!providerCursor) throw new Error("Missing payment provider");
+  let paymentLedger: PaymentLedger | undefined;
+  const restorePaymentLedger = async () => {
+    if (paymentLedger) return paymentLedger;
+    const ledger = new PaymentLedger();
+    ledger.createAccount(PAYER_ACCOUNT, { USD: "1000000.00" });
+    for (const account of accounts) ledger.createAccount(account);
+    const tip = providerCursor.paymentTip;
+    if (tip) {
+      // IndexedDB keeps the transfer journal beside the audit ledger. Its sealed tip
+      // authenticates the replay, without reading old audit rows to settle a new order.
+      const rows =
+        providerCursor.hasBoundary && history?.payments
+          ? ((await history.payments()) as PaymentLedger["entries"])
+          : paymentTransfers(
+              providerCursor.hasBoundary
+                ? ((await history?.ledger(PROVIDER)) ?? [])
+                : providerCursor.ledger.entries(),
+            );
+      if (rows.length !== tip.sequence) throw new Error("Invalid fictional payment ledger");
+      let last: PaymentLedger["entries"][number] | undefined;
+      for (const row of [...rows].sort((left, right) => left.sequence - right.sequence)) {
+        last = ledger.transfer(row.from, row.to, row.amount, row.currency, row.onceKey);
+        if (last.sequence !== row.sequence || last.digest !== row.digest)
+          throw new Error("Invalid fictional payment ledger");
+      }
+      if (last?.digest !== tip.digest) throw new Error("Invalid fictional payment ledger");
+    }
+    paymentLedger = ledger;
+    return ledger;
+  };
+  const checkPaymentLedger = async () => {
+    try {
+      await restorePaymentLedger();
+    } catch (cause) {
+      throw new PaymentHistoryError(cause);
+    }
+  };
   const orders = new Map<string, Awaited<ReturnType<AgentRuntime["receivedPaymentOrder"]>>>();
   const receipts = new Map<string, Awaited<ReturnType<RdfOrderSuite["settle"]>>>();
 
@@ -708,12 +828,15 @@ export async function createWorld(
     async execute(key, params) {
       const order = orders.get(key);
       if (!order || params.message !== key) throw new Error("No admitted order for this effect");
+      const ledger = await restorePaymentLedger();
+      const at = now().toISOString();
       const receipt = await settlement.settle(order.objects, {
         party: PROVIDER,
         payerAccount: PAYER_ACCOUNT,
-        ledger: paymentLedger,
-        now: now().toISOString(),
+        ledger,
+        now: at,
       });
+      providerCursor.ledger.append({ type: PAYMENT_TRANSFER, transfer: ledger.entries.at(-1) }, at);
       receipts.set(key, receipt);
       return { conclusion: "completed", observed: { status: "settled" } };
     },
@@ -834,16 +957,22 @@ export async function createWorld(
             })),
           ],
         });
+        const rotated =
+          checkpoint &&
+          hasSessionKeys(id) &&
+          ownerKey &&
+          decodeProtectedHeader(checkpoint.mandate).kid !== ownerKey.kid;
+        const renewedMandate = rotated && decodeJwt<OwnerMandate>(checkpoint.mandate);
         const mandateJws =
-          checkpoint?.mandate ??
+          (!rotated ? checkpoint?.mandate : undefined) ??
           (ownerKey
             ? await signMandate(
                 ownerKey,
                 mandateOf("errand-counterparty", [...(counterpartyRules.get(id) ?? [])])({
                   owner: id,
                   actor,
-                  validFrom,
-                  validUntil,
+                  validFrom: renewedMandate ? renewedMandate.validFrom : validFrom,
+                  validUntil: renewedMandate ? renewedMandate.validUntil : validUntil,
                 }),
               )
             : undefined);
@@ -859,15 +988,11 @@ export async function createWorld(
           issuedAt: validFrom,
         };
         const representationJws =
-          checkpoint?.representation ??
+          (!rotated ? checkpoint?.representation : undefined) ??
           (ownerKey
             ? await localSign(ownerKey, "awp-representation+jws", representation)
             : undefined);
-        const savedGrant = checkpoint
-          ? cursor.ledger
-              .entries()
-              .findLast(({ record }) => record.type === "grant" && record.kind === "owner-mandate")
-          : undefined;
+        const savedGrant = checkpoint ? cursor.mandateGrant : undefined;
         if (
           checkpoint &&
           id === SAM &&
@@ -979,7 +1104,6 @@ export async function createWorld(
             : {}),
         };
         const runtime = await cursor.createRuntime({
-          savedGrant,
           identity: { actor, party: id },
           actorKeys: [actorKey],
           trust,
@@ -1006,26 +1130,12 @@ export async function createWorld(
           newId: newUrn,
           effects: effects.get(id) ?? [],
         });
-        const { revoked } = runtime.mandateStatus();
-        const revocation =
-          savedGrant &&
-          cursor.ledger
-            .entries()
-            .findLast(
-              ({ record }) =>
-                record.type === "mandate-revoked" &&
-                record.producer !== "core" &&
-                record.mandate === savedGrant.record.id &&
-                record.digest === savedGrant.record.digest,
-            );
-        if (revoked !== !!revocation)
-          throw new Error("The saved mandate revocation does not match the ledger");
-        let digest = runtime.activeMandateDigest();
-        if (revocation && mandateJws) {
-          const mandate = decodeJwt<OwnerMandate>(mandateJws);
-          if (revocation.record.version === mandate.version) digest = digestOf(mandate);
-          if (id === SAM) currentMandate = undefined;
-        }
+        const { loaded, revoked } = runtime.mandateStatus();
+        const digest =
+          loaded && revoked && mandateJws
+            ? digestOf(decodeJwt(mandateJws))
+            : runtime.activeMandateDigest();
+        if (revoked && id === SAM) currentMandate = undefined;
         if (
           ((ownerKey || mandateJws) && !digest) ||
           (checkpoint && digest !== savedGrant?.record.digest)
@@ -1047,7 +1157,8 @@ export async function createWorld(
   async function settleOrder(message: string, conversation: string) {
     const { runtime, sourceKey } = party(PROVIDER);
     const order = await runtime.receivedPaymentOrder(message);
-    if (!sourceKey) throw new Error("The admitted payment cannot be addressed");
+    const orderRef = order.facts.invoice;
+    if (!sourceKey || !orderRef) throw new Error("The admitted payment cannot be addressed");
     orders.set(message, order);
     try {
       const result = await runtime.runTask({
@@ -1090,7 +1201,7 @@ export async function createWorld(
         },
         evidence: [proof],
       });
-      return { reply, receiptJws: proof.value };
+      return { reply, orderRef, receiptJws: proof.value };
     } finally {
       orders.delete(message);
       receipts.delete(message);
@@ -1098,6 +1209,107 @@ export async function createWorld(
   }
 
   const shopper = party(SAM).runtime;
+  /**
+   * The provider's signed receipt fixes the order, store and total. The matching shopper
+   * ledger records fix the agreement and item. The Activity archive uses those same checks.
+   */
+  async function verifyReceipts(
+    candidates: readonly { orderRef: string; receiptJws: string }[],
+    archived = false,
+  ) {
+    const cursor = party(SAM).cursor;
+    const entries = archived && cursor.hasBoundary ? await history?.ledger(SAM) : undefined;
+    const { proofs, receipts, agreements } = cursor.receiptEvidence(entries);
+    const { publicJwk, kid, alg } = source(PROVIDER);
+    const key = await importJWK(publicJwk, alg);
+    const verify = async ({ orderRef, receiptJws }: (typeof candidates)[number]) => {
+      if (typeof receiptJws !== "string" || !proofs.has(digestContent(receiptJws))) return;
+      const { protectedHeader } = await compactVerify(receiptJws, key, { algorithms: [alg] });
+      const { issuer, subject, claimType, payment } = decodeJwt<{
+        claimType?: string;
+        payment?: {
+          id: string;
+          ledgerReference: string;
+          paymentAbout?: { id: string; paymentObject: string };
+          paymentRecipient: string;
+          price: string;
+          priceCurrency: string;
+          settles?: string;
+        };
+      }>(receiptJws);
+      const row = payment && receipts.get(payment.id);
+      const terms = row && agreements.get(row.agreement);
+      const store = stores.find(({ id }) => id === payment?.paymentRecipient);
+      if (
+        protectedHeader.kid !== kid ||
+        protectedHeader.typ !== "awp-statement+jws" ||
+        issuer !== PROVIDER ||
+        subject !== SAM ||
+        claimType !== "payment-receipt" ||
+        !row ||
+        !terms ||
+        !store ||
+        payment.ledgerReference !== row.ledgerReference ||
+        payment.settles !== row.agreement ||
+        payment.paymentAbout?.id !== row.order ||
+        payment.paymentAbout?.paymentObject !== orderRef ||
+        terms.invoice !== orderRef ||
+        terms.payee !== store.id ||
+        terms.currency !== payment.priceCurrency
+      )
+        return;
+      const total = money(payment.price, payment.priceCurrency);
+      if (money(terms.amount, terms.currency).minor !== total.minor) return;
+      const fees = feesFor(storeById(store.id));
+      const items = [
+        {
+          name: terms.service,
+          price: { minor: total.minor - fees.minor, currency: total.currency },
+        },
+        ...(fees.minor ? [{ name: "Delivery", price: fees }] : []),
+      ];
+      const receipt: PurchaseReceipt = {
+        orderRef,
+        store: store.name,
+        storeId: store.id,
+        items,
+        total: { currency: total.currency, minor: total.minor },
+      };
+      return { receipt, receiptJws, agreement: row.agreement };
+    };
+    return Promise.all(
+      candidates.map(async (candidate) => {
+        try {
+          return await verify(candidate);
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+  }
+
+  async function restoreReceipts(purchases: readonly SettledPurchase[]) {
+    const candidates = purchases.filter(
+      (purchase) =>
+        typeof purchase?.at === "string" &&
+        displayableReceipt(purchase.receipt) &&
+        typeof purchase.receipt.storeId === "string",
+    );
+    const verified = await verifyReceipts(
+      candidates.map(({ receipt, receiptJws }) => ({
+        orderRef: receipt.orderRef,
+        receiptJws,
+      })),
+    );
+    return candidates.map(
+      ({ savedHistory: _saved, agreement: _agreement, consent: _consent, ...purchase }, index) => {
+        const proof = verified[index];
+        return proof && sameReceipt(proof.receipt, purchase.receipt)
+          ? { ...purchase, ...proof, restored: true }
+          : { ...purchase, restored: true, savedHistory: true };
+      },
+    );
+  }
   async function prepareIndex() {
     await party(INDEX.party).runtime.admitStatements(productRecords, {
       task: PURPOSE,
@@ -1197,6 +1409,7 @@ export async function createWorld(
   const shopperMandateJws = party(SAM).mandateJws;
   return {
     party,
+    checkPaymentLedger,
     settleOrder,
     prepareIndex,
     publishPage,
@@ -1205,11 +1418,17 @@ export async function createWorld(
     requested: (conversation: string) => requested.get(conversation) ?? [],
     returnedProducts: () => productSearchHandler.returned.splice(0),
     shopper,
+    restoreReceipts,
+    verifyReceipts,
+    /** Whether a key named for a store party is not that store's current session key. */
+    staleSessionKey: (id: string, kid: string) =>
+      hasSessionKeys(id) && runtimes.get(id)?.actorKey.kid !== kid,
     initialMandate: savedShopperMandate ?? freshMandate,
     shopperMandateJws,
     shopperRepresentationJws: party(SAM).representationJws,
     shopperState: party(SAM).cursor.state,
-    paymentLedger,
+    checkpointPayments: () =>
+      providerCursor.hasBoundary ? [] : paymentTransfers(providerCursor.ledger.entries()),
     checkpoints: runtimes,
     representationDraft,
     setMandateVersion: (mandate: OwnerMandate) => {
