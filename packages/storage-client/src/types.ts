@@ -241,11 +241,17 @@ export interface StorageClient {
     url: string,
     opts?: { ifMatch?: string; recursive?: boolean; signal?: AbortSignal },
   ): Promise<void>;
-  metadata(url: string): Promise<Metadata>;
+  /** Abort rejects with a non-retryable `network` StorageError whose `cause` is the abort reason. */
+  metadata(url: string, opts?: { signal?: AbortSignal }): Promise<Metadata>;
+  /**
+   * Read-modify-write of the metadata document. The signal is checked before, and passed to,
+   * every request of the flow; an abort before the PATCH rejects without writing. Once the
+   * PATCH has committed the call resolves (only the best-effort etag follow-up is skipped).
+   */
   setMetadata(
     url: string,
     ops: readonly MetadataOp[],
-    opts: { ifMatch: string },
+    opts: { ifMatch: string; signal?: AbortSignal },
   ): Promise<{ etag: string | null }>;
 
   /** Path helpers that respect the backend's containment model. LWS: `up` link (HEAD if unknown); Solid: path arithmetic. */

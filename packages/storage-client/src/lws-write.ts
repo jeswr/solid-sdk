@@ -582,12 +582,16 @@ export function lwsWrites(
           href: new URL(op.href).href,
         };
       });
-      const meta = await metadata(source);
+      const meta = await metadata(source, opts.signal);
       const dest = target("PATCH", meta.url);
       checkEtag("PATCH", dest, meta.etag, opts.ifMatch);
       const patch = metadataPatch(meta, normalised);
       if (patch.length === 0) return { etag: meta.etag };
-      return { etag: (await result(dest, await patchJson(dest, patch, opts.ifMatch))).etag };
+      return {
+        etag: (
+          await result(dest, await patchJson(dest, patch, opts.ifMatch, opts.signal), opts.signal)
+        ).etag,
+      };
     },
     async move(url, destination, opts = {}) {
       const source = target("MOVE", url);

@@ -332,7 +332,7 @@ export function createLwsBackend(options: LwsBackendOptions): StorageClient {
         opts.signal,
       );
     },
-    metadata,
+    metadata: (url, opts = {}) => metadata(url, opts.signal),
     async parentOf(url, opts = {}) {
       const target = scoped(root, "HEAD", url);
       throwIfAborted("HEAD", target, opts.signal);
