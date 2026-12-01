@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import {
@@ -6,10 +7,15 @@ import {
   authorizationGrantSchema,
   FictionalAuthorizationServer,
 } from "../src/mechanisms/authorization-server.js";
+import { signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { alternativeWireId } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
 import { mandateOf } from "../src/scenarios/common.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 
 async function setup() {
@@ -66,6 +72,9 @@ async function setup() {
   return {
     server,
     issuer,
+    owner,
+    actor,
+    mandate,
     grant,
     input,
     advance: () => {
@@ -73,6 +82,42 @@ async function setup() {
     },
   };
 }
+
+it("keeps the authorization-server grant when reload receives an owner-signed mandate", async () => {
+  const f = await setup();
+  const source = await signMandate(f.owner, f.mandate);
+  const recorded: string[] = [];
+  const rt = await AgentRuntime.create({
+    identity: { actor: f.input.actor, party: f.input.party },
+    actorKeys: [f.actor],
+    trust: f.input.trust,
+    mandateJws: source,
+    accepted: [alternativeWireId("authority-authorization-server")],
+    handlers: [],
+    store: new MemoryStateStore(),
+    ledger: new MemoryLedger(),
+    now: () => new Date("2026-11-13T09:00:00.000Z"),
+    gates: {
+      authorizationGrant: {
+        load: (candidate) =>
+          f.server.verify(f.grant, { ...f.input, accepted: candidate === source }),
+        onGrantRecorded: (loaded) => recorded.push(loaded.digest),
+        check: async () => undefined,
+      },
+    },
+  });
+  const digest = rt.activeMandateDigest();
+  expect(digest).toBeDefined();
+  expect(recorded).toEqual([digest]);
+  const revised = await signMandate(f.owner, { ...f.mandate, version: 2 });
+  expect(await rt.reloadMandate(revised)).toEqual({
+    ok: false,
+    code: "authorization-grant-reload-unsupported",
+    reason: "authorization-server grants must be installed at startup",
+  });
+  expect(rt.activeMandateDigest()).toBe(digest);
+  expect(recorded).toEqual([digest]);
+});
 it("requires accepted issuer, principal, actor, key, audience, exact detail scopes and time", async () => {
   const f = await setup();
   const valid = await f.server.verify(f.grant, f.input);

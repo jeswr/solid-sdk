@@ -1,0 +1,156 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+import { vi } from "vitest";
+import type { ActionIntent } from "../../src/core/types.js";
+import { signPrincipalInstruction } from "../../src/mechanisms/statements.js";
+import { TrustStore } from "../../src/mechanisms/trust.js";
+import { CONFIG_ED25519, CONFIG_PUBLIC } from "../../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../../src/profile/vocabulary.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../../src/runtime/agent.js";
+import type { HandlerContext, OperationHandler } from "../../src/runtime/operations.js";
+import { Cast, craftSigned, mandateOf } from "../../src/scenarios/common.js";
+import { MemoryLedger } from "../../src/store/ledger.js";
+import { MemoryStateStore } from "../../src/store/state.js";
+import { TraceRecorder } from "../../src/trace/recorder.js";
+
+export function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Missing runtime controls fixture value");
+  return value;
+}
+
+export const operation = { id: "urn:op:fictional-catalogue", version: "0.1" };
+export const principal = {
+  name: "receiver",
+  actor: "urn:agent:receiver",
+  party: "urn:party:receiver",
+};
+export const sender = { name: "sender", actor: "urn:agent:sender", party: "urn:party:sender" };
+
+export async function controlsFixture(withApproval = false, autonomous = true) {
+  let time = Date.parse("2026-11-13T09:00:00.000Z");
+  const now = () => new Date(time);
+  const cast = new Cast(now);
+  const permission = {
+    id: "urn:rule:catalogue",
+    type: "permission" as const,
+    action: "use" as const,
+    target: operation.id,
+  };
+  const receiver = await cast.add(
+    principal,
+    mandateOf("receiver", autonomous ? [permission] : [], withApproval ? [permission] : []),
+    [operation.id],
+  );
+  const peer = await cast.add(sender, mandateOf("sender", [permission]), [operation.id]);
+  cast.introduce(principal.name, sender.name);
+
+  const intent = (ctx: HandlerContext): ActionIntent => ({
+    action: "use",
+    operation: operation.id,
+    target: operation.id,
+    recipient: ctx.peer.party,
+    conversation: ctx.conversation.id,
+    parameters: {},
+  });
+  const onInvoke = vi.fn((ctx: HandlerContext) => ({
+    type: "deliver" as const,
+    output: {},
+    intent: intent(ctx),
+  }));
+  const handler: OperationHandler = {
+    description: {
+      ...operation,
+      label: "Fictional catalogue",
+      pattern: "invoke",
+      access: "public",
+      roles: ["initiator", "responder"],
+      models: [],
+      effects: [],
+      outcomes: [],
+    },
+    requiresRepresentation: false,
+    intentForInvoke: intent,
+    onInvoke,
+  };
+  const ledger = new MemoryLedger();
+  const store = new MemoryStateStore();
+  const trace = new TraceRecorder();
+  const make = async (extra: Partial<AgentRuntimeOptions> = {}) =>
+    AgentRuntime.create({
+      identity: principal,
+      actorKeys: [receiver.actorKey],
+      mandateJws: receiver.mandateJws,
+      representationJws: receiver.representationJws,
+      accepted: [CONFIG_ED25519, CONFIG_PUBLIC],
+      trust: await TrustStore.load(cast.trust.get(principal.name)),
+      handlers: [handler],
+      core: { id: "urn:test:controls", version: "1", kind: "scripted" },
+      store,
+      ledger,
+      now,
+      trackHandOff: true,
+      gates: { sink: trace.sink("receiver") },
+      ...extra,
+    });
+
+  const start = (runtime: AgentRuntime) =>
+    runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
+    });
+  const message = (i: number, signed = true, basis = "public") => ({
+    id: `urn:msg:catalogue:${i}`,
+    conversation: `urn:conversation:catalogue:${i}`,
+    profile: PILOT_PROFILE,
+    configuration: signed ? CONFIG_ED25519 : CONFIG_PUBLIC,
+    kind: "invoke",
+    from: signed ? { actor: sender.actor, onBehalfOf: sender.party } : {},
+    to: { actor: principal.actor, party: principal.party },
+    createdAt: now().toISOString(),
+    expiresAt: new Date(time + 3600_000).toISOString(),
+    body: { operation, input: {}, basis: { kind: basis } },
+  });
+  const instruction = (
+    action: "stop" | "resume",
+    sequence: number,
+    key = receiver.ownerKey,
+    actor = principal.actor,
+  ) =>
+    signPrincipalInstruction(key, {
+      type: "PrincipalInstruction",
+      action,
+      sequence,
+      issuer: principal.party,
+      actor,
+      issuedAt: now().toISOString(),
+      validUntil: new Date(time + 3600_000).toISOString(),
+    });
+  return {
+    cast,
+    receiver,
+    peer,
+    now,
+    advance: (ms: number) => {
+      time += ms;
+    },
+    make,
+    start,
+    onInvoke,
+    handler,
+    ledger,
+    store,
+    trace,
+    message,
+    instruction,
+    signed: (i: number, basis?: string) => craftSigned(peer, message(i, true, basis)),
+    unsigned: (i: number) => ({
+      format: "awp-unsigned-json/0.1",
+      payload: JSON.stringify(message(i, false)),
+    }),
+  };
+}

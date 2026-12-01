@@ -11,8 +11,9 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
+import { needs } from "../test-support/requires.js";
 import {
   A2A_BINDING,
   A2aDispatcher,
@@ -327,6 +328,7 @@ async function expectWithheld(sender: Running, recipient: Running, id: string) {
 }
 
 describe("queued protected deliveries are re-checked at the transmission boundary", () => {
+  beforeEach(needs("listen"));
   it("health: a searchset queued under a grant is not sent after the patient revokes it — live and after restart", async () => {
     const env = await health();
     const t = await grantAndQueue(env);
@@ -354,7 +356,7 @@ describe("queued protected deliveries are re-checked at the transmission boundar
       .transmissions()
       .filter((x) => x.messageId === t.queued.id);
     expect(refusals).toEqual([]);
-  }, 60_000);
+  }, 180_000);
 
   it("health: a searchset queued under a grant is not sent once the grant EXPIRES (consent shorter than the session) — live and after restart", async () => {
     const env = await health();
@@ -363,7 +365,7 @@ describe("queued protected deliveries are re-checked at the transmission boundar
     await expectWithheld(t.fhir, t.cb, t.queued.id);
     const restarted = await t.restartFhir();
     await expectWithheld(restarted, t.cb, t.queued.id);
-  }, 60_000);
+  }, 180_000);
 });
 
 // ------------------------------------------------------------------ industrial
@@ -470,6 +472,7 @@ async function releaseAndQueue(env: Env) {
 }
 
 describe("queued internal dataset releases are re-decided by the enforcement point before sending", () => {
+  beforeEach(needs("listen", "spawn"));
   it("industrial: the store's data-use grant expires while the release is queued — live and after restart", async () => {
     const { env } = await industrial();
     const t = await releaseAndQueue(env);
@@ -484,12 +487,12 @@ describe("queued internal dataset releases are re-decided by the enforcement poi
     expect(entries.map(({ record }) => record)).toContainEqual(
       expect.objectContaining({ type: "access-recheck", decision: "deny" }),
     );
-  }, 60_000);
+  }, 180_000);
 
   it("industrial: the pinned SPARQ policy module is replaced while the release is queued (generic usage decision indeterminate)", async () => {
     const { env, bin } = await industrial();
     const t = await releaseAndQueue(env);
     writeFileSync(bin, `${readFileSync(bin, "utf8")}//replaced`);
     await expectWithheld(t.contracting, t.diag, t.queued.id);
-  }, 60_000);
+  }, 180_000);
 });

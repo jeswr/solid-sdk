@@ -71,8 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:d4144af7918534094c2e4c3454b2c7f1d19a186ee180f31ac34c603e2c52e805"
   },
   "standIns": [
     {
@@ -242,7 +243,7 @@
       "caption": "The traveller's traveller margin statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e2d24c82d240e88f26ac4bec74eb95bb7f222371e05f0cde6827618c561f16e7"
+        "sha-256:6afded911121c0c767a402941a78af802ce9c8937f979c88767512c660e0f45d"
       ]
     },
     {
@@ -538,7 +539,7 @@
       "caption": "The propose message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:81f0fc09932ec30773090c850575788d9e94f91f1ea35cf9d7758707926e33ff"
+        "sha-256:059a259e691a3b03a5d4a77747b52728505d4caafb4d9524c8bf351c92162ba3"
       ]
     },
     {
@@ -964,7 +965,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a575ae99a6e5a39575e9240f52e411334bfe720b15afabba00f87faff8f10076"
+        "sha-256:76102ef683017f488776a6c02320f7803321f5452c69f44e2276667b914c0d7e"
       ]
     },
     {
@@ -1170,7 +1171,7 @@
       "caption": "The gate holds the action and asks The traveller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:86d8c4877f80801d5c9bedc509d23c2376687f64b529e1fed5b06000bf813235"
+        "sha-256:05842114de160108041c1605bc8d17f75cc71bee2181d43922309fbccdfc2861"
       ]
     },
     {

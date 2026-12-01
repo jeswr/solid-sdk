@@ -60,8 +60,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:d8a6aef876a3afa87f87572b1280dddf4f7bef7056618b3ad0d4914758f2eeba"
   },
   "standIns": [
     {
@@ -236,7 +237,7 @@
       "caption": "The patient's health allergy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b15d756c9eb972f59472e1039350430fbdc6cf151561573aa0ffbe1bcdd1d82"
+        "sha-256:40f374aadee5cb4f09bc6a37d9f460a35966632a2c8f4414e3002f0bd25690d2"
       ]
     },
     {
@@ -431,7 +432,7 @@
       "caption": "The clinician's health allergy statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:de95370f6fa75ed12bbfef2b9860ccf11ea043971569d9f91b163114d379fa49"
+        "sha-256:f4e448c66e0591b65d0c2a946c8c65fe0968aa8afb979d090c79b3446ab4c24c"
       ]
     },
     {
@@ -621,7 +622,7 @@
       "caption": "The old practice holding original statements's old estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a1f7ce8d613f9e2ad58d55b7dbfa42a7f27db68b9c679eafbf66aff2402955d1"
+        "sha-256:d84ae6463a930afbf9de122fa562529fe033739db51f090707eda7601bb9c541"
       ]
     },
     {

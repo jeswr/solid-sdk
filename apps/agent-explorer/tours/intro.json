@@ -32,7 +32,7 @@
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=8&level=checks&focus=bank.check.authority",
+      "state": "scenario=mortgage-main&config=baseline&step=8&level=checks&focus=bank.check.source",
       "target": "inspector.resolution",
       "title": "Trust is looked up",
       "text": "The trust store is not one list. It checks its own short list first, then follows a chain from a root to the register that can answer, like a name lookup. The inspector shows the path each answer came from."

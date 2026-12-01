@@ -1,4 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 /**
  * The evidence ledger: an append-only, hash-chained log of the separate records
  * (verification, representation, source authority, authorisation, agreement, grant,
@@ -17,24 +21,27 @@
  * a managed deployment must set these bounds from its retention policy (and archive before
  * pruning); the pilot defaults are only a safety bound.
  */
+
+import { DataFactory } from "n3";
+import { digestOf } from "../core/canonical.js";
+import { recordEntryDataset, recordEntryFrom } from "../model/store/record.js";
 import {
   appendFileSync,
+  Buffer,
+  basename,
   closeSync,
+  dirname,
   existsSync,
   fsyncSync,
+  join,
   openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-} from "fs";
-import { DataFactory } from "n3";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { basename, dirname, join } from "path";
-import { digestOf } from "../core/canonical.js";
-import { recordEntryDataset, recordEntryFrom } from "../model/store/record.js";
+} from "../platform/index.js";
 import { decodeLocalStoreUtf8, readNQuads, writeNQuads } from "../wire/store-quads.js";
+import { rejectDuplicateJsonMembers } from "../wire/strict-json.js";
 import { fsyncDir, writeFileDurable } from "./state.js";
 
 /** Any record with a `type`; stored as its JSON form. */
@@ -48,6 +55,21 @@ export interface LedgerEntry {
   readonly hash: string;
   /** Present on entries that support withholding the record while proving the chain. */
   readonly recordDigest?: string;
+  /** V2 binds the implementation statement in force into the entry hash. */
+  readonly sealVersion?: 2;
+  readonly statement?: string;
+}
+
+export class LedgerRowError extends TypeError {
+  override readonly name = "LedgerRowError";
+
+  /** Zero-based index in the segment being decoded or the retained chain being verified. */
+  constructor(
+    readonly rowIndex: number,
+    readonly rule: string,
+  ) {
+    super(`Corrupt ledger row ${rowIndex}: ${rule}`);
+  }
 }
 
 export type LedgerRangeEntry =
@@ -60,10 +82,11 @@ export type LedgerRangeEntry =
 /** The public chain fields a peer may attest after reviewing a private legacy approval row. */
 export function legacyApprovalRedaction(entry: LedgerEntry): LedgerRangeEntry | undefined {
   if (entry.record.type !== "approval" || typeof entry.record.jws !== "string") return undefined;
-  const { seq, at, prev, hash, recordDigest } = entry;
-  return { seq, at, prev, hash, record: null, ...(recordDigest ? { recordDigest } : {}) };
+  const { record: _record, ...header } = entry;
+  return { ...header, record: null };
 }
 
+const STATEMENT_DIGEST = /^sha-256:[a-f0-9]{64}$/;
 const GENESIS = "sha-256:genesis";
 
 export interface LedgerHead {
@@ -81,9 +104,12 @@ export interface EvidenceLedger {
   /** Resume writes at a verified state-store head, excluding any uncommitted tail. */
   recoverUncommittedSuffix?(head: LedgerHead): void;
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
-  preparePruning?(at: string): (() => void) | undefined;
+  preparePruning?(at: string, statement?: string): (() => void) | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
-  append<T extends LedgerRecord>(record: T, at: string): LedgerEntry;
+  /** Present on host-managed ledgers that checkpoint state and entries together. */
+  readonly reloaded?: boolean;
+  /** Bind the supplied implementation statement into the entry seal. */
+  append<T extends LedgerRecord>(record: T, at: string, statement?: string): LedgerEntry;
   entries(): readonly LedgerEntry[];
 }
 
@@ -94,12 +120,27 @@ function requireFiniteNumber(_key: string, value: unknown): unknown {
 }
 
 function snapshotRecord(record: LedgerRecord): LedgerEntry["record"] {
+  // JSON serialization also normalizes negative zero to zero before sealing.
   return JSON.parse(JSON.stringify(record, requireFiniteNumber));
 }
 
-function ledgerDigest(value: unknown): string {
-  // JSON serialization would otherwise collapse non-finite numbers to null.
-  JSON.stringify(value, requireFiniteNumber);
+function readNumberRule(value: number): string | undefined {
+  if (!Number.isFinite(value)) return "non-finite number";
+  if (Object.is(value, -0)) return "negative zero";
+}
+
+function ledgerDigest(value: unknown, rowIndex?: number): string {
+  // JSON serialization would collapse non-finite numbers to null and negative zero to zero.
+  JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "number") {
+      const rule = readNumberRule(item);
+      if (rule) {
+        if (rowIndex !== undefined) throw new LedgerRowError(rowIndex, rule);
+        throw new TypeError(`Corrupt ledger: ${rule}`);
+      }
+    }
+    return item;
+  });
   return digestOf(value);
 }
 
@@ -108,35 +149,83 @@ function seal(
   at: string,
   prev: string,
   record: LedgerEntry["record"],
-  committed = false,
+  committed: boolean,
+  statement?: string,
 ): LedgerEntry {
-  if (!committed) return { seq, at, prev, record, hash: ledgerDigest({ seq, at, prev, record }) };
-  const recordDigest = ledgerDigest(record);
-  return {
+  if (statement !== undefined && !STATEMENT_DIGEST.test(statement))
+    throw new TypeError("Invalid implementation statement digest");
+  const header = {
     seq,
     at,
     prev,
-    record,
-    recordDigest,
-    hash: ledgerDigest({ seq, at, prev, recordDigest }),
+    ...(statement === undefined ? {} : { sealVersion: 2 as const, statement }),
   };
+  if (!committed) return { ...header, record, hash: ledgerDigest({ ...header, record }) };
+  const recordDigest = ledgerDigest(record);
+  return { ...header, record, recordDigest, hash: ledgerDigest({ ...header, recordDigest }) };
 }
 
-function validSeal(entry: LedgerRangeEntry): boolean {
-  const { seq, at, prev, record, recordDigest, hash } = entry;
+function validSealHeader(entry: LedgerRangeEntry): boolean {
+  return (
+    !hasUnsealedField(entry) &&
+    (entry.sealVersion === undefined
+      ? entry.statement === undefined
+      : entry.sealVersion === 2 &&
+        typeof entry.statement === "string" &&
+        STATEMENT_DIGEST.test(entry.statement))
+  );
+}
+
+function validSeal(entry: LedgerRangeEntry, rowIndex: number): boolean {
+  if (!validSealHeader(entry)) return false;
+  const { seq, at, prev, record, recordDigest, hash, sealVersion, statement } = entry;
+  const header = { seq, at, prev, ...(sealVersion === 2 ? { sealVersion, statement } : {}) };
   if (recordDigest !== undefined)
     return (
-      (record === null || ledgerDigest(record) === recordDigest) &&
-      ledgerDigest({ seq, at, prev, recordDigest }) === hash
+      (record === null || ledgerDigest(record, rowIndex) === recordDigest) &&
+      ledgerDigest({ ...header, recordDigest }, rowIndex) === hash
     );
-  return record !== null && seal(seq, at, prev, record).hash === hash;
+  return record !== null && ledgerDigest({ ...header, record }, rowIndex) === hash;
 }
 
-/** In-memory ledger (tests, demo, short-lived scenarios). */
+/** Check a disclosed row's seal independently of its chain and statement continuity. */
+export function verifyLedgerEntrySeal(entry: LedgerEntry): boolean {
+  return validSeal(entry, 0);
+}
+
+export interface MemoryLedgerOptions {
+  /** Saved head from the same checkpoint as the entries. */
+  readonly expectedHead: LedgerHead;
+  /** Mode to use before the first entry. A nonempty chain supplies its own mode. */
+  readonly rangeCommitments?: boolean;
+}
+
+/** In-memory ledger for scenarios and hosts that manage their own persistence. */
 export class MemoryLedger implements EvidenceLedger {
   protected readonly list: LedgerEntry[] = [];
   private committed = false;
   private tip: LedgerHead = { seq: 0, hash: GENESIS };
+  #reloaded = false;
+
+  static from(entries: readonly LedgerEntry[], options: MemoryLedgerOptions): MemoryLedger {
+    if (!Array.isArray(entries))
+      throw new TypeError("Corrupt ledger: expected an array of entries");
+    const saved = structuredClone(entries);
+    const check = verifyLedgerAtHead(saved, options?.expectedHead);
+    if (!check.ok) throw new Error(`Corrupt ledger: ${check.problem}`);
+    const ledger = new MemoryLedger();
+    ledger.#reloaded = true;
+    for (const entry of saved) ledger.list.push(entry);
+    const last = saved.at(-1);
+    if (last) ledger.tip = { seq: last.seq, hash: last.hash };
+    ledger.committed = last ? last.recordDigest !== undefined : (options.rangeCommitments ?? false);
+    return ledger;
+  }
+
+  /** A restored chain must be paired with the state snapshot from its checkpoint. */
+  get reloaded(): boolean {
+    return this.#reloaded;
+  }
 
   enableRangeCommitments(): void {
     this.committed = true;
@@ -146,8 +235,19 @@ export class MemoryLedger implements EvidenceLedger {
     return { ...this.tip };
   }
 
-  append<T extends LedgerRecord>(record: T, at: string): LedgerEntry {
-    const entry = seal(this.tip.seq + 1, at, this.tip.hash, snapshotRecord(record), this.committed);
+  append<T extends LedgerRecord>(
+    record: T,
+    at: string,
+    statement = this.list.at(-1)?.statement,
+  ): LedgerEntry {
+    const entry = seal(
+      this.tip.seq + 1,
+      at,
+      this.tip.hash,
+      snapshotRecord(record),
+      this.committed,
+      statement,
+    );
     this.list.push(entry);
     this.tip = { seq: entry.seq, hash: entry.hash };
     return entry;
@@ -155,6 +255,17 @@ export class MemoryLedger implements EvidenceLedger {
 
   entries(): readonly LedgerEntry[] {
     return this.list;
+  }
+
+  /** Entries following a known checkpoint within the loaded chain. */
+  entriesSince(head: LedgerHead): readonly LedgerEntry[] {
+    const firstSeq = this.list[0]?.seq ?? 1;
+    if (firstSeq === 1 && head.seq === 0 && head.hash === GENESIS) return this.list.slice();
+    const index = head.seq - firstSeq;
+    const entry = this.list[index];
+    if (!entry || entry.seq !== head.seq || entry.hash !== head.hash)
+      throw new Error("Head is not on this ledger chain");
+    return this.list.slice(index + 1);
   }
 }
 
@@ -184,10 +295,52 @@ function isLedgerRecord(value: unknown): value is LedgerEntry["record"] {
   return isRecordObject(value) && typeof value.type === "string";
 }
 
-function readLegacyLine(line: string): LedgerEntry {
-  const entry: unknown = JSON.parse(line, requireFiniteNumber);
+const SEALED_ROW_FIELDS = new Set([
+  "seq",
+  "at",
+  "prev",
+  "record",
+  "hash",
+  "recordDigest",
+  "sealVersion",
+  "statement",
+]);
+
+function hasUnsealedField(entry: object): boolean {
+  return Object.keys(entry).some((key) => !SEALED_ROW_FIELDS.has(key));
+}
+
+function checkReadNumbers(entry: unknown, rowIndex: number): void {
+  const pending = [entry];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "number") {
+      const rule = readNumberRule(value);
+      if (rule) throw new LedgerRowError(rowIndex, rule);
+    } else if (value !== null && typeof value === "object") {
+      for (const child of Array.isArray(value) ? value : Object.values(value)) pending.push(child);
+    }
+  }
+}
+
+function readLegacyLine(line: string, rowIndex: number): LedgerEntry {
+  if (!line.trim()) throw new LedgerRowError(rowIndex, "blank JSONL row");
+  let entry: unknown;
+  try {
+    // Validate syntax for the scanner without interpreting the parsed members yet.
+    entry = JSON.parse(line);
+  } catch {
+    throw new LedgerRowError(rowIndex, "invalid JSON syntax");
+  }
+  try {
+    rejectDuplicateJsonMembers(line);
+  } catch {
+    throw new LedgerRowError(rowIndex, "duplicate JSON member");
+  }
+  checkReadNumbers(entry, rowIndex);
   if (!isRecordObject(entry) || !isLedgerRecord(entry.record))
-    throw new TypeError("Stored ledger entries require a record");
+    throw new LedgerRowError(rowIndex, "Stored ledger entries require a record");
+  if (hasUnsealedField(entry)) throw new LedgerRowError(rowIndex, "unsealed top-level field");
   if (
     typeof entry.seq !== "number" ||
     !Number.isSafeInteger(entry.seq) ||
@@ -195,7 +348,7 @@ function readLegacyLine(line: string): LedgerEntry {
     typeof entry.hash !== "string" ||
     !entry.hash
   )
-    throw new TypeError("Corrupt ledger: JSONL row has an invalid sequence or hash");
+    throw new LedgerRowError(rowIndex, "JSONL row has an invalid sequence or hash");
   return entry as unknown as LedgerEntry;
 }
 
@@ -217,6 +370,27 @@ function writeRecordBlock(path: string, entry: LedgerEntry): void {
 }
 
 type SegmentRow = { entry: LedgerEntry; end: number };
+
+function readRecordBlock(block: string, graph: string, rowIndex: number): LedgerEntry {
+  let dataset: ReturnType<typeof readNQuads>;
+  try {
+    dataset = readNQuads(block);
+  } catch {
+    throw new LedgerRowError(rowIndex, "invalid N-Quads block");
+  }
+  if (dataset.countQuads(null, null, null, DataFactory.namedNode(graph)) !== dataset.size)
+    throw new LedgerRowError(rowIndex, "Record block contains another graph");
+  let entry: LedgerRangeEntry;
+  try {
+    entry = recordEntryFrom(dataset, graph);
+  } catch {
+    throw new LedgerRowError(rowIndex, "invalid record entry graph");
+  }
+  if (entry.record === null)
+    throw new LedgerRowError(rowIndex, "Stored ledger entries require a record");
+  checkReadNumbers(entry.record, rowIndex);
+  return entry as LedgerEntry;
+}
 
 // Share decoded prefixes across short-lived ledger instances. Compare the actual
 // bytes on every read; file size, mtime, and the entry's own hash are not cache keys.
@@ -259,25 +433,19 @@ function readSegment(path: string) {
   for (const line of lines) {
     end += line.length + 1;
     if (format === "jsonl") {
-      if (!line.trim()) throw new TypeError("Corrupt ledger: blank JSONL row");
-      rows.push({ entry: readLegacyLine(line), end });
+      rows.push({ entry: readLegacyLine(line, rows.length), end });
       continue;
     }
     if (!line.trim()) continue;
     const match = ENTRY_BOUNDARY.exec(line);
     if (!match?.[1]) continue;
-    if (end > text.length) throw new TypeError("Incomplete record block");
-    const graph = match[1];
-    const dataset = readNQuads(text.slice(start, end));
-    if (dataset.countQuads(null, null, null, DataFactory.namedNode(graph)) !== dataset.size)
-      throw new TypeError("Record block contains another graph");
-    const entry = recordEntryFrom(dataset, graph);
-    if (entry.record === null) throw new TypeError("Stored ledger entries require a record");
-    rows.push({ entry: entry as LedgerEntry, end: offset + end });
+    if (end > text.length) throw new LedgerRowError(rows.length, "Incomplete record block");
+    const entry = readRecordBlock(text.slice(start, end), match[1], rows.length);
+    rows.push({ entry, end: offset + end });
     start = end;
   }
   if (format === "nquads" && text.slice(start).trim())
-    throw new TypeError("Incomplete record block");
+    throw new LedgerRowError(rows.length, "Incomplete record block");
   // A saved prefix must end at a block boundary so an append can resume parsing there.
   if (format === "nquads" && start === text.length) rememberDecodedSegment(path, bytes, rows);
   return { format, rows, bytes };
@@ -299,6 +467,7 @@ export class FileLedger implements EvidenceLedger {
   private last: LedgerHead | undefined;
   private currentCount = 0;
   private committed = false;
+  private statement?: string;
   private pruningDeferred = false;
   private readonly bounds: LedgerBounds;
   private readonly segmentFormat: SegmentFormat;
@@ -317,6 +486,7 @@ export class FileLedger implements EvidenceLedger {
       current.rows.at(-1)?.entry ?? readSegment(this.segments().at(-1) ?? "").rows.at(-1)?.entry;
     if (tail) this.last = { seq: tail.seq, hash: tail.hash };
     this.committed = tail?.recordDigest !== undefined;
+    this.statement = tail?.statement;
   }
 
   enableRangeCommitments(): void {
@@ -384,6 +554,7 @@ export class FileLedger implements EvidenceLedger {
     const tail = prefix.at(-1);
     this.last = tail && { seq: tail.seq, hash: tail.hash };
     this.committed ||= tail?.recordDigest !== undefined;
+    this.statement = tail?.statement;
   }
 
   /** Archived segment paths, oldest first. */
@@ -410,18 +581,26 @@ export class FileLedger implements EvidenceLedger {
     }
     if (!existed) fsyncDir(dirname(this.path));
     this.last = { seq: entry.seq, hash: entry.hash };
+    this.statement = entry.statement;
     this.currentFormat = format;
     this.currentCount++;
   }
 
-  private sealNext(record: LedgerEntry["record"], at: string): LedgerEntry {
-    return seal((this.last?.seq ?? 0) + 1, at, this.last?.hash ?? GENESIS, record, this.committed);
+  private sealNext(record: LedgerEntry["record"], at: string, statement?: string): LedgerEntry {
+    return seal(
+      (this.last?.seq ?? 0) + 1,
+      at,
+      this.last?.hash ?? GENESIS,
+      record,
+      this.committed,
+      statement,
+    );
   }
 
-  append<T extends LedgerRecord>(record: T, at: string): LedgerEntry {
+  append<T extends LedgerRecord>(record: T, at: string, statement = this.statement): LedgerEntry {
     const snapshot = snapshotRecord(record);
     if (this.currentCount >= this.bounds.segmentMaxEntries) this.rotate(at);
-    const entry = this.sealNext(snapshot, at);
+    const entry = this.sealNext(snapshot, at, statement);
     this.writeLine(entry);
     return entry;
   }
@@ -439,15 +618,26 @@ export class FileLedger implements EvidenceLedger {
     if (!this.pruningDeferred) this.preparePruning(at)?.();
   }
 
-  preparePruning(at: string): (() => void) | undefined {
+  preparePruning(at: string, statement = this.statement): (() => void) | undefined {
     const archived = this.segments();
     const excess = archived.length - this.bounds.maxSegments;
     if (excess <= 0) return undefined;
+    if (statement !== this.statement)
+      throw new Error("Cannot checkpoint a statement outside its activation interval");
     const pruned = archived.slice(0, excess);
+    const entries = this.entries();
+    const check = verifyLedger(entries);
+    if (!check.ok) throw new Error(`Cannot prune the evidence ledger: ${check.problem}`);
+    let activation = checkpointedImplementation(entries);
+    let index = 0;
     // Every possible retained prefix needs a checkpoint if deletion is interrupted.
     for (const path of pruned) {
       const lastPruned = readSegment(path).rows.at(-1)?.entry;
       if (!lastPruned) throw Error("Cannot checkpoint an empty ledger segment");
+      while (index < entries.length && entries[index]!.seq <= lastPruned.seq) {
+        const row = entries[index++]!;
+        if (isImplementationActivation(row)) activation = row;
+      }
       this.writeLine(
         this.sealNext(
           {
@@ -456,8 +646,10 @@ export class FileLedger implements EvidenceLedger {
             lastPrunedSeq: lastPruned.seq,
             lastPrunedHash: lastPruned.hash,
             note: "older evidence removed under the configured retention bound",
+            ...(activation ? { implementation: activation } : {}),
           },
           at,
+          statement,
         ),
       );
     }
@@ -480,44 +672,107 @@ export interface LedgerCheck {
   readonly ok: boolean;
   readonly entries: number;
   readonly firstBadSeq?: number;
+  readonly firstBadIndex?: number;
   readonly problem?: string;
   /** Present when older entries were pruned under a recorded checkpoint. */
   readonly prunedThroughSeq?: number;
   readonly scope: string;
 }
 
+function isImplementationActivation(entry: LedgerRangeEntry): boolean {
+  return (
+    entry.sealVersion === 2 &&
+    entry.record?.type === "implementation-statement" &&
+    entry.record.producer !== "core" &&
+    entry.record.digest === entry.statement
+  );
+}
+
+function implementationContinuityProblem(
+  entry: LedgerRangeEntry,
+  statement: string | undefined,
+): string | undefined {
+  if (entry.sealVersion === undefined)
+    return statement === undefined ? undefined : "legacy entry after implementation activation";
+  if (entry.record?.type === "implementation-statement")
+    return isImplementationActivation(entry) ? undefined : "invalid implementation activation";
+  if (entry.statement !== statement) return "implementation statement is not in force";
+}
+
+function prefixCheckpoint(entries: readonly LedgerEntry[]): LedgerEntry | undefined {
+  const first = entries[0];
+  if (!first || first.seq === 1) return undefined;
+  return entries.find(
+    (entry) =>
+      entry?.record?.type === "ledger-checkpoint" &&
+      entry.record.producer !== "core" &&
+      entry.record.lastPrunedSeq === first.seq - 1 &&
+      entry.record.lastPrunedHash === first.prev,
+  );
+}
+
+function checkpointActivation(checkpoint: LedgerEntry): LedgerEntry | undefined {
+  const value = checkpoint.record.implementation;
+  if (!isRecordObject(value) || !isLedgerRecord(value.record)) return undefined;
+  const entry = value as unknown as LedgerEntry;
+  const end = checkpoint.record.lastPrunedSeq;
+  if (
+    typeof end !== "number" ||
+    !Number.isSafeInteger(entry.seq) ||
+    entry.seq < 1 ||
+    entry.seq > end ||
+    (entry.seq === end && entry.hash !== checkpoint.record.lastPrunedHash) ||
+    !isImplementationActivation(entry) ||
+    !validSeal(entry, 0)
+  )
+    return undefined;
+  return entry;
+}
+
+/** The active implementation at the pruned boundary of a verified retained ledger. */
+export function checkpointedImplementation(
+  entries: readonly LedgerEntry[],
+): LedgerEntry | undefined {
+  const checkpoint = prefixCheckpoint(entries);
+  return checkpoint && checkpointActivation(checkpoint);
+}
+
 /** Recompute the chain. Reports the first inconsistency. */
 export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
   const scope =
     "chain integrity of the entries present; does not establish that unrecorded events did not occur or that the tail was not truncated";
-  const fail = (e: LedgerEntry | undefined, problem: string): LedgerCheck => ({
+  const fail = (i: number, problem: string): LedgerCheck => ({
     ok: false,
     entries: entries.length,
-    firstBadSeq: e?.seq,
+    firstBadSeq: entries[i]?.seq,
+    firstBadIndex: i,
     problem,
     scope,
   });
   const first = entries[0];
   let prev = GENESIS;
   let prunedThroughSeq: number | undefined;
+  let statement: string | undefined;
   if (first && first.seq !== 1) {
-    // A pruned prefix is acceptable only if a retained checkpoint attests its end.
-    const cp = entries.find(
-      (e) =>
-        e?.record?.type === "ledger-checkpoint" &&
-        e.record.lastPrunedSeq === first.seq - 1 &&
-        e.record.lastPrunedHash === first.prev,
-    );
-    if (!cp) return fail(first, "missing prefix without a checkpoint");
+    const cp = prefixCheckpoint(entries);
+    if (!cp) return fail(0, "missing prefix without a checkpoint");
+    const activation = checkpointActivation(cp);
+    if (cp.record.implementation !== undefined && !activation)
+      return fail(entries.indexOf(cp), "invalid checkpointed implementation activation");
+    statement = activation?.statement;
     prev = first.prev;
     prunedThroughSeq = first.seq - 1;
   }
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (!e || !isLedgerRecord(e.record)) return fail(e, "invalid ledger entry");
-    if (e.seq !== (first?.seq ?? 1) + i) return fail(e, "sequence gap");
-    if (e.prev !== prev) return fail(e, "broken link");
-    if (!validSeal(e)) return fail(e, "hash mismatch");
+    if (!e || !isLedgerRecord(e.record)) return fail(i, "invalid ledger entry");
+    if (hasUnsealedField(e)) return fail(i, "unsealed top-level field");
+    if (e.seq !== (first?.seq ?? 1) + i) return fail(i, "sequence gap");
+    if (e.prev !== prev) return fail(i, "broken link");
+    if (!validSeal(e, i)) return fail(i, "hash mismatch");
+    const problem = implementationContinuityProblem(e, statement);
+    if (problem) return fail(i, problem);
+    statement = e.statement;
     prev = e.hash;
   }
   return {
@@ -526,6 +781,15 @@ export function verifyLedger(entries: readonly LedgerEntry[]): LedgerCheck {
     ...(prunedThroughSeq !== undefined ? { prunedThroughSeq } : {}),
     scope,
   };
+}
+
+/** Read and verify the retained chain when the caller has no independent head. */
+export function readVerifiedLedger(ledger: EvidenceLedger): readonly LedgerEntry[] {
+  const entries = ledger.entries();
+  const check = verifyLedger(entries);
+  if (!check.ok)
+    throw new LedgerRowError(check.firstBadIndex ?? 0, check.problem ?? "invalid ledger entry");
+  return entries;
 }
 
 /** Verify the retained entries against a head obtained from a trusted writer or witness. */
@@ -544,16 +808,22 @@ export function verifyLedgerAtHead(
 /**
  * Brief 31 item 4: recompute a range of the chain that starts after an anchor entry. The
  * first entry must follow the anchor's sequence and link to its hash; the rest must link
- * through. Whether the anchor itself is attested is the caller's check.
+ * through. The caller verifies the receipt for the anchor. `anchorStatement` is the digest
+ * in that receipt: the subject's own claim, which the witness signed without checking.
+ * This function shows that the entries agree with it, or with activation entries inside
+ * the range. It does not show that an activation of it exists before the anchor, and it
+ * checks an activation entry's form, not its signature. With no `anchorStatement`, entries
+ * that name no statement pass until the first activation in the range (spec AC-10 to AC-14).
  */
 export function verifyLedgerRange(
   entries: readonly LedgerRangeEntry[],
   anchor: LedgerHead,
   terminal?: LedgerHead,
   witnessedApprovals?: ReadonlySet<string>,
+  anchorStatement?: string,
 ): LedgerCheck {
   const scope =
-    "chain integrity of the entries after an attested anchor; does not establish entries before the anchor or after the last one";
+    "chain integrity of the entries after an attested anchor, and agreement of their statement digests with the anchor's and with activations in the range; does not establish entries before the anchor or after the last one, that the anchor's statement was activated, or that any activation is signed";
   const fail = (e: LedgerRangeEntry | undefined, problem: string): LedgerCheck => ({
     ok: false,
     entries: entries.length,
@@ -564,21 +834,31 @@ export function verifyLedgerRange(
   const tail = entries.at(-1);
   if (!tail || !terminal)
     return { ok: false, entries: entries.length, problem: "missing range terminal", scope };
+  if (
+    anchorStatement !== undefined &&
+    (anchor.seq === 0 || !STATEMENT_DIGEST.test(anchorStatement))
+  )
+    return fail(entries[0], "invalid anchor implementation statement");
   let prev = anchor.hash;
+  let statement = anchorStatement;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (!e) return fail(e, "invalid ledger entry");
     if (e.seq !== anchor.seq + 1 + i) return fail(e, "sequence gap");
     if (e.prev !== prev) return fail(e, i === 0 ? "anchor link" : "broken link");
     if (
-      !validSeal(e) &&
+      !validSeal(e, i) &&
       !(
         e.record === null &&
+        validSealHeader(e) &&
         e.recordDigest === undefined &&
-        witnessedApprovals?.has(ledgerDigest(e))
+        witnessedApprovals?.has(ledgerDigest(e, i))
       )
     )
       return fail(e, "hash mismatch");
+    const problem = implementationContinuityProblem(e, statement);
+    if (problem) return fail(e, problem);
+    statement = e.statement;
     prev = e.hash;
   }
   if (terminal.seq !== tail.seq || terminal.hash !== tail.hash)

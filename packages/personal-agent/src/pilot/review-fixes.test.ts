@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Regression tests for the Phase 1 supervisor review findings 2–6 and the retention policy.
  * Crashes are simulated the way a killed process looks from outside: a snapshot write that
@@ -10,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import {
   buildMeetingTerms,
   MEETING_MODEL,
@@ -32,7 +34,7 @@ import {
   provisionPair,
   startAgent,
 } from "./scenarios/personal.js";
-import { FileLedger, verifyLedger } from "./store/ledger.js";
+import { FileLedger, MemoryLedger, verifyLedger } from "./store/ledger.js";
 import {
   domainOwner,
   FileStateStore,
@@ -105,11 +107,14 @@ async function toProposal(
   const { alice, bob } = await provisionPair({ now: clock.now });
   const a = await startAgent(alice, londonCalendar(), { now: clock.now, accepted: ED });
   const bobCalendar = new SyntheticCalendar(newYorkCalendar());
+  // The evidence ledger is durable like the state store, so a restart reopens the same one.
+  const bobLedger = new MemoryLedger();
   const openBob = (store: StateStore, w?: (x: EffectAdapter) => EffectAdapter) =>
     startAgent(bob, newYorkCalendar(), {
       now: clock.now,
       accepted: ED,
       store,
+      ledger: bobLedger,
       calendar: bobCalendar,
       ...(w ? { wrapAdapter: w } : {}),
       runtime: { trackHandOff: true, effectTimeoutMs: 60_000 },
@@ -195,7 +200,8 @@ describe("finding 2 — state lock ownership", () => {
     expect(() => new FileStateStore(path)).toThrow(/recovery is in progress or was interrupted/);
   });
 
-  it("is held by a live competing process, and recovered only after that process dies", async () => {
+  it("is held by a live competing process, and recovered only after that process dies", async (ctx) => {
+    await needs("spawn")(ctx);
     const dir = tempDir("awp-lock-");
     const path = join(dir, "state.json");
     const lockPath = `${path}.lock`;
@@ -381,24 +387,45 @@ describe("finding 4 — interrupted completion and reply recovery", () => {
     expect(b2.runtime.conversation(t.conversation)?.phase).toBe("completed");
   });
 
-  it("crash after the conclusion snapshot, before the reply was associated and handed off", async () => {
-    const inner = new MemoryStateStore();
-    const t = await toProposal(
-      fixedClock(),
-      new FaultyStore(inner, (s) => (effectState(s, "concluded") ? "after" : undefined)),
-    );
-    await expect(t.b.runtime.receive(t.proposeWire)).rejects.toThrow(CrashError);
-    const b2 = await t.openBob(inner);
-    const rec = await b2.runtime.recover();
-    expect(rec.outbound).toHaveLength(0); // conclusion and receipt were persisted together
-    const pending = b2.runtime.undeliveredOutbound();
-    expect(pending.map((o) => o.kind)).toEqual(["accept", "receipt"]);
-    const dup = await b2.runtime.receive(t.proposeWire);
-    expect(dup.outbound.map((o) => o.kind)).toEqual(["accept", "receipt"]);
-    await finish(t.a, b2, pending);
-    expect(b2.runtime.undeliveredOutbound()).toEqual([]);
-    expect([t.bobCalendar.holdCount, t.a.calendar.holdCount]).toEqual([1, 1]);
-  });
+  // The conclusion is saved before the receipt is released (sst-ans.98), so there are two
+  // crash points: after the conclusion alone (recovery then releases the receipt, and a replay
+  // of the proposal returns only the accept), and after the receipt joined the reply.
+  for (const [name, point, recovered, replayed] of [
+    [
+      "crash after the conclusion snapshot, before the receipt was released: recover() sends it",
+      (s: RuntimeState) => effectState(s, "concluded"),
+      ["receipt"],
+      ["accept"],
+    ],
+    [
+      "crash after the receipt was released, before the reply was handed off",
+      (s: RuntimeState) =>
+        Object.values(s.effects).some(
+          (e) => e.status === "concluded" && e.receiptSent && e.conversation !== "x",
+        ),
+      [],
+      ["accept", "receipt"],
+    ],
+  ] as const) {
+    it(name, async () => {
+      const inner = new MemoryStateStore();
+      const t = await toProposal(
+        fixedClock(),
+        new FaultyStore(inner, (s) => (point(s) ? "after" : undefined)),
+      );
+      await expect(t.b.runtime.receive(t.proposeWire)).rejects.toThrow(CrashError);
+      const b2 = await t.openBob(inner);
+      const rec = await b2.runtime.recover();
+      expect(rec.outbound.map((o) => o.kind)).toEqual(recovered);
+      const pending = b2.runtime.undeliveredOutbound();
+      expect(pending.map((o) => o.kind)).toEqual(["accept", "receipt"]);
+      const dup = await b2.runtime.receive(t.proposeWire);
+      expect(dup.outbound.map((o) => o.kind)).toEqual(replayed);
+      await finish(t.a, b2, pending);
+      expect(b2.runtime.undeliveredOutbound()).toEqual([]);
+      expect([t.bobCalendar.holdCount, t.a.calendar.holdCount]).toEqual([1, 1]);
+    });
+  }
 });
 
 describe("finding 5 — serialised runtime calls", () => {

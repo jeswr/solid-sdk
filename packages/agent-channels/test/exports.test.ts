@@ -119,6 +119,8 @@ it.each(entries)("resolves the declared %s surface", (subpath, target) => {
       "./discord/send",
       "./matrix",
       "./matrix/send",
+      "./a2a/send",
+      "./mcp/send",
       "./provider/send",
     ].includes(subpath)
   )
@@ -188,4 +190,18 @@ it("exposes Matrix sends only on the executor subpath", () => {
   expect(entry22).toHaveProperty("createMatrixSend");
   expect(entry0).not.toHaveProperty("createMatrixSend");
   expect(entry6).not.toHaveProperty("createMatrixSend");
+});
+
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+it("keeps A2A and MCP sending on their executor subpaths", () => {
+  for (const name of ["createA2aSend", "createMcpSend", "createCarriageSend"]) {
+    expect(entry0).not.toHaveProperty(name);
+    expect(entry14).not.toHaveProperty(name);
+    expect(entry15).not.toHaveProperty(name);
+  }
+  expect(entry29).toHaveProperty("createA2aSend");
+  expect(entry29).not.toHaveProperty("createMcpSend");
+  expect(entry30).toHaveProperty("createMcpSend");
+  expect(entry30).not.toHaveProperty("createA2aSend");
+  expect(manifest.exports).not.toHaveProperty("./carriage-http");
 });

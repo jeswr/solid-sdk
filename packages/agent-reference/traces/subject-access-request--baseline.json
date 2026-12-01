@@ -68,8 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:0f720446f811b89f970696cc4e94f0b735b3c8c5d666cb1a97b6461527557a54"
   },
   "standIns": [
     {
@@ -243,7 +244,7 @@
       "caption": "The company's personal data copy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aba59cc1a5b580e99e7e4493669cdf358dad2b0728dcab77078c41bd8bdf1850"
+        "sha-256:e3d2f6aea9f5631a6d9c7e2389df4b210019021fe55d1898c567ea456587ccdb"
       ]
     },
     {
@@ -539,7 +540,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2f3cbb0595f5cfde9b7c9dd0f7586d763b3095b3fcc4db93d393e9a0b436313f"
+        "sha-256:2ff2d2747b585583de6a4fddcd81b05cabd9a8a45d15616f6fe692a91c5f9b73"
       ]
     },
     {
@@ -955,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:07675a7d00f2f0fb56af04cd5df3894ca1a25e5fcd058ef58e693d7be41172dc"
+        "sha-256:d76fe8b2ea134d587c577fc411274591c3271c82e1ae32b68eb6c1120ed10710"
       ]
     },
     {
@@ -1260,7 +1261,7 @@
       "caption": "The deliver message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bbaf902ccf3197482dcdcce9ef5eac187a1ae8c5e31ce58895ea303d1073e5a1"
+        "sha-256:8afdb6ebf76aeaa67622e2a67340fdf0771dc913ae572ec3e0fa9395bc058741"
       ]
     },
     {
@@ -1807,7 +1808,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:77cb5930bf3324f1f60f8cbe9968cc8abc2ce1acd7f4e38f34ab6f0791cde073"
+        "sha-256:3e6acb484b8ed538ddf5dc43b7a08beeca253606588ddcbe2d49a16f1e80dde7"
       ]
     },
     {
@@ -1844,7 +1845,7 @@
       "kind": "record",
       "caption": "22 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:0a3e2942fa83fd770aa56ef0f850427ef00e295602111cd84ee65e792658e55a"
+        "sha-256:e5d3f8dc2f7d89f01a6b0a3e7e2b688af3b7b76f5903a386a46ea07d43810f18"
       ]
     }
   ],

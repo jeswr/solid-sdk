@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 /**
  * Real user verification before an approval is signed: a passkey on this device's platform
  * authenticator (Face ID, Touch ID, Windows Hello, the phone's screen lock), asked with
@@ -357,4 +358,15 @@ export async function verifyUser(
     }
     return failed("the passkey check did not complete");
   }
+}
+
+/** Verify the host challenge for the exact submitted draft bytes. */
+export async function verifySigningChallenge(
+  challenge: string,
+  displayName: string,
+  getEnv: () => PasskeyEnv = browserEnv,
+  signal?: AbortSignal,
+) {
+  const result = await verifyUser(challenge, displayName, getEnv, signal);
+  return result.status === "verified" ? { status: "verified" as const, challenge } : result;
 }

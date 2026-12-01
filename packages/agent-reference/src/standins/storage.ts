@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 /** Fictional Solid HTTP subset. No sockets, OAuth issuer or full server conformance is claimed. */
+
 import { assertWithinPodScope, createGuardedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { z } from "zod";
 import { digestBytes } from "../core/canonical.js";
@@ -17,6 +18,7 @@ import {
   accessModes,
   containerDocument,
 } from "../model/solid-storage.js";
+import { Buffer } from "../platform/index.js";
 
 export const STORAGE_LIMIT = 1024 * 1024;
 export type StorageFetch = ReturnType<typeof createGuardedFetch>;
