@@ -27,6 +27,7 @@ export {
   SHARD_MAX_CONTAINERS,
   SHARD_MAX_DEPTH,
   SHARD_MAX_DOCUMENTS,
+  SHARD_MAX_READS,
 } from './gallery.js';
 export { PhotoGallery, type PhotoGalleryProps } from './PhotoGallery.js';
 export {

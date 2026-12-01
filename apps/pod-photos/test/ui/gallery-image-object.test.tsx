@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// (newest-first / truncation cases added by Claude Opus 5.5)
 // @vitest-environment jsdom
 //
 // listGallery and <PhotoGallery> over a creative-assets / pod-media-store library:
@@ -8,9 +9,9 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { listGallery, SHARD_MAX_CONTAINERS } from "../../src/ui/index.js";
+import { listGallery, SHARD_MAX_CONTAINERS, SHARD_MAX_DOCUMENTS } from "../../src/ui/index.js";
 import { PhotoGallery } from "../../src/ui/PhotoGallery.js";
-import { containerTurtle, MockPod } from "../helpers/mock-pod.js";
+import { containerTurtle, MockPod, richContainerTurtle } from "../helpers/mock-pod.js";
 
 const LIB = "https://pod.example/creative/";
 const imageDoc = (url: string, name: string, extra = "") => `
@@ -97,6 +98,59 @@ describe("listGallery with aggregateShards", () => {
     expect(requested.filter((u) => u !== LIB)).toHaveLength(SHARD_MAX_CONTAINERS);
   });
 
+  it("reads the newest shards first and reports a walk cut short by the container bound", async () => {
+    const pod = new MockPod();
+    const years = Array.from({ length: SHARD_MAX_CONTAINERS + 5 }, (_, i) => `${LIB}${1900 + i}/`);
+    pod.seed(LIB, containerTurtle(LIB, years));
+    const requested: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      requested.push(String(input));
+      return pod.fetch(input, init);
+    }) as typeof fetch;
+    const listing = await listGallery(LIB, { fetch: fetchImpl, aggregateShards: true });
+    expect(requested).toContain(years.at(-1));
+    expect(requested).not.toContain(years[0]);
+    expect(listing.truncated).toBe(true);
+  });
+
+  it("does not flag a complete walk as truncated", async () => {
+    const listing = await listGallery(LIB, { fetch: library().fetch, aggregateShards: true });
+    expect(listing.truncated).toBe(false);
+  });
+
+  it("counts only shown photos toward the document bound, skipping listed binaries", async () => {
+    const pod = new MockPod();
+    const m = `${LIB}2026/07/`;
+    pod.seed(LIB, containerTurtle(LIB, [`${LIB}2026/`]));
+    pod.seed(`${LIB}2026/`, containerTurtle(`${LIB}2026/`, [m]));
+    const docs = Array.from({ length: SHARD_MAX_DOCUMENTS - 1 }, (_, i) => `${m}p${i}`);
+    pod.seed(
+      m,
+      richContainerTurtle(
+        m,
+        docs.flatMap((url) => [
+          { url, mimeType: "text/turtle" },
+          { url: `${url}.png`, mimeType: "image/png" },
+          { url: `${url}-thumb`, mimeType: "text/turtle" },
+        ]),
+      ),
+    );
+    for (const url of docs) {
+      pod.seed(url, imageDoc(url, url, `; schema:thumbnail <${url}-thumb#it> `));
+      pod.seed(`${url}-thumb`, imageDoc(`${url}-thumb`, "thumb"));
+    }
+    const requested: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      requested.push(String(input));
+      return pod.fetch(input, init);
+    }) as typeof fetch;
+    const listing = await listGallery(LIB, { fetch: fetchImpl, aggregateShards: true });
+    // Every image is shown, though with binaries and thumbnails it lists 3x as many members.
+    expect(listing.photos).toHaveLength(SHARD_MAX_DOCUMENTS - 1);
+    expect(listing.truncated).toBe(false);
+    expect(requested.some((u) => u.endsWith(".png"))).toBe(false);
+  });
+
   it("rethrows a cancellation raised while reading a shard", async () => {
     const pod = library();
     const controller = new AbortController();
@@ -121,5 +175,13 @@ describe("<PhotoGallery aggregateShards>", () => {
     expect(placeholder.tagName).toBe("DIV");
     expect(placeholder).toHaveClass("pod-photos-thumb-missing");
     expect(screen.getByRole("img", { name: "Second" }).tagName).toBe("IMG");
+  });
+
+  it("tells the user when the library listing was cut short", async () => {
+    const pod = new MockPod();
+    const years = Array.from({ length: SHARD_MAX_CONTAINERS + 1 }, (_, i) => `${LIB}${1900 + i}/`);
+    pod.seed(LIB, containerTurtle(LIB, years));
+    render(<PhotoGallery rootUrl={LIB} fetch={pod.fetch} aggregateShards />);
+    expect(await screen.findByRole("note")).toHaveTextContent("older photos in this library");
   });
 });

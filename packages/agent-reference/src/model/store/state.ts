@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -41,6 +44,7 @@ import {
 } from "./common.js";
 import { readMemoryFact, readPolicy, writeMemoryFact, writePolicy } from "./memory.js";
 import { configurationEvictionFields } from "./record.js";
+import "./trust.js";
 
 const ROOT = "urn:awp:state";
 const SECTION = AWP + "section";
@@ -142,6 +146,8 @@ const text = (term: string, optional = false) => field("text", term, optional);
 const iri = (term: string, optional = false) => field("iri", term, optional);
 const value = (term: string, optional = false) => field("value", term, optional);
 
+const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
+storeModel("TrustPin", { verifiedKey: trustActorKey });
 storeModel("TrustHold", {
   digest: text("digest"),
   message: field("open", "trustMessage"),
@@ -151,6 +157,7 @@ storeModel("TrustHold", {
   party: iri("party"),
   purpose: iri("admittedPurpose"),
   expiresAt: instant("effectiveUntil"),
+  verifiedKey: trustActorKey,
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("RememberedConfiguration", {
@@ -224,6 +231,7 @@ storeModel(
     terms: { ...agreementSpec.fields.terms!, protocolOpen: true },
     selection: { ...agreementSpec.fields.selection!, protocolOpen: true },
     formedAt: instant("formedAt"),
+    crossingEligible: field("boolean", "crossingEligible", true),
   },
   agreementSpec.type,
 );
@@ -246,6 +254,8 @@ storeModel("RecordedMessage", {
   conversation: iri("conversation"),
   digest: text("digest"),
   jws: exact("recordJws", "recordJwsDigest"),
+  recordedAt: instant("recordedAt", true),
+  envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
 });
 storeModel(
@@ -302,7 +312,9 @@ function writeGenerated(name: GeneratedName, raw: Json, id: string, local: Store
       wrap[accessor] = val;
     }
   }
-  if (Object.keys(raw).length !== generated[name].length)
+  const verifiedKey = name === "TrustPin" ? raw.verifiedKey : undefined;
+  if (verifiedKey !== undefined) node.setField("verifiedKey", verifiedKey);
+  if (Object.keys(raw).length !== generated[name].length + (verifiedKey === undefined ? 0 : 1))
     throw new TypeError("Unexpected generated field");
 }
 
@@ -311,7 +323,7 @@ function readGenerated(name: GeneratedName, id: string, local: Store): Json {
   const node = new StoreNode(id, local, name);
   if (!node.types.has(entity.typeIri)) throw new TypeError("Missing generated store class");
   const wrap = new entity.Wrapper(id, local, DataFactory) as unknown as Record<string, unknown>;
-  return Object.fromEntries(
+  const data = Object.fromEntries(
     generated[name].map((key) => {
       if (key !== "expiresAt" && key !== "at") return [key, wrap[key === "id" ? "mandateId" : key]];
       if (!(wrap[key] instanceof Date)) throw new TypeError("Missing generated store timestamp");
@@ -323,7 +335,12 @@ function readGenerated(name: GeneratedName, id: string, local: Store): Json {
           : node.term(key === "at" ? AWP + "at" : AWP + "effectiveUntil")?.value,
       ];
     }),
-  ) as Json;
+  ) as Record<string, Json>;
+  if (name === "TrustPin") {
+    const { verifiedKey } = node.read() as { verifiedKey?: Json };
+    if (verifiedKey !== undefined) data.verifiedKey = verifiedKey;
+  }
+  return data;
 }
 
 function writePayload(section: Section, raw: Json, id: string, local: Store, policies: Store) {

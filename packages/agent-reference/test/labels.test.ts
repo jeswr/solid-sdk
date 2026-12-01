@@ -1,9 +1,12 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
+// AUTHORED-BY Codex GPT-6 (Brief 60-38f)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -99,16 +102,17 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
   // mortgage-main step-down-refused run. Brief 60-14 adds five named mortgage baseline paths.
   // Brief 60-28 adds two mortgage deposit branches; brief 60-36 adds three refusal scenarios
-  // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths.
-  expect(manifest.paths).toHaveLength(327);
-  expect(traces).toBe(322 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(205 - missingPaths.length);
+  // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths. Brief 60-38
+  // and its follow-ups add seven baseline and four email paths.
+  expect(manifest.paths).toHaveLength(338);
+  expect(traces).toBe(333 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(212 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
   );
-  expect(alternatives).toHaveLength(117);
-  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(117);
+  expect(alternatives).toHaveLength(121);
+  expect(alternatives.filter((path) => path.status === "runs")).toHaveLength(121);
   expect(alternatives.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(
     alternatives.find(
@@ -122,7 +126,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(
-    12,
+    16,
   );
   expect(
     alternatives.filter((path) => path.configuration === "authenticity-data-integrity"),

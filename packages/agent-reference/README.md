@@ -162,6 +162,12 @@ The mortgage reference entry points load the data engine; their complete maintai
 outlines are unchanged. Public mortgage operation handlers remain available and supply
 the closed checked implementations installed by the scenarios.
 
+If an opening proposal or invocation needs approval again during `submitApproval()`,
+the result has disposition `pending-approval` and carries the current `pendingApproval`.
+Its `actionDigest` still identifies the exact action. A host can enable
+`retainApprovalPrompts` to store the question with the pending action and its scope.
+`runtime.approvalPrompt(digest)` returns the question only for the current saved hold.
+
 Free text is detected recursively through the vocabulary's types and closed values.
 Unknown strings remain text, wherever they occur. Vocabulary paths use `*` for one
 member or index and `~1` for a literal dot in a key. Optional `claimType` labels
@@ -473,6 +479,12 @@ The runtime batches inbound rate-limit refusals for the next checkpoint or norma
 The refusal list keeps the latest 64 entries, each with a timestamp and a wire digest
 when available. The batch also records the total and how many entries were dropped.
 
+When `AgentRuntime.create` opens a file ledger with an uncommitted suffix, it leaves
+the file intact for inspection. A writer can call `runtime.recoverRecord()` at startup
+to verify the saved prefix and durably remove the suffix. The first record write
+performs the same recovery automatically. Recovery throws if the saved prefix fails
+verification. Deferred startup records are appended on the first record write.
+
 `FileLedger` writes new segments as N-Quads. Each entry occupies a named graph
 identified by its existing chain hash. The hash still seals canonical JSON.
 Existing JSONL segments are read as JSONL, including appends to an existing
@@ -480,7 +492,16 @@ current segment until its normal rotation. The configured file name can keep
 its `.jsonl` suffix. Use `readLedgerSegment(path)` for one file or
 `FileLedger.entries()` for the retained ledger. The `segmentFormat: "jsonl"`
 constructor option creates legacy segments for compatibility tests and hosts
-holding a rollout.
+holding a rollout. By default, opening or reading a ledger rejects an incomplete
+append. A writer with a separately saved checkpoint can open
+`new FileLedger(path, { allowIncompleteTail: true })` to read through the last
+complete entry of the active segment. Appends are blocked until recovery verifies
+the saved checkpoint and removes the tail. This covers N-Quads blocks interrupted
+at a quad newline before the final hash line. Malformed complete rows and
+incomplete archived segments still fail parsing. A terminated quad with the
+entry's own hash and a damaged terminator is corruption. Use
+`FileLedger.entries({ allowIncompleteTail: false })` to require a complete active
+segment when reading an instance opened for recovery.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
