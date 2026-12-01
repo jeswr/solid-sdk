@@ -1,0 +1,804 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "mortgage",
+  "path": {
+    "index": 1,
+    "what": "Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source."
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "name": "Sam, the fictional applicant"
+    },
+    {
+      "id": "north",
+      "name": "The fictional lender"
+    },
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider"
+    },
+    {
+      "id": "paywell-agent",
+      "name": "The fictional payroll provider’s agent"
+    },
+    {
+      "id": "harbour",
+      "name": "Sam’s fictional bank"
+    }
+  ],
+  "scenario": {
+    "id": "mortgage-income-answer--answer-from-non-source",
+    "title": "Paywell answers the lender’s annual-income query: Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
+    "steps": {
+      "1": "Paywell reads its private payroll records for Sam.",
+      "2": "The lender asks for annual gross income under the income-annual rule.",
+      "3": "Paywell runs the annualisation rule and signs the answer.",
+      "4": "Harbour Bank signs its own version of the answer.",
+      "5": "The lender checks the bank-signed answer against the payroll-source rule."
+    }
+  },
+  "configuration": {
+    "id": "mortgage-income-answer-local",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-query",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent",
+      "actsFor": "north",
+      "role": "agent"
+    },
+    {
+      "id": "paywell-agent",
+      "name": "The fictional payroll provider’s agent",
+      "actsFor": "paywell",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "f68bf89ac61e12301dd18648c42e7a9913f2401b",
+    "core": "scripted",
+    "statement": "sha-256:6bdb4885acd7f0d488f5c197e970ed14cdf266a2893bedba27c247dad43855d5"
+  },
+  "standIns": [
+    {
+      "what": "Lender, bank, payroll, product index, register and identity-provider services",
+      "replacedBy": "Fictional separately keyed local parties and issuer-only sources, serving the same checked mortgage protocol"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-1"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-IN-1"
+        }
+      ],
+      "reason": "intact",
+      "caption": "The fictional payroll provider's income gross monthly series statement is intact and signed with The fictional payroll provider's pinned key.",
+      "gateRun": 1
+    },
+    {
+      "seq": 2,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-IN-4"
+        },
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-4"
+        }
+      ],
+      "reason": "source-accepted",
+      "rule": {
+        "id": "urn:source:paywell-monthly",
+        "text": "The fictional payroll provider is accepted for income gross monthly series claims."
+      },
+      "resolution": {
+        "question": "Is The fictional payroll provider an authority for income gross monthly series claims about Sam, the fictional applicant?",
+        "path": [
+          {
+            "at": "The fictional payroll provider's own list",
+            "kind": "own-list",
+            "says": "The fictional payroll provider is accepted for income gross monthly series."
+          }
+        ],
+        "answer": "Accepted, for income gross monthly series claims only."
+      },
+      "caption": "The fictional payroll provider's income gross monthly series statement: The fictional payroll provider is an accepted source for this kind of claim.",
+      "gateRun": 1
+    },
+    {
+      "seq": 3,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-IN-7"
+        }
+      ],
+      "reason": "no-action",
+      "caption": "The fictional payroll provider's income gross monthly series statement asks for nothing, so there is no authority to check.",
+      "gateRun": 1
+    },
+    {
+      "seq": 4,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-IN-10"
+        },
+        {
+          "layer": "commitments",
+          "suite": "signed-offer-acceptance",
+          "clause": "CORE-IN-10"
+        }
+      ],
+      "reason": "terms-acceptable",
+      "rule": {
+        "id": "urn:terms:mortgage:annual-income",
+        "text": "Its terms allow this: use for Credit Assessment; share for Credit Assessment."
+      },
+      "caption": "The fictional payroll provider's income gross monthly series statement: its terms allow this: use for Credit Assessment; share for Credit Assessment.",
+      "gateRun": 1
+    },
+    {
+      "seq": 5,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "reliance",
+          "suite": "precedence-rules",
+          "clause": "CORE-IN-13"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary",
+          "id": "urn:scenario:mortgage-income-answer:task"
+        }
+      ],
+      "reason": "fit-for-use",
+      "rule": {
+        "id": "urn:profile:mortgage:income.*",
+        "text": "Accept income.* from  by recorded-by-authority, at most 92 days old."
+      },
+      "caption": "The fictional payroll provider's income gross monthly series statement is fit for Paywell answers the lender’s annual-income query: recorded-by-authority, 12 days old.",
+      "gateRun": 1
+    },
+    {
+      "seq": 6,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "admit",
+      "caption": "The fictional payroll provider's income gross monthly series statement is admitted.",
+      "gateRun": 1
+    },
+    {
+      "seq": 7,
+      "step": 1,
+      "agent": "paywell-agent",
+      "part": "memory",
+      "kind": "store",
+      "fact": {
+        "id": "urn:awp:evidence:paywell-income-2026-10",
+        "label": "The fictional payroll provider's income gross monthly series statement",
+        "claimType": "income.gross.monthly-series",
+        "subject": "https://sam.example/#me",
+        "value": [
+          {
+            "month": "2025-11",
+            "gross": 7500
+          },
+          {
+            "month": "2025-12",
+            "gross": 7500
+          },
+          {
+            "month": "2026-01",
+            "gross": 7500
+          },
+          {
+            "month": "2026-02",
+            "gross": 7500
+          },
+          {
+            "month": "2026-03",
+            "gross": 7500
+          },
+          {
+            "month": "2026-04",
+            "gross": 7500
+          },
+          {
+            "month": "2026-05",
+            "gross": 7500
+          },
+          {
+            "month": "2026-06",
+            "gross": 7500
+          },
+          {
+            "month": "2026-07",
+            "gross": 7500
+          },
+          {
+            "month": "2026-08",
+            "gross": 7500
+          },
+          {
+            "month": "2026-09",
+            "gross": 7500
+          },
+          {
+            "month": "2026-10",
+            "gross": 7500
+          }
+        ],
+        "source": "https://paywell.example/#org",
+        "method": "recorded-by-authority",
+        "period": {
+          "start": "2025-11",
+          "end": "2026-10"
+        },
+        "terms": {
+          "id": "urn:terms:mortgage:annual-income",
+          "summary": "use for Credit Assessment; share for Credit Assessment"
+        },
+        "provenance": "signed by The fictional payroll provider, issued 2026-11-02T09:00:00Z"
+      },
+      "caption": "The fictional payroll provider's income gross monthly series statement is stored with its source, how it was produced, its date and its terms."
+    },
+    {
+      "seq": 8,
+      "step": 2,
+      "agent": "north-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in Ask for annual income from payroll with The fictional payroll provider."
+    },
+    {
+      "seq": 9,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "The fictional lender's mandate covers this action.",
+      "gateRun": 1
+    },
+    {
+      "seq": 10,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The fictional payroll provider a party I can send Ask for annual income from payroll to?",
+        "path": [
+          {
+            "at": "The fictional lender's own list",
+            "kind": "own-list",
+            "says": "The fictional payroll provider is accepted for Ask for annual income from payroll."
+          }
+        ],
+        "answer": "Accepted, for Ask for annual income from payroll only."
+      },
+      "reason": "recipient-established",
+      "caption": "The fictional payroll provider: Accepted, for Ask for annual income from payroll only.",
+      "gateRun": 1
+    },
+    {
+      "seq": 11,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-query",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 12,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 13,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within The fictional lender's limits.",
+      "gateRun": 1
+    },
+    {
+      "seq": 14,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-query",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "The gate establishes from the vocabulary that the actual payload is only public query parameters.",
+      "gateRun": 1
+    },
+    {
+      "seq": 15,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/local-approved-query/0.1",
+        "text": "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record."
+      },
+      "reason": "evidence-complete",
+      "caption": "Signed (JWS Ed DSA) with The fictional lender’s agent's pinned key, and written to the record.",
+      "gateRun": 1
+    },
+    {
+      "seq": 16,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "messageId": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0002",
+      "messageDigest": "sha-256:ec8f27e3b622e58f9b9fe96c439c9f6dc10fe9942d7c4e18ee42a8289f39b057",
+      "caption": "The invoke message goes to The fictional payroll provider’s agent.",
+      "gateRun": 1
+    },
+    {
+      "seq": 17,
+      "step": 2,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:3ee2b9b64ace7cda2667dc73ec36ecf4c6a3ee6b590524537ddba2971fbddd5f",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:mortgage:income-annual",
+        "operation": "urn:op:mortgage:income-annual",
+        "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "transport",
+      "kind": "message-out",
+      "messageId": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0002",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0002\",\"type\":[\"Message\",\"Invoke\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/local-approved-query/0.1\",\"kind\":\"invoke\",\"conversation\":\"urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001\",\"from\":{\"id\":\"urn:awp:n:OOOnkH6-wko514h5w45b5xq3kb13ub0wvuUhg64kVF4\"},\"to\":{\"id\":\"urn:awp:n:zTQ_ddJONEBydqKc-JpZZURoux6bXRS3DE6npqDrEjE\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:D_jD1WgF30Y3HfqwCwiGNxdq9BrlWr7W74JBqW9Lokw\"},\"evidence\":{\"id\":\"urn:awp:n:h6Ggp3KOIUno6XAOuSUnwMoPvHZalgWspBEilBDPc9Q\"},\"@included\":[{\"id\":\"urn:awp:n:OOOnkH6-wko514h5w45b5xq3kb13ub0wvuUhg64kVF4\",\"type\":\"ParticipantRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"onBehalfOf\":\"https://northbank.example/#org\",\"operator\":\"https://northbank.example/#org\"},{\"id\":\"urn:awp:n:zTQ_ddJONEBydqKc-JpZZURoux6bXRS3DE6npqDrEjE\",\"type\":\"AudienceRef\",\"actor\":\"https://paywell.example/agents/payroll#agent\",\"party\":\"https://paywell.example/#org\"},{\"id\":\"urn:awp:n:D_jD1WgF30Y3HfqwCwiGNxdq9BrlWr7W74JBqW9Lokw\",\"type\":\"InvokeBody\",\"basis\":{\"id\":\"urn:awp:n:O1HPuqCpWdi-k6bqZYaD5gqLp_JD8rh15l5udCdFjF4\"},\"input\":{\"id\":\"urn:awp:n:GS2ND7pawXJXzEbbL_FtjrcyjLbCyE-kdlQy8vW_qg8\"},\"operation\":{\"id\":\"urn:op:mortgage:income-annual\"},\"purpose\":\"https://w3id.org/jeswr/awp#purpose/credit-assessment\"},{\"id\":\"urn:awp:n:h6Ggp3KOIUno6XAOuSUnwMoPvHZalgWspBEilBDPc9Q\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:32RMwr6tDE0EwhJkUIRgTz_VQiwTCZ82UhCRbeXJERI\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"urn:op:mortgage:income-annual\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:GS2ND7pawXJXzEbbL_FtjrcyjLbCyE-kdlQy8vW_qg8\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:X4VNYdw1KhdwHMwONxhy0c8Q0QFkaqZM3UtBFgJp9LU\"},{\"id\":\"urn:awp:n:AhswbqRgs8Qhx_fwYS0qNL6A1u5b_b2NfvZpWzLAqGw\"},{\"id\":\"urn:awp:n:BROBSDltAutOFWBI40WdO-Sxzz4e73hwdocpb849AE8\"}]},{\"id\":\"urn:awp:n:O1HPuqCpWdi-k6bqZYaD5gqLp_JD8rh15l5udCdFjF4\",\"type\":\"RequestBasis\",\"basisKind\":\"represented\"},{\"id\":\"urn:awp:n:32RMwr6tDE0EwhJkUIRgTz_VQiwTCZ82UhCRbeXJERI\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:h9KruTo4_1OgUaXRqg2D35gJmpFei4ys7OGWQ4ItWxE\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"https://northbank.example/#org\",\"proofGraph\":\"urn:awp:n:s6aVBkc8xZoaK8kr-AyiFvcolNnqVrdXJiA8JpHvoc8\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:X4VNYdw1KhdwHMwONxhy0c8Q0QFkaqZM3UtBFgJp9LU\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"urn:rule:mortgage:income-annual\"},\"name\":\"rule\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:rule\"},{\"id\":\"urn:awp:n:AhswbqRgs8Qhx_fwYS0qNL6A1u5b_b2NfvZpWzLAqGw\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://sam.example/#me\"},\"name\":\"subject\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:subject\"},{\"id\":\"urn:awp:n:BROBSDltAutOFWBI40WdO-Sxzz4e73hwdocpb849AE8\",\"type\":\"PropertyValue\",\"domainValue\":\"by-source\",\"name\":\"assurance\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:assurance\"},{\"id\":\"urn:awp:n:h9KruTo4_1OgUaXRqg2D35gJmpFei4ys7OGWQ4ItWxE\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:baGsd48uetAHgMUc21GsQBopM_jkJC8nnXBiD3F5_T0\"}},{\"id\":\"urn:awp:n:baGsd48uetAHgMUc21GsQBopM_jkJC8nnXBiD3F5_T0\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:8d292861b6759196028d69cbf877fa877ae483f4d10ff575afb31a71acf44155\",\"byteLength\":\"11057\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:s6aVBkc8xZoaK8kr-AyiFvcolNnqVrdXJiA8JpHvoc8\",\"@graph\":[{\"id\":\"urn:awp:n:zDM9dufPcmN01klse8s0U1xkWZgA4qfxCI64tjMHGEA\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IkM4MldVTEVZejJieVRnQkRJLTZBY3g3eU9wcWJleWh4Umx1T2tIWTdQam8iLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246NzhlYTA3OGFiMDY3YWZjNDUyYTJlMzFlNDU1ZGZiZjg6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS8jb3JnIiwiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJhY3RvcktpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiLCJ1cm46b3A6bW9ydGdhZ2U6aW5jb21lLWFubnVhbCJdLCJ2YWxpZEZyb20iOiIyMDI2LTExLTEzVDA4OjU5OjAwLjAwMFoiLCJ2YWxpZFVudGlsIjoiMjAyNy0wMS0xMlQwOTowMDowMC4wMDBaIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoifQ.4sdixeYkyGyYHTyYA3TT3iZuisgOLAPpAvtpfDV2LoWHprVxD5grmoibEMnJo7F1HCskgpnV_HTJM7xf33_fBw\"}]}],\"presentFields\":[\"https://w3id.org/jeswr/awp#evidence\",\"https://w3id.org/jeswr/awp#content\"],\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS9hZ2VudHMvaW50YWtlI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46T09PbmtINi13a281MTRoNXc0NWI1eHEza2IxM3ViMHd2dVVoZzY0a1ZGNCIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL3BheXdlbGwuZXhhbXBsZS9hZ2VudHMvcGF5cm9sbCNhZ2VudCIsImlkIjoidXJuOmF3cDpuOnpUUV9kZEpPTkVCeWRxS2MtSnBaWlVSb3V4NmJYUlMzREU2bnBxRHJFakUiLCJwYXJ0eSI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImJhc2lzIjp7ImlkIjoidXJuOmF3cDpuOk8xSFB1cUNwV2RpLWs2YnFaWWFENWdxTHBfSkQ4cmgxNWw1dWRDZEZqRjQifSwiaWQiOiJ1cm46YXdwOm46RF9qRDFXZ0YzMFkzSGZxd0N3aUdOeGRxOUJybFdyN1c3NEpCcVc5TG9rdyIsImlucHV0Ijp7ImlkIjoidXJuOmF3cDpuOkdTMk5EN3Bhd1hKWHpFYmJMX0Z0anJjeWpMYkN5RS1rZGxReTh2V19xZzgifSwib3BlcmF0aW9uIjp7ImlkIjoidXJuOm9wOm1vcnRnYWdlOmluY29tZS1hbm51YWwifSwicHVycG9zZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI3B1cnBvc2UvY3JlZGl0LWFzc2Vzc21lbnQiLCJ0eXBlIjoiSW52b2tlQm9keSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOjMyUk13cjZ0REUwRXdoSmtVSVJnVHpfVlFpd1RDWjgyVWhDUmJlWEpFUkkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpoNkdncDNLT0lVbm82WEFPdVNVbndNb1B2SFphbGdXc3BCRWlsQkRQYzlRIiwicG9zaXRpb24iOiIwIiwicm9sZSI6InJlcHJlc2VudGF0aW9uIiwidHlwZSI6IkV2aWRlbmNlSXRlbSJ9LHsiaWQiOiJ1cm46b3A6bW9ydGdhZ2U6aW5jb21lLWFubnVhbCIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjpHUzJORDdwYXdYSlh6RWJiTF9GdGpyY3lqTGJDeUUta2RsUXk4dldfcWc4IiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpYNFZOWWR3MUtoZHdITXdPTnhoeTBjOFEwUUZrYXFaTTNVdEJGZ0pwOUxVIn0seyJpZCI6InVybjphd3A6bjpBaHN3YnFSZ3M4UWh4X2Z3WVMwcU5MNkExdTViX2IyTmZ2WnBXekxBcUd3In0seyJpZCI6InVybjphd3A6bjpCUk9CU0RsdEF1dE9GV0JJNDBXZE8tU3h6ejRlNzNod2RvY3BiODQ5QUU4In1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImJhc2lzS2luZCI6InJlcHJlc2VudGVkIiwiaWQiOiJ1cm46YXdwOm46TzFIUHVxQ3BXZGktazZicVpZYUQ1Z3FMcF9KRDhyaDE1bDV1ZENkRmpGNCIsInR5cGUiOiJSZXF1ZXN0QmFzaXMifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOmg5S3J1VG80XzFPZ1VhWFJxZzJEMzVnSm1wRmVpNHlzN09HV1E0SXRXeEUiLCJpZCI6InVybjphd3A6bjozMlJNd3I2dERFMEV3aEprVUlSZ1R6X1ZRaXdUQ1o4MlVoQ1JiZVhKRVJJIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJwcm9vZkdyYXBoIjoidXJuOmF3cDpuOnM2YVZCa2M4eFpvYUs4a3ItQXlpRnZjb2xObnFWcmRYSmlBOEpwSHZvYzgiLCJ0eXBlIjoiVmVyaWZpYWJsZUNyZWRlbnRpYWwiLCJ2YWxpZEZyb20iOiIyMDI2LTExLTEzVDA4OjU5OjAwLjAwMFoiLCJ2YWxpZFVudGlsIjoiMjAyNy0wMS0xMlQwOTowMDowMC4wMDBaIn0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjpydWxlOm1vcnRnYWdlOmluY29tZS1hbm51YWwifSwiaWQiOiJ1cm46YXdwOm46WDRWTllkdzFLaGR3SE13T054aHkwYzhRMFFGa2FxWk0zVXRCRmdKcDlMVSIsIm5hbWUiOiJydWxlIiwicG9zaXRpb24iOiIwIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnJ1bGUiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpBaHN3YnFSZ3M4UWh4X2Z3WVMwcU5MNkExdTViX2IyTmZ2WnBXekxBcUd3IiwibmFtZSI6InN1YmplY3QiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6c3ViamVjdCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6ImJ5LXNvdXJjZSIsImlkIjoidXJuOmF3cDpuOkJST0JTRGx0QXV0T0ZXQkk0MFdkTy1TeHp6NGU3M2h3ZG9jcGI4NDlBRTgiLCJuYW1lIjoiYXNzdXJhbmNlIiwicG9zaXRpb24iOiIyIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOmFzc3VyYW5jZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjpoOUtydVRvNF8xT2dVYVhScWcyRDM1Z0ptcEZlaTR5czdPR1dRNEl0V3hFIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjpiYUdzZDQ4dWV0QUhnTVVjMjFHc1FCb3BNX2prSkM4bm5YQmlEM0Y1X1QwIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6OGQyOTI4NjFiNjc1OTE5NjAyOGQ2OWNiZjg3N2ZhODc3YWU0ODNmNGQxMGZmNTc1YWZiMzFhNzFhY2Y0NDE1NSIsImJ5dGVMZW5ndGgiOiIxMTA1NyIsImlkIjoidXJuOmF3cDpuOmJhR3NkNDh1ZXRBSGdNVWMyMUdzUUJvcE1famtKQzhublhCaUQzRjVfVDAiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOnpETTlkdWZQY21OMDFrbHNlOHMwVTF4a1daZ0E0cWZ4Q0k2NHRqTUhHRUEiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtNNE1sZFZURVZaZWpKaWVWUm5Ra1JKTFRaQlkzZzNlVTl3Y1dKbGVXaDRVbXgxVDJ0SVdUZFFhbThpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZOemhsWVRBM09HRmlNRFkzWVdaak5EVXlZVEpsTXpGbE5EVTFaR1ppWmpnNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl1YjNKMGFHSmhibXN1WlhoaGJYQnNaUzhqYjNKbklpd2lZV04wYjNJaU9pSm9kSFJ3Y3pvdkwyNXZjblJvWW1GdWF5NWxlR0Z0Y0d4bEwyRm5aVzUwY3k5cGJuUmhhMlVqWVdkbGJuUWlMQ0poWTNSdmNrdHBaQ0k2SW1sbVFYTk5ka1o1WkhkV1RtNUpZbnBzUWxCak5uQlFiV2QxYWs4MWJ5MW9NbTkzVEhkZlEzcGtjVkVpTENKdmNHVnlZWFJ2Y2lJNkltaDBkSEJ6T2k4dmJtOXlkR2hpWVc1ckxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlMQ0oxY200NmIzQTZiVzl5ZEdkaFoyVTZhVzVqYjIxbExXRnViblZoYkNKZExDSjJZV3hwWkVaeWIyMGlPaUl5TURJMkxURXhMVEV6VkRBNE9qVTVPakF3TGpBd01Gb2lMQ0oyWVd4cFpGVnVkR2xzSWpvaU1qQXlOeTB3TVMweE1sUXdPVG93TURvd01DNHdNREJhSWl3aWFYTnpkV1ZrUVhRaU9pSXlNREkyTFRFeExURXpWREE1T2pBd09qQXdMakF3TUZvaWZRLjRzZGl4ZVlreUd5WUhUeVlBM1RUM2ladWlzZ09MQVBwQXZ0cGZEVjJMb1dIcHJWeEQ1Z3Jtb2liRU1uSm83RjFIQ3NrZ3BuVl9IVEpNN3hmMzNfZkJ3IiwidHlwZSI6IkNvbXBhY3RKd3NQcm9vZiJ9XSwiaWQiOiJ1cm46YXdwOm46czZhVkJrYzh4Wm9hSzhrci1BeWlGdmNvbE5ucVZyZFhKaUE4SnBIdm9jOCJ9XSwiYm9keSI6eyJpZCI6InVybjphd3A6bjpEX2pEMVdnRjMwWTNIZnF3Q3dpR054ZHE5QnJsV3I3Vzc0SkJxVzlMb2t3In0sImNvbmZpZ3VyYXRpb24iOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb25maWcvbG9jYWwtYXBwcm92ZWQtcXVlcnkvMC4xIiwiY29udmVyc2F0aW9uIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtaW5jb21lLWFuc3dlci1hbnN3ZXItZnJvbS1ub24tc291cmNlOm5vcnRoLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6eyJpZCI6InVybjphd3A6bjpoNkdncDNLT0lVbm82WEFPdVNVbndNb1B2SFphbGdXc3BCRWlsQkRQYzlRIn0sImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiaWQiOiJ1cm46YXdwOm46T09PbmtINi13a281MTRoNXc0NWI1eHEza2IxM3ViMHd2dVVoZzY0a1ZGNCJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLWluY29tZS1hbnN3ZXItYW5zd2VyLWZyb20tbm9uLXNvdXJjZTpub3J0aC1hZ2VudDowMDAyIiwia2luZCI6Imludm9rZSIsInByZXNlbnRGaWVsZHMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb250ZW50Il0sInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOnpUUV9kZEpPTkVCeWRxS2MtSnBaWlVSb3V4NmJYUlMzREU2bnBxRHJFakUifSwidHlwZSI6WyJNZXNzYWdlIiwiSW52b2tlIl19.2bJ8tL7d4oskCHO6wD-yRYN55gsJ3xQ2dPJqnmoHNyGyoKfVW_TrrGKRgOnQpH7GABopa7QLkYrf-YmhL09IDQ\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0002> a awp:Invoke, awp:Message;\n    awp:body <urn:awp:n:D_jD1WgF30Y3HfqwCwiGNxdq9BrlWr7W74JBqW9Lokw>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/local-approved-query/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:h6Ggp3KOIUno6XAOuSUnwMoPvHZalgWspBEilBDPc9Q>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:OOOnkH6-wko514h5w45b5xq3kb13ub0wvuUhg64kVF4>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/invoke>;\n    awp:presentFields awp:evidence, awp:content;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:zTQ_ddJONEBydqKc-JpZZURoux6bXRS3DE6npqDrEjE>;\n    sec:proof _:awp0.\n<urn:awp:n:D_jD1WgF30Y3HfqwCwiGNxdq9BrlWr7W74JBqW9Lokw> a awp:InvokeBody;\n    <https://w3id.org/dpv#hasPurpose> <https://w3id.org/jeswr/awp#purpose/credit-assessment>;\n    awp:basis <urn:awp:n:O1HPuqCpWdi-k6bqZYaD5gqLp_JD8rh15l5udCdFjF4>;\n    awp:input <urn:awp:n:GS2ND7pawXJXzEbbL_FtjrcyjLbCyE-kdlQy8vW_qg8>;\n    awp:operation <urn:op:mortgage:income-annual>.\n<urn:awp:n:h6Ggp3KOIUno6XAOuSUnwMoPvHZalgWspBEilBDPc9Q> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:32RMwr6tDE0EwhJkUIRgTz_VQiwTCZ82UhCRbeXJERI>.\n<urn:awp:n:OOOnkH6-wko514h5w45b5xq3kb13ub0wvuUhg64kVF4> a awp:ParticipantRef;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://northbank.example/#org>;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:operator <https://northbank.example/#org>.\n<urn:awp:n:zTQ_ddJONEBydqKc-JpZZURoux6bXRS3DE6npqDrEjE> a awp:AudienceRef;\n    awp:actor <https://paywell.example/agents/payroll#agent>;\n    awp:party <https://paywell.example/#org>.\n<urn:awp:n:O1HPuqCpWdi-k6bqZYaD5gqLp_JD8rh15l5udCdFjF4> a awp:RequestBasis;\n    awp:basisKind <https://w3id.org/jeswr/awp#basis/represented>.\n<urn:awp:n:GS2ND7pawXJXzEbbL_FtjrcyjLbCyE-kdlQy8vW_qg8> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:AhswbqRgs8Qhx_fwYS0qNL6A1u5b_b2NfvZpWzLAqGw>, <urn:awp:n:BROBSDltAutOFWBI40WdO-Sxzz4e73hwdocpb849AE8>, <urn:awp:n:X4VNYdw1KhdwHMwONxhy0c8Q0QFkaqZM3UtBFgJp9LU>.\n<urn:op:mortgage:income-annual> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:n:32RMwr6tDE0EwhJkUIRgTz_VQiwTCZ82UhCRbeXJERI> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:s6aVBkc8xZoaK8kr-AyiFvcolNnqVrdXJiA8JpHvoc8>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:credentialSubject <urn:awp:n:h9KruTo4_1OgUaXRqg2D35gJmpFei4ys7OGWQ4ItWxE>;\n    vc:issuer <https://northbank.example/#org>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:h9KruTo4_1OgUaXRqg2D35gJmpFei4ys7OGWQ4ItWxE> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:baGsd48uetAHgMUc21GsQBopM_jkJC8nnXBiD3F5_T0>.\n<urn:awp:n:baGsd48uetAHgMUc21GsQBopM_jkJC8nnXBiD3F5_T0> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:8d292861b6759196028d69cbf877fa877ae483f4d10ff575afb31a71acf44155\";\n    awp:byteLength 11057.\n<urn:awp:n:AhswbqRgs8Qhx_fwYS0qNL6A1u5b_b2NfvZpWzLAqGw> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"subject\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:subject>;\n    <https://schema.org/value> <https://sam.example/#me>.\n<urn:awp:n:BROBSDltAutOFWBI40WdO-Sxzz4e73hwdocpb849AE8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"assurance\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:assurance>;\n    <https://schema.org/value> \"by-source\".\n<urn:awp:n:X4VNYdw1KhdwHMwONxhy0c8Q0QFkaqZM3UtBFgJp9LU> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"rule\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:rule>;\n    <https://schema.org/value> <urn:rule:mortgage:income-annual>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS9hZ2VudHMvaW50YWtlI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46T09PbmtINi13a281MTRoNXc0NWI1eHEza2IxM3ViMHd2dVVoZzY0a1ZGNCIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL3BheXdlbGwuZXhhbXBsZS9hZ2VudHMvcGF5cm9sbCNhZ2VudCIsImlkIjoidXJuOmF3cDpuOnpUUV9kZEpPTkVCeWRxS2MtSnBaWlVSb3V4NmJYUlMzREU2bnBxRHJFakUiLCJwYXJ0eSI6Imh0dHBzOi8vcGF5d2VsbC5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImJhc2lzIjp7ImlkIjoidXJuOmF3cDpuOk8xSFB1cUNwV2RpLWs2YnFaWWFENWdxTHBfSkQ4cmgxNWw1dWRDZEZqRjQifSwiaWQiOiJ1cm46YXdwOm46RF9qRDFXZ0YzMFkzSGZxd0N3aUdOeGRxOUJybFdyN1c3NEpCcVc5TG9rdyIsImlucHV0Ijp7ImlkIjoidXJuOmF3cDpuOkdTMk5EN3Bhd1hKWHpFYmJMX0Z0anJjeWpMYkN5RS1rZGxReTh2V19xZzgifSwib3BlcmF0aW9uIjp7ImlkIjoidXJuOm9wOm1vcnRnYWdlOmluY29tZS1hbm51YWwifSwicHVycG9zZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI3B1cnBvc2UvY3JlZGl0LWFzc2Vzc21lbnQiLCJ0eXBlIjoiSW52b2tlQm9keSJ9LHsiZW1iZWRkZWRDcmVkZW50aWFsIjp7ImlkIjoidXJuOmF3cDpuOjMyUk13cjZ0REUwRXdoSmtVSVJnVHpfVlFpd1RDWjgyVWhDUmJlWEpFUkkifSwiZm9ybWF0IjoiandzLWNvbXBhY3QiLCJpZCI6InVybjphd3A6bjpoNkdncDNLT0lVbm82WEFPdVNVbndNb1B2SFphbGdXc3BCRWlsQkRQYzlRIiwicG9zaXRpb24iOiIwIiwicm9sZSI6InJlcHJlc2VudGF0aW9uIiwidHlwZSI6IkV2aWRlbmNlSXRlbSJ9LHsiaWQiOiJ1cm46b3A6bW9ydGdhZ2U6aW5jb21lLWFubnVhbCIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjpHUzJORDdwYXdYSlh6RWJiTF9GdGpyY3lqTGJDeUUta2RsUXk4dldfcWc4IiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjpYNFZOWWR3MUtoZHdITXdPTnhoeTBjOFEwUUZrYXFaTTNVdEJGZ0pwOUxVIn0seyJpZCI6InVybjphd3A6bjpBaHN3YnFSZ3M4UWh4X2Z3WVMwcU5MNkExdTViX2IyTmZ2WnBXekxBcUd3In0seyJpZCI6InVybjphd3A6bjpCUk9CU0RsdEF1dE9GV0JJNDBXZE8tU3h6ejRlNzNod2RvY3BiODQ5QUU4In1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImJhc2lzS2luZCI6InJlcHJlc2VudGVkIiwiaWQiOiJ1cm46YXdwOm46TzFIUHVxQ3BXZGktazZicVpZYUQ1Z3FMcF9KRDhyaDE1bDV1ZENkRmpGNCIsInR5cGUiOiJSZXF1ZXN0QmFzaXMifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOmg5S3J1VG80XzFPZ1VhWFJxZzJEMzVnSm1wRmVpNHlzN09HV1E0SXRXeEUiLCJpZCI6InVybjphd3A6bjozMlJNd3I2dERFMEV3aEprVUlSZ1R6X1ZRaXdUQ1o4MlVoQ1JiZVhKRVJJIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJwcm9vZkdyYXBoIjoidXJuOmF3cDpuOnM2YVZCa2M4eFpvYUs4a3ItQXlpRnZjb2xObnFWcmRYSmlBOEpwSHZvYzgiLCJ0eXBlIjoiVmVyaWZpYWJsZUNyZWRlbnRpYWwiLCJ2YWxpZEZyb20iOiIyMDI2LTExLTEzVDA4OjU5OjAwLjAwMFoiLCJ2YWxpZFVudGlsIjoiMjAyNy0wMS0xMlQwOTowMDowMC4wMDBaIn0seyJkb21haW5WYWx1ZSI6eyJpZCI6InVybjpydWxlOm1vcnRnYWdlOmluY29tZS1hbm51YWwifSwiaWQiOiJ1cm46YXdwOm46WDRWTllkdzFLaGR3SE13T054aHkwYzhRMFFGa2FxWk0zVXRCRmdKcDlMVSIsIm5hbWUiOiJydWxlIiwicG9zaXRpb24iOiIwIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnJ1bGUiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpBaHN3YnFSZ3M4UWh4X2Z3WVMwcU5MNkExdTViX2IyTmZ2WnBXekxBcUd3IiwibmFtZSI6InN1YmplY3QiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6c3ViamVjdCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6ImJ5LXNvdXJjZSIsImlkIjoidXJuOmF3cDpuOkJST0JTRGx0QXV0T0ZXQkk0MFdkTy1TeHp6NGU3M2h3ZG9jcGI4NDlBRTgiLCJuYW1lIjoiYXNzdXJhbmNlIiwicG9zaXRpb24iOiIyIiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOmFzc3VyYW5jZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjpoOUtydVRvNF8xT2dVYVhScWcyRDM1Z0ptcEZlaTR5czdPR1dRNEl0V3hFIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjpiYUdzZDQ4dWV0QUhnTVVjMjFHc1FCb3BNX2prSkM4bm5YQmlEM0Y1X1QwIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6OGQyOTI4NjFiNjc1OTE5NjAyOGQ2OWNiZjg3N2ZhODc3YWU0ODNmNGQxMGZmNTc1YWZiMzFhNzFhY2Y0NDE1NSIsImJ5dGVMZW5ndGgiOiIxMTA1NyIsImlkIjoidXJuOmF3cDpuOmJhR3NkNDh1ZXRBSGdNVWMyMUdzUUJvcE1famtKQzhublhCaUQzRjVfVDAiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOnpETTlkdWZQY21OMDFrbHNlOHMwVTF4a1daZ0E0cWZ4Q0k2NHRqTUhHRUEiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtNNE1sZFZURVZaZWpKaWVWUm5Ra1JKTFRaQlkzZzNlVTl3Y1dKbGVXaDRVbXgxVDJ0SVdUZFFhbThpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZOemhsWVRBM09HRmlNRFkzWVdaak5EVXlZVEpsTXpGbE5EVTFaR1ppWmpnNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl1YjNKMGFHSmhibXN1WlhoaGJYQnNaUzhqYjNKbklpd2lZV04wYjNJaU9pSm9kSFJ3Y3pvdkwyNXZjblJvWW1GdWF5NWxlR0Z0Y0d4bEwyRm5aVzUwY3k5cGJuUmhhMlVqWVdkbGJuUWlMQ0poWTNSdmNrdHBaQ0k2SW1sbVFYTk5ka1o1WkhkV1RtNUpZbnBzUWxCak5uQlFiV2QxYWs4MWJ5MW9NbTkzVEhkZlEzcGtjVkVpTENKdmNHVnlZWFJ2Y2lJNkltaDBkSEJ6T2k4dmJtOXlkR2hpWVc1ckxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlMQ0oxY200NmIzQTZiVzl5ZEdkaFoyVTZhVzVqYjIxbExXRnViblZoYkNKZExDSjJZV3hwWkVaeWIyMGlPaUl5TURJMkxURXhMVEV6VkRBNE9qVTVPakF3TGpBd01Gb2lMQ0oyWVd4cFpGVnVkR2xzSWpvaU1qQXlOeTB3TVMweE1sUXdPVG93TURvd01DNHdNREJhSWl3aWFYTnpkV1ZrUVhRaU9pSXlNREkyTFRFeExURXpWREE1T2pBd09qQXdMakF3TUZvaWZRLjRzZGl4ZVlreUd5WUhUeVlBM1RUM2ladWlzZ09MQVBwQXZ0cGZEVjJMb1dIcHJWeEQ1Z3Jtb2liRU1uSm83RjFIQ3NrZ3BuVl9IVEpNN3hmMzNfZkJ3IiwidHlwZSI6IkNvbXBhY3RKd3NQcm9vZiJ9XSwiaWQiOiJ1cm46YXdwOm46czZhVkJrYzh4Wm9hSzhrci1BeWlGdmNvbE5ucVZyZFhKaUE4SnBIdm9jOCJ9XSwiYm9keSI6eyJpZCI6InVybjphd3A6bjpEX2pEMVdnRjMwWTNIZnF3Q3dpR054ZHE5QnJsV3I3Vzc0SkJxVzlMb2t3In0sImNvbmZpZ3VyYXRpb24iOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb25maWcvbG9jYWwtYXBwcm92ZWQtcXVlcnkvMC4xIiwiY29udmVyc2F0aW9uIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtaW5jb21lLWFuc3dlci1hbnN3ZXItZnJvbS1ub24tc291cmNlOm5vcnRoLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6eyJpZCI6InVybjphd3A6bjpoNkdncDNLT0lVbm82WEFPdVNVbndNb1B2SFphbGdXc3BCRWlsQkRQYzlRIn0sImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiaWQiOiJ1cm46YXdwOm46T09PbmtINi13a281MTRoNXc0NWI1eHEza2IxM3ViMHd2dVVoZzY0a1ZGNCJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLWluY29tZS1hbnN3ZXItYW5zd2VyLWZyb20tbm9uLXNvdXJjZTpub3J0aC1hZ2VudDowMDAyIiwia2luZCI6Imludm9rZSIsInByZXNlbnRGaWVsZHMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNjb250ZW50Il0sInByb2ZpbGUiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cC9wcm9maWxlL3BpbG90LzAuMSIsInRvIjp7ImlkIjoidXJuOmF3cDpuOnpUUV9kZEpPTkVCeWRxS2MtSnBaWlVSb3V4NmJYUlMzREU2bnBxRHJFakUifSwidHlwZSI6WyJNZXNzYWdlIiwiSW52b2tlIl19.2bJ8tL7d4oskCHO6wD-yRYN55gsJ3xQ2dPJqnmoHNyGyoKfVW_TrrGKRgOnQpH7GABopa7QLkYrf-YmhL09IDQ\"\n}\n<urn:awp:n:s6aVBkc8xZoaK8kr-AyiFvcolNnqVrdXJiA8JpHvoc8> {\n<urn:awp:n:zDM9dufPcmN01klse8s0U1xkWZgA4qfxCI64tjMHGEA> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IkM4MldVTEVZejJieVRnQkRJLTZBY3g3eU9wcWJleWh4Umx1T2tIWTdQam8iLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246NzhlYTA3OGFiMDY3YWZjNDUyYTJlMzFlNDU1ZGZiZjg6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS8jb3JnIiwiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJhY3RvcktpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiLCJ1cm46b3A6bW9ydGdhZ2U6aW5jb21lLWFubnVhbCJdLCJ2YWxpZEZyb20iOiIyMDI2LTExLTEzVDA4OjU5OjAwLjAwMFoiLCJ2YWxpZFVudGlsIjoiMjAyNy0wMS0xMlQwOTowMDowMC4wMDBaIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoifQ.4sdixeYkyGyYHTyYA3TT3iZuisgOLAPpAvtpfDV2LoWHprVxD5grmoibEMnJo7F1HCskgpnV_HTJM7xf33_fBw\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:8d292861b6759196028d69cbf877fa877ae483f4d10ff575afb31a71acf44155",
+            "mediaType": "application/n-quads",
+            "byteLength": 11057
+          }
+        ],
+        "id": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0002",
+        "from": "The fictional lender’s agent",
+        "to": "The fictional payroll provider’s agent",
+        "kind": "invoke",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Handed to the carriage. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From The fictional lender’s agent to The fictional payroll provider’s agent; invoke; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/local-approved-query/0.1",
+              "id": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0002",
+              "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001",
+              "kind": "invoke",
+              "from": {
+                "actor": "https://northbank.example/agents/intake#agent",
+                "onBehalfOf": "https://northbank.example/#org",
+                "operator": "https://northbank.example/#org"
+              },
+              "to": {
+                "actor": "https://paywell.example/agents/payroll#agent",
+                "party": "https://paywell.example/#org"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "ifAsMvFydwVNnIbzlBPc6pPmgujO5o-h2owLw_CzdqQ",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:ec8f27e3b622e58f9b9fe96c439c9f6dc10fe9942d7c4e18ee42a8289f39b057"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): The fictional lender says The fictional lender’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:78ea078ab067afc452a2e31e455dfbf8:1794560400000",
+                "party": "https://northbank.example/#org",
+                "actor": "https://northbank.example/agents/intake#agent",
+                "actorKid": "ifAsMvFydwVNnIbzlBPc6pPmgujO5o-h2owLw_CzdqQ",
+                "operator": "https://northbank.example/#org",
+                "operations": [
+                  "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                  "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+                  "https://w3id.org/jeswr/awp#op/balance-statement",
+                  "urn:op:mortgage:income-annual"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:57ecae17e73096e8c7654d69953a3116406aebbdc012ecdc0e719c5b0bc9f208"
+          },
+          "content": {
+            "present": true,
+            "summary": "Invokes an operation.",
+            "raw": {
+              "operation": {
+                "id": "urn:op:mortgage:income-annual",
+                "version": "0.1"
+              },
+              "input": {
+                "rule": "urn:rule:mortgage:income-annual",
+                "subject": "https://sam.example/#me",
+                "assurance": "by-source"
+              },
+              "basis": {
+                "kind": "represented"
+              },
+              "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+            },
+            "digest": "sha-256:a164b0ae20838ae3f457677b500203fb490edf2652ac61093e59ba28e36fd9d1"
+          },
+          "evidence": {
+            "present": false,
+            "summary": "No third-party statements."
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "kind": "represented"
+            },
+            "digest": "sha-256:0785c9ded4cef88d0df11ff33244c26ffc175453a331bf77db81fadb2698d1dc"
+          },
+          "provenance": {
+            "present": false,
+            "summary": "Opens or continues the conversation.",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-income-answer-answer-from-non-source:north-agent:0001"
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-query"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "The fictional lender’s agent sends an invoke message to The fictional payroll provider’s agent.",
+      "gateRun": 1
+    },
+    {
+      "seq": 18,
+      "step": 5,
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-1"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-IN-1"
+        }
+      ],
+      "reason": "intact",
+      "caption": "Sam’s fictional bank's income gross annual statement is intact and signed with Sam’s fictional bank's pinned key.",
+      "gateRun": 1
+    },
+    {
+      "seq": 19,
+      "step": 5,
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-IN-4"
+        },
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-4"
+        }
+      ],
+      "reason": "deriver-not-accepted",
+      "caption": "The declared derivation is not accepted or could not be verified.",
+      "gateRun": 1
+    },
+    {
+      "seq": 20,
+      "step": 5,
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-IN-7"
+        }
+      ],
+      "reason": "no-action",
+      "caption": "Sam’s fictional bank's income gross annual statement asks for nothing, so there is no authority to check.",
+      "gateRun": 1
+    },
+    {
+      "seq": 21,
+      "step": 5,
+      "agent": "north-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "fail",
+      "outcome": "refuse",
+      "reason": "deriver-not-accepted",
+      "caption": "Sam’s fictional bank's income gross annual statement is refused and kept out of memory.",
+      "gateRun": 1
+    }
+  ]
+}

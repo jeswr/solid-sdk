@@ -16,12 +16,13 @@ import {
   VALUATION_OP,
   type WalletItem,
 } from "../domains/mortgage.js";
-import type { InternalRole } from "../domains/purpose-store.js";
+import type { InternalRole } from "../domains/purpose-store-core.js";
 import { PAYMENT_OP } from "../domains/scheduling.js";
 import { generateSigningKey, type SigningKey } from "../mechanisms/jws.js";
 import type { SourceAuthorityRule } from "../mechanisms/trust.js";
+import { Buffer } from "../platform/index.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
-import { mandateOf, permit, signClaim } from "../scenarios/common.js";
+import { mandateOf, permit, signClaim } from "./credentials.js";
 
 export const SAM = {
   name: "sam",

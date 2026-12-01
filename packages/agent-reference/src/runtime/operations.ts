@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Domain adapters plug into the runtime as OPERATION HANDLERS.
  *
@@ -107,6 +108,20 @@ export interface OutboundPlan {
   readonly intent?: ActionIntent;
   readonly evidence?: readonly EvidenceItem[];
 }
+
+/** A prose answer to one admitted peer request in its own conversation. */
+export interface ReplyPlan {
+  readonly kind: "reply";
+  readonly inReplyTo: Iri;
+  /** The digest recorded when the engine admitted the request. */
+  readonly digest: string;
+  readonly text: string;
+  readonly intent: ActionIntent;
+  readonly evidence?: readonly EvidenceItem[];
+  readonly conditions?: readonly DisclosureCondition[];
+}
+
+export type FollowUpPlan = OutboundPlan | ReplyPlan;
 
 export interface AgreementPlan {
   readonly requiredOutcomes: readonly Side[];
@@ -305,6 +320,13 @@ export interface EffectAdapter {
   reconcile(key: string, params?: JsonObject): Promise<EffectResult>;
 }
 
+/** The gate's signed inventory uses exact operation versions and effect adapter IDs. */
+export interface ImplementationTools {
+  readonly operations: readonly string[];
+  readonly effects: readonly string[];
+}
+
 export function operationKey(ref: OperationRef): string {
-  return `${ref.id}@${ref.version}`;
+  // Only the final unescaped @ separates the operation ID and version.
+  return `${ref.id}@${ref.version.replaceAll("%", "%25").replaceAll("@", "%40")}`;
 }

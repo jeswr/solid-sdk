@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -289,7 +290,8 @@ it("persists receiver-issued nonces before sending, consumes after success and r
     { idSource } = await import("../src/reference/keys.js"),
     { CONFIG_ED25519 } = await import("../src/profile/configurations.js");
   const f = await proofFixture(),
-    directory = mkdtempSync(join(tmpdir(), "proof-nonce-"));
+    directory = mkdtempSync(join(tmpdir(), "proof-nonce-")),
+    ledger = new MemoryLedger();
   let store = new FileStateStore(join(directory, "state.json"));
   try {
     const cast = new Cast(() => new Date(f.at)),
@@ -313,7 +315,7 @@ it("persists receiver-issued nonces before sending, consumes after success and r
         accepted: [CONFIG_ED25519],
         handlers: [],
         store,
-        ledger: new MemoryLedger(),
+        ledger,
         now: () => new Date(f.at),
         newId: idSource("durable-proof")("receiver"),
         gates: { ...f.gate, derivedRequests: undefined },

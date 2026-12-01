@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -47,8 +48,10 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const { preferences, dispatch } = useTasksPreferences();
   const [sharing, setSharing] = useState(false);
   const pathname = useRoutePathname();
-  // Smart views have fixed grouping/order; only project lists consume the sort preference.
-  const supportsSort = pathname === "/tasks/inbox" || /^\/tasks\/p\/[^/]+$/.test(pathname);
+  const projectList = pathname === "/tasks/inbox" || /^\/tasks\/p\/[^/]+$/.test(pathname);
+  const supportsSort =
+    projectList ||
+    /^\/tasks\/(today|upcoming|completed|l\/[^/]+|filters(?:\/[^/]+)?)$/.test(pathname);
   const params = useSearchParams();
   const label = useRouteParams<{ label: string }>("/tasks/l/[label]")?.label;
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
@@ -259,22 +262,21 @@ function TasksChrome({ children }: { children: ReactNode }) {
         sidebar={<TasksSidebar />}
         context={<span className="tsk-context-title">{title}</span>}
         actions={
-          supportsSort || projectUrl ? (
-            <>
-              {activeProject && tasks.sharingAvailable && (
-                <Button variant="outline" onClick={() => setSharing(true)}>
-                  Share
-                </Button>
-              )}
-              {supportsSort && <SortMenu viewId={pathname} />}
-              {projectUrl && (
-                <ViewToggle
-                  projectUrl={projectUrl}
-                  mode={pathname.endsWith("/board") ? "board" : "list"}
-                />
-              )}
-            </>
-          ) : undefined
+          <>
+            <TemplateLauncher app="tasks" />
+            {activeProject && tasks.sharingAvailable && (
+              <Button variant="outline" onClick={() => setSharing(true)}>
+                Share
+              </Button>
+            )}
+            {supportsSort && <SortMenu viewId={pathname} crossProject={!projectList} />}
+            {projectUrl && (
+              <ViewToggle
+                projectUrl={projectUrl}
+                mode={pathname.endsWith("/board") ? "board" : "list"}
+              />
+            )}
+          </>
         }
         details={details}
         detailsReturnFocus={detailsReturnFocus}

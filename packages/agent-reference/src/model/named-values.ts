@@ -3,12 +3,11 @@
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { RequiredAs, TermAs, TermFrom } from "@rdfjs/wrapper";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash } from "crypto";
 import { DataFactory, Store } from "n3";
 import { isIri } from "../core/canonical.js";
 import { assertJsonBounds, DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
 import type { Json, JsonObject } from "../core/types.js";
+import { createHash } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { attachmentGraph, attachmentTerm } from "./attachments.js";
 import { containsObject, subjectsAt } from "./indexed-store.js";

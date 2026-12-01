@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
+import { randomUUID } from "../../platform/index.js";
 import { type Ledger, type LedgerEntry, LedgerError } from "../ledger.js";
 import { AcpError } from "./errors.js";
 import {

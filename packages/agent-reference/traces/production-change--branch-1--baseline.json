@@ -71,8 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:d0a380c235403d290cf369126d72b5acf6ef0b68b7a2fcafbf7a43650d600d2a"
   },
   "standIns": [
     {
@@ -246,7 +247,7 @@
       "caption": "The monitoring service's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b7336699721ecac532fe090b2cc79247955422645d8e4c7f0a9a9a567b4066b2"
+        "sha-256:9beddbf5c432fee85be490686894a120dca8ac337a505e93a092faac4f1411eb"
       ]
     },
     {
@@ -542,7 +543,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6f9eaa92b2b09cfd245c6a9394793872bc95ec6948878a79a30674a4e7521ef2"
+        "sha-256:c40ec68ddef5fb7173d996a912072dd83074471759039583f5871c50bce7209e"
       ]
     },
     {
@@ -960,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b3a93ac74d95196e2ed01aa0808c4218e3dc48fdb0b95e93228dc35179dc9aa2"
+        "sha-256:c2d458f33d95652a4a5546e9bd920006542c58f1400c0d9cfe0fc3e38259ee4d"
       ]
     },
     {
@@ -1392,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2fe4e88b711557a0d2d917eaf94c1f993f621d42424ce0dad03efd546098d05e"
+        "sha-256:fc9dc91208414e90bddc3af86bac7aa3324f17a6488e94073e10dd109582c316"
       ]
     },
     {
@@ -1940,7 +1941,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e1fd67deb165dd4bcacb3ffbf1084a3d04a8a86138ad8175ce833e63ff424cfd"
+        "sha-256:a366791bf4c912797de9d4c279e950b4de3d4a0ef2f79d0b89ac72669515e258"
       ]
     },
     {
@@ -2543,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7162a14a9f3b36e7fec1ad88a1620a24c02f9c34042056006f13de3e8c04f5b"
+        "sha-256:6480b39eab28dcb3185c1c7fb077c5757a8b22994b04a8b058a9d430727cf17d"
       ]
     },
     {
@@ -2598,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:9c88f84623730deeb50cdc6690f2135335e237917b779acc4bb86bfb8d46e6db; claim content opinion.",
       "linked": [
-        "sha-256:ea3b179b623e6e4a7fb33a0650983c66f273e413fc23e854a25491e9d150078a"
+        "sha-256:e84a3387b8c11589f53a8d8ef97355ea8481668b7a7d4c3cc056a1618ff617b1"
       ]
     },
     {
@@ -2684,7 +2685,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cde5d5fdf190f9f5ba49d714fc35418d959f5053a6961b057cd0bc2cead16084"
+        "sha-256:2fa0a014237476116f949de6be133b9eafc579e4c41bbe9b0f0a2e1624197598"
       ]
     }
   ],

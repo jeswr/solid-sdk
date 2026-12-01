@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { describe, expect, it } from "vitest";
 import {
   checkPayment,
@@ -23,12 +24,12 @@ function required<T>(value: T | undefined): T {
 }
 
 const now = "2026-11-13T09:00:00.000Z";
-function fixture(change: Partial<PaymentData> = {}) {
+function fixture(change: Partial<PaymentData> = {}, agreedAmount = "450.00") {
   const agreement = PaymentAgreementNode.create({
     digest: "sha-256:terms",
     service: "Home valuation",
     payee: "urn:valuer",
-    amount: "450.00",
+    amount: agreedAmount,
     currency: "USD",
     validFrom: now,
     validUntil: "2026-11-20T09:00:00.000Z",
@@ -85,6 +86,7 @@ describe("one payment check over live RDF", () => {
     ["P1", "no-agreement", { proofsVerified: false }],
     ["P1", "no-agreement", { inEffect: false }],
     ["P1", "expired", { now: "2026-11-21T09:00:00.000Z" }],
+    ["P3", "payee-differs", { payeeScope: {} }],
     ["P4", "source-not-authoritative", { binding: () => "source-not-authoritative" }],
     ["P5", "not-authorised", { mandate: () => ({ reason: "not-authorised" }) }],
     ["P5", "limit-exceeded", { mandate: () => ({ reason: "limit-exceeded" }) }],
@@ -98,6 +100,35 @@ describe("one payment check over live RDF", () => {
     const result = checkPayment(f.facts, f.record);
     expect(result).toMatchObject({ ok: false, reason });
     expect(result.verdicts.at(-1)?.check).toBe(check);
+  });
+  it.each([
+    "P5",
+    "P6",
+  ] as const)("checks replay and order scope before exposing a %s ask", (ask) => {
+    const record = {
+      ...(ask === "P5"
+        ? { mandate: () => ({ reason: "limit-exceeded", ask: true }) }
+        : { approval: () => "required" as const }),
+    };
+    const f = fixture();
+    const replay = checkPayment(f.facts, { ...f.record, ...record, ordered: () => true });
+    expect(replay).toMatchObject({ ok: false, reason: "replay-conflict" });
+    expect(replay.ask).toBeUndefined();
+    expect(replay.verdicts.at(-1)).toMatchObject({ check: "P7", ok: false });
+    for (const invalid of [
+      fixture({ validUntil: now }),
+      fixture({ payer: "urn:other" }),
+      fixture({ amount: "0.00" }, "0.00"),
+    ]) {
+      const result = checkPayment(invalid.facts, { ...invalid.record, ...record });
+      expect(result).toMatchObject({ ok: false, reason: "protocol-violation" });
+      expect(result.ask).toBeUndefined();
+      expect(result.verdicts.at(-1)).toMatchObject({ check: "P8", ok: false });
+    }
+    const result = checkPayment(f.facts, { ...f.record, ...record });
+    expect(result.ask).toBe(true);
+    expect(result.verdicts.slice(-3).map((v) => v.check)).toEqual(["P7", "P8", ask]);
+    expect(result.verdicts.at(-1)).toMatchObject({ check: ask, ask: true });
   });
   it.each([
     ["P2", "amount-differs", { amount: "495.00" }],

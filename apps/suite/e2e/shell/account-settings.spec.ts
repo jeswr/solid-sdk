@@ -268,10 +268,13 @@ test("desktop notifications need the account's own opt-in, saved per account", a
 for (const [section, title] of [
   ["account", "Account"],
   ["appearance", "Appearance"],
+  ["groups", "Groups & family"],
   ["storage", "Storage"],
+  ["export", "Export"],
   ["notifications", "Notifications"],
   ["offline", "Offline"],
   ["shortcuts", "Shortcuts"],
+  ["assistants", "Assistants"],
   ["advanced", "Advanced"],
 ] as const) {
   test(`settings ${section} has one heading and responsive section navigation`, async ({
@@ -285,7 +288,7 @@ for (const [section, title] of [
     const sidebar = page
       .getByRole("navigation", { name: "Settings sections", exact: true })
       .filter({ visible: true });
-    await expect(sidebar.getByRole("link")).toHaveCount(7);
+    await expect(sidebar.getByRole("link")).toHaveCount(8);
     await expect(sidebar.getByRole("link", { name: title, exact: true })).toHaveAttribute(
       "aria-current",
       "page",

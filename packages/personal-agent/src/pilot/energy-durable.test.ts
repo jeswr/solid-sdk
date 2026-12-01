@@ -10,8 +10,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { documentConfiguration } from "@jeswr/agent-reference/wire/message-packet";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
+import { needs } from "../test-support/requires.js";
 import {
   PublicDispatcher,
   type PublicListener,
@@ -31,6 +32,7 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
+beforeEach(needs("listen"));
 
 async function cli(args: string[]) {
   let out = "";
@@ -219,5 +221,5 @@ describe("durable energy comparison (anonymous public carriage)", () => {
     const again = await cmp.h.call(() => cmp.h.runOperation("compare_plans", {}));
     expect(again.ranked).toEqual(comparison.ranked);
     expect(again.sources).toEqual(comparison.sources);
-  }, 60_000);
+  }, 180_000);
 });

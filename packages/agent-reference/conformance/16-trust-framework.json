@@ -1,0 +1,97 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "16-trust-framework.md",
+  "requirements": [
+    {
+      "id": "TF-1",
+      "status": "document-only",
+      "code": ["src/gates/common.ts", "src/suites/trust-federation.ts", "src/derive/rules.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/derive.test.ts"],
+      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
+      "reasons": [],
+      "note": "The suite enumerates trust questions and distinguishes the input issuer from the entity doing a derivation."
+    },
+    {
+      "id": "TF-2",
+      "status": "document-only",
+      "code": ["src/mechanisms/trust.ts", "src/gates/common.ts"],
+      "tests": ["test/capabilities.test.ts", "test/trust-pinned-mortgage.test.ts"],
+      "traces": ["mortgage-main--stranger--trust-pinned-list.json"],
+      "reasons": [],
+      "note": "The own-list suite specifies an expiring scoped party and key entry or a block."
+    },
+    {
+      "id": "TF-3",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "reference engine: met; daemon: it uses a pinned list and has no trusted-root lookup (sst-ans.29).",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-4",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
+      "reasons": [],
+      "note": "reference engine: met; daemon: it does not follow register delegations (sst-ans.29).",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-5",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/register-freshness.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "reference engine: met; daemon: it does not read signed register answers (sst-ans.29).",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-6",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
+      "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "reference engine: met; daemon: it has no register lookup path to record (sst-ans.29).",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-7",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
+      "tests": [
+        "test/trust-federation-mortgage.test.ts",
+        "test/trust-pinned-mortgage.test.ts",
+        "test/register-freshness.test.ts"
+      ],
+      "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
+      "reasons": ["lookup-failed"],
+      "note": "reference engine: met; daemon: it only consults pins and has no register ordering or failure behavior (sst-ans.29).",
+      "bead": "sst-ans.29"
+    },
+    {
+      "id": "TF-8",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The trust framework documents listing, delisting and complaint governance and separates it from the principal's own choices."
+    },
+    {
+      "id": "TF-9",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The trust framework documents the data disclosed to each queried register."
+    }
+  ]
+}

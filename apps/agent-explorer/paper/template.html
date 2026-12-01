@@ -1,14 +1,15 @@
 <!doctype html>
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16) -->
 <!-- Template for paper/index.html: scripts/build-paper.mjs puts the paper body in the article element. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Letting Software Agents Act for Us · Answerable</title>
-<meta name="description" content="Pre-publication draft of Letting Software Agents Act for Us, a paper on what personal AI agents need to be both capable and trustworthy: seven questions every action raises, and a design where the model only proposes and two gates decide.">
-<meta property="og:title" content="Letting Software Agents Act for Us">
-<meta property="og:description" content="Pre-publication draft. Seven questions every agent action raises, and a design where the model only proposes and two gates of ordinary rules decide.">
+<title>Letting Agents Act · Answerable</title>
+<meta name="description" content="Working draft of Letting Agents Act, a paper on how personal AI agents can safely act for people: ten properties of a verifiable message that deterministic software can check, and a reference architecture where a language model only proposes and two gates decide.">
+<meta property="og:title" content="Letting Agents Act">
+<meta property="og:description" content="Working draft. Agents can safely act for people once every message between agents carries properties that vetted, deterministic software can check before anything happens.">
 <meta property="og:type" content="article">
 <script>
   // A bare /paper URL would resolve figure-1.svg against the site root; add the slash.
@@ -86,6 +87,7 @@ article td.mark { text-align: center; color: var(--accent); }
 a.cite { text-decoration: none; }
 a.cite:hover { text-decoration: underline; }
 #references + ol { font: 14px/1.5 var(--font); color: var(--ink-2); }
+#references + ol, .supplement-entry { overflow-wrap: anywhere; }
 #references + ol li:target { background: var(--accent-soft); border-radius: 4px; }
 .paper-foot { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 14px; }
 @media (max-width: 560px) {
@@ -110,17 +112,13 @@ a.cite:hover { text-decoration: underline; }
 </header>
 <main>
   <header class="paper-head">
-    <p class="eyebrow">Pre-publication draft</p>
-    <h1>Letting Software Agents Act for Us</h1>
+    <p class="eyebrow">Working draft</p>
+    <h1 id="letting-agents-act">Letting Agents Act</h1>
     <p class="byline">Jesse Wright</p>
-    <p class="status">Draft of 13 November 2026, prepared for Communications of the ACM. Not yet peer reviewed; the text will change.</p>
+    <p class="status">Working draft of {{DRAFT_DATE}}, prepared for Communications of the ACM. Not yet peer reviewed; the text will change.</p>
     <p class="links"><a class="btn primary" href="../#/explore">Step through the runs</a><a class="btn" href="../">About Answerable</a></p>
   </header>
 
-  <!-- VIDEO SLOT: replace the .video-slot div with
-       <video controls preload="metadata" playsinline poster="video-poster.jpg" src="video.mp4">
-         <track kind="captions" srclang="en" label="English" src="video.vtt" default></video>
-       once the narrated video matches this version of the paper. -->
   <section class="paper-video" id="video" aria-label="Video">
     <div class="video-slot">
       <strong>Video coming soon</strong>
