@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
 # Derived data and inference
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix DER.
@@ -134,14 +136,42 @@ rely on besides the sources and the rule.
   kind, the claim has the method `reported-by-subject`. A profile MAY accept `attested`
   with a stated `proofBinds` for a purpose. It MUST NOT count it as `proved`, and a request
   that accepts only `proved` (DER-16) is answered by disclosing the inputs or not at all.
-- **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access layer
-  defines. The record names the computing parties and the assumption. The receiver MUST
-  verify every attestation and MUST treat a missing one as a failed derivation, never as a
-  smaller total.
+- **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access
+  layer defines (DA-9). The record names the computing parties and the assumption, and
+  carries the attestations and the question. The receiver MUST verify every attestation:
+  its signature, that its signer is the roster party it names, that it names this session
+  and this question, and that its commitment digest matches that party's commitment in
+  the verified computation. The receiver MUST treat a missing or failing attestation as a
+  failed derivation, never as a smaller total.
 - **DER-14b. Who counts toward a minimum.** Where a rule or a profile sets a minimum number
   of contributors, only a party whose verified attestation commits at least one input
   counts. A party that only computes, or attests no inputs, does not, whatever role the
   roster gives it.
+- **DER-14c. Quality comes from the attestations.** For a `joint` derivation the record's
+  inputs are the attested inputs: one per holder, with the holder as issuer, the item as
+  the kind of claim, the attested method and observation time, and the commitment as the
+  reference. The receiver MUST run the source check on each holder for the item and the
+  subject (DER-18), and MUST take the output's quality from these inputs under DER-20:
+  its time is the oldest attested observation time and its basis is the weakest attested
+  method. Attested currencies or units MUST all be the same, and the output states that
+  one; otherwise the derivation fails. Where the receiver's joint policy requires a
+  completeness claim for the rule and purpose, each holder's attestation MUST refer to a
+  statement of that kind. If any required reference is missing or names another kind, or
+  the holder is not an accepted source for that kind, the receiver MUST refuse with
+  `completeness-not-established`. The reference states its method and observation time,
+  and is checked as any input is: the receiver MUST refuse a reference observed before the
+  question's `notBefore`, and MUST run the fitness check for the reference's kind on its
+  method, time and any expiry, refusing with the check's reason (`stale-data` when it is
+  too old or below the floor). A reference the profile has no rule for is refused.
+  Joint result records omit `partial`. The output expires at the earliest expiry among
+  the attested inputs and the completeness references, and states none when none has one.
+  The receiver MUST recompute these values from the attestations and refuse a record whose
+  stated inputs, time, expiry, basis, currency or completeness differ from them.
+- **DER-14d. The question travels with the result.** A `joint` derivation record MUST
+  carry the signed question. The output's subject is the question's subject. The
+  receiver MUST check that the question in the record is the one it fixed for the
+  session, and that the output is stated about that subject; otherwise
+  `derivation-not-verified`.
 - **DER-15. `attested`.** A deriver's signature shows only that the deriver says so. The
   receiver MUST establish, under the trust framework, that the deriver is accepted to
   attest derivations of this kind for this purpose. Hardware attestation of the deriver's
@@ -173,8 +203,8 @@ Nothing new is checked. Each existing check has one more case.
   - its time is the time of its oldest input;
   - its basis is the lowest-ranked method among its inputs, in the profile's order, so a
     total of self-reported figures is still self-reported;
-  - when a needed statement of completeness is missing, it is marked `partial`, and the
-    profile says whether the task accepts that.
+  - when a needed statement of completeness is missing, DER-14c governs joint results.
+    Other derived claims are marked `partial`, and the profile says whether the task accepts that.
   Assurance does not raise quality. A proof makes a claim checkable, not better founded.
 
 ### Outbound
@@ -228,8 +258,8 @@ A rule runs on the inputs it is given. The holder chooses what to give.
   MUST itself be a claim made by a party in a position to know: "these are all the accounts
   this customer holds here, as of this date", signed by the bank; "this person has no other
   employer on record", signed by the tax authority. It is checked by the source check like
-  any other claim. Where no one can state it, the result is `partial` (DER-20), and the
-  record says "over the inputs supplied".
+  any other claim. When it is missing, DER-14c governs joint results. Other results are
+  `partial` (DER-20), and their records say "over the inputs supplied".
 - **DER-26. One subject.** Every input MUST be bound to the same subject, or the rule MUST
   state how subjects relate. A total over two people's accounts is not one person's
   deposit.

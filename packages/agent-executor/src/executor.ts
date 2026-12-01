@@ -1,9 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import {
+  HUMAN_TEXT_HEADING,
+  MAX_PREVIEW_LENGTH,
   type ProposalContext,
   ProviderRejectedError,
+  previewText,
   SendNotDispatchedError,
+  SIGNED_MESSAGE_HEADING,
+  signedPayloadJson,
 } from "@jeswr/agent-channels/provider/send";
 import { AGENT, evaluateIntent, type Mandate, type Policy } from "@jeswr/agent-mandate";
 import type { ControlStatement } from "@jeswr/agent-model";
@@ -21,11 +28,92 @@ import type {
   Disposition,
   ExecutorOptions,
   OutboxEntry,
+  RenderableProposal,
   SendBinding,
   SendResult,
   TransmissionRecord,
   TransmitResult,
+  Wire,
 } from "./types.js";
+
+export const GATE_DECISION_HEADING = "What the gate decided:";
+
+/** Preserve the wire preview verbatim after the gate's one-line summary. */
+export function composeApprovalPreview(gateSummary: string, wirePreview: string): string {
+  try {
+    previewText(gateSummary);
+  } catch {
+    throw new Error("preview-mismatch");
+  }
+  if (
+    /[\r\n\u2028\u2029]/u.test(gateSummary) ||
+    gateSummary.includes(GATE_DECISION_HEADING) ||
+    wirePreview.includes(GATE_DECISION_HEADING)
+  )
+    throw new Error("preview-mismatch");
+  const preview = `${GATE_DECISION_HEADING}\n${gateSummary}\n\n${wirePreview}`;
+  if (preview.length > MAX_PREVIEW_LENGTH) throw new Error("preview-mismatch");
+  return preview;
+}
+
+/**
+ * Reject free text, as raw UTF-8 before any JSON escaping, that the strictest human-text
+ * carriage preview would reject: control, invisible or layout characters, and any preview
+ * heading. A host runs this before a reply is signed, when the carriage may not be known.
+ */
+export function assertPreviewableText(text: string): void {
+  try {
+    previewText(text);
+  } catch {
+    throw new Error("preview-mismatch");
+  }
+  if (
+    [SIGNED_MESSAGE_HEADING, HUMAN_TEXT_HEADING, GATE_DECISION_HEADING].some((heading) =>
+      text.includes(heading),
+    )
+  )
+    throw new Error("preview-mismatch");
+}
+
+/** Shared by projection and every transmission preflight. */
+export async function approvalPreview(
+  gateSummary: string,
+  binding: SendBinding,
+  wire: Wire,
+  renderable: RenderableProposal,
+): Promise<string> {
+  const wirePreview = await binding.send.preview(wire);
+  const { structured, maxBytes } = binding.carriage;
+  if (structured !== "footer-url-only") {
+    const payload = signedPayloadJson(renderable.compactJws, maxBytes);
+    if (
+      wirePreview !== payload &&
+      !wirePreview.startsWith(`${SIGNED_MESSAGE_HEADING}\n${payload}\n\n${HUMAN_TEXT_HEADING}\n`)
+    )
+      throw new Error("preview-mismatch");
+  }
+  return composeApprovalPreview(gateSummary, wirePreview);
+}
+
+/**
+ * Whether the signed payload carries free text a model wrote (an `authorship` or `content`
+ * member). Such text always needs the owner's approval of its exact terms, whatever the
+ * mandate permits for the action (CORE-OUT-14). An undecodable payload counts as authored.
+ */
+function modelAuthored(renderable: RenderableProposal, maxBytes: number): boolean {
+  try {
+    const payload: unknown = JSON.parse(signedPayloadJson(renderable.compactJws, maxBytes));
+    return (
+      typeof payload !== "object" ||
+      payload === null ||
+      Array.isArray(payload) ||
+      Object.hasOwn(payload, "authorship") ||
+      Object.hasOwn(payload, "content")
+    );
+  } catch {
+    return true;
+  }
+}
 
 /** Body-free approval preimage shared with the audit ledger. */
 export function proposalApprovalTerms(entry: OutboxEntry) {
@@ -179,14 +267,17 @@ export function createExecutor(options: ExecutorOptions) {
     await o.proposals.writeDisposition(id, result);
     return result;
   }
-  async function tamper(id: string): Promise<Disposition> {
+  async function tamper(
+    id: string,
+    reason: "wire-mismatch" | "preview-mismatch" = "wire-mismatch",
+  ): Promise<Disposition> {
     await o.audit.append({
       type: "tamper-suspected",
       proposal: id,
       at: o.clock.now().toISOString(),
-      outcome: "wire-mismatch",
+      outcome: reason,
     });
-    return disposition(id, { status: "refused", reason: "wire-mismatch" });
+    return disposition(id, { status: "refused", reason });
   }
 
   async function persist(record: TransmissionRecord): Promise<TransmissionRecord> {
@@ -276,6 +367,7 @@ export function createExecutor(options: ExecutorOptions) {
     let entry: OutboxEntry;
     let binding: SendBinding;
     let expected: ProposalContext;
+    let termsMatch: boolean;
     try {
       entry = JSON.parse(canonicalJson(loaded)) as OutboxEntry;
       const candidate = o.bindings[entry.proposal.intent.binding];
@@ -292,7 +384,6 @@ export function createExecutor(options: ExecutorOptions) {
         digestBytes(rendered.bytes) !== entry.wireDigest ||
         entry.wire.digest !== entry.wireDigest ||
         rendered.digest !== entry.wireDigest ||
-        proposalTermsDigest(entry) !== entry.proposal.intent.termsDigest ||
         (
           await binding.send.validate(entry.wire, {
             renderable: entry.renderable,
@@ -303,9 +394,23 @@ export function createExecutor(options: ExecutorOptions) {
         ).ok !== true
       )
         throw new Error("Invalid wire");
+      termsMatch = proposalTermsDigest(entry) === entry.proposal.intent.termsDigest;
     } catch {
       return tamper(id);
     }
+    try {
+      const preview = await approvalPreview(
+        o.summarize(entry.renderable),
+        binding,
+        entry.wire,
+        entry.renderable,
+      );
+      if (preview !== entry.proposal.renderedPreview) throw new Error("Invalid preview");
+    } catch {
+      return tamper(id, "preview-mismatch");
+    }
+    // A preview edit also invalidates the digest. Report the more specific preview failure first.
+    if (!termsMatch) return tamper(id);
     const now = o.clock.now();
     if (!(Date.parse(entry.proposal.validUntil) >= now.getTime()))
       return disposition(id, { status: "refused", reason: "expired" });
@@ -366,7 +471,11 @@ export function createExecutor(options: ExecutorOptions) {
     if (current.some((a) => a.decision === "deny"))
       return disposition(id, { status: "refused", reason: "approval-denied" });
     let approval: (typeof current)[number] | undefined;
-    if (decision.decision === "confirm-required") {
+    // An autonomous permission never covers model-written free text: the owner approves it.
+    if (
+      decision.decision === "confirm-required" ||
+      modelAuthored(entry.renderable, binding.carriage.maxBytes)
+    ) {
       approval = current.find((a) => a.decision === "approve");
       if (!approval?.id)
         return disposition(id, { status: "awaiting-approval", reason: "approval-required" });

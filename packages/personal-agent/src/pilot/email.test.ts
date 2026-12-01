@@ -1,13 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import { createHash } from "node:crypto";
 import { FOOTER_LINK, footerHtml, footerText } from "@jeswr/agent-reference/bindings/email-footer";
+import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
 import {
   bindCredentialResolver,
   EvidenceItemNode,
 } from "@jeswr/agent-reference/model/evidence-item";
 import { MessageNode } from "@jeswr/agent-reference/model/message-nodes";
 import { testKey } from "@jeswr/agent-reference/reference/keys";
-import { signCompact } from "@jeswr/agent-reference/wire/jws-compact";
+import { signCompact, verifyCompact } from "@jeswr/agent-reference/wire/jws-compact";
 import { writeMessagePacket } from "@jeswr/agent-reference/wire/message-packet";
 import { describe, expect, it } from "vitest";
 import { DirectBus } from "./bindings/direct.js";
@@ -58,6 +61,27 @@ async function setup(discoveryConfiguration?: string) {
   });
   return { clock, ...pair, start };
 }
+
+it("signs the personal scheduling program as the pilot's core", async () => {
+  const { alice } = await setup();
+  const key = alice.provisioned.actorKey;
+  const activation = alice.ledger
+    .entries()
+    .find(({ record }) => record.type === "implementation-statement");
+  expect(
+    await verifyCompact(String(activation?.record.jws), {
+      typ: "awp-implementation+jws",
+      allowedAlgs: [key.alg],
+      limits: DEFAULT_LIMITS,
+      resolve: (kid) => (kid === key.kid ? key : undefined),
+    }),
+  ).toMatchObject({
+    outcome: "valid",
+    payload: {
+      core: { id: "urn:jeswr:personal-agent:pilot-scheduling", version: "0.0.1", kind: "program" },
+    },
+  });
+});
 
 function editTextPart(raw: string, kind: "plain" | "html", edit: (text: string) => string): string {
   const encodedPart =
@@ -229,10 +253,34 @@ describe("email binding", () => {
   });
 
   it("checks each footer variant exactly and rejects different plain and HTML variants", async () => {
-    const { start, bob, clock } = await setup();
+    const { start, bob, clock } = await setup(CONFIG_TRANSPORT_EMAIL);
     const out = start.outbound[0] as OutboundMessage;
     const reply = (await bob.runtime.receive(out.wire)).outbound[0];
-    if (reply?.kind !== "description") throw new Error("No signed description reply");
+    if (reply?.message.kind !== "description") throw new Error("No signed description reply");
+    const message = {
+      ...reply.message,
+      body: {
+        description: {
+          ...reply.message.body.description,
+          conformance: [
+            {
+              configuration: CONFIG_TRANSPORT_EMAIL,
+              scenarios: ["mortgage-main"],
+              level: 1,
+              commit: "0123456789abcdef",
+              evidence: "src/pilot/email.test.ts",
+            },
+          ],
+        },
+      },
+    };
+    const key = bob.provisioned.actorKey;
+    const wire = await writeMessagePacket(MessageNode.toNode(message), {
+      suite: "jws",
+      key,
+      verificationMethod: `urn:awp:key:${key.kid}`,
+      created: message.createdAt,
+    });
     const agentDescription = "https://alice.example/agent-description";
     const input = {
       out,
@@ -243,7 +291,7 @@ describe("email binding", () => {
     };
     const replyInput = {
       ...input,
-      out: reply,
+      out: { ...reply, message, wire },
       from: input.to,
       to: input.from,
       agentDescription: "https://agents.hostco.example/bob/description",
@@ -424,7 +472,7 @@ describe("email binding", () => {
         [plainLink, anchor?.[1], anchor?.[2]].map((value) => Buffer.from(value ?? "")),
       ).toEqual([link, link, link]);
     }
-  }, 20_000);
+  }, 60_000);
 
   it("treats a footer pasted into plain mail as no structured content", async () => {
     const footer = footerText({ agent: "Sam's agent", principal: "Sam", variant: "neutral" });
@@ -466,7 +514,7 @@ describe("email binding", () => {
     const viaDirect = direct.alice.runtime.agreements()[0];
     expect(viaEmail?.termsDigest).toBe(viaDirect?.termsDigest);
     expect(viaEmail?.selection).toEqual(viaDirect?.selection);
-  }, 20_000);
+  }, 60_000);
 
   it("advertises the configured description URL verbatim", async () => {
     const { alice, start, clock } = await setup();

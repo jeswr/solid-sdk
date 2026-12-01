@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /**
  * Named, coherent mechanism configurations (framework parts C and D).
  *
@@ -118,6 +121,9 @@ export function alternativeWireId(id: string): string {
   return `${AWP}config/${id}/0.1`;
 }
 export const CONFIG_AUTHENTICITY_DI = alternativeWireId("authenticity-data-integrity");
+export const CONFIG_ENTRY_EMAIL = alternativeWireId("entry-email");
+export const TRANSPORT_DIRECT_HTTP_LIVE = "transport-direct-http-live";
+export const CONFIG_TRANSPORT_DIRECT_HTTP_LIVE = alternativeWireId(TRANSPORT_DIRECT_HTTP_LIVE);
 export const CONFIG_TRANSPORT_EMAIL = alternativeWireId("transport-email");
 export const CONFIG_TRANSPORT_A2A = alternativeWireId("transport-a2a");
 export const CONFIG_TRANSPORT_MCP = alternativeWireId("transport-mcp");
@@ -268,8 +274,19 @@ export const CONFIGURATIONS: Readonly<Record<string, ConfigurationDefinition>> =
     serialization:
       "Pinned JSON-LD; content-addressed attachments; eddsa-rdfc-2022 over canonical RDF",
   },
+  [CONFIG_TRANSPORT_DIRECT_HTTP_LIVE]: {
+    ...localDefinition(
+      CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
+      "Signed wire bytes in a direct HTTP POST",
+    ),
+    bindings: ["direct-http/0.1"],
+  },
   [CONFIG_TRANSPORT_EMAIL]: {
     ...localDefinition(CONFIG_TRANSPORT_EMAIL, "Signed messages by email"),
+    bindings: ["email-mime/0.1"],
+  },
+  [CONFIG_ENTRY_EMAIL]: {
+    ...localDefinition(CONFIG_ENTRY_EMAIL, "Signed entry-tier email"),
     bindings: ["email-mime/0.1"],
   },
   [CONFIG_TRANSPORT_A2A]: {
@@ -425,3 +442,88 @@ export function configurationById(id: string): ConfigurationDefinition | undefin
 export function isExecutable(id: string): boolean {
   return configurationById(id)?.status === "executable";
 }
+
+/** Display order for the local acceptance policy’s advertised configurations. */
+export const CONFIGURATION_PREFERENCE: readonly string[] = Object.freeze([
+  ...[
+    "trust-reputation",
+    "trust-federation",
+    "trust-trusted-index",
+    "authenticity-origin-hosted",
+    "authenticity-selective-disclosure",
+    "trust-pinned-list",
+    "accountability-reputation-post",
+    "accountability-vendor-fault",
+    "usage-control-odrl-model-tighten",
+    "accountability-regulator-claim",
+    "commitments-agreement-credential",
+    "usage-control-human-approval",
+    "meaning-negotiated",
+    "reliance-quality-certificate",
+    "reliance-stated-confidence",
+    "reliance-corroboration",
+    "meaning-registry-lookup",
+    "meaning-plain-language-upgrade",
+    "authority-agent-registry",
+    "authority-authorization-server",
+    "identity-anonymous",
+    "identity-email-endpoint",
+    "identity-did",
+    "authority-mandate-credential",
+    "settlement-x402",
+    "settlement-mpp",
+    "settlement-ap2",
+    "settlement-acp",
+  ].map(alternativeWireId),
+  CONFIG_WEBID,
+  CONFIG_SOLID_ACCESS,
+  CONFIG_POD_MIRROR,
+  CONFIG_SOLID_INBOX,
+  CONFIG_SOLID_REFERENCE,
+  CONFIG_AUTHENTICITY_DI,
+  CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
+  CONFIG_TRANSPORT_EMAIL,
+  CONFIG_TRANSPORT_A2A,
+  CONFIG_TRANSPORT_MCP,
+  CONFIG_MAPPING,
+  CONFIG_AGREEMENT,
+  CONFIG_QUERY,
+  CONFIG_FORUM,
+  CONFIG_PLAIN_LANGUAGE,
+  CONFIG_REFERENCE_LOCAL,
+  CONFIG_ORGANIZATIONS,
+  CONFIG_SELECTIVE_LOCAL,
+  CONFIG_PAYMENT,
+  CONFIG_CORROBORATION,
+  CONFIG_PINNED_LIST,
+  CONFIG_ED25519,
+  CONFIG_P256,
+  CONFIG_ENTRY_EMAIL,
+  CONFIG_PUBLIC,
+  CONFIG_EMAIL,
+]);
+
+/** Reviewed strength pairs, listed as [stronger, weaker]. */
+const CONFIGURATION_UPGRADES: readonly (readonly [string, string])[] = [
+  [CONFIG_ED25519, CONFIG_ENTRY_EMAIL],
+];
+
+export function configurationAtLeast(offered: string, previous: string): boolean {
+  return (
+    offered === previous ||
+    CONFIGURATION_UPGRADES.some(([stronger, weaker]) => offered === stronger && previous === weaker)
+  );
+}
+
+export const CONFIGURATION_STEP_DOWN = "urn:awp:operation:accept-weaker-configuration";
+/** Local floor for an eviction whose old record did not identify the configuration. */
+export const UNKNOWN_EVICTED_CONFIGURATION = "urn:awp:configuration:unknown-evicted-floor";
+
+/** Entry email's differences from the baseline suites. */
+export const ENTRY_EMAIL_LAYERS = {
+  transport: "email",
+  identity: "email-endpoint",
+  meaning: "plain-language-upgrade",
+  trust: "pinned-list",
+  "usage-control": "human-approval",
+} as const;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 // Development-only workspace composition. The demo script builds the executor first;
 // importing its public dist exports here avoids an audit -> executor dependency cycle.
 
@@ -26,6 +27,7 @@ import {
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { randomBytes } from "crypto";
 import {
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   proposalApprovalTerms,
@@ -169,6 +171,7 @@ export async function seedWalkthrough(options: {
       };
       const bytes = canonicalJson(renderable);
       const wire = { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
+      const summarize = () => "Send synthetic demo message";
       const entry: OutboxEntry = {
         proposal: {
           type: "action-proposal",
@@ -186,7 +189,7 @@ export async function seedWalkthrough(options: {
             parameters: {},
             conversation: "urn:demo:conversation",
           },
-          renderedPreview: "Synthetic private body",
+          renderedPreview: composeApprovalPreview(summarize(), wire.bytes),
           wasGeneratedBy: "urn:demo:deterministic",
           createdAt: at,
           validUntil: until,
@@ -243,6 +246,7 @@ export async function seedWalkthrough(options: {
       if (name === "approved") {
         stores.entries.set(proposal, entry);
         const executor = createExecutor({
+          summarize,
           ownerWebId: owner,
           agentWebId: agent,
           proposals: stores.proposals,
@@ -271,12 +275,13 @@ export async function seedWalkthrough(options: {
               id: "gmail",
               carriage: {
                 id: "synthetic-demo",
-                structured: "native",
+                structured: "footer-url-only",
                 footer: "none",
                 maxBytes: 65536,
               },
               send: {
                 render: async () => wire,
+                preview: async (wire) => wire.bytes,
                 validate: async (candidate, context) =>
                   candidate.digest === wire.digest &&
                   context.account.id === entry.account.id &&

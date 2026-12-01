@@ -1098,11 +1098,12 @@ it("withholds an unrelated invoke row when its archived message is excluded", as
   const jws = await signStatement(f.cast.get("a").actorKey, TYP.message, message);
   const state = f.memoryStore.load();
   state.recordMessages[message.id] = { direction: "out", conversation, digest, jws };
-  f.memoryStore.save(state);
   const row = f.ledger.append(
     { type: "message-out", kind: "invoke", id: message.id, conversation, digest, at },
     at,
   );
+  state.ledgerAuditHead = f.ledger.head();
+  f.memoryStore.save(state);
   await f.reopen();
   const terminal = { seq: row.seq, hash: row.hash, receipt: "test-terminal" };
   const result = await f.runtime.exportRecord(conversation, anchor, terminal);

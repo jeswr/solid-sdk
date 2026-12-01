@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { spawnSync } from "child_process";
 import {
@@ -28,6 +32,18 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const scenarios = new Set(["mortgage-core", "pay-an-invoice"]);
 const manifestFile = "scenario-runs.json";
 const indexFile = "traces/index.json";
+// The scripted core's statement digests the whole scenario, including branch outlines.
+// These two recordings have no payment hold and keep their original published bytes.
+const regeneratedStatements = new Map([
+  [
+    "traces/pay-an-invoice--baseline.json",
+    "sha-256:93bb80abb71524b96d10630acfa83300d07ebe34984da9d3efac77f2b2bb48b4",
+  ],
+  [
+    "traces/pay-an-invoice--branch-1--baseline.json",
+    "sha-256:56e6c002089d34089d2feb31e1c20fe178acb0b8c9700d35e0f0cbb31c1857bc",
+  ],
+]);
 const modules = join(root, "node_modules");
 if (
   !existsSync(join(root, "dist/engine/run.js")) ||
@@ -75,7 +91,7 @@ try {
     const lines = stdout
       .split("\n")
       .filter((line) => line.includes("live data paths ran; manifest:"));
-    if (lines.length !== 1 || !lines[0].endsWith("278 runs, 0 disagree, 5 blocked"))
+    if (lines.length !== 1 || !lines[0].endsWith("322 runs, 0 disagree, 5 blocked"))
       differences.push(`${scenario}: unexpected manifest totals in runner output`);
   }
   const before = json(root, manifestFile);
@@ -116,6 +132,8 @@ try {
         delete expected.linkedTable;
         for (const event of expected.events) delete event.linked;
         delete actual.generated?.commit;
+        const statement = regeneratedStatements.get(file);
+        if (statement) expected.generated.statement = statement;
         compare(file, actual, expected);
       } else if (!readFileSync(join(root, file)).equals(readFileSync(join(copy, file)))) {
         differences.push(`${file}: bytes differ`);

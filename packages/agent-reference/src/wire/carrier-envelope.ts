@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 /** Separate, finite bounds for a transport envelope carrying a document packet. */
+
 import { assertJsonBounds, DEFAULT_LIMITS, resolveLimits } from "../core/limits.js";
+import { Buffer } from "../platform/index.js";
 import { ATTACHMENT_LIMITS } from "./attachments.js";
 import { parseBoundedJson } from "./bounded-json.js";
 import { carriageWire, DOCUMENT_MEDIA_TYPE } from "./carriage.js";

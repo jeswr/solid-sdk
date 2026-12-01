@@ -1,12 +1,18 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 import { parseRdf } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 import { DataFactory, Store } from "n3";
 import ShaclValidator from "rdf-validate-shacl";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import { entities } from "../src/generated/model.js";
+import { NamedValuesNode, scopedId } from "../src/model/named-values.js";
 import { StoreNode } from "../src/model/store/common.js";
 import {
   REQUIRED_TYPED_RECORDS,
@@ -19,7 +25,9 @@ import {
   LEDGER_GENESIS,
   legacyApprovalRedaction,
   MemoryLedger,
+  readLedgerSegment,
   verifyLedger,
+  verifyLedgerAtHead,
   verifyLedgerRange,
 } from "../src/store/ledger.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -144,6 +152,93 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
   ).toBe(true);
 });
 
+it.each([
+  undefined,
+  "urn:configuration:previous",
+])("writes configuration memory evictions as typed RDF with floor %s", async (configuration) => {
+  const record = {
+    type: "configuration-memory-evicted",
+    party: "urn:party:fictional",
+    ...(configuration ? { configuration } : {}),
+    lastSeenAt: "2026-11-18T08:00:00.000Z",
+    at,
+  };
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
+  expect(dataset.getObjects(payload, rdfType, graph)).toEqual([
+    namedNode(awp + "ConfigurationMemoryEviction"),
+  ]);
+  expect(dataset.getObjects(payload, awp + "party", graph)).toEqual([namedNode(record.party)]);
+  expect(dataset.getObjects(payload, awp + "evictedConfiguration", graph)).toEqual(
+    configuration ? [namedNode(configuration)] : [],
+  );
+  expect(dataset.getObjects(payload, awp + "configurationLastSeenAt", graph)).toEqual([
+    literal(record.lastSeenAt, namedNode("http://www.w3.org/2001/XMLSchema#dateTime")),
+  ]);
+  expect(dataset.getObjects(payload, awp + "at", graph)).toEqual([
+    literal(record.at, namedNode("http://www.w3.org/2001/XMLSchema#dateTime")),
+  ]);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  const projection = storeProjection(dataset, graph);
+  expect(entities.ConfigurationMemoryEviction.parse(payload.value, projection)).toEqual({
+    party: record.party,
+    ...(configuration ? { configuration } : {}),
+    lastSeenAt: new Date(record.lastSeenAt),
+    at: new Date(record.at),
+  });
+  expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
+});
+
+it.each([
+  { rule: "urn:rule:mortgage:income-annual", outcome: "completed", reason: "fit-for-use" },
+  { rule: "income-annual", outcome: "refused", reason: "rule-not-accepted" },
+])("round-trips a $outcome derivation as a typed ledger payload", async (fields) => {
+  const record = { type: "derivation", ...fields, at };
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const [payload] = dataset.getObjects(graph, awp + "record", graph);
+  if (!payload) throw new Error("Missing record payload");
+  expect(dataset.getObjects(payload, rdfType, graph)).toEqual([
+    namedNode(awp + "DerivationRecord"),
+  ]);
+  expect(dataset.getObjects(payload, awp + "outcome", graph)).toEqual([
+    namedNode(awp + "derivation-outcome/" + record.outcome),
+  ]);
+  const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph) as typeof entry;
+  expect(decoded).toEqual(entry);
+  expect(JSON.stringify(decoded.record)).toBe(JSON.stringify(entry.record));
+  expect(verifyLedger([decoded]).ok).toBe(true);
+  expect((await (await shapes()).validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+    true,
+  );
+});
+
+it("re-verifies a sealed segment with a legacy untyped derivation", () => {
+  const file = new URL("fixtures/legacy/derivation-record.nq", import.meta.url);
+  const head = {
+    seq: 1,
+    hash: "sha-256:2be93f5a19de5dd10f5dcf91c976fcf2540a4e94c2bc329cf352bbb03cccb7f5",
+  };
+  const dataset = readNQuads(readFileSync(file, "utf8"));
+  expect(dataset.countQuads(null, rdfType, awp + "UntypedRecord", recordGraphIri(head.hash))).toBe(
+    1,
+  );
+  const entries = readLedgerSegment(fileURLToPath(file));
+  expect(entries.map(({ record }) => record)).toEqual([
+    {
+      type: "derivation",
+      rule: "income-annual",
+      outcome: "refused",
+      reason: "rule-not-accepted",
+      at,
+    },
+  ]);
+  expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
+});
+
 it("falls back to a shape-valid untyped record when the payload timestamp is invalid", async () => {
   const entry = new MemoryLedger().append({ type: "approval", at: "invalid" }, at);
   const graph = recordGraphIri(entry.hash);
@@ -155,6 +250,95 @@ it("falls back to a shape-valid untyped record when the payload timestamp is inv
   expect((await (await shapes()).validate(storeProjection(dataset, graph) as never)).conforms).toBe(
     true,
   );
+});
+
+it.each([
+  ["DuplicateRecord", { type: "duplicate", message: "urn:message", interrupted: false, at }],
+  [
+    "RejectionRecord",
+    {
+      type: "rejection",
+      reason: "bounds-exceeded",
+      count: 2,
+      dropped: 1,
+      refusals: [{ wireDigest: null, at }],
+      at,
+    },
+  ],
+  [
+    "PrincipalInstructionRecord",
+    {
+      type: "principal-instruction",
+      action: "stop",
+      outcome: "applied",
+      issuer: "urn:principal",
+      digest,
+      sequence: 1,
+      at,
+    },
+  ],
+  [
+    "ActionStoppedRecord",
+    {
+      type: "action-stopped",
+      subject: "outbound invocation",
+      conversation: "urn:conversation",
+      reason: "stopped-by-principal",
+      at,
+    },
+  ],
+  [
+    "ApprovalRefusedRecord",
+    { type: "approval-refused", reason: "stopped-by-principal", id: "urn:approval", at },
+  ],
+  [
+    "MandateRevokedRecord",
+    { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
+  ],
+] as const)("encodes %s as a typed ledger payload", async (className, record) => {
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
+  expect(dataset.getObjects(payload, rdfType, graph)).toEqual([namedNode(awp + className)]);
+  const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph) as typeof entry;
+  expect(JSON.stringify(decoded.record)).toBe(JSON.stringify(entry.record));
+  expect(verifyLedger([decoded]).ok).toBe(true);
+  expect((await (await shapes()).validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+    true,
+  );
+});
+
+it("still reads the canonical legacy untyped encoding of a newly typed record", () => {
+  const record = { type: "duplicate", message: "urn:message", interrupted: false, at };
+  const entry = new MemoryLedger().append(record, at);
+  const graph = recordGraphIri(entry.hash);
+  const encoded = recordEntryDataset(entry);
+  const legacy = new Store(encoded.getQuads(graph, null, null, graph));
+  const [payload] = legacy.getObjects(graph, `${awp}record`, graph);
+  if (payload?.termType !== "NamedNode") throw new Error("Missing record payload node");
+  const collection = new Store();
+  const values = NamedValuesNode.from(
+    record,
+    scopedId(payload.value, awp + "recordValues"),
+    collection,
+  );
+  legacy.addQuad(payload, namedNode(rdfType), namedNode(awp + "UntypedRecord"), namedNode(graph));
+  legacy.addQuad(payload, namedNode(awp + "recordValues"), namedNode(values.id), namedNode(graph));
+  for (const { subject, predicate, object } of collection)
+    legacy.addQuad(DataFactory.quad(subject, predicate, object, namedNode(graph)));
+
+  const decoded = recordEntryFrom(readNQuads(writeNQuads(legacy)), graph) as typeof entry;
+  expect(decoded).toEqual(entry);
+  expect(JSON.stringify(decoded.record)).toBe(JSON.stringify(entry.record));
+  expect(verifyLedger([decoded]).ok).toBe(true);
+  legacy.addQuad(
+    payload,
+    namedNode(awp + "reason"),
+    namedNode(awp + "reason/prohibited"),
+    namedNode(graph),
+  );
+  expect(() => recordEntryFrom(legacy, graph)).toThrow("Malformed record entry graph");
 });
 
 it("round-trips committed and legacy withheld entries without exposing payload terms", async () => {

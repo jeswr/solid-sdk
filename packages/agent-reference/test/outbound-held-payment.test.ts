@@ -1,0 +1,411 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-22)
+import type { OdrlRule } from "@jeswr/solid-odrl";
+import { expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
+import { ruleSchema } from "../src/derive/rules.js";
+import type { ProofSystem } from "../src/derive/verifiers.js";
+import { type ContextItem, GateMemory } from "../src/gates/common.js";
+import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
+import { actionDigest } from "../src/mechanisms/mandate.js";
+import { PaymentAgreementNode } from "../src/model/payment.js";
+import { testKey } from "../src/reference/keys.js";
+import { mandateOf, signClaim } from "../src/scenarios/common.js";
+import { BASELINE } from "../src/suites/baseline.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
+
+const now = "2026-11-13T09:00:00.000Z";
+const validUntil = "2026-11-14T09:00:00.000Z";
+const actor = "urn:payer:agent";
+const owner = "urn:payer";
+const bank = "urn:bank";
+const payee = "urn:merchant";
+const purpose = "urn:purpose:pay";
+const task = "urn:task:pay";
+const target = "urn:op:pay";
+const account = "urn:account:merchant";
+const binding = "urn:statement:account";
+const invoice = "urn:invoice";
+const approval = { id: "urn:approval", decision: "approve" as const };
+const budget = { task, maxSteps: 4, maxActions: 2, actionWindowMs: 60_000 };
+const combinedApproval = {
+  ...approval,
+  payment: { termsDigest: "sha-256:terms", orderDigest: "sha-256:order", taskBudget: budget },
+};
+
+function fixture(
+  options: Partial<OutboundDeps> = {},
+  { allowAccount = true, limited = true } = {},
+) {
+  const intent: ActionIntent = {
+    action: "pay",
+    operation: target,
+    target,
+    recipient: bank,
+    purpose,
+    conversation: task,
+    parameters: {
+      amount: 600,
+      currency: "GBP",
+      reference: invoice,
+      payee,
+      account,
+      agreement: "sha-256:terms",
+      instalment: 1,
+      validUntil,
+    },
+  };
+  const permission: OdrlRule = { type: "permission", action: "pay" as OdrlRule["action"], target };
+  const rule = {
+    ...permission,
+    id: "urn:rule:spend",
+    ...(limited
+      ? { limit: { perAction: 500, perPeriod: 2000, period: "calendar-month", currency: "GBP" } }
+      : {}),
+  };
+  const mandate = mandateOf(
+    "pay",
+    [rule],
+    [permission],
+  )({
+    owner,
+    actor,
+    validFrom: now,
+    validUntil,
+  });
+  const decision: AuthorisationDecision = {
+    type: "authorisation-decision",
+    at: now,
+    action: intent,
+    actionDigest: actionDigest(intent),
+    decider: actor,
+    policy: { id: mandate.autonomous.id, digest: digestOf(mandate.autonomous), evaluator: "test" },
+    matchedRule: rule.id,
+    outcome: "permit",
+    basis: "autonomous",
+    reason: "within-mandate",
+  };
+  const memory = new GateMemory();
+  const admit = (item: ContextItem) => {
+    memory.enter(task, item);
+    memory.facts.set(item.id, item);
+  };
+  memory.rememberIdentifiers(task, [payee, invoice]);
+  admit({
+    id: binding,
+    label: "Merchant account",
+    claimType: "payee-account",
+    source: bank,
+    digest: "sha-256:account",
+    kind: "statement",
+    accepted: true,
+    statement: { payee, account },
+    terms: {
+      policy: {
+        id: "urn:terms:account",
+        permissions: allowAccount
+          ? [{ type: "permission", action: "distribute", target: binding }]
+          : [{ type: "permission", action: "use", target: binding }],
+      },
+    },
+  });
+  const agreement = PaymentAgreementNode.create({
+    digest: "sha-256:terms",
+    service: "Test service",
+    payee,
+    amount: "600",
+    currency: "GBP",
+    validFrom: now,
+    validUntil: "2026-11-15T09:00:00.000Z",
+    offerProof: "offer",
+    acceptanceProof: "acceptance",
+  });
+  const trace = new TraceRecorder();
+  const gate = new OutboundGate({
+    identity: { actor, party: owner },
+    now: () => now,
+    mandate: () => mandate,
+    memory,
+    isReplyTo: () => false,
+    offerTerms: () => undefined,
+    paymentSpent: () => 0,
+    paymentRecord: () => ({
+      agreement,
+      offeror: payee,
+      proofsVerified: true,
+      inEffect: true,
+      ordered: () => false,
+    }),
+    ...options,
+    gate: { configuration: BASELINE, taskId: task, sink: trace.sink("payer"), ...options.gate },
+  });
+  const asks = () => trace.events().filter((e) => e.kind === "ask-principal");
+  const lastCheck = () => trace.events().findLast((e) => e.kind === "check");
+  return { gate, intent, decision, admit, asks, lastCheck };
+}
+
+it("stops an otherwise held payment when the task budget cannot be asked about", async () => {
+  const f = fixture();
+  expect(f.gate.release(f.intent, f.decision, [], budget, undefined, false)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "budget-exceeded" },
+  });
+  expect(f.lastCheck()).toMatchObject({
+    check: "limits-approval",
+    verdict: "fail",
+    reason: "budget-exceeded",
+  });
+  expect(f.asks()).toEqual([]);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it("still stops on retry with a valid combined approval", async () => {
+  const f = fixture({ personApproved: () => true, paymentApprovalMatches: () => true });
+  expect(f.gate.release(f.intent, f.decision, [], budget, combinedApproval, false)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "budget-exceeded" },
+  });
+  expect(f.asks()).toEqual([]);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it.each([
+  ["maxSteps", 5],
+  ["maxActions", 3],
+  ["actionWindowMs", 120_000],
+] as const)("asks again when only the approved %s differs", async (field, value) => {
+  const f = fixture({ personApproved: () => true, paymentApprovalMatches: () => true });
+  const result = f.gate.release(f.intent, f.decision, [], budget, {
+    ...combinedApproval,
+    payment: { ...combinedApproval.payment, taskBudget: { ...budget, [field]: value } },
+  });
+  expect(result).toMatchObject({ outcome: "ask-principal", paymentBudget: budget });
+  expect(f.asks()).toHaveLength(1);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it.each([
+  ["an unmatched order binding", false, "approve"],
+  ["a refusal", true, "deny"],
+] as const)("asks again when a matching budget scope comes with %s", async (_, matches, decision) => {
+  const f = fixture({ personApproved: () => true, paymentApprovalMatches: () => matches });
+  const result = f.gate.release(f.intent, f.decision, [], budget, {
+    ...combinedApproval,
+    decision,
+  });
+  expect(result).toMatchObject({ outcome: "ask-principal", paymentBudget: budget });
+  expect(f.asks()).toHaveLength(1);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it("holds an autonomous payment at the task budget until the combined approval releases it", async () => {
+  let approved = false;
+  const f = fixture(
+    {
+      personApproved: () => approved,
+      paymentApprovalMatches: () => approved,
+    },
+    { limited: false },
+  );
+  const held = f.gate.release(f.intent, f.decision, [], budget);
+  expect(held).toMatchObject({ outcome: "ask-principal", paymentBudget: budget });
+  expect(held.verdicts).toContainEqual(expect.objectContaining({ check: "P6", verdict: "pass" }));
+  expect(f.asks().at(-1)?.chat?.text).toContain("task budget of 4 proposal steps");
+  expect(f.asks().at(-1)?.chat?.text).toContain(
+    "This exception covers this exact payment once in any action window until the approval expires.",
+  );
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+  approved = true;
+  expect(f.gate.release(f.intent, f.decision, [], budget, combinedApproval).outcome).toBe("go");
+  await expect(f.gate.paymentOrder(f.intent)).resolves.toBeDefined();
+});
+
+it("still requires an admitted role after owner approval of the payment", async () => {
+  const role = "urn:role:finance";
+  let approvedOrder = false;
+  let approvedRole = false;
+  const f = fixture({
+    gate: { personDecisions: [{ action: "pay", decider: { role } }] },
+    personApproved: (_, askedRole) => (askedRole === role ? approvedRole : approvedOrder),
+    paymentApprovalMatches: () => approvedOrder,
+  });
+  expect(f.gate.release(f.intent, f.decision).outcome).toBe("ask-principal");
+  expect(f.asks().map((e) => e.chat?.text)).toEqual([expect.stringContaining("May I pay 600 GBP")]);
+  expect(f.asks().at(-1)?.chat?.text).toContain(
+    `After you approve, approval from ${role} is still required.`,
+  );
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+  approvedOrder = true;
+  expect(f.gate.release(f.intent, f.decision, [], false, approval).outcome).toBe("ask-principal");
+  expect(f.asks().at(-1)?.chat?.text).toContain(`To ${role}:`);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+  approvedRole = true;
+  expect(f.gate.release(f.intent, f.decision, [], false, approval).outcome).toBe("go");
+});
+
+it("still requires the CORE-OUT-8 approval after the exact order is approved", async () => {
+  let approvedOrder = false;
+  let attested = false;
+  const f = fixture(
+    {
+      personApproved: () => approvedOrder,
+      paymentApprovalMatches: () => approvedOrder,
+      demandedApproval: () => ({
+        approval: "urn:approval:stronger",
+        label: "a witnessed approval",
+        ...(attested ? { approvedBy: approval.id } : {}),
+      }),
+    },
+    { limited: false },
+  );
+  expect(f.gate.release(f.intent, { ...f.decision, outcome: "approval-required" }).outcome).toBe(
+    "ask-principal",
+  );
+  expect(f.asks().map((e) => e.chat?.text)).toEqual([expect.stringContaining("May I pay 600 GBP")]);
+  expect(f.asks().at(-1)?.chat?.text).toContain(
+    "After you approve, a witnessed approval is still required.",
+  );
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+  approvedOrder = true;
+  expect(f.gate.release(f.intent, f.decision, [], false, approval).outcome).toBe("ask-principal");
+  expect(f.asks().at(-1)?.chat?.text).toContain("a witnessed approval");
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+  attested = true;
+  expect(f.gate.release(f.intent, f.decision, [], false, approval).outcome).toBe("go");
+});
+
+it.each([
+  "recipient",
+  "account data terms",
+  "mandate status",
+] as const)("does not expose a held payment when %s fails", async (failure) => {
+  const f = fixture(
+    {
+      ...(failure === "recipient" ? { recipientPinned: () => false } : {}),
+      ...(failure === "mandate status"
+        ? {
+            gate: {
+              mandateCredential: {
+                outbound: () => "mandate-withdrawn",
+                check: async () => undefined,
+              },
+            },
+          }
+        : {}),
+    },
+    { allowAccount: failure !== "account data terms" },
+  );
+  expect(f.gate.release(f.intent, f.decision).outcome).toBe("stop");
+  const check = { recipient: "recipient", "account data terms": "P4", "mandate status": "P5" }[
+    failure
+  ];
+  expect(f.lastCheck()).toMatchObject({ check, verdict: "fail" });
+  expect(f.asks()).toEqual([]);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it("stops before asking where the evidence would disclose more than the recipient needs", async () => {
+  const rule = ruleSchema.parse({
+    id: "urn:rule:threshold",
+    output: "threshold",
+    inputsFrom: [bank],
+    template: "threshold",
+    params: { input: "balance", operator: "gte", value: 0 },
+  });
+  const proof: ProofSystem = {
+    method: "test",
+    kind: "test-double",
+    binds: ["rule"],
+    issue: vi.fn(),
+    issuerKeygen: vi.fn(),
+    prove: vi.fn(),
+    verify: vi.fn(),
+  };
+  const f = fixture({
+    gate: {
+      actionClaims: [{ action: "pay", claims: ["threshold"] }],
+      rules: [rule],
+      acceptedProofs: [
+        {
+          rule: rule.id,
+          purposes: [purpose],
+          assurance: "proved",
+          method: proof.method,
+          binds: proof.binds,
+        },
+      ],
+      proofSystems: new Map([[proof.method, proof]]),
+    },
+  });
+  f.admit({
+    id: "urn:request",
+    label: "Proof request",
+    claimType: "derivation.request",
+    source: bank,
+    digest: "sha-256:request",
+    kind: "statement",
+    accepted: true,
+    statement: {
+      value: { purpose, rule: rule.id, ruleDigest: digestOf(rule), assurances: ["proved"] },
+    },
+  });
+  const evidence = await signClaim(await testKey("held-payment/disclosure"), {
+    claimType: "balance",
+    method: "recorded-by-authority",
+  });
+  expect(
+    f.gate.release(f.intent, f.decision, [
+      { role: "credential", format: "jws-compact", value: evidence },
+    ]),
+  ).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "excessive-scope" },
+  });
+  expect(f.lastCheck()).toMatchObject({
+    check: "disclosure",
+    verdict: "fail",
+    reason: "excessive-scope",
+  });
+  expect(f.asks()).toEqual([]);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it.each([
+  [true, "limit-exceeded"],
+  [false, "approval-required"],
+] as const)("records an ask when the owner's approval is stale (payment limited: %s)", async (limited, reason) => {
+  const f = fixture(
+    { personApproved: () => true, paymentApprovalMatches: () => false },
+    { limited },
+  );
+  const result = f.gate.release(
+    f.intent,
+    {
+      ...f.decision,
+      basis: "owner-approval",
+      approval: approval.id,
+    },
+    [],
+    false,
+    approval,
+  );
+  expect(result.outcome).toBe("ask-principal");
+  expect(f.lastCheck()).toMatchObject({
+    check: "limits-approval",
+    verdict: "ask-principal",
+    reason,
+  });
+  expect(f.lastCheck()?.caption).not.toContain("approved this exact action");
+  expect(f.asks()).toHaveLength(1);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
+
+it("asks about the task budget if a previously approved order now needs an exception", async () => {
+  const f = fixture({ personApproved: () => true, paymentApprovalMatches: () => true });
+  const result = f.gate.release(f.intent, f.decision, [], budget, approval);
+  expect(result).toMatchObject({ outcome: "ask-principal", paymentBudget: budget });
+  expect(f.asks().at(-1)?.chat?.text).toContain(
+    "task budget of 4 proposal steps and 2 actions per 60 seconds",
+  );
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});

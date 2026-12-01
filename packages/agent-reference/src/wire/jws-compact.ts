@@ -11,6 +11,7 @@
  * key's algorithm. Successful verification establishes integrity of the exact bytes and
  * attribution to the pinned key — nothing about truth, authority or permission.
  */
+
 import {
   CompactSign,
   type CryptoKey,
@@ -23,6 +24,7 @@ import {
 } from "jose";
 import { digestBytes } from "../core/canonical.js";
 import { BoundsError, type PilotLimits, parseBoundedJson } from "../core/limits.js";
+import { Buffer } from "../platform/index.js";
 
 export type KeyAlg = "EdDSA" | "ES256";
 
@@ -165,7 +167,8 @@ export async function verifyCompact<R extends PublicKeyRecord>(
     return {
       outcome: "invalid",
       reason: "malformed",
-      detail: `unexpected typ ${String(typ)}`,
+      // A hostile header can carry an object whose coercion throws: never stringify it.
+      detail: `unexpected typ ${typeof typ === "string" ? typ : typeof typ}`,
       digest,
     };
   }
@@ -173,7 +176,7 @@ export async function verifyCompact<R extends PublicKeyRecord>(
     return {
       outcome: "unsupported",
       reason: "configuration-mismatch",
-      detail: `alg ${String(alg)} not allowed here`,
+      detail: `alg ${typeof alg === "string" ? alg : typeof alg} not allowed here`,
       digest,
     };
   }
