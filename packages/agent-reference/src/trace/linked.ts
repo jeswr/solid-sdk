@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import { OdrlSerializationError } from "@jeswr/solid-odrl";
 import { digestOf } from "../core/canonical.js";
@@ -27,7 +28,7 @@ export interface TraceLinkedInput {
 export function memoryLink(fact: AdmittedFact | ContextItem): TraceLinkedInput {
   const dataset = new IndexedStore();
   const root = fact.id;
-  const item = jointLogView(fact);
+  const { contentAdmission: _contentAdmission, ...item } = jointLogView(fact);
   const stored: ContextItem = {
     kind: "statement",
     accepted: true,
