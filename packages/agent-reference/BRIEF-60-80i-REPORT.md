@@ -279,3 +279,13 @@ missing-flag checks. The existing CLI tests were left as written.
 The workspace-wide gate was started before the lane brief was recovered and
 stopped when its direct-build instructions were found. The edits remain in the
 working tree.
+
+### Review fixes (round 6b)
+
+- **Withholding between the final check and the queue write (separate process).** A
+  cross-process lock is out of scope, and it is not needed for safety: the adapter
+  submits an answer only for a request it presents and does not withhold
+  (`activeRequest` gates both loops in `consumeAnswers`). The CLI now checks the
+  marker once more after queueing. If the request was withheld meanwhile, it
+  exits with an error saying the answer is kept and applies only if the adapter
+  restores that exact request, instead of printing `Signed answer queued.`

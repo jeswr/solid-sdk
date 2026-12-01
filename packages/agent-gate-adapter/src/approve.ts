@@ -113,6 +113,12 @@ export async function approvalCli(args: string[]) {
     const key = await loadPrincipalKey(values.key);
     requireAvailable(directory, id);
     await answerRequest(directory, verified, key, command);
+    // Another process can withhold the request between the last check and the queue write.
+    // The adapter never submits an answer while the request is withheld, so report it honestly.
+    if (requestWithheld(directory, id))
+      throw new Error(
+        "The request was withheld while the answer was being queued. The answer is kept, and it applies only if the adapter restores this exact request.",
+      );
     console.log("Signed answer queued.");
   }
 }
