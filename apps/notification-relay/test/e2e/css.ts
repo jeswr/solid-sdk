@@ -1,6 +1,14 @@
 // AUTHORED-BY Claude Fable 5.2
 // CSS dependency isolation and account controls follow apps/mobile/e2e/real-suite-server.mjs.
-import { execFileSync } from "node:child_process";
+//
+// Requirements of this helper (the relay itself needs neither):
+// - `openssl` on PATH, to mint the throwaway loopback certificate (`openssl req -x509 -addext`,
+//   OpenSSL 1.1.1 or newer).
+// - Node.js 24.5 or newer, for `tls.setDefaultCACertificates`, which lets this one test process
+//   trust that certificate. `engines.node` (>=24) covers the relay, not this suite.
+// - `@solid/community-server` 7.2.0, a devDependency of this app.
+// `startPod` checks all three first and fails with a message naming what is missing.
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -11,13 +19,11 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import * as nodeTls from "node:tls";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
-/** The pinned CSS is a dev dependency of the storage conformance tool; the relay adds none. */
-const requireCss = createRequire(
-  new URL("../../../../tools/storage-conformance/package.json", import.meta.url),
-);
+/** The pinned CSS is this app's own devDependency, so installs and the Turbo graph see it. */
+const requireCss = createRequire(import.meta.url);
 const cssPackage = requireCss.resolve("@solid/community-server/package.json");
 const cssPath = dirname(cssPackage);
 const loopback = "127.0.0.1";
@@ -61,6 +67,27 @@ async function moduleState() {
   };
 }
 
+/** Fails before anything is started, naming the missing tool instead of a spawn or type error. */
+export function requirePrerequisites(
+  probe: () => { error?: Error; status: number | null } = () =>
+    spawnSync("openssl", ["version"], { stdio: "ignore" }),
+  api: { setDefaultCACertificates?: unknown; getCACertificates?: unknown } = nodeTls,
+) {
+  const openssl = probe();
+  if (openssl.error || openssl.status !== 0)
+    throw new Error(
+      "The push e2e suite needs the `openssl` command on PATH to create its loopback " +
+        "certificate; install OpenSSL 1.1.1 or newer, or run only `pnpm run test:unit`.",
+    );
+  if (
+    typeof api.setDefaultCACertificates !== "function" ||
+    typeof api.getCACertificates !== "function"
+  )
+    throw new Error(
+      `The push e2e suite needs Node.js 24.5 or newer (tls.setDefaultCACertificates); this is ${process.version}.`,
+    );
+}
+
 class CookieJar {
   private readonly values = new Map<string, string>();
   get header() {
@@ -97,6 +124,8 @@ export type AppSession = Awaited<ReturnType<Pod["signIn"]>>;
 export async function startPod() {
   const { version } = requireCss("@solid/community-server/package.json") as { version: string };
   if (version !== "7.2.0") throw new Error(`Unexpected CSS version ${version}`);
+  requirePrerequisites();
+  const { getCACertificates, setDefaultCACertificates } = nodeTls;
   const directory = mkdtempSync(join(tmpdir(), "relay-push-e2e-"));
   const keyPath = join(directory, "client.key");
   const certPath = join(directory, "client.crt");

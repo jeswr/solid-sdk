@@ -143,6 +143,41 @@ test("a set RELAY_REDIS_URL never falls back to the in-memory store", () => {
   expect(message).toBe("Redis client could not be created for RELAY_REDIS_URL");
 });
 
+test("RELAY_REDIS_COMMAND_TIMEOUT_MS sets the store's own command deadline", async () => {
+  const redis = { ...env, RELAY_REDIS_URL: "redis://redis.example" };
+  const connect = vi.fn();
+  for (const value of ["", "0", "-1", "1.5", "5s", "60001", "100000", " 5000"])
+    expect(() =>
+      configuredRelay({ ...redis, RELAY_REDIS_COMMAND_TIMEOUT_MS: value }, { redis: connect }),
+    ).toThrow("Invalid RELAY_REDIS_COMMAND_TIMEOUT_MS: expected 1 to 60000");
+  expect(connect).not.toHaveBeenCalled();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (const [value, deadline] of [
+      [undefined, 5_000],
+      ["60000", 60_000],
+      ["40", 40],
+    ] as const) {
+      const relay = configuredRelay(
+        { ...redis, ...(value === undefined ? {} : { RELAY_REDIS_COMMAND_TIMEOUT_MS: value }) },
+        { redis: () => ({ send: () => new Promise(() => {}), close: vi.fn() }) },
+      );
+      let outcome = "pending";
+      const check = relay.checkStore().catch((error: Error) => {
+        outcome = error.message;
+      });
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(outcome).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      await check;
+      expect(outcome).toBe("Redis command timed out");
+      relay.close();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a relay that fails to start after connecting releases its Redis connection", () => {
   const close = vi.fn();
   expect(() =>

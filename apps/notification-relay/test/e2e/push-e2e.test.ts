@@ -16,7 +16,7 @@ import {
   activity as vectorActivity,
 } from "../delivery-fixtures.js";
 import { vector } from "../fixtures.js";
-import { type Pod, startPod } from "./css.js";
+import { type Pod, requirePrerequisites, startPod } from "./css.js";
 import {
   activate,
   bundleId,
@@ -40,8 +40,13 @@ beforeAll(async () => {
   relay = await startRelay(pod.clientId);
 });
 afterAll(async () => {
-  await relay?.stop();
-  await pod?.stop();
+  // The pod owns the process-wide state (CA trust, NODE_ENV, temp directory): it is always
+  // stopped, even when stopping the relay throws.
+  try {
+    await relay?.stop();
+  } finally {
+    await pod?.stop();
+  }
 });
 
 /** Every test writes, so every test gets its own account, pod and phone. */
@@ -152,7 +157,7 @@ test.each([
   expect(statuses(registrationId)).toEqual([202, 202]);
 });
 
-test("control: the end-to-end assertion fails when the relay drops the delivery", async () => {
+test("control: the end-to-end assertion fails when the harness's sink wrapper drops the delivery (fault flag)", async () => {
   const session = await signedIn();
   const phone = await createPhone(relay, "android");
   await install(relay, session, phone);
@@ -466,4 +471,17 @@ test("an LWS topic delivers a signed webhook once and drops bad signatures and f
     storageServer.closeAllConnections();
     await new Promise<void>((resolve) => storageServer.close(() => resolve()));
   }
+});
+
+test("the helper names a missing openssl or an old Node.js instead of failing obscurely", () => {
+  const present = () => ({ status: 0 });
+  expect(() => requirePrerequisites()).not.toThrow();
+  for (const probe of [
+    () => ({ status: null, error: new Error("spawn openssl ENOENT") }),
+    () => ({ status: 127 }),
+  ])
+    expect(() => requirePrerequisites(probe)).toThrow("needs the `openssl` command on PATH");
+  expect(() => requirePrerequisites(present, { getCACertificates() {} })).toThrow(
+    "needs Node.js 24.5 or newer",
+  );
 });

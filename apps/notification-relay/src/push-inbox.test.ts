@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { afterEach, expect, test, vi } from "vitest";
 import { epoch, event, storage, vector } from "../test/fixtures.js";
 import { pushFixture } from "../test/push-fixtures.js";
@@ -322,6 +323,37 @@ test("LWS reuses RFC 9421 verification and trusts matched subscriptions independ
   active.push(second);
   f.outboundFetch.mockResolvedValue(Response.json(v.document));
   expect((await second.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
+
+test("a store failure while reserving an LWS delivery is a 503 the storage can retry", async () => {
+  const v = await vector();
+  const f = await setup({ protocol: "lws", storage });
+  f.outboundFetch.mockResolvedValue(Response.json(v.document));
+  const delivery = { ...event, protocol: "solid", subscription: f.registration.topics[0]?.channel };
+  const signed = v.signed(delivery, { url: f.inbox });
+  const request = () =>
+    new Request(f.inbox, {
+      method: "POST",
+      headers: signed.headers,
+      body: new Uint8Array(signed.body),
+    });
+  const keys: string[] = [];
+  const spy = vi.spyOn(f.store, "insertIfAbsent").mockImplementation(async (key) => {
+    keys.push(key);
+    throw new Error("redis://:hunter2@redis.example connection lost");
+  });
+  const failed = await f.relay.handle(request());
+  // Never 202: the delivery was validly signed and nothing was pushed, so the sender must retry.
+  expect(failed.status).toBe(503);
+  expect(await failed.text()).toBe("");
+  expect(keys).toEqual([expect.stringMatching(/^push-webhook:account:/u)]);
+  expect(f.send).not.toHaveBeenCalled();
+  spy.mockRestore();
+  // The failed attempt reserved nothing, so the storage's retry of the same delivery succeeds.
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect((await f.relay.handle(request())).status).toBe(202);
   expect(f.send).toHaveBeenCalledTimes(1);
 });
 

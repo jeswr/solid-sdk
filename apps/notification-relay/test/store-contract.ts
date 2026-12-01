@@ -11,8 +11,16 @@ import type { RelayStore } from "../src/store.js";
 export interface StoreHarness {
   /** Two relay processes' views of one backend. */
   stores: [RelayStore, RelayStore];
-  /** Replay lifetime the suite reserves with. */
+  /**
+   * Replay lifetime the suite reserves with. On a real clock make it far longer than the test
+   * can run, so "still held" never depends on how fast the runner is.
+   */
   ttl: number;
+  /**
+   * Real clocks only: lifetime of the separate key whose expiry is observed. The one timing
+   * assumption is that `advance` waits at least this long, which a slow runner only helps.
+   */
+  expiryTtl?: number;
   /** Moves the backend's clock (or waits) by this many milliseconds. */
   advance(ms: number): Promise<void> | void;
   /** The clock is controlled, so the expiry boundary can be asserted to the millisecond. */
@@ -87,14 +95,25 @@ export function relayStoreContract(name: string, create: () => Promise<StoreHarn
       expect(await b.insertIfAbsent("other-proof", h.ttl)).toBe(false);
       expect(await a.insertIfAbsent("proof", h.ttl)).toBe(false);
       expect(await b.insertIfAbsent("proof", h.ttl)).toBe(false);
+      let expired = "proof";
+      let life = h.ttl;
       if (h.exactClock) {
         await h.advance(h.ttl - 1);
         expect(await b.insertIfAbsent("proof", h.ttl)).toBe(false);
         await h.advance(1);
-      } else await h.advance(h.ttl);
+      } else {
+        if (h.expiryTtl === undefined) throw new Error("A real-clock harness needs expiryTtl");
+        expired = "short-proof";
+        life = h.expiryTtl;
+        expect(await a.insertIfAbsent(expired, life)).toBe(true);
+        await h.advance(life);
+        // The long-lived reservations outlast the wait.
+        expect(await b.insertIfAbsent("proof", h.ttl)).toBe(false);
+        expect(await a.insertIfAbsent("other-proof", h.ttl)).toBe(false);
+      }
       expect(
         (
-          await Promise.all([a.insertIfAbsent("proof", h.ttl), b.insertIfAbsent("proof", h.ttl)])
+          await Promise.all([a.insertIfAbsent(expired, life), b.insertIfAbsent(expired, life)])
         ).filter(Boolean),
       ).toHaveLength(1);
     });

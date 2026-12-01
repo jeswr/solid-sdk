@@ -163,6 +163,26 @@ for that WebID (`webhookSenderPolicy`, no mobile-client rule); an LWS delivery n
 RFC 9421 signature whose `keyid` belongs to the stored storage. Signed deliveries are
 deduplicated through the shared store. Keep inbox URLs out of access logs.
 
+Three limits of that rule as it stands:
+
+- **CSS 7.2.0 topics must be registered secret-only (no `sender`).** CSS names a `sender` in
+  every WebhookChannel2023 subscription response, but the token it then sends is refused by the
+  relay: its `iss` lacks the trailing slash that CSS's own discovery document reports, and its
+  DPoP proof carries no `ath`. Both relay checks are correct (OIDC Discovery issuer equality,
+  RFC 9449), so a topic that stores CSS's `sender` gets 401 on every delivery and no push
+  arrives. Until the maintainer decides how to handle this, do not store the `sender` from a
+  CSS subscription; such topics are accepted on the secret URL alone and the registration is
+  marked `unauthenticated`. The e2e suite registers its CSS topics this way.
+- **Secret-only Solid topics have no replay dedup, by design.** Nothing in such a delivery is
+  authenticated, so there is nothing trustworthy to key a reservation on: each accepted POST
+  becomes its own push with a fresh payload id. A pod or proxy that retries produces a
+  duplicate notification. Anyone able to replay already holds the secret URL and could post
+  new bodies anyway; the delivery sink's 10 a minute and 60 an hour limits bound the result.
+- **Store outage.** If the shared store fails while a validly signed LWS delivery is being
+  reserved, or during either push-state transaction, the inbox answers 503 and nothing is
+  pushed, so the storage can retry. It never answers 202 for a delivery it dropped because of
+  a store error. (Deliveries that fail verification are still answered 202 and dropped.)
+
 ### Running with fake sinks
 
 No Firebase project or APNs key is needed locally. Either inject your own `pushSink` to see
@@ -209,14 +229,26 @@ and rolls back by throwing. Activation, registration compare-and-set, the challe
   error; unchanged snapshots are not written. Transactions of one process queue locally, so
   only other processes cause retries. There is no get-then-set path. Every Redis error,
   unexpected reply or unreadable snapshot rejects the operation; nothing falls back to memory.
+  Each command has the store's own deadline (5 s by default, `commandTimeoutMs` or
+  `RELAY_REDIS_COMMAND_TIMEOUT_MS`, 1 to 60000): a command that has not settled by then
+  rejects, so one hung connection cannot block the transactions queued behind it.
 
 `RELAY_REDIS_URL=redis://…` or `rediss://…` selects the Redis store. The store is written
 against a one-method interface (`RedisCommands.send(command)`), and **no Redis client package
-is bundled yet**, so the embedding process supplies the connection:
+is a dependency of this app**.
+
+**The shipped entry points cannot use Redis yet.** `src/server.ts` (`pnpm start`) and
+`api/index.ts` (Vercel) call `productionRelay()` with no client, so with `RELAY_REDIS_URL` set
+they refuse to start, and without it they use the in-memory store. Using Redis today means
+writing your own entry that adds a client dependency (vetted with `pnpm run check:packages`)
+and passes a connector to `productionRelay`, which keeps the `NODE_ENV=production` gate and
+still refuses an injected transport:
 
 ```ts
-import Redis from "ioredis";
-const relay = configuredRelay(process.env, {
+import Redis from "ioredis"; // not a dependency of this app: your entry adds it
+import { productionRelay } from "./src/config.js";
+
+const relay = productionRelay(process.env, {
   redis(url) {
     const client = new Redis(url.href, { commandTimeout: 5_000, maxRetriesPerRequest: 1 });
     client.on("error", () => {});
@@ -227,17 +259,53 @@ await relay.checkStore(); // rejects unless Redis answers PING
 ```
 
 Once `RELAY_REDIS_URL` is set the relay uses Redis or does not start: a malformed URL, a
-missing client (which today includes `pnpm start` and the Vercel entry, since neither bundles
-one), a client that cannot be constructed, or an injected `store` alongside the variable all
-throw, and startup errors never print the URL. `src/server.ts` awaits `checkStore()` before
-listening. An outage after startup makes replay checks and push routes fail, never pass.
+malformed `RELAY_REDIS_COMMAND_TIMEOUT_MS`, a missing client, a client that cannot be
+constructed, or an injected `store` alongside the variable all throw, and startup errors never
+print the URL. `src/server.ts` awaits `checkStore()` before listening. An outage after startup
+makes replay checks and push routes fail (401 or 503), never pass; a webhook delivery that
+meets the outage is answered 503 so its sender retries. The key prefix (`relay:`) is a
+constructor option only, so two deployments must not share one Redis database through the
+environment-configured store.
+
+**A failed write may have been applied.** When the reply to a command is lost (the store's
+deadline, a dropped connection), Redis may already have run it; the store reports failure and
+does not guess. What that means for a client that then retries:
+
+- A reservation (`SET NX`) stands, so the same proof or DPoP `jti` is refused as a replay. Sign
+  a fresh proof and retry.
+- `POST /push/installations` answers 503, but the installation may exist. Its id was never
+  returned, so it cannot be activated or used; it counts against the per-WebID limit of 10
+  until the pending-installation expiry (24 hours) removes it. Retrying creates a new one.
+- `PUT /push/registrations/:id` answers 503, but the registration may exist. The retry then
+  finds it and answers 200 without the inbox URL (which is only returned at creation): call
+  `POST /push/registrations/:id/rotate-inbox` to obtain a usable one.
+- Activation, deletion and rotation recheck current state inside the retried transaction and
+  change nothing twice, but the retry's answer reflects the applied write: an activation that
+  did commit is refused with 401 on retry (the installation is already active and its
+  challenge is spent), and a repeated delete no longer finds its target. Read the resource
+  state before treating such an answer as a failure.
 
 Operating Redis for this store: use `maxmemory-policy noeviction` (an evicted reservation
 reopens its replay window; an evicted snapshot drops every registration), prefer `rediss://`
 with authentication because the snapshot holds push tokens and device keys, and enable
 persistence if registrations should survive a Redis restart. Expiry follows the Redis clock.
-The snapshot is rewritten whole on each change, which suits the current limits (10,000
-installations) but not much larger deployments.
+Replication is asynchronous: a failover can lose a reservation written just before it and
+reopen that replay window, and can lose the latest snapshot commit.
+
+**Capacity: small deployments only.** All push state is one JSON snapshot that every
+transaction reads and parses in full and rewrites in full on change, and one webhook delivery
+runs two transactions (a push route two to four; each process also sweeps once a minute).
+The cost grows linearly with the number of installations. Measured in review at the
+admission limit of 10,000 installations (one registration with three topics each): a 17 MB
+snapshot and about 93 ms of blocked event loop per transaction, before the transfer from
+Redis, which is roughly 34 MB read, 200 ms blocked and at most about five webhooks a second
+per process, with SSE heartbeats and other requests stalled behind it. So the 10,000 limit is
+an admission cap, not a supported load. Scaling those figures linearly (about 1.7 kB and
+9 µs per installation; an estimate, not a measurement), a few hundred installations stay
+under 1 MB and a few milliseconds per transaction. Plan for that order of size, and treat
+anything in the thousands as needing the per-entity key layout (one key per installation and
+registration) that this store does not have yet. The in-memory store clones the same state
+per transaction, without the transfer.
 
 Not shared, even with Redis: SSE registrations, streams and replay buffers; the push delivery
 queue and its rate-limit history (so the 10/minute and 60/hour limits apply per process);
@@ -262,8 +330,24 @@ state are shared across processes; SSE still needs sticky routing. The SDK
 rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
 retries retain Last-Event-ID while the same registration survives.
 
-Validate with `pnpm --filter @jeswr/app-notification-relay test` (100% coverage) and the
-repository gate. The integration test drives a memory LWS change through a signed webhook,
+Validate with `pnpm --filter @jeswr/app-notification-relay test` and the repository gate.
+`test` runs two suites in turn; `typecheck` also checks `test/**` (`tsconfig.test.json`,
+no emit), though not yet the `src/**/*.test.ts` files:
+
+- `test:unit`: everything under `src/**/*.test.ts`, with 100% coverage enforced.
+- `test:e2e`: `test/e2e/push-e2e.test.ts`, the host stage of the push end-to-end test. It
+  starts a real Community Solid Server 7.2.0 in process (a devDependency of this app) behind
+  a loopback HTTPS front, signs in through the real authorization-code flow as the mobile
+  Client ID Document, and drives the relay's Node entry with the test-only loopback
+  transport and fake FCM/APNs transports behind the real delivery sink: installation,
+  activation, registration, a pod write, the pod's webhook, and the encrypted push opened by
+  an independently written RFC 8291 receiver. It needs the `openssl` command on `PATH` (for a
+  throwaway loopback certificate) and Node.js 24.5 or newer (`tls.setDefaultCACertificates`),
+  and says so if either is missing. No coverage is collected. CSS topics are registered
+  without `sender` (see the limits under the push webhook endpoint), and the device stage
+  (emulator, native decryptors) is not part of it.
+
+The integration test drives a memory LWS change through a signed webhook,
 a local HTTP listener and Node's native EventSource into a normalized ChangeEvent.
 `test/store-contract.ts` is one `RelayStore` contract run against the in-memory store, against
 two `RedisRelayStore` instances over an in-process fake Redis (`test/fake-redis.ts`), and,

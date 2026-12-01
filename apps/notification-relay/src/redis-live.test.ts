@@ -14,9 +14,12 @@ describe.skipIf(!hasRedisServer)("real redis-server", () => {
         new RedisRelayStore(await server.connect()),
         new RedisRelayStore(await server.connect()),
       ],
-      ttl: 150,
+      // Held keys live for a minute, so a stalled runner cannot expire them mid-test; expiry
+      // is observed on a separate short key after a wait that is only ever a lower bound.
+      ttl: 60_000,
+      expiryTtl: 50,
       exactClock: false,
-      advance: (ms) => new Promise((resolve) => setTimeout(resolve, ms + 100)),
+      advance: (ms) => new Promise((resolve) => setTimeout(resolve, ms + 250)),
       close: server.close,
     };
   });

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createFakeRedis } from "../test/fake-redis.js";
 import { COMMIT_SCRIPT, RedisRelayStore } from "./redis-store.js";
 
@@ -95,6 +95,114 @@ test("fails closed when Redis is unavailable, then recovers without stale state"
   await store.ping();
   expect(await store.insertIfAbsent("proof", 1_000)).toBe(true);
   expect(await store.transaction((state) => state.installations.size)).toBe(0);
+});
+
+test("a lost reply reports failure although Redis applied the write, and the retry is safe", async () => {
+  const fake = createFakeRedis(() => 0);
+  const store = new RedisRelayStore(fake.redis);
+  // Redis runs the command; only its reply never reaches the store.
+  const loseReply = (name: string) =>
+    fake.intercept((command) => {
+      if (command[0] !== name) return undefined;
+      fake.execute(command);
+      return new Error("reply lost");
+    });
+  let runs = 0;
+  const admit = (state: { installations: Map<string, unknown> }) => {
+    runs++;
+    if (state.installations.has("i1")) return "exists";
+    add("i1")(state);
+    return "created";
+  };
+  loseReply("EVAL");
+  await expect(store.transaction(admit)).rejects.toThrow("reply lost");
+  fake.intercept(undefined);
+  expect(fake.execute(["HMGET", KEY, "version"])).toEqual(["1"]);
+  // The retry runs on the snapshot that already holds the write: one entry, no second commit.
+  expect(await store.transaction(admit)).toBe("exists");
+  expect(runs).toBe(2);
+  expect(await store.transaction((state) => state.installations.size)).toBe(1);
+  expect(fake.log.filter(([name]) => name === "EVAL")).toHaveLength(1);
+
+  loseReply("SET");
+  await expect(store.insertIfAbsent("proof", 1_000)).rejects.toThrow("reply lost");
+  fake.intercept(undefined);
+  // The reservation stands, so the same proof is refused: a lost reply never reopens a replay.
+  expect(await store.insertIfAbsent("proof", 1_000)).toBe(false);
+});
+
+test("a command that never settles is rejected at the deadline and frees the queue", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const fake = createFakeRedis();
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    for (const [options, deadline] of [
+      [{}, 5_000],
+      [{ commandTimeoutMs: 250 }, 250],
+    ] as const) {
+      const store = new RedisRelayStore(fake.redis, options);
+      const hangs = [
+        { queues: false, run: () => store.insertIfAbsent("proof", 1_000) },
+        { queues: false, run: () => store.ping() },
+        { queues: true, run: () => store.transaction((state) => state.installations.size) },
+      ];
+      for (const hang of hangs) {
+        // Only the first command hangs; Redis answers everything after it.
+        let stuck = true;
+        fake.intercept(() => {
+          if (!stuck) return undefined;
+          stuck = false;
+          return new Promise(() => {});
+        });
+        let outcome = "pending";
+        const hung = hang.run().catch((error: Error) => {
+          outcome = error.message;
+        });
+        let later: number | undefined;
+        const queued = store
+          .transaction((state) => state.installations.size)
+          .then((size) => {
+            later = size;
+          });
+        await turn();
+        await turn();
+        await vi.advanceTimersByTimeAsync(deadline - 1);
+        expect(outcome).toBe("pending");
+        // A transaction waits its turn behind a hung transaction, and only behind that.
+        expect(later).toBe(hang.queues ? undefined : 0);
+        await vi.advanceTimersByTimeAsync(1);
+        await hung;
+        expect(outcome).toBe("Redis command timed out");
+        await queued;
+        expect(later).toBe(0);
+        fake.intercept(undefined);
+      }
+      // A settled command leaves no timer behind.
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    for (const commandTimeoutMs of [0, -1, 1.5, Number.NaN, 60_001])
+      expect(() => new RedisRelayStore(fake.redis, { commandTimeoutMs })).toThrow(
+        "Invalid Redis command timeout",
+      );
+    expect(() => new RedisRelayStore(fake.redis, { commandTimeoutMs: 60_000 })).not.toThrow();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a client that throws instead of rejecting still fails the command and clears its timer", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const store = new RedisRelayStore({
+      send() {
+        throw new Error("socket closed");
+      },
+    });
+    await expect(store.ping()).rejects.toThrow("socket closed");
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("refuses replies it does not understand instead of guessing", async () => {

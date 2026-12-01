@@ -22,6 +22,11 @@ export const COMMIT_SCRIPT = `if (redis.call('HGET', KEYS[1], 'version') or '0')
 redis.call('HSET', KEYS[1], 'version', ARGV[2], 'state', ARGV[3])
 return 1`;
 
+/** Default deadline for one Redis command. */
+export const DEFAULT_COMMAND_TIMEOUT_MS = 5_000;
+/** Longest accepted deadline; anything above would hold requests longer than any client waits. */
+export const MAX_COMMAND_TIMEOUT_MS = 60_000;
+
 const EMPTY = JSON.stringify({ v: 1, installations: [], registrations: [] });
 
 function encode(state: PushState): string {
@@ -74,30 +79,69 @@ function decode(raw: string): PushState {
  *   since the single atomic read is already a consistent view.
  *
  * Push state must be JSON data (it is: strings, numbers, booleans, arrays, plain objects).
- * Every failure rejects; nothing falls back to process memory. Expiry follows the Redis
+ * Every failure rejects; nothing falls back to process memory.
+ *
+ * Every command has its own deadline (`commandTimeoutMs`, default 5 s). A command that has
+ * not settled by then rejects, so one hung connection cannot hold this process's transaction
+ * queue; a late reply is ignored.
+ *
+ * A rejection does not prove that nothing was written. When the reply to `SET` or to the
+ * commit script is lost (timeout, dropped connection), Redis may already have applied it.
+ * The store does not guess: it reports failure, and the caller's retry must be safe.
+ * - A lost `SET NX` reply leaves the key reserved, so the retry of the same proof is refused
+ *   as a replay. That fails closed; the client signs a fresh proof.
+ * - A lost commit reply leaves the new snapshot in place. A retried transaction reads it and
+ *   runs the callback on it, so callbacks must give a correct answer on a state that already
+ *   holds their own write (every relay callback checks current state and does).
+ *
+ * Expiry follows the Redis
  * server clock. Run Redis with `maxmemory-policy noeviction`: evicting a reservation would
  * reopen its replay window, and evicting the snapshot would drop every registration.
  */
 export class RedisRelayStore implements RelayStore {
   private readonly prefix: string;
   private readonly maxAttempts: number;
+  private readonly commandTimeoutMs: number;
   // Transactions of one process queue here, so only other processes can cause a retry.
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly redis: RedisCommands,
-    options: { keyPrefix?: string; maxAttempts?: number } = {},
+    options: { keyPrefix?: string; maxAttempts?: number; commandTimeoutMs?: number } = {},
   ) {
     this.prefix = options.keyPrefix ?? "relay:";
     this.maxAttempts = options.maxAttempts ?? 32;
     if (!Number.isSafeInteger(this.maxAttempts) || this.maxAttempts <= 0)
       throw new Error("Invalid transaction attempt limit");
+    this.commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    if (
+      !Number.isSafeInteger(this.commandTimeoutMs) ||
+      this.commandTimeoutMs <= 0 ||
+      this.commandTimeoutMs > MAX_COMMAND_TIMEOUT_MS
+    )
+      throw new Error("Invalid Redis command timeout");
+  }
+
+  /**
+   * One command with a deadline. On timeout the caller is rejected and the command's eventual
+   * outcome is unknown (see the class comment); the client's own reply, if any, is dropped.
+   */
+  private async send(command: readonly string[]): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Redis command timed out")), this.commandTimeoutMs);
+    });
+    try {
+      return await Promise.race([this.redis.send(command), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async insertIfAbsent(key: string, ttlMs: number): Promise<boolean> {
     if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error("Invalid replay lifetime");
     // Rounded up: a reservation may outlive its window, never end inside it.
-    const reply = await this.redis.send([
+    const reply = await this.send([
       "SET",
       `${this.prefix}replay:${key}`,
       "1",
@@ -118,13 +162,13 @@ export class RedisRelayStore implements RelayStore {
 
   /** Resolves only when Redis answers; a startup check for deployments. */
   async ping(): Promise<void> {
-    if ((await this.redis.send(["PING"])) !== "PONG") throw new Error("Unexpected Redis reply");
+    if ((await this.send(["PING"])) !== "PONG") throw new Error("Unexpected Redis reply");
   }
 
   private async attempt<T>(operation: (state: PushState) => T): Promise<T> {
     const key = `${this.prefix}push-state`;
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
-      const reply = await this.redis.send(["HMGET", key, "version", "state"]);
+      const reply = await this.send(["HMGET", key, "version", "state"]);
       if (!Array.isArray(reply) || reply.length !== 2) throw new Error("Unexpected Redis reply");
       const version: unknown = reply[0] ?? "0";
       const raw: unknown = reply[1] ?? EMPTY;
@@ -137,7 +181,7 @@ export class RedisRelayStore implements RelayStore {
       const detached = structuredClone(result);
       const next = encode(draft);
       if (next === raw) return detached;
-      const committed = await this.redis.send([
+      const committed = await this.send([
         "EVAL",
         COMMIT_SCRIPT,
         "1",
@@ -146,6 +190,7 @@ export class RedisRelayStore implements RelayStore {
         String(Number(version) + 1),
         next,
       ]);
+      // If this EVAL rejects (lost reply, timeout) the write may still have been applied.
       if (committed === 1) return detached;
       if (committed !== 0) throw new Error("Unexpected Redis reply");
     }
