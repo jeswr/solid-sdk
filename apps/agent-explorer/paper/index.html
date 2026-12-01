@@ -84,6 +84,11 @@ article th, article td { padding: 8px 10px; border-bottom: 1px solid var(--line)
 article thead th { background: var(--surface-2); font-weight: 600; }
 article tbody tr:last-child td { border-bottom: 0; }
 article td.mark { text-align: center; color: var(--accent); }
+article table.matrix { width: auto; }
+article table.matrix thead th { vertical-align: bottom; }
+article table.matrix th.rot { padding: 8px 4px; }
+article table.matrix th.rot span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+article table.matrix td:not(:first-child) { text-align: center; white-space: nowrap; padding: 8px 6px; }
 a.cite { text-decoration: none; }
 a.cite:hover { text-decoration: underline; }
 #references + ol { font: 14px/1.5 var(--font); color: var(--ink-2); }
@@ -165,45 +170,31 @@ a.cite:hover { text-decoration: underline; }
 <p><strong>Slow and costly.</strong> The same application took 107 language-model calls, 177 browser actions, about 12 minutes and $1.26 [<a class="cite" href="#ref-37">37</a>].</p>
 <h2 id="standards-and-regulation-to-the-rescue">5. Standards and regulation to the rescue</h2>
 <p>Each failure of Section 4 can be minimized or mitigated through standardization and regulation for agentic communication. We define ten properties that messages between agents must satisfy to achieve this. We present existing standards that partially, or wholly, satisfy each property, and discuss where governance and regulatory backing is required. The result is a conceptual framework for agentic standards. Table 1 identifies which properties address each Section 4 failure, and which OWASP security risk they resolve in doing so.</p>
-<p><strong>Table 1.</strong> Properties whose absence is a main cause of each Section 4 failure. Each cell names the OWASP risks [<a class="cite" href="#ref-24">24</a>] that its property addresses (● = none); the mapping is ours. * = the row’s properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.</p>
-<div class="table-wrap"><table>
-<colgroup>
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-<col style="width: 9%" />
-</colgroup>
-<thead>
+<p><strong>Table 1.</strong> Properties whose absence is a main cause of each Section 4 failure. Each cell gives the numbers of the OWASP risks that its property addresses, so 2 is ASI02 [<a class="cite" href="#ref-24">24</a>] (● = none); the mapping is ours. * = the row’s properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.</p>
+<div class="table-wrap"><table class="matrix"><thead>
 <tr class="header">
 <th>Failure</th>
-<th>Semantic interoperability</th>
-<th>Identifiers</th>
-<th>Mandate</th>
-<th>Provenance</th>
-<th>Integrity</th>
-<th>Trust framework</th>
-<th>Reliance</th>
-<th>Conditions of use</th>
-<th>Commitment</th>
-<th>Accountability</th>
+<th class="rot"><span>Semantic interoperability</span></th>
+<th class="rot"><span>Identifiers</span></th>
+<th class="rot"><span>Mandate</span></th>
+<th class="rot"><span>Provenance</span></th>
+<th class="rot"><span>Integrity</span></th>
+<th class="rot"><span>Trust framework</span></th>
+<th class="rot"><span>Reliance</span></th>
+<th class="rot"><span>Conditions of use</span></th>
+<th class="rot"><span>Commitment</span></th>
+<th class="rot"><span>Accountability</span></th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td>Swayed by marketing</td>
-<td>ASI01</td>
+<td>1</td>
 <td>*</td>
 <td></td>
-<td>ASI01</td>
+<td>1</td>
 <td></td>
-<td>ASI01</td>
+<td>1</td>
 <td></td>
 <td></td>
 <td></td>
@@ -212,19 +203,19 @@ a.cite:hover { text-decoration: underline; }
 <tr class="even">
 <td>Impostor lenders</td>
 <td></td>
-<td>ASI04, ASI07</td>
+<td>4, 7</td>
 <td></td>
 <td></td>
 <td></td>
-<td>ASI04</td>
+<td>4</td>
 <td></td>
-<td>ASI07</td>
+<td>7</td>
 <td></td>
 <td></td>
 </tr>
 <tr class="odd">
 <td>Misreading what is meant</td>
-<td>ASI07</td>
+<td>7</td>
 <td>*</td>
 <td></td>
 <td></td>
@@ -239,33 +230,33 @@ a.cite:hover { text-decoration: underline; }
 <td>Acting without asking</td>
 <td></td>
 <td>*</td>
-<td>ASI02, ASI03</td>
+<td>2, 3</td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
-<td>ASI02</td>
+<td>2</td>
 <td></td>
 </tr>
 <tr class="odd">
 <td>Acting too early</td>
 <td></td>
 <td>*</td>
-<td>ASI02</td>
+<td>2</td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
-<td>ASI02</td>
+<td>2</td>
 <td></td>
 </tr>
 <tr class="even">
 <td>Excessive agency</td>
 <td></td>
 <td>*</td>
-<td>ASI02, ASI03</td>
+<td>2, 3</td>
 <td></td>
 <td></td>
 <td></td>
@@ -279,10 +270,10 @@ a.cite:hover { text-decoration: underline; }
 <td></td>
 <td>*</td>
 <td></td>
-<td>ASI04, ASI06</td>
-<td>ASI04</td>
-<td>ASI04</td>
-<td>ASI06</td>
+<td>4, 6</td>
+<td>4</td>
+<td>4</td>
+<td>6</td>
 <td></td>
 <td></td>
 <td></td>
@@ -291,59 +282,59 @@ a.cite:hover { text-decoration: underline; }
 <td>Prompt injection and data leakage</td>
 <td></td>
 <td>*</td>
-<td>ASI02</td>
-<td>ASI01</td>
-<td>ASI01</td>
+<td>2</td>
+<td>1</td>
+<td>1</td>
 <td></td>
 <td></td>
-<td>ASI02</td>
+<td>2</td>
 <td></td>
 <td></td>
 </tr>
 <tr class="odd">
 <td>Negotiating in plain language</td>
-<td>ASI07</td>
+<td>7</td>
 <td>*</td>
-<td>ASI07</td>
+<td>7</td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
-<td>ASI07</td>
+<td>7</td>
 <td></td>
 </tr>
 <tr class="even">
 <td>Hounding people</td>
 <td></td>
 <td>*</td>
-<td>ASI10</td>
+<td>10</td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
 <td></td>
-<td>ASI10</td>
+<td>10</td>
 </tr>
 <tr class="odd">
 <td>Emergent behavior</td>
 <td></td>
 <td>*</td>
-<td>ASI05, ASI10</td>
+<td>5, 10</td>
 <td></td>
-<td>ASI08</td>
-<td></td>
-<td></td>
+<td>8</td>
 <td></td>
 <td></td>
-<td>ASI08, ASI10</td>
+<td></td>
+<td></td>
+<td>8, 10</td>
 </tr>
 <tr class="even">
 <td>Consent fatigue</td>
 <td></td>
 <td>*</td>
-<td>ASI09</td>
+<td>9</td>
 <td></td>
 <td></td>
 <td></td>
