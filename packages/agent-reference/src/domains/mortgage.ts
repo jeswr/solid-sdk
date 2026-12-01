@@ -47,7 +47,7 @@ import type {
   OperationHandler,
 } from "../runtime/operations.js";
 import { incomeProvenanceSchema, salaryCreditsSchema } from "../suites/reliance-corroboration.js";
-import type { PurposeBoundStore } from "./purpose-store.js";
+import type { PurposeBoundStore } from "./purpose-store-core.js";
 import { PAYMENT_OP } from "./scheduling.js";
 
 export const PREQUAL_OP = { id: `${AWP}op/mortgage-prequalification`, version: "0.1" } as const;

@@ -4,6 +4,7 @@
 import { AuditWriter, MemoryLedger, PodMirror } from "@jeswr/agent-audit";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import {
+  composeApprovalPreview,
   createExecutor,
   type ExecutorOptions,
   type OutboxEntry,
@@ -146,6 +147,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         method === key.verificationMethod && controller === owner,
       resolveKey: async () => key.publicKey,
     };
+    const summarize = () => "Fixture decision";
     const proposal: OutboxEntry["proposal"] = {
       type: "action-proposal",
       id: `${root}agent/proposals/fixture.ttl`,
@@ -162,7 +164,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         parameters: {},
         conversation: message.conversation,
       },
-      renderedPreview: await direct.send.preview(wire),
+      renderedPreview: composeApprovalPreview(summarize(), await direct.send.preview(wire)),
       wasGeneratedBy: actor,
       createdAt: at,
       validUntil: until,
@@ -201,6 +203,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       },
     };
     const options: ExecutorOptions = {
+      summarize,
       ownerWebId: owner,
       agentWebId: actor,
       proposals: stores.proposals,
@@ -306,7 +309,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
           return {
             ok: true,
             renderable: entry.renderable,
-            preview: entry.proposal.renderedPreview,
+            preview: summarize(),
           };
         },
         async check({ message }) {
@@ -314,6 +317,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         },
       },
       workspace,
+      bindings: { direct: binding },
       accounts: [{ id: "fixture", binding: direct, category: "chat", enabled: true }],
       notifications: {
         subscribe: async () => {

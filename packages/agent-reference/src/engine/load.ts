@@ -1,19 +1,21 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 import { parseRdf } from "@jeswr/fetch-rdf";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
 import jsonld from "jsonld";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { join } from "path";
 import { isIri } from "../core/canonical.js";
 import { validateRules } from "../derive/rules.js";
+import { join, readFileSync } from "../platform/index.js";
 import { checkDocumentTerms } from "../wire/contexts.js";
 import { SCENARIO_CONTEXT, scenarioContext, scenarioJsonLdLoader } from "../wire/store-contexts.js";
 import { gateFaultPlacementProblem } from "./faulty-gate.js";
 import { fixtureContextResolver } from "./fixture-context-resolver.js";
+import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
   domainProfileSchema,
+  fixtureEnvelope,
+  parseDomainProfile,
   type Scenario,
   scenarioSchema,
 } from "./schema.js";
@@ -25,24 +27,13 @@ function readFixture(path: string): Record<string, unknown> {
   return document as Record<string, unknown>;
 }
 
-function loadFixture(path: string, kind: "profile" | "scenario") {
-  const document = readFixture(path);
-  if (document.schema === `agent-${kind}/0.2` && document["@context"] === SCENARIO_CONTEXT) {
-    delete document["@context"];
-    document.schema = `agent-${kind}/0.1`;
-  } else if (document.schema !== `agent-${kind}/0.1` || "@context" in document) {
-    throw new Error(`${path}: invalid agent-${kind} schema or @context`);
-  }
-  return document;
-}
-
 export function loadProfile(path: string): DomainProfile {
-  const profile = domainProfileSchema.parse(loadFixture(path, "profile"));
-  validateRules(profile.rules.filter((r) => "template" in r));
-  return profile;
+  return parseDomainProfile(readFixture(path), path);
 }
 export function loadScenario(path: string): Scenario {
-  return scenarioSchema.parse(loadFixture(path, "scenario"));
+  const document = fixtureEnvelope(readFixture(path), "scenario", path);
+  checkProfileChangePlacement(document, path);
+  return scenarioSchema.parse(document);
 }
 
 function typeTrustEntries(trust: Scenario["trust"]): void {
@@ -67,6 +58,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function checkProfileChangePlacement(document: Record<string, unknown>, path: string): void {
+  for (const [group, fields] of [
+    ["branches", ["change"]],
+    ["configurations", ["change", "world"]],
+  ] as const) {
+    const entries = document[group];
+    if (!Array.isArray(entries)) continue;
+    for (const [index, entry] of entries.entries()) {
+      if (!isRecord(entry)) continue;
+      for (const field of fields) {
+        const change = entry[field];
+        if (isRecord(change) && Object.hasOwn(change, "profileChange")) {
+          const scenario = typeof document.id === "string" ? document.id : path;
+          throw new Error(
+            `${scenario}: ${group}[${index}].${field}.profileChange is misplaced. Set it on ${group}[${index}] directly.`,
+          );
+        }
+      }
+    }
+  }
+}
+
 function fixtureRecords(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
@@ -80,11 +93,10 @@ function linkRuleInputs(rules: unknown): void {
     if (Array.isArray(rule.inputsFrom)) rule.inputsFrom = rule.inputsFrom.map(iriReference);
 }
 
-function linkProfileReferences(document: Record<string, unknown>): void {
+function linkActionClaimReferences(document: Record<string, unknown>): void {
   // The same authoring fields also accept local action names and source aliases.
   for (const rule of fixtureRecords(document.actionClaims))
     if ("action" in rule) rule.action = iriReference(rule.action);
-  linkRuleInputs(document.rules);
 }
 
 function linkScenarioReferences(document: Record<string, unknown>): void {
@@ -120,8 +132,10 @@ export async function readCaseGraph(path: string) {
     document["@type"] = profile ? "DomainProfile" : "Scenario";
     checkDocumentTerms(document, { allowJson: true, resolveContext: scenarioContext });
     if (profile) {
-      linkProfileReferences(document);
+      linkActionClaimReferences(document);
+      linkRuleInputs(document.rules);
     } else {
+      checkProfileChangePlacement(document, path);
       // Check the trust shape before adding RDF types to the authored nodes.
       scenarioSchema.shape.trust.parse(document.trust);
       typeTrustEntries(document.trust as Scenario["trust"]);
@@ -152,9 +166,18 @@ export function loadCase(
   const profile = loadProfile(join(directory, "profiles", `${scenario.profile}.json`));
   if (scenario.id !== id || scenario.profile !== profile.id)
     throw new Error("profile/scenario id mismatch");
-  validateReferences(profile, scenario);
+  validateReferences(scenarioProfile(profile, scenario), scenario);
   return { profile, scenario };
 }
+
+/** Extend the selected profile for one fixture without changing what other fixtures advertise. */
+export function scenarioProfile(profile: DomainProfile, scenario: Scenario): DomainProfile {
+  if (!scenario.profileChange) return profile;
+  const changed = domainProfileSchema.parse(patch(profile, scenario.profileChange));
+  if (changed.id !== profile.id) throw new Error("scenario profile change must preserve the id");
+  return changed;
+}
+
 export function validateReferences(
   profile: DomainProfile,
   scenario: Scenario,

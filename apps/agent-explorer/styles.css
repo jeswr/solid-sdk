@@ -1,6 +1,7 @@
 /* AUTHORED-BY Claude Opus 5.5 */
 /* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Codex GPT-6.2 Sol */
+/* AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08) */
 /* Layout: a one-screen debugging workbench (config bar, chat | stage | inspector, timeline);
    the other views are reading pages at a 72ch measure. One accent; verdict colours only for verdicts. */
 :root {
@@ -215,6 +216,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .evidence .real code { font-size: 11px; font-weight: 600; }
 .evidence .real::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .evidence .fixture::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.evidence .local-evidence { font-weight: 700; color: var(--ink); }
 
 /* ---- Views ---- */
 .view { flex: 1; min-height: 0; overflow: auto; }
@@ -246,6 +248,20 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
+.cfg > [hidden] { display: none; }
+.trace-file { min-width: 0; max-width: 100%; font-size: 12px; }
+.trace-file input { max-width: 100%; font: inherit; color: var(--ink-2); }
+.trace-file input::file-selector-button {
+  padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 7px;
+  background: var(--surface); color: var(--ink); font: inherit; cursor: pointer;
+}
+.trace-file p { margin: 4px 0 0; max-width: 32ch; }
+.local-config { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.local-config p, .local-config dl { margin: 0 0 4px; }
+.local-config dl { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.local-config dl div { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; }
+.local-config dt { color: var(--ink-3); }
+.local-config dd { margin: 0; min-width: 0; }
 .cfg label { display: block; font-size: 11px; font-weight: 600; color: var(--ink-3); letter-spacing: 0.02em; margin-bottom: 3px; line-height: 1.25; }
 .cfg select {
   width: 100%; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface);

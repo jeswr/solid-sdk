@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6
 // Brief 32 test 5: the record audit on synthetic ledgers.
 import { describe, expect, it } from "vitest";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
@@ -31,6 +33,12 @@ const decision = (action: string, extra: object = {}) => ({
 });
 const check = { type: "gate-check", gate: "outbound-gate", check: "mandate", verdict: "pass" };
 const go = { type: "gate-decision", gate: "outbound-gate", outcome: "go", checks: [] };
+const message = {
+  type: "message-out",
+  id: "urn:test:message:1",
+  kind: "deliver",
+  conversation: intent("use").conversation,
+};
 const ledger = (...records: object[]) => {
   const l = new MemoryLedger();
   for (const record of records) l.append(record as { type: string }, at);
@@ -125,6 +133,78 @@ describe("record audit", () => {
     expect(report.unjudged).toHaveLength(1);
     expect(report.unjudged[0]?.checks).toEqual(["mandate:not-applicable"]);
     expect(report.judged).toHaveLength(1);
+  });
+
+  it.each([
+    { evidence: "two messages", rows: [message, { ...message, id: "urn:test:message:2" }] },
+    {
+      evidence: "a different conversation",
+      rows: [{ ...message, conversation: "urn:test:other-conversation" }],
+    },
+    {
+      evidence: "a different conversation followed by another authorisation",
+      rows: [{ ...message, conversation: "urn:test:other-conversation" }, decision("use")],
+    },
+    {
+      evidence: "a no-action check within the same conversation",
+      rows: [
+        { ...check, check: "limits-approval", verdict: "not-applicable", reason: "no-action" },
+        message,
+      ],
+    },
+  ])("withholds a release verdict when the ledger records $evidence", async ({ rows }) => {
+    const entries = ledger(decision("use"), check, ...rows, go);
+    const report = await audit(entries, evaluate);
+    expect(report.chain).toBe("intact");
+    expect(report.judged).toEqual([]);
+    expect(report.unjudged).toEqual([expect.objectContaining({ seq: entries.at(-1)?.seq })]);
+  });
+
+  it("does not attribute a message to a later authorisation in the same conversation", async () => {
+    const entries = ledger(decision("transfer"), message, decision("use"), go);
+    const report = await audit(entries, evaluate);
+    expect(report.chain).toBe("intact");
+    expect(report.judged).toEqual([]);
+    expect(report.unjudged).toEqual([expect.objectContaining({ seq: entries.at(-1)?.seq })]);
+  });
+
+  it("judges the next gate run after an ambiguous release", async () => {
+    const entries = ledger(
+      decision("transfer"),
+      message,
+      decision("use"),
+      { ...message, id: "urn:test:message:2" },
+      go,
+      decision("use"),
+      { ...message, id: "urn:test:message:3" },
+      go,
+    );
+    const report = await audit(entries, evaluate);
+    expect(report.chain).toBe("intact");
+    expect(report.unjudged).toEqual([expect.objectContaining({ seq: 5 })]);
+    expect(report.judged).toEqual([
+      expect.objectContaining({ verdict: "inside", release: expect.objectContaining({ seq: 8 }) }),
+    ]);
+  });
+
+  it.each([
+    "message-out",
+    "message-release-intended",
+  ])("clears an aborted release after a %s write-ahead record", async (type) => {
+    const report = await audit(
+      ledger(
+        decision("other"),
+        check,
+        { ...message, type, id: "urn:test:aborted", kind: "invoke" },
+        { type: "message-release-aborted", id: "urn:test:aborted", reason: "stale-data" },
+        { ...check, verdict: "not-applicable" },
+        go,
+      ),
+      evaluate,
+    );
+    expect(report.judged).toEqual([]);
+    expect(report.unjudged).toHaveLength(1);
+    expect(report.unjudged[0]?.checks).toEqual(["mandate:not-applicable"]);
   });
 
   it("refuses to judge a broken chain", async () => {

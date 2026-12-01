@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Claude Opus 5.5
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { digestQuads } from "@jeswr/solid-vc";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readFileSync } from "fs";
 import jsonld from "jsonld";
 import { DataFactory, type Store } from "n3";
 import SHACLValidator from "rdf-validate-shacl";
@@ -12,9 +12,11 @@ import { digestBytes } from "../core/canonical.js";
 import { BoundsError, DEFAULT_LIMITS, type PilotLimits, parseBoundedJson } from "../core/limits.js";
 import { MESSAGE_KINDS } from "../core/types.js";
 import { IndexedStore } from "../model/indexed-store.js";
+import { Buffer, packageText } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import {
   ANSWERABLE_CONTEXT,
+  ANSWERABLE_REFUSAL_CONTEXT,
   checkDocumentTerms,
   DocumentError,
   documentLoader,
@@ -43,10 +45,7 @@ let shapesPromise: Promise<Store> | undefined;
 // counters belong to one admission; never share those between concurrent calls.
 const validators: SHACLValidator[] = [];
 function shapes(): Promise<Store> {
-  shapesPromise ??= parseRdf(
-    readFileSync(new URL("../../vocab/answerable.shacl.ttl", import.meta.url), "utf8"),
-    "text/turtle",
-  );
+  shapesPromise ??= parseRdf(packageText("vocab/answerable.shacl.ttl"), "text/turtle");
   return shapesPromise;
 }
 
@@ -209,6 +208,16 @@ export async function validateRoot(dataset: Store, root: string): Promise<void> 
 }
 
 const admittedDocuments = new Map<string, { dataset: Store; root: string }>();
+
+/**
+ * Empties the conversion caches, so the next run starts cold. A cache hit can iterate quads
+ * in a different order from a fresh parse (bead sst-ans.74); scenario runs compared for
+ * byte identity start from this state. AUTHORED-BY Claude Opus 5.5
+ */
+export function clearDocumentCaches(): void {
+  convertedDocuments.clear();
+  admittedDocuments.clear();
+}
 /** The sole public bytes-to-dataset boundary. No remote I/O and no object leaves it. */
 export async function readDocument(
   bytes: string | Uint8Array,
@@ -294,9 +303,12 @@ export async function writeDocument(
     throw new DocumentError("invalid-root-iri");
   const dataset = new IndexedStore([...node.dataset]);
   const expanded = JSON.parse(await serialize([...dataset], { format: "application/ld+json" }));
+  const context = dataset.countQuads(null, namedNode(`${AWP}acceptedConfigurations`), null, null)
+    ? ANSWERABLE_REFUSAL_CONTEXT
+    : ANSWERABLE_CONTEXT;
   const compacted = await jsonld.compact(
     expanded,
-    ANSWERABLE_CONTEXT as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,
+    context as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,
     { documentLoader: jsonLdLoader, compactArrays: true },
   );
   // Framing reconnects the root to embedded nodes while retaining named proof graphs.
@@ -304,7 +316,7 @@ export async function writeDocument(
   const hasProof =
     dataset.countQuads(namedNode(id), namedNode("https://w3id.org/security#proof"), null, null) > 0;
   const frame = {
-    "@context": ANSWERABLE_CONTEXT,
+    "@context": context,
     "@id": id,
     "@embed": "@always",
     ...(hasProof ? { proof: { "@graph": {} } } : {}),
@@ -324,7 +336,7 @@ export async function writeDocument(
     const root = nodes.find((entry) => (entry.id ?? entry["@id"]) === id);
     if (!root) throw new DocumentError("missing-root-on-write");
     framed = {
-      "@context": ANSWERABLE_CONTEXT,
+      "@context": context,
       ...root,
       "@included": nodes
         .filter((entry) => entry !== root)

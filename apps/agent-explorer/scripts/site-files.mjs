@@ -1,7 +1,20 @@
 // AUTHORED-BY Codex GPT-6
 // Report actual UTF-8/on-disk sizes of the files that will be published.
-import { readdirSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+
+export function readConformance(dir) {
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat) return [];
+  if (!stat.isDirectory() || realpathSync(dir) !== dir) {
+    throw new Error(`${dir}: expected a regular conformance directory`);
+  }
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+    .map((entry) => entry.name)
+    .sort()
+    .map((file) => JSON.parse(readFileSync(join(dir, file), 'utf8')));
+}
 
 export function siteFiles(root) {
   const files = [];

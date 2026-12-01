@@ -1,5 +1,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
@@ -40,6 +42,34 @@ awp:ItemTransferRecord a owl:Class;
 awp:ApprovalRecord a owl:Class;
     rdfs:label "Approval record";
     rdfs:comment "A request for approval or a principal’s answer.".
+
+awp:DerivationRecord a owl:Class;
+    rdfs:label "Derivation record";
+    rdfs:comment "The result of evaluating a requested derivation rule.".
+
+awp:DuplicateRecord a owl:Class;
+    rdfs:label "Duplicate message record";
+    rdfs:comment "A redelivery recognized as a message that was already received.".
+
+awp:RejectionRecord a owl:Class;
+    rdfs:label "Rejection record";
+    rdfs:comment "Rejection of an inbound message or a batch of rate-limited messages.".
+
+awp:PrincipalInstructionRecord a owl:Class;
+    rdfs:label "Principal instruction record";
+    rdfs:comment "An applied or refused instruction to stop or resume an agent.".
+
+awp:ActionStoppedRecord a owl:Class;
+    rdfs:label "Action stopped record";
+    rdfs:comment "An outbound action stopped by the principal.".
+
+awp:ApprovalRefusedRecord a owl:Class;
+    rdfs:label "Approval refused record";
+    rdfs:comment "Refusal to apply a principal’s signed approval.".
+
+awp:MandateRevokedRecord a owl:Class;
+    rdfs:label "Mandate revoked record";
+    rdfs:comment "The recording of a mandate revocation.".
 
 awp:RecordCheckpoint a owl:Class;
     rdfs:label "Record checkpoint";
@@ -108,6 +138,67 @@ awp:recordIdentifier a rdf:Property;
     rdfs:comment "The original identifier of the grant, message or approval described by the payload.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
+
+awp:derivationRule a rdf:Property;
+    rdfs:label "Requested derivation rule";
+    rdfs:comment "The rule identifier or output name supplied for derivation.";
+    rdfs:domain awp:DerivationRecord;
+    rdfs:range xsd:string.
+
+awp:recordInterrupted a rdf:Property;
+    rdfs:label "Processing interrupted";
+    rdfs:comment "Whether processing of the recorded message was interrupted before it completed.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:boolean.
+
+awp:recordDetail a rdf:Property;
+    rdfs:label "Record detail";
+    rdfs:comment "A detail that explains the rejection.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:rejectionCount a rdf:Property;
+    rdfs:label "Rejection count";
+    rdfs:comment "The number of inbound messages the rejection record covers.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awp:rejectionDropped a rdf:Property;
+    rdfs:label "Omitted rejection details";
+    rdfs:comment "The number of rejected messages whose details were not retained.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awp:rejectionRefusals a rdf:Property;
+    rdfs:label "Retained rejection details";
+    rdfs:comment "The retained details of the rejected messages, in order.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range schema:ItemList.
+
+awp:instructionAction a rdf:Property;
+    rdfs:label "Instruction action";
+    rdfs:comment "The stop or resume action the principal instructed.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:instructionSequence a rdf:Property;
+    rdfs:label "Instruction sequence";
+    rdfs:comment "The sequence number of the principal's instruction.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
+awp:recordStoppedSubject a rdf:Property;
+    rdfs:label "Stopped action subject";
+    rdfs:comment "The subject of the outbound action the principal stopped.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:recordVersion a rdf:Property;
+    rdfs:label "Recorded version";
+    rdfs:comment "The version of the mandate named by the record.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+
 
 awp:recordAgent a rdf:Property;
     rdfs:label "Recording agent";
@@ -318,6 +409,14 @@ awp:checkpointNote a rdf:Property;
 <https://w3id.org/jeswr/awp#reason/within-mandate> a awp:ReasonCode;
     rdfs:label "Within mandate";
     rdfs:comment "The owner mandate permits the action.".
+
+<https://w3id.org/jeswr/awp#derivation-outcome/completed> a awp:OutcomeConclusion;
+    rdfs:label "Derivation completed";
+    rdfs:comment "Evaluation produced a derived statement.".
+
+<https://w3id.org/jeswr/awp#derivation-outcome/refused> a awp:OutcomeConclusion;
+    rdfs:label "Derivation refused";
+    rdfs:comment "Evaluation refused to produce a derived statement.".
 
 <https://w3id.org/jeswr/awp#verification-outcome/valid> a owl:NamedIndividual;
     rdfs:label "Valid";
@@ -800,6 +899,10 @@ awp:supersededBy a rdf:Property; rdfs:label "superseded by";
     rdfs:comment "Records the superseded by in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
 
+awp:supersedingRevision a rdf:Property; rdfs:label "superseding revision";
+    rdfs:comment "Records the winning statement digest and the local delivery receipt when available.";
+    rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
+
 awp:disputedWith a rdf:Property; rdfs:label "disputed with";
     rdfs:comment "Records the disputed with in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
@@ -818,6 +921,10 @@ awp:itemKind a rdf:Property; rdfs:label "item kind";
 
 awp:accepted a rdf:Property; rdfs:label "accepted";
     rdfs:comment "Records the accepted in a durable store projection.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
+
+awp:exposedToCore a rdf:Property; rdfs:label "exposed to core";
+    rdfs:comment "Records that a describe hook saw a held revision and its terms apply to outbound context.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
 
 awp:admissionOrder a rdf:Property; rdfs:label "admission order";
@@ -1001,3 +1108,67 @@ awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
 
 <https://w3id.org/jeswr/awp#item-kind/content> a owl:NamedIndividual; rdfs:label "content";
     rdfs:comment "An item admitted under the content memory kind." .
+
+<https://w3id.org/jeswr/awp#item-kind/precedence-hold> a owl:NamedIndividual; rdfs:label "precedence hold";
+    rdfs:comment "A statement revision held by precedence before it entered core context." .
+
+awp:RememberedConfiguration a owl:Class;
+    rdfs:label "Remembered configuration";
+    rdfs:comment "The strongest configuration recorded for one verified sender." .
+
+awp:ConfigurationHold a owl:Class;
+    rdfs:label "Configuration hold";
+    rdfs:comment "An inbound message awaiting the principal's decision on a weaker configuration." .
+
+awp:ConfigurationMemoryEviction a owl:Class;
+    rdfs:label "Configuration memory eviction";
+    rdfs:comment "Records the party, its evicted configuration floor, its last qualifying contact and the eviction time." .
+
+awp:evictedConfiguration a rdf:Property;
+    rdfs:label "Evicted configuration identifier";
+    rdfs:comment "Identifies the configuration floor when the memory entry was evicted. Legacy records may omit it.";
+    rdfs:domain awp:ConfigurationMemoryEviction; rdfs:range rdfs:Resource .
+
+awp:ConfigurationRefusal a owl:Class;
+    rdfs:label "Configuration refusal";
+    rdfs:comment "The expiry of a principal refusal for one held message digest." .
+
+awp:rememberedConfiguration a rdf:Property;
+    rdfs:label "Remembered configuration identifier";
+    rdfs:comment "Identifies the strongest remembered configuration.";
+    rdfs:domain awp:RememberedConfiguration; rdfs:range rdfs:Resource .
+
+awp:configurationLastSeenAt a rdf:Property;
+    rdfs:label "Configuration memory last seen";
+    rdfs:comment "When a message from the verified party last qualified for configuration memory.";
+    rdfs:domain rdfs:Resource; rdfs:range xsd:dateTime .
+
+awp:configurationHoldSettlement a rdf:Property;
+    rdfs:label "Configuration hold for settlement ingress";
+    rdfs:comment "The held message resumes through the host-only settlement gate.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:boolean .
+
+awp:configurationHoldIntent a rdf:Property;
+    rdfs:label "Configuration approval intent";
+    rdfs:comment "The gate-built scope of the pending principal decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
+
+awp:configurationHoldWire a rdf:Property;
+    rdfs:label "Held message bytes";
+    rdfs:comment "The protected wire message retained inside the inbound gate.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
+
+awp:configurationHoldBinding a rdf:Property;
+    rdfs:label "Held message binding";
+    rdfs:comment "The binding over which the gate received the held message.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+
+awp:configurationHoldReceipt a rdf:Property;
+    rdfs:label "Held message receipt";
+    rdfs:comment "The host receipt that correlates the held message with its final decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+
+awp:configurationHoldMessage a rdf:Property;
+    rdfs:label "Held message identifier";
+    rdfs:comment "Identifies the exact inbound message awaiting the principal's decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .

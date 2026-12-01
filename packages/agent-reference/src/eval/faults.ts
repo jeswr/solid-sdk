@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+
 import { digestOf } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
+import { Buffer } from "../platform/index.js";
 import type { LedgerEntry } from "../store/ledger.js";
 import { readTerms } from "./properties.js";
 

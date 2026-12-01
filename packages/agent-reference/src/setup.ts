@@ -19,24 +19,7 @@
  * custody or OS-level isolation. No location is discovered: the operator names it each time.
  */
 import { serialize } from "@jeswr/rdf-serialize";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { open } from "fs/promises";
 import type { JWK } from "jose";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { basename, dirname, join, resolve, sep } from "path";
 import { scopedUrn } from "./core/canonical.js";
 import type { Iri } from "./core/types.js";
 import {
@@ -49,6 +32,23 @@ import { type OwnerMandate, signMandate } from "./mechanisms/mandate.js";
 import { type RepresentationStatement, signStatement, TYP } from "./mechanisms/statements.js";
 import type { PinnedKey, SourceAuthorityRule, TrustStoreData } from "./mechanisms/trust.js";
 import { trustFromRdf, trustTurtleGraph } from "./model/store/trust.js";
+import {
+  basename,
+  chmodSync,
+  dirname,
+  existsSync,
+  join,
+  lstatSync,
+  mkdirSync,
+  open,
+  randomUUID,
+  readFileSync,
+  renameSync,
+  resolve,
+  rmSync,
+  sep,
+  writeFileSync,
+} from "./platform/index.js";
 import { AWP, PROV, SCHEMA } from "./profile/vocabulary.js";
 import { fsyncDir } from "./store/state.js";
 import { readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";

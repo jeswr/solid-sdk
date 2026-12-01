@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Synthetic fixtures for the reference runs: the issuers named in the explorer model
  * (Harbour Bank for balances, Paywell for pay), their signed statements with method, date
@@ -9,12 +10,12 @@
 import type { OdrlPolicy } from "@jeswr/solid-odrl";
 import type { Iri, JsonObject } from "../core/types.js";
 import { CLAIM, type EvidenceStatement, PREQUAL_OP, type WalletItem } from "../domains/mortgage.js";
+import { signClaim } from "../fixtures/credentials.js";
 import { NORTH, SAM } from "../fixtures/mortgage.js";
 import type { ItemTerms, RelianceProfile } from "../gates/common.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import type { SourceAuthorityRule } from "../mechanisms/trust.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
-import { signClaim } from "../scenarios/common.js";
 
 export const HARBOUR = "https://harbourbank.example/#org";
 export const PAYWELL = "https://paywell.example/#org";

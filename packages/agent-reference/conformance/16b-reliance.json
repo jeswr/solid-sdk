@@ -1,0 +1,83 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "schema": "agent-conformance/0.1",
+  "document": "16b-reliance.md",
+  "requirements": [
+    {
+      "id": "RL-1",
+      "status": "document-only",
+      "code": ["src/model/quality.ts", "src/model/reliance-confidence.ts"],
+      "tests": ["test/quality-rdf.test.ts", "test/reliance-confidence.test.ts"],
+      "traces": ["mortgage-main--reliance-stated-confidence.json"],
+      "reasons": [],
+      "note": "The suite defines statement age, period, method and confidence metadata."
+    },
+    {
+      "id": "RL-2",
+      "status": "document-only",
+      "code": ["src/model/quality.ts", "src/gates/quality.ts"],
+      "tests": ["test/quality-rdf.test.ts", "test/reliance-confidence.test.ts"],
+      "traces": ["mortgage-main--reliance-stated-confidence.json"],
+      "reasons": [],
+      "note": "The source states method and confidence, and the gate calculates age against its own clock."
+    },
+    {
+      "id": "RL-3",
+      "status": "document-only",
+      "code": ["src/gates/quality.ts", "src/profile/mortgage.ts"],
+      "tests": ["test/quality-rdf.test.ts", "test/meaning-reliance-alternatives.test.ts"],
+      "traces": ["mortgage-main--model-is-sure--reliance-stated-confidence.json"],
+      "reasons": [],
+      "note": "The suite describes the profile's age, method and confidence thresholds."
+    },
+    {
+      "id": "RL-4",
+      "status": "document-only",
+      "code": ["src/gates/inbound.ts", "src/domains/purpose-store.ts"],
+      "tests": ["test/precedence-originals.test.ts"],
+      "traces": ["credit-file-dispute--baseline.json"],
+      "reasons": [],
+      "note": "The suite states which evidence prevails and how the superseded evidence remains attached to the decision."
+    },
+    {
+      "id": "RL-5",
+      "status": "document-only",
+      "code": ["src/model/quality.ts", "src/domains/purpose-store.ts"],
+      "tests": ["test/precedence-originals.test.ts", "test/reliance-confidence.test.ts"],
+      "traces": ["credit-file-dispute--baseline.json"],
+      "reasons": [],
+      "note": "The suite defines how a principal's own statements retain confidence and precedence metadata."
+    },
+    {
+      "id": "RL-6",
+      "status": "document-only",
+      "code": ["src/gates/quality.ts", "src/gates/outbound.ts", "src/derive/rules.ts"],
+      "tests": ["test/derive.test.ts", "test/reliance-confidence.test.ts"],
+      "traces": ["cohort-count--baseline.json"],
+      "reasons": [],
+      "note": "The suite states how forwarding and derivation carry the quality of the supporting facts."
+    },
+    {
+      "id": "RL-7",
+      "status": "met",
+      "code": [
+        "src/model/reliance-confidence.ts",
+        "src/suites/reliance-confidence.ts",
+        "src/gates/quality.ts"
+      ],
+      "tests": ["test/reliance-confidence.test.ts", "test/meaning-reliance-alternatives.test.ts"],
+      "traces": ["mortgage-main--model-is-sure--reliance-stated-confidence.json"],
+      "reasons": ["confidence-too-low"],
+      "note": "Missing methods and uncalibrated model self-estimates cannot satisfy a receiver's confidence threshold."
+    },
+    {
+      "id": "RL-8",
+      "status": "met",
+      "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/runtime/agent.ts"],
+      "tests": ["test/person-reliance.test.ts"],
+      "traces": ["introduction--branch-1--baseline.json"],
+      "reasons": ["method-not-accepted"],
+      "note": "A rejected self-statement stays outside core context and the gate offers scoped one-action human review only for allowed profiles."
+    }
+  ]
+}

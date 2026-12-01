@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
+
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { z } from "zod";
+import { Buffer } from "../platform/index.js";
 
 export const addressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
 export const uint256Schema = z
