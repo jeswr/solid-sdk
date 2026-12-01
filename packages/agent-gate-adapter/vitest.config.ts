@@ -2,5 +2,6 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["test/**/*.test.ts"], testTimeout: 30_000 },
+  // Real signing and ledger round trips take ~7 s locally and exceeded 30 s on loaded gate runners.
+  test: { include: ["test/**/*.test.ts"], testTimeout: 120_000 },
 });
