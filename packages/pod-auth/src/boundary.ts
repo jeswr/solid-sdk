@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import {
   type ChallengeBinding,
   CredentialBoundary,
@@ -14,7 +15,7 @@ import {
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store } from "n3";
 import { isLoopback, secureUrl, storageEndpointPaths } from "./options.js";
-import type { PodAuthOptions } from "./types.js";
+import type { PodAuthOptions, StorageDiscovery } from "./types.js";
 
 const PIM = "http://www.w3.org/ns/pim/space#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -22,6 +23,90 @@ const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const MAX_DESCRIPTION_ROOTS = 8;
 const LWS_STORAGE = "https://www.w3.org/ns/lws#storage";
 const SOLID_STORAGE_DESCRIPTION = "http://www.w3.org/ns/solid/terms#storageDescription";
+/** At most this many ancestor containers of the WebID document are probed by HEAD. */
+const MAX_ANCESTORS = 10;
+
+/** A canonical container URL (path ends in "/", no query, fragment or credentials), else undefined. */
+function containerOf(candidate: string): string | undefined {
+  try {
+    const url = new URL(candidate);
+    if (
+      url.username !== "" ||
+      url.password !== "" ||
+      url.search !== "" ||
+      url.hash !== "" ||
+      !url.pathname.endsWith("/") ||
+      url.href !== candidate
+    )
+      return undefined;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The containers that hold `document` on its own origin, nearest first, ending at the origin root. */
+function ancestorContainers(document: URL): string[] {
+  const containers: string[] = [];
+  let path = document.pathname;
+  if (!path.endsWith("/")) path = path.slice(0, path.lastIndexOf("/") + 1);
+  for (;;) {
+    containers.push(document.origin + path);
+    if (path === "/") return containers;
+    path = path.slice(0, path.slice(0, -1).lastIndexOf("/") + 1);
+  }
+}
+
+/** Why a storage description gave no roots: `transient` (network, 5xx, 429) or anything else. */
+type DescriptionFailure = "transient" | "invalid";
+
+/** A status that says nothing about the resource and may succeed later. */
+const transientStatus = (status: number) => status >= 500 || status === 429;
+
+/** {@link storageDescriptionRoots}, but reporting why nothing could be read. */
+async function readStorageDescription(
+  storage: string,
+  http: Pick<HttpOptions, "fetch">,
+  options: { allowInsecureLoopback?: boolean; signal: AbortSignal },
+): Promise<string[] | DescriptionFailure> {
+  let response: Response;
+  try {
+    const url = secureUrl(storage, options.allowInsecureLoopback === true, "storage description");
+    response = await http.fetch!(url, {
+      headers: { accept: "application/lws+cid, text/turtle;q=0.9" },
+      credentials: "omit",
+      redirect: "error",
+      signal: options.signal,
+    });
+    if (transientStatus(response.status)) return "transient";
+    if (!response.ok || !describes(response, url.href)) return "invalid";
+  } catch {
+    // Network failures (and redirects refused by `redirect: "error"`) may succeed later.
+    return "transient";
+  }
+  try {
+    if (
+      response.headers.get("content-type")?.includes("json") ||
+      response.headers.get("content-type")?.includes("application/lws+cid")
+    ) {
+      const document = await response.json();
+      const includes = (value: unknown, type: string) =>
+        value === type || (Array.isArray(value) && value.includes(type));
+      if (document?.id !== storage || !includes(document.type, "Storage")) return "invalid";
+      return (Array.isArray(document.service) ? document.service : [])
+        .filter((service: { type?: unknown } | null) => includes(service?.type, "StorageRoot"))
+        .map((service: { serviceEndpoint?: unknown }) => service.serviceEndpoint)
+        .filter((root: unknown): root is string => typeof root === "string");
+    }
+    const dataset = new Store(new Parser({ baseIRI: storage }).parse(await response.text()));
+    return dataset
+      .getSubjects(DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(`${PIM}Storage`), null)
+      .filter((subject) => subject.termType === "NamedNode")
+      .map((subject) => subject.value);
+  } catch {
+    return "invalid";
+  }
+}
 
 /**
  * The storage roots a storage description advertises, read without credentials or redirects:
@@ -35,36 +120,8 @@ export async function storageDescriptionRoots(
   http: Pick<HttpOptions, "fetch">,
   options: { allowInsecureLoopback?: boolean; signal: AbortSignal },
 ): Promise<string[]> {
-  try {
-    const url = secureUrl(storage, options.allowInsecureLoopback === true, "storage description");
-    const response = await http.fetch!(url, {
-      headers: { accept: "application/lws+cid, text/turtle;q=0.9" },
-      credentials: "omit",
-      redirect: "error",
-      signal: options.signal,
-    });
-    if (!response.ok || !describes(response, url.href)) return [];
-    if (
-      response.headers.get("content-type")?.includes("json") ||
-      response.headers.get("content-type")?.includes("application/lws+cid")
-    ) {
-      const document = await response.json();
-      const includes = (value: unknown, type: string) =>
-        value === type || (Array.isArray(value) && value.includes(type));
-      if (document?.id !== storage || !includes(document.type, "Storage")) return [];
-      return (Array.isArray(document.service) ? document.service : [])
-        .filter((service: { type?: unknown } | null) => includes(service?.type, "StorageRoot"))
-        .map((service: { serviceEndpoint?: unknown }) => service.serviceEndpoint)
-        .filter((root: unknown): root is string => typeof root === "string");
-    }
-    const dataset = new Store(new Parser({ baseIRI: storage }).parse(await response.text()));
-    return dataset
-      .getSubjects(DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(`${PIM}Storage`), null)
-      .filter((subject) => subject.termType === "NamedNode")
-      .map((subject) => subject.value);
-  } catch {
-    return [];
-  }
+  const roots = await readStorageDescription(storage, http, options);
+  return typeof roots === "string" ? [] : roots;
 }
 
 /** Identity assertions authorize roots. Resource responses can only narrow that authority. */
@@ -88,6 +145,7 @@ export function createBoundary(
   // Configured server endpoints on a verified storage's origin, mapped to that storage root.
   let endpoints = new Map<string, string>();
   let learnedWebId: string | undefined;
+  let learned: StorageDiscovery | undefined;
   let learnedSignal: AbortSignal | undefined;
   let epoch = 0;
   const clear = () => {
@@ -96,6 +154,7 @@ export function createBoundary(
     learnedSignal = undefined;
     automatic = new CredentialBoundary([], { allowInsecureHttp: insecure });
     endpoints = new Map();
+    learned = undefined;
     learnedWebId = undefined;
   };
   const roots = () => [...new Set([...fixed.entries, ...automatic.entries])];
@@ -113,6 +172,119 @@ export function createBoundary(
   };
   const descriptionRoots = (storage: string, signal: AbortSignal) =>
     storageDescriptionRoots(storage, http, { allowInsecureLoopback: insecure, signal });
+  type ServerDeclared = Exclude<StorageDiscovery, { source: "profile" }>;
+  const none = (
+    reason: Exclude<Extract<StorageDiscovery, { source: "none" }>["reason"], "storage-ineligible">,
+  ): ServerDeclared => ({ source: "none", reason });
+  /**
+   * The storage the server that served the WebID document declares for it, for profiles without
+   * `pim:storage`. Every request is credential-free and unredirected, and learning nothing is
+   * always the fallback: evidence may narrow a root, never widen one. Nothing is learned after any
+   * redirect of the profile fetch (same-origin included), or when the profile response is not a
+   * plain description of the document with at most one same-origin storage description link.
+   * The ancestor containers of the document (at most ten, on the WebID's origin, each holding the
+   * WebID document) are probed nearest first, and the first decisive answer ends the walk:
+   * - a container whose HEAD (2xx, 401 or 403) self-identifies as `pim:Storage` is the storage,
+   *   so a nearer storage always wins over a broader one the description claims;
+   * - a container the document's single same-origin Solid storage description claims as
+   *   `pim:Storage` is the storage when its HEAD withholds metadata (401/403, a private root);
+   *   a readable claimed container that does not self-identify contradicts the description;
+   * - a readable container that neither self-identifies nor is claimed is passed;
+   * - an unreadable (401/403) unclaimed container may itself be the storage: only the document's
+   *   own container is passed;
+   * - anything else (404, redirect, 5xx, 429, network failure) ends the walk with nothing.
+   * Once any container has been passed, the walk may be above the user's own storage, so it
+   * accepts only a nested pod under a server storage (CSS 7 `default.json`): a container that
+   * self-identifies on a 2xx response, is not itself claimed, is not the origin root, and lies
+   * strictly inside a container the description does claim. Any claimed container or typed
+   * origin root past a passed one fails closed.
+   * A description that cannot be read, claims no container holding the document, or contradicts
+   * itself learns nothing; discovery never falls back from a failed description to the walk.
+   */
+  const serverDeclaredStorage = async (
+    webId: URL,
+    document: URL,
+    response: Response,
+    redirected: boolean,
+    signal: AbortSignal,
+  ): Promise<ServerDeclared> => {
+    const webIdDocument = new URL(webId);
+    webIdDocument.hash = "";
+    if (
+      redirected ||
+      response.redirected ||
+      document.origin !== webId.origin ||
+      document.href !== webIdDocument.href
+    )
+      return none("profile-redirected");
+    // Every candidate holds the WebID document itself, not just the document that was served.
+    const ancestors = ancestorContainers(document)
+      .filter((root) => isWithin(document, root) && isWithin(webIdDocument, root))
+      .slice(0, MAX_ANCESTORS);
+    // Ambiguous description evidence is reported rather than silently ignored.
+    if (!describes(response, document.href)) return none("storage-unconfirmed");
+    const descriptions = parseLinks(response.headers.get("link"), document.href).filter(
+      (link) => link.rel === SOLID_STORAGE_DESCRIPTION,
+    );
+    if (
+      descriptions.length > 1 ||
+      descriptions.some((link) => new URL(link.href).origin !== document.origin)
+    )
+      return none("storage-unconfirmed");
+    const description = descriptions[0]?.href;
+    let claimed = new Set<string>();
+    if (description !== undefined) {
+      const roots = await readStorageDescription(description, http, {
+        allowInsecureLoopback: insecure,
+        signal,
+      });
+      signal.throwIfAborted();
+      if (roots === "transient") return none("discovery-failed");
+      if (roots === "invalid") return none("storage-unconfirmed");
+      claimed = new Set(roots.map(containerOf).filter((root) => root !== undefined));
+      // The description names storages, but none of them holds the document.
+      if (!ancestors.some((root) => claimed.has(root))) return none("storage-unconfirmed");
+    }
+    const origin = `${document.origin}/`;
+    let passed = false;
+    for (const [index, root] of ancestors.entries()) {
+      const confirmation = await head(root, { http, signal });
+      signal.throwIfAborted();
+      if (confirmation === undefined || transientStatus(confirmation.status))
+        return none("discovery-failed");
+      const unreadable = confirmation.status === 401 || confirmation.status === 403;
+      if (!describes(confirmation, root) || !(confirmation.ok || unreadable))
+        return none("storage-unconfirmed");
+      const isClaimed = claimed.has(root);
+      if (selfIdentifiedSolidRoot(root, confirmation) !== undefined) {
+        const named = parseLinks(confirmation.headers.get("link"), root).filter(
+          (link) => link.rel === SOLID_STORAGE_DESCRIPTION,
+        );
+        if (description !== undefined && named.some((l) => l.href !== description))
+          return none("storage-unconfirmed");
+        // The origin root is a shared server storage, never learned as one user's boundary.
+        if (root === origin) return none("no-storage-declared");
+        if (!passed) return { source: isClaimed ? "storage-description" : "storage-type", root };
+        // Past a container that might itself be (or sit inside) the user's storage, only a
+        // nested pod under a broader claimed server storage is accepted.
+        const nestedPod =
+          confirmation.ok &&
+          !isClaimed &&
+          root !== origin &&
+          ancestors.slice(index + 1).some((broader) => claimed.has(broader));
+        return nestedPod ? { source: "storage-type", root } : none("no-storage-declared");
+      }
+      if (isClaimed) {
+        if (!unreadable) return none("storage-unconfirmed");
+        return passed || root === origin
+          ? none("no-storage-declared")
+          : { source: "storage-description", root };
+      }
+      if (unreadable && (index !== 0 || root === origin)) return none("no-storage-declared");
+      passed = true;
+    }
+    return none("no-storage-declared");
+  };
   const trustAuthorizationServer = ({
     authorizationServer,
     resource,
@@ -144,8 +316,11 @@ export function createBoundary(
     roots,
     /** Credential roots that are storages, without the configured server endpoints. */
     storages: () => roots().filter((root) => !endpoints.has(root)),
+    /** How the learned WebID's automatic roots were found, or why there are none; unset otherwise. */
+    discovery: (): StorageDiscovery | undefined => learned,
     allows,
-    // No response-driven discovery, including ancestor HEADs or self-asserted pim:Storage types.
+    // No per-request discovery, including ancestor HEADs or self-asserted pim:Storage types. The
+    // only discovery is learn()'s, anchored to the WebID document's origin and ancestors.
     isCandidate: (_url: string | URL) => false,
     trustAuthorizationServer,
     /**
@@ -176,22 +351,45 @@ export function createBoundary(
       }
       if (learnedWebId === webId) return;
       const started = epoch;
-      const { response, url } = await secureDocumentFetch(
-        new URL(webId),
-        "text/turtle",
-        signal,
-        http,
-      );
+      let hops = 0;
+      // secureDocumentFetch follows redirects itself; count every hop it requests.
+      const { response, url } = await secureDocumentFetch(new URL(webId), "text/turtle", signal, {
+        ...http,
+        fetch: (input, init) => {
+          ++hops;
+          return http.fetch!(input, init);
+        },
+      });
       if (!response.ok) throw new Error("WebID storage discovery failed");
       const dataset = new Store(new Parser({ baseIRI: url.href }).parse(await response.text()));
       const agent = new TermWrapper(webId, dataset, DataFactory);
-      const storages = SetFrom.subjectPredicate(
-        agent,
-        `${PIM}storage`,
-        NamedNodeAs.string,
-        NamedNodeFrom.string,
-      );
+      const storages = [
+        ...SetFrom.subjectPredicate(
+          agent,
+          `${PIM}storage`,
+          NamedNodeAs.string,
+          NamedNodeFrom.string,
+        ),
+      ];
       const next = new CredentialBoundary([], { allowInsecureHttp: insecure });
+      let discovery: StorageDiscovery = { source: "profile" };
+      if (storages.length === 0) {
+        // The profile names no storage (CSS 7 default profiles): only the server that served the
+        // WebID document may declare one, and only a container that holds that document.
+        const declared = await serverDeclaredStorage(
+          new URL(webId),
+          url,
+          response,
+          hops > 1,
+          signal,
+        );
+        discovery = declared;
+        if (declared.source !== "none") {
+          add(next, declared.root);
+          if (!next.allows(declared.root))
+            discovery = { source: "none", reason: "storage-ineligible", declaredBy: "server" };
+        }
+      }
       for (const storage of storages) {
         add(next, storage);
         // Solid roots are containers. Non-container identifiers may be LWS/Solid descriptions.
@@ -222,6 +420,8 @@ export function createBoundary(
           }
         }
       }
+      if (discovery.source === "profile" && next.entries.length === 0)
+        discovery = { source: "none", reason: "storage-ineligible", declaredBy: "profile" };
       const nextEndpoints = new Map<string, string>();
       const verified = [...next.entries];
       for (const root of verified)
@@ -250,6 +450,7 @@ export function createBoundary(
       learnedSignal?.removeEventListener("abort", clear);
       automatic = next;
       endpoints = nextEndpoints;
+      learned = discovery;
       learnedWebId = webId;
       learnedSignal = lifetime;
       lifetime.addEventListener("abort", clear, { once: true });
@@ -269,4 +470,12 @@ export function createBoundary(
       return best === undefined ? url.href : (endpoints.get(best) ?? best);
     },
   };
+}
+
+/** The `storageDiscovery` field of an identity snapshot, omitted when nothing was learned. */
+export function storageDiscoveryOf(boundary: { discovery(): StorageDiscovery | undefined }): {
+  storageDiscovery?: StorageDiscovery;
+} {
+  const discovery = boundary.discovery();
+  return discovery === undefined ? {} : { storageDiscovery: Object.freeze({ ...discovery }) };
 }
