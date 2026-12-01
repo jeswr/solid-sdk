@@ -9,7 +9,7 @@ import { checkNative } from "./check-native.mjs";
 import { writeCsp } from "./csp-hashes.mjs";
 import { nativeSettings } from "./native-settings.mjs";
 import { checkServerFeatures, filesUnder, writeManifest } from "./route-manifest.mjs";
-import { includeNativeSource, stageCalendarRoutes } from "./stage-native.mjs";
+import { includeNativeSource, pruneFullPayloads, stageCalendarRoutes } from "./stage-native.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 // Browser instrumentation and its in-memory session never enter the distributable export.
@@ -27,6 +27,7 @@ const adaptations = [
   "shell demo account disabled; demo-pod modules replaced by inert stand-ins",
   "Drive preview interception uses the plain /drive/p/[ref] route on native",
   "Univer hyphenation patterns for languages other than en-us are excluded (auto-hyphenation is never enabled)",
+  "__next._full.txt RSC payloads excluded; static-export navigation reads the identical index.txt",
 ];
 await rm(stage, { recursive: true, force: true });
 await rm(www, { recursive: true, force: true });
@@ -201,6 +202,8 @@ await new Promise((resolve, reject) => {
   );
 });
 await cp(join(stage, "out"), www, { recursive: true });
+const pruned = await pruneFullPayloads(www);
+console.log(`Native export: ${pruned} bytes of duplicate __next._full.txt payloads removed`);
 await writeFile(join(www, "build-info.json"), `${JSON.stringify(info, null, 2)}\n`);
 await writeManifest({
   appDir: join(stage, "src/app"),
