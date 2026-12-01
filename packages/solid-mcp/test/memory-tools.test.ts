@@ -676,7 +676,8 @@ describe("memory serialized write limits", () => {
     expect(await pod.read(store.url(saved.id))).toEqual(original);
     expect(json(await run("memory_recall", recall)).facts).toHaveLength(2);
     json(await run("memory_forget", { id: saved.id, mode: "delete" }));
-  });
+    // Serialising an oversized retraction took over 30 s on a loaded CI runner (train #689 gate).
+  }, 120_000);
 });
 
 describe("memory security boundaries", () => {

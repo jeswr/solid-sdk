@@ -300,7 +300,10 @@ it("applies a Stop from the read-only tab once a retry can write it", async () =
       .mockRejectedValueOnce(new DOMException("I/O fault", "UnknownError"));
 
     await reader.engine.stop();
-    await waitForTakeover(() => expect(owner.engine.getState().stopped).toBe(true));
+    // Two retries can outlast waitFor's 1 s default on a loaded CI runner (train #689 gate).
+    await vi.waitFor(() => expect(owner.engine.getState().stopped).toBe(true), {
+      timeout: 10_000,
+    });
     expect(reader.engine.getState()).toMatchObject({ stopped: true, storageNotice: "" });
     expect(f.storage.queueStop).toHaveBeenCalledTimes(3);
     expect(f.storage.clear).not.toHaveBeenCalled();
