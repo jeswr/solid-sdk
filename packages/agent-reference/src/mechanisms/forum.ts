@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
@@ -578,7 +579,11 @@ export class LocalForum {
     const messageEntries = new Map<string, LedgerEntry>();
     const directions = new Map<string, "in" | "out">();
     for (const archived of segment.messages) {
-      const read = await verifyRecordedMessage(archived.jws, this.options.trust);
+      const read = await verifyRecordedMessage(
+        archived.jws,
+        this.options.trust,
+        this.options.now(),
+      );
       const message = { payload: read?.message, signer: read?.pinned };
       if (
         !message.payload ||
@@ -602,7 +607,11 @@ export class LocalForum {
       if (segment.anchor) {
         const sender = archived.direction === "out" ? party : peer;
         const recipient = archived.direction === "out" ? peer : party;
-        const recipientKey = this.options.trust.keysFor(decoded.to?.actor ?? "", "actor");
+        const recipientKey = this.options.trust.keysFor(
+          decoded.to?.actor ?? "",
+          "actor",
+          this.options.now(),
+        );
         if (
           decoded.from.onBehalfOf !== sender ||
           decoded.to?.party !== recipient ||
@@ -1040,9 +1049,17 @@ export class LocalForum {
         verifier: this.identity,
       });
       const f = charge.payload;
-      const offered = await verifyRecordedMessage(c.claim.agreement.offer, this.options.trust);
+      const offered = await verifyRecordedMessage(
+        c.claim.agreement.offer,
+        this.options.trust,
+        this.options.now(),
+      );
       const offer = offered?.message as AnyMessage | undefined;
-      const read = await verifyRecordedMessage(c.claim.agreement.acceptance, this.options.trust);
+      const read = await verifyRecordedMessage(
+        c.claim.agreement.acceptance,
+        this.options.trust,
+        this.options.now(),
+      );
       const acceptance = read?.message as AnyMessage | undefined;
       // The two parties to the case signed the agreement, one offering and one accepting.
       const parties = new Set([c.claim.party, c.claim.respondent]);
@@ -1078,7 +1095,7 @@ export class LocalForum {
             m.from.onBehalfOf === c.claim.respondent &&
             m.to?.party === c.claim.party &&
             this.options.trust
-              .keysFor(m.to.actor ?? "", "actor")
+              .keysFor(m.to.actor ?? "", "actor", this.options.now())
               .some((key) => key.party === c.claim.party) &&
             b.value.directions.get(m.id) === "out" &&
             a.value.directions.get(m.id) === "in" &&

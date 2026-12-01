@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import {
@@ -92,7 +93,8 @@ test.each([
       expect(reads).toEqual(["hasRecordMirror"]);
     } else {
       expect(create()).toBeInstanceOf(Adapter);
-      expect(reads).toEqual(["hasRecordMirror", "pendingApprovals"]);
+      // Startup also reconciles the ledger tail with the saved head (recoverRecord).
+      expect(reads).toEqual(["hasRecordMirror", "recoverRecord", "pendingApprovals"]);
     }
     expect(runtime).toHaveProperty("hasRecordMirror", configured);
   } finally {
@@ -278,5 +280,41 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     expect(() => ledgerStatus(directory)).toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses to verify a damaged append after the saved ledger head", () => {
+  const directory = mkdtempSync(join(tmpdir(), "adapter-ledger-status-"));
+  const path = ledgerFile(directory);
+  const store = new FileStateStore(stateFile(directory));
+  try {
+    const ledger = new FileLedger(path);
+    const at = "2026-11-13T09:00:00.000Z";
+    ledger.append({ type: "fictional-checkpoint" }, at);
+    const head = ledger.head();
+    store.save({ ...store.load(), ledgerAuditHead: head });
+    ledger.append({ type: "fictional-append" }, at);
+    expect(ledgerStatus(directory)).toMatchObject({
+      head,
+      ledgerHead: ledger.head(),
+      ledger: { ok: true },
+      observedLedger: { ok: true },
+    });
+
+    const complete = readFileSync(path, "utf8");
+    const damaged = complete.replace(/#entryHash>(?=[^\n]*\n$)/, "#entryHashDamaged>");
+    expect(damaged).not.toBe(complete);
+    writeFileSync(path, damaged);
+    expect(() => ledgerStatus(directory)).toThrow(/record block/i);
+    expect(readFileSync(path, "utf8")).toBe(damaged);
+
+    const torn = complete.slice(0, complete.lastIndexOf("\n", complete.length - 2) + 1);
+    writeFileSync(path, torn);
+    expect(new FileLedger(path, { allowIncompleteTail: true }).hasIncompleteTail).toBe(true);
+    expect(() => ledgerStatus(directory)).toThrow(/incomplete record block/i);
+    expect(readFileSync(path, "utf8")).toBe(torn);
+  } finally {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });

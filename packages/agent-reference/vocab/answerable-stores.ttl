@@ -1,3 +1,7 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+# AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -14,6 +18,12 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+awp:crossingEligible a rdf:Property;
+    rdfs:label "Crossing withdrawal eligible";
+    rdfs:comment "The offeree recorded this agreement when sending an acceptance under the post-deadline crossing rule.";
+    rdfs:domain odrl:Agreement;
+    rdfs:range xsd:boolean.
 
 awp:RecordEntry a owl:Class;
     rdfs:label "Record entry";
@@ -34,6 +44,28 @@ awp:GateDecisionRecord a owl:Class;
 awp:MessageRecord a owl:Class;
     rdfs:label "Message record";
     rdfs:comment "Receipt or dispatch of a message identified by its digest.".
+
+awp:OfferWithdrawnRecord a owl:Class;
+    rdfs:label "Offer withdrawal record";
+    rdfs:comment "Dispatch or admission of a withdrawal bound to the withdrawn offer and terms digest.".
+
+awp:withdrawal a rdf:Property;
+    rdfs:label "Withdrawal message";
+    rdfs:comment "The identifier of the signed withdrawal message.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:withdrawnOffer a rdf:Property;
+    rdfs:label "Withdrawn offer";
+    rdfs:comment "The identifier of the offer that a withdrawal record withdraws.";
+    rdfs:domain awp:OfferWithdrawnRecord;
+    rdfs:range rdfs:Resource.
+
+awp:withdrawalBy a rdf:Property;
+    rdfs:label "Withdrawal by";
+    rdfs:comment "Whether the local agent or its peer sent the withdrawal.";
+    rdfs:domain awp:OfferWithdrawnRecord;
+    rdfs:range xsd:string.
 
 awp:ItemTransferRecord a owl:Class;
     rdfs:label "Item transfer record";
@@ -838,6 +870,10 @@ awp:delegation a rdf:Property; rdfs:label "delegation";
 awp:delegationDigest a rdf:Property; rdfs:label "delegation digest";
     rdfs:comment "Records the delegation digest in a durable store projection.";
     rdfs:domain awp:RecordKeyDelegation; rdfs:range xsd:string .
+
+awp:trustActorKey a rdf:Property; rdfs:label "trust actor key";
+    rdfs:comment "The fetched actor key that verified a held message, with the local receipt as its window start.";
+    rdfs:domain rdfs:Resource; rdfs:range awp:PinnedKey .
 
 awp:trustMessage a rdf:Property; rdfs:label "trust message";
     rdfs:comment "Records the trust message in a durable store projection.";

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /** In-process HTTP/mail hosting. Parties, signature verification and gates remain separate. */
 import {
@@ -17,6 +18,7 @@ import {
   type DirectHttpListener,
 } from "../bindings/direct-http.js";
 import { writeEmail } from "../bindings/email.js";
+import { FOOTER_LINK } from "../bindings/email-footer.js";
 import { isAgentDescriptionAddress } from "../bindings/email-mime.js";
 import {
   FictionalAuthorizationServer,
@@ -222,6 +224,9 @@ export class ScenarioCarriage {
       let readable = await signedReadable(out.wire, this.keys(from), this.name);
       if (fault === "email-readable-copy-differs")
         readable = readable.replace(/\b380000\b/g, "999999");
+      // BL-11: the footer's wording is changed in the readable copy only.
+      if (fault === "email-footer-altered")
+        readable = readable.replace(FOOTER_LINK, "https://unrelated.example/edited");
       input = {
         carriage: "email",
         frame: writeEmail(message, readable, descriptionFor(from), {
