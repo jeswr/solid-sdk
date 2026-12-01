@@ -270,7 +270,10 @@ export class FileVaultStore implements VaultStore {
       try {
         const stat = await held.stat();
         const current = await lstat(path);
-        if (!safeFile(current) || !sameFile(current, stat)) throw new ConnectorVaultError();
+        // A waiter that is putting this lock back holds a second link for a moment. The name
+        // is still this handle's file, so remove it now; the waiter removes its own link.
+        if (!sameFile(current, stat) || !(safeFile(current) || restoring(current)))
+          throw new ConnectorVaultError();
         await unlink(path);
       } finally {
         try {

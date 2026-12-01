@@ -1,7 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
 import { spotifyAdapter } from "../spotify/adapter.js";
-import { ConnectorTokenVault, generateBrowserVaultKey, MemoryVaultStore } from "../vault.js";
+import {
+  ConnectorTokenVault,
+  ConnectorVaultError,
+  generateBrowserVaultKey,
+  MemoryVaultStore,
+} from "../vault.js";
 import { IntegrationAuthError } from "./errors.js";
 import {
   createOAuthSourceAuth,
@@ -400,6 +405,45 @@ describe("OAuth refresh vault wiring", () => {
       });
       await safeError(session.fetch("https://api.spotify.com/v1/me"), "reauthorise");
       expect(send).not.toHaveBeenCalled();
+    });
+    it("holds concurrent requests until the one in-flight vault read answers", async () => {
+      // Review finding A-1: the second request must not skip the check the first one started.
+      for (const outcome of ["gone", "unreadable", "present"] as const) {
+        const { vault, options } = await fixture();
+        await vault.put(key, { refreshToken: "refresh", obtainedAt: 1 });
+        const stored = await vault.get(key);
+        const reading = Promise.withResolvers<void>();
+        const answer = Promise.withResolvers<typeof stored>();
+        const get = vi.spyOn(vault, "get").mockImplementation(() => {
+          reading.resolve();
+          return answer.promise;
+        });
+        const send = vi.fn<typeof fetch>(async () => Response.json({}));
+        const session = createOAuthSourceAuth(spotifyAdapter, config, send, {
+          ...options,
+          token: live,
+        });
+        const one = session.fetch("https://api.spotify.com/v1/one");
+        const two = session.fetch("https://api.spotify.com/v1/two");
+        const settled = Promise.allSettled([one, two]);
+        await reading.promise;
+        // Let any request that skipped the check reach the network.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(send).not.toHaveBeenCalled();
+        if (outcome === "unreadable") answer.reject(new ConnectorVaultError());
+        else answer.resolve(outcome === "present" ? stored : undefined);
+        const results = await settled;
+        expect(get).toHaveBeenCalledTimes(1);
+        if (outcome === "present") {
+          expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+          expect(send).toHaveBeenCalledTimes(2);
+        } else {
+          await safeError(one, "reauthorise");
+          await safeError(two, "reauthorise");
+          expect(send).not.toHaveBeenCalled();
+        }
+        get.mockRestore();
+      }
     });
     it("does not treat an unreadable record as confirmation", async () => {
       const { vault, store, options } = await fixture();

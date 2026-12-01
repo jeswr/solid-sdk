@@ -193,6 +193,9 @@ Entry points:
 - `./vault`: browser-safe WebCrypto vault, memory/IndexedDB stores and key helpers.
 - `./node`: Node CLI, pod-auth client-credentials Pod fetch, loopback source PKCE, state and file vault stores.
 - `./testing`: recorded fixture fetch, memory Pod and import helpers; fail-closed fixture recorder.
+  Import test doubles from `./testing` only: `./core/storage-testing` is not exported, and
+  `./core/testing` remains reachable through the `./core/*` pattern only until Pod Manager's test
+  helper stops using it.
 - `./sync`: opt-in two-way sync framework and host ports (CON-A3.1).
 - `./mail`: shared browser-safe mail primitives and the existing MailWriter (details below).
 - `./mail/*`: individual primitive, MIME parser and typed-wrapper modules.
@@ -2516,12 +2519,33 @@ const protectedKey = await store.getOrCreateKey({ passphrase: userPassphrase });
 ```
 
 **Owner scope.** `IndexedDbVaultStore` takes the Pod owner's WebID (an absolute `http(s)` IRI
-without credentials, at most 2048 characters) and derives the database name from it, so two
-owners on one browser profile never read each other's refresh credentials. A missing or malformed
+without credentials, at most 2048 characters) and derives the database name from the SHA-256
+digest of it, so two owners on one browser profile never read each other's refresh credentials
+and `indexedDB.databases()` lists no WebID in clear. The digest is not a secret: script that
+already knows a WebID can compute it. A missing or malformed
 owner throws `ConnectorVaultError`. The WebID is compared verbatim; build the store from the
 WebID of the current Solid session and rebuild it when the session changes. A database uses one
 key mode (plain or passphrase) for its lifetime. `FileVaultStore` and `MemoryVaultStore` are not
 owner-scoped: a Node host that serves several Pod owners gives each its own vault directory.
+
+**Migrating from the shared browser vault (breaking).** Earlier versions took a database name,
+`new IndexedDbVaultStore(name = 'pod-connectors-vault')`, and every Pod owner on the profile
+shared that database. The owner-scoped store cannot open it, so users are disconnected and
+reconnect each source once. The old database still holds the encrypted refresh credentials and
+their key until the host deletes it:
+
+```ts
+import { deleteLegacyVaultDatabases } from '@jeswr/pod-connectors/vault';
+
+// Deletes 'pod-connectors-vault' (LEGACY_VAULT_DATABASE_NAME) and any names the host used itself.
+const confirmed = await deleteLegacyVaultDatabases({ names: ['my-old-vault-name'] });
+```
+
+The helper is best effort and never throws. It returns `false` when a deletion failed, when
+another tab still has the database open (the browser deletes it once that tab closes it), or
+when a name was refused; call it again on a later start in that case. It refuses names in the
+current owner-scoped format, so it cannot delete a live vault. Deleting does not revoke the
+credentials at the provider: they stay valid until the user reconnects or revokes access there.
 
 **IndexedDB key boundary.** Without a passphrase the non-extractable key is stored in the same
 database as the ciphertexts. Anyone with a copy of the browser profile, and any script running on
@@ -2627,7 +2651,9 @@ refreshes expired tokens, shares concurrent refreshes and retries a GET once aft
 A disconnect made in another tab or process deletes the stored record. A session that holds a
 refresh credential therefore rereads the record at most every 60 seconds
 (`VAULT_PRESENCE_INTERVAL_MS`) and before its first request; once the record is gone it stops
-with `reauthorise`, even while its access token is still live. `getOAuthToken` makes the same
+with `reauthorise`, even while its access token is still live. Requests that arrive while that
+read is in flight wait for its answer, and all of them fail when the record is gone or
+unreadable. `getOAuthToken` makes the same
 check before returning a live token. A session without a refresh credential has no record and is
 not checked. Bearer tokens go only to the adapter's `apiOrigins` when it declares them (Spotify,
 Google Health), otherwise to the origins of its recorded fixtures; this holds for the

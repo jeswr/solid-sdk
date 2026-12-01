@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Fable 5.2
 /**
  * Bead sst-ggoj: `./testing` exports `ownerOnlyFixtureChecks`, a privacy verifier that always
- * answers true. It exists for fixtures only. This guard fails when any production source file,
- * or any export path other than `./testing`, reaches it.
+ * answers true. It exists for fixtures only. This guard fails when any production source file
+ * reaches it, or when the set of export paths that resolve to it (wildcard patterns included)
+ * changes from the pinned one.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -57,6 +58,77 @@ function importers(files: readonly string[], read: (file: string) => string): st
 
 const read = (file: string) => readFileSync(join(SRC, file), "utf8");
 
+type ExportTarget = string | null | { readonly [condition: string]: ExportTarget };
+type ExportMap = Record<string, ExportTarget>;
+
+/** Every file a target can select, under any condition. */
+function targets(target: ExportTarget | undefined): string[] {
+  if (target === null || target === undefined) return [];
+  return typeof target === "string" ? [target] : Object.values(target).flatMap(targets);
+}
+
+/**
+ * The files `subpath` resolves to, following Node's package-exports rules: an exact key wins,
+ * otherwise the single-`*` pattern key with the longest prefix (then the longest key). A null
+ * target blocks the subpath.
+ */
+function resolveExport(exports: ExportMap, subpath: string): string[] {
+  if (Object.hasOwn(exports, subpath) && !subpath.includes("*")) return targets(exports[subpath]);
+  let best: { key: string; prefix: string; match: string } | undefined;
+  for (const key of Object.keys(exports)) {
+    const star = key.indexOf("*");
+    if (star < 0 || star !== key.lastIndexOf("*")) continue;
+    const prefix = key.slice(0, star);
+    const suffix = key.slice(star + 1);
+    if (
+      subpath.length <= prefix.length + suffix.length ||
+      !subpath.startsWith(prefix) ||
+      !subpath.endsWith(suffix)
+    )
+      continue;
+    if (
+      best &&
+      (best.prefix.length > prefix.length ||
+        (best.prefix.length === prefix.length && best.key.length >= key.length))
+    )
+      continue;
+    best = { key, prefix, match: subpath.slice(prefix.length, subpath.length - suffix.length) };
+  }
+  if (!best) return [];
+  const { match } = best;
+  return targets(exports[best.key]).map((path) => path.replaceAll("*", match));
+}
+
+/** Every export subpath that resolves to a test-double module, sorted. */
+function exposures(exports: ExportMap): string[] {
+  const files = [...TEST_SUPPORT].flatMap((file) => {
+    const module = `./dist/${file.replace(/\.ts$/, "")}`;
+    return [`${module}.js`, `${module}.d.ts`];
+  });
+  const candidates = new Set<string>();
+  for (const [key, target] of Object.entries(exports))
+    for (const pattern of targets(target)) {
+      const star = pattern.indexOf("*");
+      if (star < 0) {
+        if (files.includes(pattern)) candidates.add(key);
+        continue;
+      }
+      // Invert the pattern: the `*` value that makes this target name a test-double file.
+      const prefix = pattern.slice(0, star);
+      const suffix = pattern.slice(star + 1).replaceAll("*", "");
+      for (const file of files)
+        if (
+          file.length > prefix.length + suffix.length &&
+          file.startsWith(prefix) &&
+          file.endsWith(suffix)
+        )
+          candidates.add(key.replace("*", file.slice(prefix.length, file.length - suffix.length)));
+    }
+  return [...candidates]
+    .filter((subpath) => resolveExport(exports, subpath).some((path) => files.includes(path)))
+    .sort();
+}
+
 describe("the always-true fixture verifier stays out of production code", () => {
   const files = productionSources();
 
@@ -101,20 +173,59 @@ describe("the always-true fixture verifier stays out of production code", () => 
     ]);
   });
 
-  it("is reachable only through the ./testing export path", () => {
+  it("resolves export subpaths as Node does, wildcards and null targets included", () => {
+    const exports = {
+      ".": "./dist/index.js",
+      "./testing": { types: "./dist/core/testing.d.ts", default: "./dist/core/testing.js" },
+      "./core/blocked": null,
+      "./core/*": { types: "./dist/core/*.d.ts", default: "./dist/core/*.js" },
+      "./core/internal/*": null,
+      "./nested/*": { node: { import: "./dist/n/*.mjs" }, default: "./dist/n/*.js" },
+      "./assets/*.json": "./dist/assets/*.json",
+    };
+    expect(resolveExport(exports, "./testing")).toEqual([
+      "./dist/core/testing.d.ts",
+      "./dist/core/testing.js",
+    ]);
+    expect(resolveExport(exports, "./core/testing")).toEqual([
+      "./dist/core/testing.d.ts",
+      "./dist/core/testing.js",
+    ]);
+    // An exact null entry, and a longer null pattern, win over the shorter wildcard.
+    expect(resolveExport(exports, "./core/blocked")).toEqual([]);
+    expect(resolveExport(exports, "./core/internal/testing")).toEqual([]);
+    expect(resolveExport(exports, "./nested/a")).toEqual(["./dist/n/a.mjs", "./dist/n/a.js"]);
+    expect(resolveExport(exports, "./assets/a.json")).toEqual(["./dist/assets/a.json"]);
+    expect(resolveExport(exports, "./assets/a.txt")).toEqual([]);
+    expect(resolveExport(exports, "./missing")).toEqual([]);
+    expect(resolveExport(exports, "./core/")).toEqual([]);
+    expect(exposures(exports)).toEqual(["./core/storage-testing", "./core/testing", "./testing"]);
+    // A null target removes exactly the path it names.
+    expect(exposures({ ...exports, "./core/testing": null })).toEqual([
+      "./core/storage-testing",
+      "./testing",
+    ]);
+    expect(
+      exposures({ ...exports, "./core/testing": null, "./core/storage-testing": null }),
+    ).toEqual(["./testing"]);
+    expect(exposures({ "./x/*": "./dist/*.js" })).toEqual([
+      "./x/core/storage-testing",
+      "./x/core/testing",
+    ]);
+  });
+
+  it("is reachable only through ./testing and the ./core/testing path one app still uses", () => {
     const manifest = JSON.parse(readFileSync(join(PACKAGE, "package.json"), "utf8")) as {
-      exports: Record<string, Record<string, string>>;
+      exports: ExportMap;
       bin: Record<string, string>;
     };
-    const support = [...TEST_SUPPORT].map((file) => file.replace(/\.ts$/, ""));
-    const exposing = Object.entries(manifest.exports)
-      .filter(([, conditions]) =>
-        Object.values(conditions).some((path) =>
-          support.some((module) => path.replace(/\.d\.ts$|\.js$/, "") === `./dist/${module}`),
-        ),
-      )
-      .map(([name]) => name);
-    expect(exposing).toEqual(["./testing"]);
+    // `./core/*` would expose both test-double modules. `./core/storage-testing` is blocked by
+    // a null target. `./core/testing` stays open only because
+    // apps/pod-manager/src/lib/integrations/core/testing.ts re-exports it for that app's tests;
+    // block it with `"./core/testing": null` once that file imports `./testing` instead.
+    expect(exposures(manifest.exports)).toEqual(["./core/testing", "./testing"]);
+    expect(resolveExport(manifest.exports, "./core/storage-testing")).toEqual([]);
+    expect(manifest.exports["./core/storage-testing"]).toBeNull();
     expect(Object.values(manifest.bin).some((path) => /testing/.test(path))).toBe(false);
   });
 });

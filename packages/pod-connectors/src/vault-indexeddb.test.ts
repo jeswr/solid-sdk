@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   ConnectorTokenVault,
   ConnectorVaultError,
+  deleteLegacyVaultDatabases,
   IndexedDbVaultStore,
+  LEGACY_VAULT_DATABASE_NAME,
   MAX_VAULT_RECORDS,
   VAULT_KEY_PBKDF2_ITERATIONS,
   vaultId,
@@ -20,7 +23,21 @@ function fakeIndexedDb() {
   let failOpen = false;
   let failCommit = false;
   let blocked = false;
+  let failDelete: "error" | "blocked" | "throw" | undefined;
   const factory = {
+    deleteDatabase(name: string) {
+      if (failDelete === "throw") throw new Error("delete refused");
+      const request: Request & { onblocked?: () => void } = {};
+      queueMicrotask(() => {
+        if (failDelete === "error") request.onerror?.();
+        else if (failDelete === "blocked") request.onblocked?.();
+        else {
+          databases.delete(name);
+          request.onsuccess?.();
+        }
+      });
+      return request;
+    },
     open(name: string) {
       const request: Request & { onupgradeneeded?: () => void; onblocked?: () => void } = {};
       queueMicrotask(() => {
@@ -178,12 +195,17 @@ function fakeIndexedDb() {
     blocked: () => {
       blocked = true;
     },
+    failDelete: (mode: typeof failDelete) => {
+      failDelete = mode;
+    },
   };
 }
 
 const key = { connectorId: "spotify", account: "fixture" };
 const OWNER = "https://alice.example/profile/card#me";
-const OWNER_DB = JSON.stringify(["pod-connectors-vault", 1, OWNER]);
+const databaseName = (owner: string) =>
+  JSON.stringify(["pod-connectors-vault", 1, createHash("sha256").update(owner).digest("hex")]);
+const OWNER_DB = databaseName(OWNER);
 describe("IndexedDB encrypted vault", () => {
   it("keeps each Pod owner's records in a separate database", async () => {
     const fake = fakeIndexedDb();
@@ -192,10 +214,10 @@ describe("IndexedDB encrypted vault", () => {
     const second = new IndexedDbVaultStore(other, fake.factory);
     expect(await second.get(vaultId(key))).toBeUndefined();
     expect(await second.list()).toEqual([]);
-    expect([...fake.databases.keys()]).toEqual([
-      OWNER_DB,
-      JSON.stringify(["pod-connectors-vault", 1, other]),
-    ]);
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB, databaseName(other)]);
+    // Review finding A-5: no WebID appears in a database name.
+    expect([...fake.databases.keys()].join()).not.toMatch(/alice|bob|example/);
+    expect(OWNER_DB).toMatch(/^\["pod-connectors-vault",1,"[0-9a-f]{64}"\]$/);
     expect(await new IndexedDbVaultStore(OWNER, fake.factory).get(vaultId(key))).toBe("sealed");
   });
   it("fails closed without an owner WebID and has no shared default database", () => {
@@ -222,6 +244,71 @@ describe("IndexedDB encrypted vault", () => {
       () => new IndexedDbVaultStore("http://localhost:3000/alice#me", fake.factory),
     ).not.toThrow();
     expect(fake.databases.size).toBe(0);
+  });
+  it("fails with the generic error when the owner digest cannot be computed, then recovers", async () => {
+    const fake = fakeIndexedDb();
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
+    const digest = vi.spyOn(globalThis.crypto.subtle, "digest").mockRejectedValueOnce(new Error());
+    try {
+      const error = await store.get(vaultId(key)).catch((error) => error);
+      expect(error).toBeInstanceOf(ConnectorVaultError);
+      expect(error.cause).toBeUndefined();
+      expect(fake.databases.size).toBe(0);
+      digest.mockRejectedValueOnce(new Error());
+      await expect(store.withLock(vaultId(key), async () => 1)).rejects.toBeInstanceOf(
+        ConnectorVaultError,
+      );
+    } finally {
+      digest.mockRestore();
+    }
+    await store.put(vaultId(key), "sealed");
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB]);
+  });
+  it("deletes the databases earlier releases left behind and never a current one", async () => {
+    // Review finding A-4: the old shared database is unreachable through the owner-scoped store.
+    const fake = fakeIndexedDb();
+    const seed = (name: string) =>
+      fake.databases.set(name, new Map([["records", new Map([["id", "sealed"]])]]));
+    await new IndexedDbVaultStore(OWNER, fake.factory).put(vaultId(key), "sealed");
+    seed(LEGACY_VAULT_DATABASE_NAME);
+    seed("host-label");
+    expect(LEGACY_VAULT_DATABASE_NAME).toBe("pod-connectors-vault");
+    expect(await deleteLegacyVaultDatabases({ factory: fake.factory })).toBe(true);
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB, "host-label"]);
+    // Absent databases count as deleted; duplicates are deleted once.
+    expect(
+      await deleteLegacyVaultDatabases({
+        factory: fake.factory,
+        names: ["host-label", "host-label", LEGACY_VAULT_DATABASE_NAME],
+      }),
+    ).toBe(true);
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB]);
+    // Refused names are reported and skipped; the legacy default is still deleted.
+    seed(LEGACY_VAULT_DATABASE_NAME);
+    for (const names of [[OWNER_DB], [""], ["a".repeat(257)], [42 as unknown as string]]) {
+      expect(await deleteLegacyVaultDatabases({ factory: fake.factory, names })).toBe(false);
+      expect([...fake.databases.keys()]).toEqual([OWNER_DB]);
+    }
+    seed(LEGACY_VAULT_DATABASE_NAME);
+    for (const names of [new Array<string>(65).fill("x"), "host-label" as unknown as string[]]) {
+      expect(await deleteLegacyVaultDatabases({ factory: fake.factory, names })).toBe(false);
+      expect(fake.databases.has(LEGACY_VAULT_DATABASE_NAME)).toBe(true);
+    }
+    expect(await new IndexedDbVaultStore(OWNER, fake.factory).get(vaultId(key))).toBe("sealed");
+  });
+  it("reports an unconfirmed legacy deletion without throwing", async () => {
+    const fake = fakeIndexedDb();
+    for (const mode of ["error", "blocked", "throw"] as const) {
+      fake.failDelete(mode);
+      expect(await deleteLegacyVaultDatabases({ factory: fake.factory })).toBe(false);
+    }
+    expect(await deleteLegacyVaultDatabases(null as never)).toBe(false);
+    vi.stubGlobal("indexedDB", fakeIndexedDb().factory);
+    try {
+      expect(await deleteLegacyVaultDatabases()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("clears a version-changed handle and reopens on the next call", async () => {
     const fake = fakeIndexedDb();

@@ -340,6 +340,53 @@ describe("private file vault store", () => {
       await judgedHandle.close();
     }
   });
+  it("releases a lock that a waiter is putting back at that moment", async () => {
+    // Review finding A-6: between the waiter's link() and its unlink() of the claimed name the
+    // lock has two links. An owner finishing then must still remove the lock name.
+    const { directory, store } = await fixture();
+    const owner = new FileVaultStore(directory);
+    const lock = join(directory, `${name}.lock`);
+    await fs.writeFile(lock, "", { mode: 0o600 });
+    const old = new Date(Date.now() - 61000);
+    await fs.utimes(lock, old, old);
+    // Keep the judged inode allocated so the owner's lock cannot reuse its number.
+    const judgedHandle = await fs.open(lock, "r");
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let first: Promise<string> | undefined;
+    const originalRename = fs.rename;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(to).endsWith(".stale") && !first) {
+        await fs.unlink(lock);
+        first = owner.withLock(id, async () => {
+          entered.resolve();
+          await release.promise;
+          return "owner";
+        });
+        await entered.promise;
+      }
+      return originalRename(from, to);
+    });
+    const originalLink = fs.link;
+    let duringRestore: unknown;
+    vi.spyOn(fs, "link").mockImplementation(async (...args) => {
+      await originalLink(...args);
+      expect((await fs.lstat(lock)).nlink).toBe(2);
+      // The owner finishes while the lock has two links.
+      release.resolve();
+      expect(await first).toBe("owner");
+      duringRestore = await fs.lstat(lock).catch((error: NodeJS.ErrnoException) => error.code);
+    });
+    try {
+      // The waiter acquires at once; an unreleased lock would hold it for 60 seconds.
+      expect(await store.withLock(id, async () => "waiter")).toBe("waiter");
+      expect(duringRestore).toBe("ENOENT");
+      expect(await fs.readdir(directory)).toEqual([]);
+    } finally {
+      release.resolve();
+      await judgedHandle.close();
+    }
+  }, 5000);
   it("leaves a claimed live lock to age out when a third lock already holds the path", async () => {
     const { directory, store } = await fixture();
     const lock = join(directory, `${name}.lock`);

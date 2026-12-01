@@ -519,28 +519,33 @@ export function createOAuthSourceAuth(
   let refreshing: Promise<TokenSet | undefined> | undefined;
   let disconnected = false;
   let confirmedAt = Number.NEGATIVE_INFINITY;
+  let confirming: Promise<void> | undefined;
   const id = adapter.metadata.id;
-  const confirmConnected = async () => {
+  /**
+   * One vault read serves every request that arrives while it is in flight: they all wait for
+   * its answer, so none sends a token before the record is known to exist. Only a completed
+   * read that found the record starts the trust interval.
+   */
+  const confirmConnected = (): Promise<void> | undefined => {
     if (
       !options.vault ||
       !token?.refreshToken ||
       Date.now() - confirmedAt < VAULT_PRESENCE_INTERVAL_MS
     )
-      return;
-    const previous = confirmedAt;
-    confirmedAt = Date.now();
-    let saved: VaultRecord | undefined;
-    try {
-      saved = await readSaved(id, options);
-    } catch (error) {
+      return undefined;
+    confirming ??= readSaved(id, options)
+      .then((saved) => {
+        if (saved) confirmedAt = Date.now();
+        else {
+          token = undefined;
+          disconnected = true;
+        }
+      })
       // An unreadable record is not a confirmation; the next request checks again.
-      confirmedAt = previous;
-      throw error;
-    }
-    if (!saved) {
-      token = undefined;
-      disconnected = true;
-    }
+      .finally(() => {
+        confirming = undefined;
+      });
+    return confirming;
   };
   const safeSource: typeof fetch = async (input, init) => {
     try {
