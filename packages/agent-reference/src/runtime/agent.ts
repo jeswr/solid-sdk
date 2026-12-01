@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -118,6 +119,7 @@ import {
   recordProofGrantSchema,
   recordRequestSchema,
   recordSegmentSchema,
+  verifiedWitnessReceipt,
 } from "../mechanisms/forum.js";
 import { verifiedImplementationRecord } from "../mechanisms/implementation-record.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
@@ -4619,16 +4621,11 @@ export class AgentRuntime {
           at: this.now(),
           verifier: this.identity.actor,
         });
-        const receipt = verified.payload;
+        const receipt = verifiedWitnessReceipt(verified, terminal);
         if (
           receipt &&
-          verified.signer?.subject === receipt.actor &&
-          verified.signer.party === receipt.party &&
-          receipt.party !== this.identity.party &&
           receipt.subject === this.identity.actor &&
           receipt.subjectParty === this.identity.party &&
-          receipt.seq === terminal.seq &&
-          receipt.hash === terminal.hash &&
           receipt.interval?.conversation === conversation &&
           digestOf(receipt.interval.from) ===
             digestOf(anchor ? { seq: anchor.seq, hash: anchor.hash } : LEDGER_GENESIS)
@@ -5122,15 +5119,7 @@ export class AgentRuntime {
           verifier: this.identity.actor,
           at: this.now(),
         });
-        const receipt = checked.payload;
-        if (
-          !receipt ||
-          checked.signer?.subject !== receipt.actor ||
-          checked.signer.party !== receipt.party ||
-          receipt.seq !== point.seq ||
-          receipt.hash !== point.hash
-        )
-          return undefined;
+        if (!verifiedWitnessReceipt(checked, point)) return undefined;
       }
       if (!segment.anchor) {
         const items = new Set<string>();
