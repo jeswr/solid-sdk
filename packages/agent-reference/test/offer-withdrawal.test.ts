@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
 /**
  * CM-7: an offeror withdraws its own open offer with a signed `refuse` that names the offer
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
@@ -11,6 +12,7 @@ import { expect, it, vi } from "vitest";
 import { type ConversationState, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
+import type { GateContext } from "../src/gates/common.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
@@ -32,7 +34,10 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 
-async function fixture(terms: JsonObject = { price: 450, currency: "GBP" }) {
+async function fixture(
+  terms: JsonObject = { price: 450, currency: "GBP" },
+  recordMirror?: GateContext["recordMirror"],
+) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
   const ids = (scope: string) => {
@@ -89,6 +94,7 @@ async function fixture(terms: JsonObject = { price: 450, currency: "GBP" }) {
     };
     stores.set(who.name, saved);
     const p = cast.get(who.name);
+    const mirror = who.name === offeror.name ? recordMirror : undefined;
     return AgentRuntime.create({
       identity: { actor: who.actor, party: who.party },
       actorKeys: [p.actorKey],
@@ -101,14 +107,16 @@ async function fixture(terms: JsonObject = { price: 450, currency: "GBP" }) {
       store: saved.store,
       ledger: saved.ledger,
       now,
-      ...(discoveryKey && {
-        gates: {
+      trackHandOff: !!mirror,
+      gates: {
+        recordMirror: mirror,
+        ...(discoveryKey && {
           webId: {
             resolve: async () => ({ ok: true, key: discoveryKey }),
             recipient: async () => undefined,
           },
-        },
-      }),
+        }),
+      },
     });
   };
   const a = await open(offeror);
@@ -455,29 +463,60 @@ it("refuses a delayed withdrawal of a legacy agreement whose discovery-verified 
   }
 });
 
-it("keeps an offer open and retryable when the withdrawal record cannot be flushed", async () => {
-  const f = await fixture();
-  const outbound = (f.a as unknown as { outbound: { ensureRecord(key: string): Promise<boolean> } })
-    .outbound;
-  const ensureRecord = vi
-    .spyOn(outbound, "ensureRecord")
-    .mockResolvedValueOnce(true)
-    .mockResolvedValueOnce(false);
+it("publishes a withdrawal only after its staged record is mirrored", async () => {
+  const flush = vi.fn(async () => true);
+  const recover = vi.fn(async () => {});
+  const f = await fixture(undefined, { flush, recover });
+  const { store, ledger } = required(f.stores.get(offeror.name));
+  const append = ledger.append.bind(ledger);
+  const outboxAtAppend: string[] = [];
+  vi.spyOn(ledger, "append").mockImplementation((record, ...args) => {
+    if (record.type === "message-out")
+      outboxAtAppend.push(...f.a.undeliveredOutbound().map(({ id }) => id));
+    return append(record, ...args);
+  });
   try {
+    flush.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
     expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
       disposition: "rejected",
       reason: "record-unavailable",
       outbound: [],
     });
+    const aborted = required(records(ledger, "offer-withdrawn")[0]).record.withdrawal;
+    expect(typeof aborted).toBe("string");
+    expect(records(ledger, "message-release-aborted")).toEqual([
+      expect.objectContaining({
+        record: { type: "message-release-aborted", id: aborted, reason: "record-unavailable" },
+      }),
+    ]);
+    expect(records(ledger, "message-out").map(({ record }) => record.id)).toEqual([f.offer.id]);
+    expect(Object.keys(store.load().recordMessages)).toEqual([f.offer.id]);
     expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
-  } finally {
-    ensureRecord.mockRestore();
-  }
-  try {
-    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+    expect(outboxAtAppend).toEqual([]);
+
+    const beforeRetry = ledger.entries().length;
+    flush.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    let staged: unknown;
+    flush.mockImplementationOnce(async () => {
+      staged = records(ledger, "offer-withdrawn").at(-1)?.record.withdrawal;
+      expect.soft(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+      expect.soft(outboxAtAppend).toEqual([]);
+      return true;
+    });
+    const released = await f.a.withdrawOffer(f.conversation);
+    expect(released).toMatchObject({
       disposition: "local",
       phase: "refused",
     });
+    const withdrawal = required(released.outbound[0]);
+    expect(staged).toBe(withdrawal.id);
+    expect(outboxAtAppend).toEqual([f.offer.id, withdrawal.id]);
+    const retryDecisions = ledger
+      .entries()
+      .slice(beforeRetry)
+      .map(({ record }) => record)
+      .filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate");
+    expect(retryDecisions.map(({ outcome }) => outcome)).toEqual(["go"]);
   } finally {
     f.a.close();
     f.b.close();

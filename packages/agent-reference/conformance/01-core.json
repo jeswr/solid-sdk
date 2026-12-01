@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -1049,14 +1049,20 @@
         "test/trust-pinned-mortgage.test.ts",
         "test/trust-index-proofs.test.ts",
         "test/key-rotation.test.ts",
-        "test/behaviour-scenarios.test.ts"
+        "test/behaviour-scenarios.test.ts",
+        "test/trust-source-block.test.ts",
+        "test/trust-source-block-opaque.test.ts",
+        "test/code-mapping.test.ts",
+        "test/meaning-negotiated.test.ts",
+        "test/single-use.test.ts",
+        "test/solid-by-reference.test.ts"
       ],
       "traces": [
         "mortgage-selection-refusals--blocked-though-registered--baseline.json",
         "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
       ],
       "reasons": ["not-authorised"],
-      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests show a live own-list block, read at the decision time with exact expiry, prevailing at the resolver (source rules, registers, signed answers, retained registrations, the federation subject, reputation), at signed inbound sender admission including duplicates, inbound federation admission, the outbound release boundary and queued transmissions, with ambiguous actor-only addresses refused, and handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Vetoes on supplying authorities and settlement ingress are not covered."
+      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests cover exact block expiry, source rules, registers, signed answers, retained registrations, the federation subject, reputation, signed inbound senders and duplicates, inbound federation admission, the outbound release boundary, queued transmissions, ambiguous actor-only addresses, and scoped handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and deliberation. Settlement ingress remains outside this coverage."
     },
     {
       "id": "CORE-K-4",

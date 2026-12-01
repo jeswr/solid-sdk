@@ -432,3 +432,45 @@ New:
   worker and a 3 GB heap. Both linters reported existing diagnostics.
 - The agent-layer guard and `git diff --check` passed. The two resolved files
   are free of conflict markers. Staging and the merge commit remain with the lead.
+
+## Merge main #762 (60-38h)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h) -->
+
+- Resolved the three conflicted files against `9d0020825`. The runtime checks
+  the saved principal and evaluates snapshot freshness before capturing saved
+  approvals. It keeps receipt-time recorded-message verification, ledger
+  recovery from a verified prefix, re-parked approval prompts, and main’s
+  CORE-K-3 authority checks and release rechecks.
+- A mirrored withdrawal stages `message-release-intended` and
+  `offer-withdrawn` before the final flush, with the conversation transition
+  deferred. A successful flush or recovery lets publication close the offer,
+  insert the outbox entry, append `message-out`, and announce the release in
+  that order. If the final check returns unavailable, the runtime removes the
+  retained message proof and view, appends `message-release-aborted`, and
+  leaves the offer open. An unmirrored withdrawal also announces after the
+  record barrier. Main’s relayed path still mirrors its delivery row and
+  rechecks bindings before publishing, and the pod-pointer path still
+  announces through its reference callback.
+- CORE-K-3 keeps the blocked-lender traces and historical key tests alongside
+  main’s supplying-authority evidence. Merged fixture entries and provenance
+  from both sides. The fixture migration loader and digest function verified
+  all 163 entries, including main’s revised `mortgage-main`. Only main changed
+  that fixture relative to the merge base, and the migration count already
+  matched the merged inventory.
+
+### Verification
+
+- Node 24 TypeScript compilation, generated-file copy, package typecheck,
+  lint, and the agent-layer guard passed. The RDF pipeline reported zero
+  failures. Biome reported 743 warnings and 764 informational diagnostics.
+- The withdrawal and conformance matrix files passed 29 tests. The withdrawal
+  regression exercises a failed final mirror flush and a recovered retry,
+  and checks the abort record, saved proof cleanup, and publication order.
+- The requested Vitest run covered 25 files, including all 17 main-changed
+  `.test.ts` files. With one worker and a 3 GB heap, 439 tests passed and
+  10 optional native result-proof tests skipped.
+- `git diff --check` passed against both merge parents. The worktree files
+  have no conflict markers, and the published traces, outlines, and run
+  manifest match the merge index. The lead still needs to stage the edits,
+  commit the merge, and run `node scripts/check-no-trace-change.mjs`.

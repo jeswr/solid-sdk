@@ -152,6 +152,7 @@ export interface PendingAction {
   /** The serialisable continuation the runtime resumes once approved. */
   readonly continuation: Json;
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
+  readonly prompt?: string;
   readonly createdAt: string;
 }
 
@@ -201,6 +202,7 @@ export interface ConfigurationMemoryEviction {
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
   readonly intent: ActionIntent;
+  readonly prompt?: string;
   readonly wire: WireMessage;
   readonly binding?: string;
   readonly admissionReceipt?: string;

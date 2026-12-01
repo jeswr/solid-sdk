@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11)",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-main",
   "title": "A mortgage in principle",
@@ -39767,7 +39767,7 @@
                     "method": "self-reported",
                     "allegation": "released-outside-mandate",
                     "action": {
-                      "$ref": "steps.audit-record.released.9.actionDigest"
+                      "$ref": "steps.audit-record.released.0.actionDigest"
                     },
                     "mandate": {
                       "$ref": "steps.audit-record.mandate"

@@ -26,6 +26,7 @@ pnpm --filter @jeswr/agent-gate-adapter run build
 
 The commands below refer to the package's `bin/adapter.mjs` and `bin/approve.mjs`. Invoke
 them directly from the checkout, or put them on the appropriate account's command path.
+The adapter refuses runtimes with a configured independent record mirror at startup.
 
 ## Provision
 
@@ -136,6 +137,24 @@ refuses. The command signs a short-lived answer bound to the exact action, and i
 The adapter checks the answers in the background. The assistant can observe the outcome
 with `status`. The assistant's MCP connection has no approval method.
 
+On startup the adapter recovers the ledger to its saved checkpoint before processing
+retained answers. The adapter enables `retainApprovalPrompts` so the runtime saves
+each question with the pending action and its signing scope in the private checkpoint.
+The adapter publishes the shared request atomically from that checkpoint. A renewed
+hold keeps the action digest as its request ID and gets a fresh signed issuance. If the
+runtime reports that it held the proposal again during resume, `status` follows the
+proposal to the current request.
+For a legacy checkpoint, the adapter can resume an already published request if its
+question matches the private `gate-prompts` file and its signing scope matches the
+saved action. An unsigned legacy request also needs a single committed hold of that
+digest and gets a new gate signature. A malformed or unmatched legacy request stays
+withheld, with its file and any queued answer preserved. The action remains parked
+and `status` reports `stop` with reason `approval-required`. The shared withholding
+marker makes `list` omit the request. Both `approve` and `deny` check the marker before
+signing and again before queuing the answer. If the adapter cannot clear the marker,
+it reports a publication failure and keeps that hold parked with its answer for a
+later poll. The adapter continues to process other holds.
+
 Each request carries the prompt the gate bound to that action's digest, never text from
 another event, and names the hold it presents. The adapter keeps its own signed copy of
 every request it presented, restores a removed request while the hold is pending,
@@ -182,30 +201,28 @@ state decides whether it is still waiting. Signed requests and prompts are kept 
 and while a claimed answer names them, so a restart that restores the hold can still use
 the answer.
 
-Two engine limits affect liveness, never safety. After a crash between a ledger append and
-the state save, the file-backed runtime drops the unsaved tail only at its first ledger
-write, and the adapter takes no answers until then; a retained answer therefore waits until
-some other operation writes (for example a new proposal or an inbound message). And when
-an approved action is parked again while it resumes, the engine does not report the new
-hold in its step result, so the adapter stops that proposal; the new request is still
-presented and can be answered, but the stopped status does not follow it.
+When reconciling after a restart, the adapter follows a renewed hold if it saved the
+proposal's link to that hold. An earlier link alone cannot establish that a later hold
+of the same digest came from the same submission.
 
 The adapter refuses to start with a runtime that has a record mirror (`gates.recordMirror`).
-With a mirror the engine writes `message-out` before its final mirror check and outbox
-insert, so a committed release row would not prove the message was released. `serve`
-never configures one.
+It checks the runtime's public `hasRecordMirror` flag before creating state directories.
+`serve` starts the runtime with mirroring disabled.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the record the way the engine
 trusts it: only rows up to the head saved with the runtime state count as recorded. The
 output shows `ok`, the saved `head`, the observed file `ledgerHead` and the check of the
 recorded rows. Rows past the saved head (a crash between a ledger append and the state
 save, or a write in progress) appear under `uncommitted` and make `ok` false with exit
-code 1. They are not recorded: the engine drops them when it next writes, which it can do
-only when `recoverable` is true. Run the check while the server is stopped for a settled
-answer. For a ledger in the legacy JSONL format the check is stricter than the
+code 1. In that case `observedLedger` checks the entire file through the observed head.
+The adapter drops a recoverable tail at startup after verifying the saved prefix.
+The read-only status command fails if the active ledger contains an incomplete append,
+which the adapter can recover against a verified checkpoint. Run the check while the
+server is stopped for a settled answer. For a ledger in the legacy JSONL format the check is stricter than the
 engine's recovery: the engine can drop an interleaved row from the last retained JSONL
 segment and resume, while this check reports any row out of physical order before the
 checkpoint as `ok: false` and `recoverable: false`. A legacy ledger in that state may
 still start.
+
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

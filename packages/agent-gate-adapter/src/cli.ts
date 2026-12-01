@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { PREQUAL_OP } from "@jeswr/agent-reference/domains/mortgage";
@@ -14,7 +15,7 @@ import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
 import { resolve } from "path";
 import { parseArgs } from "util";
-import { Adapter, approvalPrompts, trackCheckpoint } from "./adapter.js";
+import { Adapter, trackCheckpoint } from "./adapter.js";
 import { approvalsDirectory } from "./approvals.js";
 import { peerCarriage } from "./carriage.js";
 import { readLocal } from "./files.js";
@@ -167,8 +168,7 @@ export async function adapterCli(args: string[]) {
         maxRetentionDays: 180,
         allowedOnward: values["allow-onward"] ?? [],
       });
-      const { prompts, sink } = approvalPrompts(undefined, dir);
-      const ledger = new FileLedger(ledgerFile(dir));
+      const ledger = new FileLedger(ledgerFile(dir), { allowIncompleteTail: true });
       runtime = await AgentRuntime.create({
         identity: stored.identity,
         actorKeys: [stored.actorKey],
@@ -179,7 +179,8 @@ export async function adapterCli(args: string[]) {
         trust,
         store: tracked.store,
         ledger,
-        gates: { sink, taskId: "urn:gate-adapter:mortgage-preview" },
+        retainApprovalPrompts: true,
+        gates: { taskId: "urn:gate-adapter:mortgage-preview" },
       });
       if (wallet.length)
         await runtime.admitStatements(wallet, {
@@ -192,7 +193,6 @@ export async function adapterCli(args: string[]) {
         runtime,
         stateDir: dir,
         approvals,
-        prompts,
         carry,
         operations: mortgageOperations(runtime, { actor, party: peer.party }, configuration),
         requestKey: stored.actorKey,
@@ -200,6 +200,7 @@ export async function adapterCli(args: string[]) {
         checkpoint: tracked.checkpoint,
         receipts: handler.receipts,
       });
+      await host.ready;
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
       // A notice is printed when it first appears and again whenever it recurs after a poll
