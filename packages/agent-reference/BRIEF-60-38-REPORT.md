@@ -313,3 +313,56 @@ New:
 - The full `apps/agent-chat/test/host-persist.test.ts` file passed all 107 tests,
   including the pre-principal-marker Errand checkpoint regression. Vitest used
   one file at a time, one worker, and a 2 GB heap throughout.
+
+## Test fix (60-38e)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e) -->
+
+- The CI log attributes 21 failures to `no-step-down` and five to the other
+  files. The floor, admitted-fact and notification-duty fixtures now seed
+  `domain._principal` with the actor and party that the runtime would save.
+  The fixtures keep their existing checkpoints, legacy floor layouts and
+  assertions. `claimPrincipal()` and `principal-isolation.test.ts` are unchanged.
+- The pre-merge step-down revision `2b0975930` could persist a genuine snapshot
+  without signed ownership evidence. In the ownership-relevant fields it had
+  `version: 1`, no `domain._principal`, `outbox: {}`, and
+  `strongestConfigurations: { [retainedParty]: { configuration, lastSeenAt } }`.
+  Both `configurationEvictions` and `configurationEvictionTimes` were absent.
+  The file snapshot pinned `ledgerAuditHead: { seq, hash }` to a ledger containing
+  `configuration-memory-evicted` rows of shape `{ type, party, lastSeenAt, at }`
+  with no `implementation-statement` activation. Inbound settlement admission
+  could write this floor and checkpoint without issuing a reply. The first
+  mainline merge of step-down (`befd4ac9b`) already wrote a signed activation before
+  eviction records. The pre-merge shape remains refused unless it carries signed
+  evidence naming the local principal. A party in an eviction row identifies the
+  peer whose floor was evicted and supplies no proof of the store's owner.
+- `891977653` removed the preliminary mandate check from the blocked-lender path
+  after main put the recipient block first. The scenario outline already reflects
+  that change. Updated only its engine-object digest and the matching decision in
+  the 182-path oracle. No scenarios, traces or outlines were regenerated.
+- The record corpus encountered `offer-withdrawn` in the withdrawal scenario.
+  It now has a typed RDF payload and store shape. The codec still reads and
+  verifies the earlier canonical `UntypedRecord` encoding, preserving the sealed
+  data and field order. The corpus ratchet is unchanged.
+
+### Verification
+
+- TypeScript compilation with `tsconfig.build.json`, generated-file copy,
+  package typecheck, lint and the agent-layer guard passed. All 156 engine-object
+  fixture digests checked out.
+- The ten requested focused files passed all 158 tests with one worker and a
+  3 GB heap. The record RDF, store vocabulary and codegen files passed another
+  37 tests under the same settings.
+- The full two-worker run at 3 GB reported 2,283 passed, three failed, one
+  expected failure, 50 skipped and one worker error across 2,359 discovered
+  tests. The ledger corpus passed, re-verifying 36,341 entries. The worker ran
+  out of heap in the existing state-file test for three 3,000-reference holds,
+  leaving 22 cases in that file without a result. The sandbox denied a loopback
+  bind, so the real-socket test skipped itself.
+- `trace-compact.test.ts` and `traces.test.ts` failed because the two committed
+  `blocked-though-registered` traces reference decision views absent from their
+  linked tables at `159ebe382`. The trace files and tables were left as checked
+  in. The default Node configuration also ran the browser signing spy case
+  without the browser platform alias provided by the dedicated test config.
+- The isolated state-file run passed all 43 tests with a 6 GB heap. The
+  dedicated browser configuration passed all 11 tests with a 3 GB heap.

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-34b re-review)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -38,6 +39,7 @@ import {
   verifyMessagePacket,
   writeMessagePacket,
 } from "../src/wire/message-packet.js";
+import { stateForPrincipal } from "./helpers/principal-state.js";
 import {
   controlsFixture,
   operation,
@@ -449,7 +451,7 @@ it("holds an unordered offer against an evicted floor and signs only floor-compa
   const f = await fixture();
   const at = f.now().toISOString();
   f.store.save({
-    ...f.store.load(),
+    ...stateForPrincipal(f.store, principal),
     configurationEvictions: [
       { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
     ],
@@ -483,7 +485,7 @@ it("holds an unordered offer against an evicted floor and signs only floor-compa
 
 it("keeps only the newest floor evictions across startup and a further eviction", async () => {
   const f = await fixture();
-  const state = f.store.load();
+  const state = stateForPrincipal(f.store, principal);
   const at = f.now().toISOString();
   const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
   const previousEvictionAt = lastSeenAt;
@@ -522,7 +524,7 @@ it("restores the newest distinct legacy evictions and resolves an unknown floor 
   const f = await fixture();
   const at = new Date(f.now().getTime() - replayWindow - 1_000).toISOString();
   const lastSeenAt = new Date(Date.parse(at) - replayWindow - 1_000).toISOString();
-  const state = f.store.load();
+  const state = stateForPrincipal(f.store, principal);
   state.strongestConfigurations = {
     [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: f.now().toISOString() },
   };
@@ -577,7 +579,7 @@ it("omits the unknown floor from new evictions of an older active sentinel", asy
   const at = f.now().toISOString();
   const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
   f.store.save({
-    ...f.store.load(),
+    ...stateForPrincipal(f.store, principal),
     strongestConfigurations: {
       [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
       [f.attacker.identity.party]: { configuration: UNKNOWN_EVICTED_CONFIGURATION, lastSeenAt },
@@ -600,7 +602,7 @@ it("preserves an unknown floor when an unbound key acts for the evicted party", 
   const at = f.now().toISOString();
   const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
   const evictions = [{ party: sender.party, lastSeenAt, at }];
-  f.store.save({ ...f.store.load(), configurationEvictions: evictions });
+  f.store.save({ ...stateForPrincipal(f.store, principal), configurationEvictions: evictions });
   const unbound = await f.make(undefined, f.store, {}, {}, f.peer.actorKey.kid);
   expect(await f.send(unbound, f.invoke(1))).toMatchObject({ admitted: true });
   expect(f.store.load().configurationEvictions).toEqual(evictions);
@@ -622,7 +624,7 @@ it("warns once and preserves unknown floors when the ledger cannot be verified",
   );
   f.ledger.append({ type: evictionType, party: principal.party, lastSeenAt: at, at }, at);
   const active = { [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at } };
-  f.store.save({ ...f.store.load(), strongestConfigurations: active });
+  f.store.save({ ...stateForPrincipal(f.store, principal), strongestConfigurations: active });
   const entries = f.ledger.entries.bind(f.ledger);
   const corrupted = vi
     .spyOn(f.ledger, "entries")
@@ -652,6 +654,7 @@ it("warns once and preserves unknown floors when the ledger cannot be verified",
 
 it("restores the verified prefix of a headless legacy record and only unknown floors after it", async () => {
   const f = await fixture();
+  f.store.save(stateForPrincipal(f.store, principal));
   const at = f.now().toISOString();
   f.ledger.append(
     { type: evictionType, party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
@@ -706,7 +709,7 @@ it("trusts no row before a failure under a checkpoint, and fabricated rows take 
   for (let i = 0; i < 3; i++)
     ledger.append({ type: evictionType, party: `urn:party:original:${i}`, lastSeenAt: at, at }, at);
   const checkpoint = ledger.head();
-  f.store.save({ ...f.store.load(), ledgerAuditHead: checkpoint });
+  f.store.save({ ...stateForPrincipal(f.store, principal), ledgerAuditHead: checkpoint });
   const entries = ledger.entries.bind(ledger);
   const substitutions = [sender.party, "urn:party:fabricated:1", "urn:party:fabricated:2"];
   const corrupted = vi
@@ -766,7 +769,7 @@ it("alerts once at the burst threshold and refuses both weak and strong offers w
     maxConfigurationEvictionsPerReplayWindow: 2,
     configurationEvictionAlertThreshold: 1,
   };
-  const state = f.store.load();
+  const state = stateForPrincipal(f.store, principal);
   const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
   state.strongestConfigurations = Object.fromEntries(
     [sender.party, "urn:party:second", "urn:party:third", "urn:party:fourth"].map((party) => [
@@ -828,7 +831,7 @@ it("does not refill an initialized empty eviction list from the ledger on restar
   const f = await fixture();
   const at = f.now().toISOString();
   f.ledger.append({ type: evictionType, party: sender.party, lastSeenAt: at, at }, at);
-  f.store.save({ ...f.store.load(), configurationEvictions: [] });
+  f.store.save({ ...stateForPrincipal(f.store, principal), configurationEvictions: [] });
 
   const runtime = await f.make();
   expect(f.store.load().configurationEvictions).toEqual([]);
@@ -886,7 +889,7 @@ it.each([
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - replayWindow - 1).toISOString();
   f.store.save({
-    ...f.store.load(),
+    ...stateForPrincipal(f.store, principal),
     strongestConfigurations: Object.fromEntries(
       Array.from({ length: capacity }, (_, i) => [
         `urn:party:existing:${i}`,
@@ -916,7 +919,7 @@ it("disables evictions by default when replay capacity is one", async () => {
   const f = await fixture();
   const lastSeenAt = new Date(f.now().getTime() - replayWindow - 1).toISOString();
   const memory = { [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt } };
-  f.store.save({ ...f.store.load(), strongestConfigurations: memory });
+  f.store.save({ ...stateForPrincipal(f.store, principal), strongestConfigurations: memory });
   const runtime = await f.make(undefined, f.store, { limits: { maxSeenMessages: 1 } });
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({
     disposition: "rejected",
@@ -945,7 +948,7 @@ it.each([
   const f = await fixture();
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - replayWindow - 1).toISOString();
-  const state = f.store.load();
+  const state = stateForPrincipal(f.store, principal);
   state.strongestConfigurations = {
     [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt },
     [f.attacker.identity.party]: { configuration: CONFIG_ED25519, lastSeenAt },
@@ -980,7 +983,7 @@ it("seeds recent eviction times when upgrading a snapshot that only has a list",
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
   f.store.save({
-    ...f.store.load(),
+    ...stateForPrincipal(f.store, principal),
     strongestConfigurations: {
       [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt },
       [f.attacker.identity.party]: { configuration: CONFIG_ED25519, lastSeenAt },
@@ -1010,7 +1013,7 @@ it.each([
   const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
   const evictionTime = now - replayWindow + 1;
   f.store.save({
-    ...f.store.load(),
+    ...stateForPrincipal(f.store, principal),
     strongestConfigurations: Object.fromEntries(
       [principal.party, f.attacker.identity.party, "urn:party:existing"].map((party) => [
         party,
@@ -1086,7 +1089,7 @@ it.each([
 it("refuses an evicted party at capacity without asking or consuming an approval", async () => {
   const f = await fixture();
   const at = f.now().toISOString();
-  const state = f.store.load();
+  const state = stateForPrincipal(f.store, principal);
   state.strongestConfigurations = {
     [principal.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
     [f.attacker.identity.party]: { configuration: CONFIG_ED25519, lastSeenAt: at },
@@ -1530,7 +1533,7 @@ it.each([
 
 it("closes the initiating conversation on a signed refusal with no floor-compatible alternatives", async () => {
   const f = await fixture();
-  const state = f.store.load();
+  const state = stateForPrincipal(f.store, principal);
   state.strongestConfigurations = {
     [sender.party]: { configuration: CONFIG_TRANSPORT_EMAIL, lastSeenAt: f.now().toISOString() },
   };

@@ -1,4 +1,5 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -597,6 +598,17 @@ awp:ConfigurationRefusalShape a sh:NodeShape;
 awp:ConfigurationDecisionExpiryShape a sh:PropertyShape;
     sh:path awp:effectiveUntil; sh:name "expiresAt"; sh:maxCount 1; sh:minCount 1;
     sh:datatype xsd:dateTime .
+
+awp:OfferWithdrawnRecordShape a sh:NodeShape;
+    sh:targetClass awp:OfferWithdrawnRecord;
+    sh:name "OfferWithdrawnRecord";
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:offer; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:termsDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:withdrawalBy; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:withdrawal; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:DerivationRecordShape a sh:NodeShape;
     sh:targetClass awp:DerivationRecord;

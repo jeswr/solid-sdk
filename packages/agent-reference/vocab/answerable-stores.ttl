@@ -1,4 +1,5 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
@@ -42,6 +43,22 @@ awp:GateDecisionRecord a owl:Class;
 awp:MessageRecord a owl:Class;
     rdfs:label "Message record";
     rdfs:comment "Receipt or dispatch of a message identified by its digest.".
+
+awp:OfferWithdrawnRecord a owl:Class;
+    rdfs:label "Offer withdrawal record";
+    rdfs:comment "Dispatch or admission of a withdrawal bound to the withdrawn offer and terms digest.".
+
+awp:withdrawal a rdf:Property;
+    rdfs:label "Withdrawal message";
+    rdfs:comment "The identifier of the signed withdrawal message.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+awp:withdrawalBy a rdf:Property;
+    rdfs:label "Withdrawal by";
+    rdfs:comment "Whether the local agent or its peer sent the withdrawal.";
+    rdfs:domain awp:OfferWithdrawnRecord;
+    rdfs:range xsd:string.
 
 awp:ItemTransferRecord a owl:Class;
     rdfs:label "Item transfer record";

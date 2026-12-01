@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
@@ -263,7 +264,18 @@ it("falls back to a shape-valid untyped record when the payload timestamp is inv
   );
 });
 
+const withdrawal = {
+  type: "offer-withdrawn",
+  conversation: "urn:conversation",
+  offer: "urn:offer",
+  termsDigest: digest,
+  by: "self",
+  withdrawal: "urn:withdrawal",
+  at,
+};
+
 it.each([
+  ["OfferWithdrawnRecord", withdrawal],
   ["DuplicateRecord", { type: "duplicate", message: "urn:message", interrupted: false, at }],
   [
     "RejectionRecord",
@@ -320,8 +332,10 @@ it.each([
   );
 });
 
-it("still reads the canonical legacy untyped encoding of a newly typed record", () => {
-  const record = { type: "duplicate", message: "urn:message", interrupted: false, at };
+it.each([
+  { type: "duplicate", message: "urn:message", interrupted: false, at },
+  withdrawal,
+])("still reads the canonical legacy untyped encoding of $type", (record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
   const encoded = recordEntryDataset(entry);

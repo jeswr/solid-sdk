@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -41,6 +42,7 @@ it("uses recordings for an absent adapter unless live aggregate execution is req
 });
 
 it("preserves every recorded decision, reason and check position in every executable path", async () => {
+  // The blocked lender path pins the block-first recipient decision from CORE-K-3.
   const saved = JSON.parse(readFileSync(join(root, "test/oracle/pre-rdf.json"), "utf8"));
   // The oracle predates the two zk proof methods and includes the ten aggregate paths.
   const { aggregate, registry } = oracleMode();

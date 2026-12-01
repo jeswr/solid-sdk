@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -14,7 +15,8 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import { Cast, mandateOf } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
-import { emptyState, FileStateStore } from "../src/store/state.js";
+import { FileStateStore } from "../src/store/state.js";
+import { stateForPrincipal } from "./helpers/principal-state.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -137,7 +139,8 @@ it("a notification duty survives a real file-store restart and becomes a recorde
     );
     const path = join(directory, "state.json");
     const initial = new FileStateStore(path);
-    const state = emptyState();
+    const identity = { actor: agent.identity.actor, party: agent.identity.party };
+    const state = stateForPrincipal(initial, identity);
     // A crash checkpoint immediately after the runtime creates its durable obligation.
     state.notificationDuties.duty = {
       id: "duty",
@@ -151,7 +154,7 @@ it("a notification duty survives a real file-store restart and becomes a recorde
     initial.close();
     const ledger = new MemoryLedger();
     const options = {
-      identity: { actor: agent.identity.actor, party: agent.identity.party },
+      identity,
       actorKeys: [agent.actorKey],
       trust: await TrustStore.load(cast.trust.get("patient")),
       mandateJws: agent.mandateJws,

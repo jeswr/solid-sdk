@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ContextItem } from "../src/gates/common.js";
@@ -6,6 +7,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { stateForPrincipal } from "./helpers/principal-state.js";
 
 it("copies provenance from the same admitted task statements, excluding refused and stale entries", async () => {
   const statement = { value: { label: "Afternoon" } };
@@ -32,7 +34,8 @@ it("copies provenance from the same admitted task statements, excluding refused 
     accepted: true,
   };
   const store = new MemoryStateStore();
-  const state = store.load();
+  const identity = { actor: "urn:test:agent", party: "urn:test:owner" };
+  const state = stateForPrincipal(store, identity);
   state.contextItems["urn:test:task"] = [
     { ...fact, id: "urn:test:refused", accepted: false },
     { ...fact, digest: digestOf({ value: "previous" }), statement: { value: "previous" } },
@@ -41,8 +44,8 @@ it("copies provenance from the same admitted task statements, excluding refused 
   state.contextItems["urn:test:other-task"] = [{ ...fact, id: "urn:test:other" }];
   store.save(state);
   const runtime = await AgentRuntime.create({
-    identity: { actor: "urn:test:agent", party: "urn:test:owner" },
-    trust: TrustStore.empty("urn:test:owner"),
+    identity,
+    trust: TrustStore.empty(identity.party),
     accepted: [],
     handlers: [],
     ledger: new MemoryLedger(),

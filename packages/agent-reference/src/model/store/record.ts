@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -159,6 +160,17 @@ export const configurationEvictionFields = Object.fromEntries(
 );
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
+  "offer-withdrawn": {
+    className: "OfferWithdrawnRecord",
+    fields: {
+      conversation: iri("conversation"),
+      offer: iri("offer"),
+      termsDigest: text("termsDigest"),
+      by: text("withdrawalBy"),
+      withdrawal: iri("withdrawal"),
+      at,
+    },
+  },
   derivation: {
     className: "DerivationRecord",
     fields: {

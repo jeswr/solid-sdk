@@ -147213,14 +147213,6 @@
       "agent": "sams-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "recipient",
       "verdict": "fail",
       "reason": "not-authorised"
