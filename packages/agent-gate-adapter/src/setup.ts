@@ -242,12 +242,14 @@ export function assessLedger(rows: readonly LedgerEntry[], saved: LedgerHead | u
 export function ledgerStatus(directory: string) {
   const saved = readRuntimeStateFile(stateFile(directory)).ledgerAuditHead;
   const ledger = new FileLedger(ledgerFile(directory));
-  const { ok, head, ledger: check, uncommitted } = assessLedger(ledger.entries(), saved);
+  const rows = ledger.entries({ allowIncompleteTail: false });
+  const { ok, head, ledger: check, uncommitted } = assessLedger(rows, saved);
+  const ledgerHead = ledger.head();
   return {
     ok,
     head,
-    ledgerHead: ledger.head(),
+    ledgerHead,
     ledger: check,
-    ...(uncommitted ? { uncommitted } : {}),
+    ...(uncommitted ? { uncommitted, observedLedger: verifyLedgerAtHead(rows, ledgerHead) } : {}),
   };
 }
