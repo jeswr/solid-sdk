@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
@@ -277,36 +278,10 @@ type Claim = z.infer<typeof claimSchema>;
 
 type FactUse = { usable: true } | { usable: false; authorityRefusal?: AuthorityRefusal };
 
-/** The checks a fact must pass for use, independent of its task coverage or precedence hold. */
-function assessFactUse(
-  { gate, identity }: Pick<InboundDeps, "gate" | "identity">,
-  fact: AdmittedFact,
-  purpose: string | undefined,
-  at: string,
-  fresh = false,
-): FactUse {
-  if (!fact.statement || fact.digest !== digestOf(fact.statement)) return { usable: false };
-  const quality = StatementQualityNode.from({
-    ...fact.statement,
-    method: fact.method ?? fact.statement.method,
-  } as Claim);
-  if (fitnessOf(quality, gate.reliance, at).verdict !== "pass") return { usable: false };
-  if (
-    evaluateItemTerms(fact.terms, {
-      agent: identity.actor,
-      action: "use",
-      target: fact.id,
-      purpose,
-      at,
-    }).verdict !== "pass"
-  )
-    return { usable: false };
-
-  const authorities = factAuthorities(fact);
-  // The current admission checked the source trust store even when no resolver was installed.
-  if (fresh && !gate.resolver && authorities !== undefined) return { usable: true };
-  const authorityRefusal = recheckRetainedAuthorities(gate.resolver, authorities, at);
-  return authorityRefusal ? { usable: false, authorityRefusal } : { usable: true };
+interface FactUseRequest {
+  readonly purpose?: string;
+  readonly retentionDays?: number;
+  readonly at: string;
 }
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
@@ -378,6 +353,8 @@ export class InboundGate {
   }
   /** Authority settled per conversation (the representation statement accepted). */
   private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
+  /** A certificate can substitute for per-record fitness during the admission that verified it. */
+  private readonly certifiedAt = new WeakMap<AdmittedFact, string>();
 
   constructor(private readonly deps: InboundDeps) {}
 
@@ -1307,14 +1284,46 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
+  /** Check usability independently of task coverage or precedence holds. */
+  assessFactUse(fact: AdmittedFact, request: FactUseRequest, fresh = false): FactUse {
+    const { gate, identity } = this.deps;
+    if (!fact.statement || fact.digest !== digestOf(fact.statement)) return { usable: false };
+    const quality = StatementQualityNode.from({
+      ...fact.statement,
+      method: fact.method ?? fact.statement.method,
+    } as Claim);
+    if (
+      !(fresh && this.certifiedAt.get(fact) === request.at) &&
+      this.statementFitness(quality, request.at).verdict !== "pass"
+    )
+      return { usable: false };
+    if (
+      evaluateItemTerms(fact.terms, {
+        ...request,
+        agent: identity.actor,
+        action: "use",
+        target: fact.id,
+      }).verdict !== "pass"
+    )
+      return { usable: false };
+
+    const authorities = factAuthorities(fact);
+    // The current admission checked the source trust store even without an own-list resolver.
+    if (fresh && !gate.resolver && authorities !== undefined) return { usable: true };
+    const authorityRefusal = recheckRetainedAuthorities(gate.resolver, authorities, request.at);
+    return authorityRefusal ? { usable: false, authorityRefusal } : { usable: true };
+  }
+
   resolvePrecedence(
     purpose: string | undefined,
     task = this.deps.gate.taskId ?? "*",
     fresh: ReadonlySet<string> = new Set(),
     at = this.deps.now(),
+    retentionDays?: number,
   ): string | undefined {
     const { reliance } = this.deps.gate;
     const { memory } = this.deps;
+    const request = { purpose, at, retentionDays };
     for (const rule of reliance?.rules ?? []) {
       if (!rule.precedence) continue;
       const inScope = (fact: AdmittedFact) =>
@@ -1323,7 +1332,7 @@ export class InboundGate {
       const facts: AdmittedFact[] = [];
       for (const fact of memory.facts.values()) {
         if (!inScope(fact)) continue;
-        const use = assessFactUse(this.deps, fact, purpose, at, fresh.has(fact.id));
+        const use = this.assessFactUse(fact, request, fresh.has(fact.id));
         if (use.usable) facts.push(fact);
         else reopened.add(fact.id);
       }
@@ -1331,9 +1340,9 @@ export class InboundGate {
       const heldBy = new Map<string, string[]>();
       for (const fact of Object.values(memory.precedenceHolds)) {
         if (!inScope(fact) || memory.facts.has(fact.id)) continue;
-        const use = assessFactUse(this.deps, fact, purpose, at);
+        const use = this.assessFactUse(fact, request);
         if (use.usable) eligibleHolds.push(fact);
-        else if (use.authorityRefusal?.block || fact.disputedWith?.length) reopened.add(fact.id);
+        else reopened.add(fact.id);
         const dependencies = [...(fact.disputedWith ?? [])];
         if (fact.supersededBy) dependencies.push(fact.supersededBy);
         for (const id of dependencies) {
@@ -2120,6 +2129,7 @@ export class InboundGate {
   async corroborationCandidate(
     assessment: ClaimAssessment | undefined,
     carriedBy?: Iri,
+    requestAt?: string,
   ): Promise<CorroborationCandidate | undefined> {
     const claim = assessment?.claim;
     if (!claim || assessment.verdict !== "pass") return undefined;
@@ -2133,7 +2143,7 @@ export class InboundGate {
       )
     )
       return undefined;
-    const at = this.deps.now();
+    const at = requestAt ?? this.deps.now();
     const quality = StatementQualityNode.from({
       ...claim,
       method: assessment.methodOverride ?? claim.method,
@@ -2158,6 +2168,7 @@ export class InboundGate {
     need: {
       purpose?: Iri;
       retentionDays?: number;
+      at?: string;
       task: string;
       taskId?: string;
       carriedBy?: string;
@@ -2551,7 +2562,7 @@ export class InboundGate {
     if (!c || r.verdict !== "pass") return false;
     const receivedClaim = c;
     const authorities = new Set(sourceAuthorities(r));
-    const at = this.deps.now();
+    const at = need.at ?? this.deps.now();
     const terms = c.terms as ItemTerms | undefined;
     if (phase === "terms") {
       const t = evaluateItemTerms(terms, {
@@ -2895,7 +2906,7 @@ export class InboundGate {
     if (certifier) authorities.add(certifier);
     const block = this.deps.gate.resolver?.resolveAuthorityBlock(
       [c.issuer, ...authorities],
-      this.deps.now(),
+      at,
       (party) => `May the agent rely on ${party} for this statement?`,
     );
     if (block) {
@@ -2934,6 +2945,7 @@ export class InboundGate {
       ...(c.asOf ? { asOf: c.asOf } : {}),
       ...(c.terms ? { terms: c.terms as ItemTerms } : {}),
     };
+    if (certifier) this.certifiedAt.set(fact, at);
     this.deps.memory.facts.set(fact.id, fact);
     if (mapped)
       this.deps.memory.enter(this.deps.gate.taskId ?? need.taskId ?? need.task, {
@@ -3360,11 +3372,18 @@ export class Admission {
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
+  private readonly unusableEvidence = new Set<string>();
+  private useAt?: string;
   private readonly pointers = new Map<string, AccessPointer>();
 
   get admittedPointers(): readonly AccessPointer[] {
     return this.outcome === "admit" ? [...this.pointers.values()] : [];
   }
+
+  allowsEvidence(item: EvidenceItem): boolean {
+    return !this.unusableEvidence.has(item.value);
+  }
+
   /** Set when the authority check asks the sender for a stronger approval. */
   askedFor: { approval: Iri; label: string } | undefined;
 
@@ -3467,13 +3486,29 @@ export class Admission {
     };
   }
 
+  private restrictCarriedClaims(request: FactUseRequest, freshClaims: ReadonlySet<Claim>): void {
+    const { memory } = this.deps;
+    const usableClaims = new Set<Claim>();
+    for (const [value, { claim }] of this.claimCache) {
+      if (!claim) continue;
+      const digest = digestOf(claim);
+      const fact = memory.facts.get(claim.id ?? digest);
+      if (!fact || fact.digest !== digest) continue;
+      const fresh = freshClaims.has(claim);
+      if (!this.gate.assessFactUse(fact, request, fresh).usable) {
+        this.unusableEvidence.add(value);
+        this.claimsAdmitted = false;
+      } else if (fresh && !this.unusableEvidence.has(value)) usableClaims.add(claim);
+    }
+    this.admittedClaims = this.admittedClaims.filter((claim) => usableClaims.has(claim));
+  }
+
   /** Current admissions or still-fit admitted support, scoped to this task and subject. */
   private missingClaims(
     required: readonly string[],
     task: string,
     subject: string | undefined,
-    purpose?: string,
-    at = this.deps.now(),
+    request: FactUseRequest,
   ): { missing: string[]; blocked: ReadonlyMap<string, AuthorityRefusal> } {
     const covered = new Set(
       this.admittedClaims
@@ -3493,7 +3528,7 @@ export class Admission {
         item.digest !== fact.digest
       )
         continue;
-      const use = assessFactUse(this.deps, fact, purpose, at);
+      const use = this.gate.assessFactUse(fact, request);
       if (use.usable) covered.add(fact.claimType);
       else if (use.authorityRefusal) blocked.set(fact.claimType, use.authorityRefusal);
     }
@@ -3803,6 +3838,8 @@ export class Admission {
     }
     const need = handler.requiredApproval;
     if (ok && need) {
+      this.useAt ??= this.deps.now();
+      const at = this.useAt;
       // CORE-IN-8: the mandate is verified, but this operation needs a stronger approval,
       // shown by an accepted statement of that level about the principal.
       const shown = [...this.claimCache.values()].find(
@@ -3811,15 +3848,14 @@ export class Admission {
           r.claim?.claimType === need.claimType &&
           r.claim.subject === rep.party &&
           (r.claim as JsonObject).level === need.level &&
-          fitnessOf(StatementQualityNode.from(r.claim), this.deps.gate.reliance, this.deps.now())
-            .verdict === "pass" &&
+          this.gate.statementFitness(StatementQualityNode.from(r.claim), at).verdict === "pass" &&
           evaluateItemTerms(r.claim.terms as ItemTerms | undefined, {
             name: this.deps.gate.name,
             agent: this.deps.identity.actor,
             action: "use",
             target: r.claim.id ?? "",
             purpose: this.need(conv, msg).purpose,
-            at: this.deps.now(),
+            at,
           }).verdict === "pass" &&
           (!conv.challenge ||
             (() => {
@@ -3833,7 +3869,7 @@ export class Admission {
                 approves?.actor === msg.from.actor &&
                 approves?.operation === handler.description.id &&
                 typeof r.claim.validUntil === "string" &&
-                Date.parse(r.claim.validUntil) > Date.parse(this.deps.now())
+                Date.parse(r.claim.validUntil) > Date.parse(at)
               );
             })()),
       )?.claim;
@@ -3940,8 +3976,10 @@ export class Admission {
       }
     }
     const claims = this.claims(msg);
-    const need = this.need(conv, msg);
-    const terms = this.messageTerms(conv, msg, claims.length > 0);
+    this.useAt ??= this.deps.now();
+    const at = this.useAt;
+    const need = { ...this.need(conv, msg), at };
+    const terms = this.messageTerms(conv, msg, claims.length > 0, at);
     if (terms.verdict === "fail") {
       this.refuse(terms.reason, "no agreement covers this exchange");
       return { ok: false, reason: terms.reason, detail: "no agreement covers this exchange" };
@@ -3997,6 +4035,7 @@ export class Admission {
         const candidate = await this.gate.corroborationCandidate(
           this.claimCache.get(item.value),
           need.carriedBy,
+          at,
         );
         if (candidate) candidates.push(candidate);
       }
@@ -4030,6 +4069,9 @@ export class Admission {
       }
       this.admittedClaims = admitted;
     }
+    const freshClaims = new Set(this.admittedClaims);
+    const fresh = new Set(this.admittedClaims.map((claim) => claim.id ?? digestOf(claim)));
+    this.restrictCarriedClaims(need, freshClaims);
     // Operation support remains admitted when claim coverage needs more evidence.
     // Other message paths keep their existing runtime admission boundary.
     const task = this.deps.gate.taskId ?? conv.id;
@@ -4055,7 +4097,7 @@ export class Admission {
         ? this.deps.agreementTerms(conv.id)?.evidenceRequest
         : undefined;
     for (const r of this.claimCache.values()) {
-      if (!r.claim || this.admittedClaims.includes(r.claim)) continue;
+      if (!r.claim || freshClaims.has(r.claim)) continue;
       const claimType = r.claim.claimType;
       const agreementDisclosure =
         Array.isArray(evidenceRequest) &&
@@ -4074,7 +4116,7 @@ export class Admission {
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
-        const { missing, blocked } = this.missingClaims(required, task, subject, need.purpose);
+        const { missing, blocked } = this.missingClaims(required, task, subject, need);
         const other = missing.filter((kind) => kind !== claimType);
         if (other.length) {
           detail += ` ${other.map((kind) => this.coverageRequest(kind, blocked.get(kind))).join(" ")}`;
@@ -4098,23 +4140,15 @@ export class Admission {
         };
       }
     }
-    const at = this.deps.now();
-    const conflict = this.gate.resolvePrecedence(
-      need.purpose,
-      task,
-      new Set(this.admittedClaims.map((c) => c.id ?? digestOf(c))),
-      at,
-    );
+    const conflict = this.gate.resolvePrecedence(need.purpose, task, fresh, at, need.retentionDays);
     if (conflict) {
       this.outcome = "ask-more";
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
       return { ok: false, reason: "completeness-not-established", detail: conflict, askMore: true };
     }
-    this.admittedClaims = this.admittedClaims.filter((c) =>
-      this.deps.memory.facts.has(c.id ?? digestOf(c)),
-    );
+    this.restrictCarriedClaims(need, freshClaims);
     if (required.length > 0) {
-      const { missing, blocked } = this.missingClaims(required, task, subject, need.purpose, at);
+      const { missing, blocked } = this.missingClaims(required, task, subject, need);
       const sources = this.deps.gate.claimSources;
       const content = new Map(
         missing.flatMap((kind) => {
@@ -4292,6 +4326,7 @@ export class Admission {
     conv: ConversationState,
     msg: AnyMessage,
     hasClaims: boolean,
+    at: string,
   ): { verdict: "pass" | "not-applicable" } | { verdict: "fail"; reason: ReasonCode } {
     const body = msg.body as unknown as JsonObject;
     const basis = body.basis as JsonObject | undefined;
@@ -4322,7 +4357,7 @@ export class Admission {
         action: "use",
         target: "",
         purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
-        at: this.deps.now(),
+        at,
       });
       const unsupported =
         evaluated.reason === "unsupported-term" || evaluated.reason === "indeterminate-policy";

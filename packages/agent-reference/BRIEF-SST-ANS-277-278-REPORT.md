@@ -207,3 +207,19 @@ The outbound terms test fixture now supplies current provenance so that it reach
 - Node 24 compilation and generated-file copying passed. Both projects passed typecheck. Agent-reference lint reported 0 RDF-pipeline failures with the existing allowlist.
 - All 84 tests passed across the six targeted agent-reference files, including the oracle with SHA-verified aggregate recordings. The three precedence and claim files passed all 77 tests with `AWP_STORE_RDF=1`. The daemon passed all 65 trust-register tests.
 - Both trace comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines and manifest rows.
+
+## Fix round 8
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8) -->
+
+An unusable held winner reopens its dependents regardless of which check failed. Precedence follows the full chain and applies the configured order to the usable facts. The regression puts the lower and middle assessments in task A and the agreeing higher assessment in task B. Task A regains coverage through the lower assessment when the held middle assessment goes stale and its issuer is excluded. In the existing conflicting-value control, the live higher assessment takes over the lower assessment's hold until it too becomes unusable.
+
+Inbound admission uses one instant for terms, fitness, precedence and coverage. Freshly submitted and retained facts go through the same usability check. The runtime withholds unusable evidence even when a previous admission left the statement in memory. The clock regression reaches the terms cutoff during admission and checks that precedence uses the original request instant. Later requests cannot use the expired assessment for coverage or deliver it to the handler.
+
+### Verification
+
+- Both regressions reproduced against round 7.
+- Node 24 compilation, generated-file copying and typecheck passed. Lint reported 0 RDF-pipeline failures with the existing allowlist.
+- All 121 tests across the seven targeted files passed, including the oracle.
+- All 79 tests across the three precedence and claim files passed with `AWP_STORE_RDF=1`.
+- Both scenario comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines and manifest rows.

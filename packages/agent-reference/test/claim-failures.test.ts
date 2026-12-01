@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
@@ -1168,7 +1169,7 @@ it.each([
   f.setNow("2026-11-17T09:00:00Z");
   if (condition === "excluded") {
     expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
-    expect(f.memory.precedenceHolds["urn:test:low"]?.supersededBy).toBe(f.claim.id);
+    expect(f.memory.precedenceHolds["urn:test:low"]?.supersededBy).toBe("urn:test:high");
     ownList.push({ party: top, tasks: [], block: true });
   }
   expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
@@ -1254,6 +1255,52 @@ it.each([
   expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
   expect(f.memory.facts.get(lowId)?.source).toBe(lower);
   expect(f.memory.precedenceHolds[lowId]).toBeUndefined();
+});
+
+it("restores same-task coverage through a stale and excluded hold under a live cross-task winner", async () => {
+  const lower = "urn:test:lowest";
+  const higher = "urn:test:highest";
+  const lowerKey = await testKey(lower);
+  const higherKey = await testKey(higher);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(
+    ["assessment"],
+    true,
+    ownList,
+    undefined,
+    { id: lower, key: lowerKey, claim: "assessment" },
+    { id: higher, key: higherKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(lower, higher);
+  const precedence = f.gate.reliance?.rules[0]?.precedence;
+  if (!precedence) throw new Error("Missing precedence fixture");
+  Object.assign(precedence, {
+    sources: [higher, ISSUER, lower],
+    freshness: "source-first",
+  });
+  const taskA = f.gate.taskId;
+  const lowId = "urn:test:low";
+  const highId = "urn:test:high";
+  const low = await signClaim(lowerKey, { ...f.claim, id: lowId, issuer: lower });
+  const mid = await signClaim(f.key, { ...f.claim, value: "mid", asOf: "2026-10-15T09:00:00Z" });
+  const high = await signClaim(higherKey, { ...f.claim, id: highId, issuer: higher });
+
+  expect(await messageAdmission(f, [low])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [mid])).toMatchObject({ ok: true });
+  Object.assign(f.gate, { taskId: "urn:test:task-b" });
+  expect(await messageAdmission(f, [high])).toMatchObject({ ok: true });
+  expect(f.memory.precedenceHolds[lowId]?.supersededBy).toBe(f.claim.id);
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe(highId);
+
+  Object.assign(f.gate, { taskId: taskA });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: false, reason: "evidence-missing" });
+  f.setNow("2026-11-17T09:00:00Z");
+  ownList.push({ party: ISSUER, tasks: [], block: true });
+
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect([...f.memory.facts.keys()]).toEqual([highId, lowId]);
+  expect(f.memory.precedenceHolds[lowId]).toBeUndefined();
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe(highId);
 });
 
 it.each([

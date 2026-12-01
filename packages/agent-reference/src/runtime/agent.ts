@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
@@ -2595,6 +2596,8 @@ export class AgentRuntime {
     if (!result.ok) throw new Error(result.reason);
     const claim = assessed.claim;
     if (
+      !evidence ||
+      !admission.allowsEvidence(evidence) ||
       !claim ||
       claim.issuer !== message.from.onBehalfOf ||
       claim.subject !== message.from.onBehalfOf ||
@@ -7735,8 +7738,9 @@ export class AgentRuntime {
     );
     if (refused) return refused;
     let extensions: JsonObject | undefined;
+    const evidence = this.usableCarriedEvidence(msg.evidence ?? []);
     for (const h of this.handlers.values()) {
-      const ext = await h.describeFor?.(this.context(conv, msg), msg.evidence ?? []);
+      const ext = await h.describeFor?.(this.context(conv, msg), evidence);
       if (ext) extensions = { ...(extensions ?? {}), ...ext };
     }
     const description = this.description(extensions) as unknown as JsonObject;
@@ -8329,9 +8333,10 @@ export class AgentRuntime {
         conv.id,
       );
     }
-    this.recordItemTransfer(msg, conv, true);
+    const evidence = this.usableCarriedEvidence(msg.evidence ?? []);
+    this.recordItemTransfer({ ...msg, evidence }, conv, true);
     const task = this.options.gates?.taskId ?? conv.id;
-    if (msg.kind === "describe") this.trackDescribeEvidence(task, msg.evidence ?? []);
+    if (msg.kind === "describe") this.trackDescribeEvidence(task, evidence);
     if (msg.kind === "invoke")
       this.setDomain(
         `_standing-request:${conv.id}`,
@@ -8342,7 +8347,7 @@ export class AgentRuntime {
         },
         conv.id,
       );
-    for (const item of msg.evidence ?? []) {
+    for (const item of evidence) {
       if (item.role !== "credential") continue;
       try {
         const claim = unverifiedEvidenceClaim(item);
@@ -8360,7 +8365,7 @@ export class AgentRuntime {
         (fact) =>
           fact.statement?.contentDigest === part.digest &&
           this.gateMemory.context(task).some((i) => i.accepted && i.digest === fact.digest) &&
-          (msg.evidence ?? []).some((e) => {
+          evidence.some((e) => {
             try {
               return digestOf(unverifiedEvidenceClaim(e)) === fact.digest;
             } catch {
@@ -13560,8 +13565,13 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- helpers
 
+  private usableCarriedEvidence(items: readonly EvidenceItem[]): readonly EvidenceItem[] {
+    const admission = this.admission;
+    return admission ? items.filter((item) => admission.allowsEvidence(item)) : items;
+  }
+
   private coreEvidence(items: readonly EvidenceItem[]): EvidenceItem[] {
-    return items.filter((item) => {
+    return this.usableCarriedEvidence(items).filter((item) => {
       if (this.options.gates?.accessPod && isAccessPointer(item)) return false;
       if (!isClaimEvidence(item)) return true;
       try {
