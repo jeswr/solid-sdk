@@ -10,6 +10,8 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 
 import {
   accessRequests,
@@ -47,6 +49,7 @@ import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /**
  * The outbound gate. Every action and disclosure the core proposes is checked before anything
  * leaves: mandate, recipient, disclosure, data terms, limits and approval, evidence, in that
@@ -97,7 +100,7 @@ import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
-import type { Resolution } from "../trust/resolver.js";
+import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
@@ -464,7 +467,11 @@ export class OutboundGate {
     return false;
   }
 
-  rejectEffect(intent: ActionIntent, reason: string): readonly CheckVerdict[] {
+  rejectEffect(
+    intent: ActionIntent,
+    reason: string,
+    blocked?: Resolution,
+  ): readonly CheckVerdict[] {
     this.setAction(intent);
     const verdicts: CheckVerdict[] = [];
     this.verdict(
@@ -473,10 +480,42 @@ export class OutboundGate {
       "evidence",
       "fail",
       `The effect is stopped before execution: ${reason}.`,
-      { reason },
+      { reason, ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}) },
     );
     this.decide("stop", "Required effect evidence is unavailable or withdrawn.", reason);
     return verdicts;
+  }
+
+  private refuseUntrustedDeliberation(
+    verdicts: CheckVerdict[],
+    subject: string,
+    platform: Iri | undefined,
+    at: string,
+  ): boolean {
+    const resolver = this.deps.gate.resolver;
+    let blocked: Resolution | undefined;
+    let caption: string;
+    if (!isAuthorityIri(platform)) {
+      caption = "Term approval requires an absolute IRI for the deliberation platform.";
+    } else if (!resolver) {
+      caption =
+        "The agent cannot rely on the platform's approval because the own-list policy is unavailable.";
+    } else {
+      blocked = resolver.resolveBlock({
+        party: platform,
+        at,
+        question: `May the agent rely on ${this.name(platform)} for term approval?`,
+      });
+      if (!blocked) return false;
+      caption = "The agent cannot rely on the blocked deliberation platform for term approval.";
+    }
+    const reason = "source-not-authoritative";
+    this.verdict(verdicts, subject, "disclosure", "fail", caption, {
+      reason,
+      ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
+    });
+    this.decide("stop", caption, reason);
+    return true;
   }
 
   /** Profile key control and trust/representation remain separate checks. */
@@ -501,28 +540,25 @@ export class OutboundGate {
   }
 
   /** Independent record availability is an evidence precondition, never a core assertion. */
-  async ensureRecord(subject: string, { retryBeforeDecision = false } = {}): Promise<boolean> {
+  async ensureRecord(
+    subject: string,
+    { deferWaitDecision = false, retryBeforeDecision = false } = {},
+  ): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
+    const retry = async () => {
+      if (!mirror.recover) return false;
+      await mirror.recover();
+      return mirror.flush();
+    };
     if (retryBeforeDecision) {
-      // The authorisation and message are already in the record. An ask-more would close
-      // their audit correlation, so report a wait only if the release cannot proceed.
-      const flush = async () => {
-        try {
-          return await mirror.flush();
-        } catch {
-          return false;
-        }
-      };
-      if (await flush()) return true;
-      if (mirror.recover) {
-        try {
-          await mirror.recover();
-          if (await flush()) return true;
-        } catch {
-          // A recovery failure leaves the record unavailable.
-        }
+      // A failed relay flush can reject. Try recovery before reporting unavailability.
+      try {
+        if (await mirror.flush()) return true;
+      } catch {
+        // A rejected flush leaves the record unavailable until recovery succeeds.
       }
+      if (await retry().catch(() => false)) return true;
     } else if (await mirror.flush()) return true;
     this.verdict(
       [],
@@ -532,14 +568,24 @@ export class OutboundGate {
       "The independent record store is unavailable; the action waits.",
       { reason: "record-unavailable" },
     );
-    this.decide(
-      "ask-more",
-      "The action waits for the independent record store.",
-      "record-unavailable",
-    );
-    if (retryBeforeDecision || !mirror.recover) return false;
-    await mirror.recover();
-    return mirror.flush();
+    const wait = () =>
+      this.decide(
+        "ask-more",
+        "The action waits for the independent record store.",
+        "record-unavailable",
+      );
+    // At final publication a successful retry belongs to the current authorisation run.
+    if (retryBeforeDecision || !deferWaitDecision) {
+      wait();
+      return retryBeforeDecision ? false : retry();
+    }
+    let recovered = false;
+    try {
+      recovered = await retry();
+      return recovered;
+    } finally {
+      if (!recovered) wait();
+    }
   }
 
   private narrowerAnswer(
@@ -1586,6 +1632,7 @@ export class OutboundGate {
       scope.operation === ctx.negotiatedMeaning.operation &&
       scope.action === "distribute"
     ) {
+      const at = this.deps.now();
       const approved =
         negotiatedRequestMatches(
           this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
@@ -1595,8 +1642,17 @@ export class OutboundGate {
           scope.conversation,
           this.deps.identity.party,
           scope.recipient,
-          this.deps.now(),
+          at,
         );
+      if (
+        approved &&
+        this.refuseUntrustedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
+      )
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
+        };
       if (!approved && actionApprovalUnavailable)
         return stopForRequiredApproval(actionApprovalUnavailable);
       this.verdict(
@@ -2563,7 +2619,15 @@ export class OutboundGate {
     terms: ItemTerms | undefined,
     use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
   ): TermsVerdict {
-    return evaluateItemTerms(terms, {
+    return this.distributionTermsWithRecipient(terms, use).terms;
+  }
+
+  private distributionTermsWithRecipient(
+    terms: ItemTerms | undefined,
+    use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
+  ) {
+    let recipientBlock: Resolution | undefined;
+    const verdict = evaluateItemTerms(terms, {
       name: this.deps.gate.name,
       agent: this.deps.identity.actor,
       action: "distribute",
@@ -2572,30 +2636,43 @@ export class OutboundGate {
       ...(use.recipient ? { recipient: use.recipient } : {}),
       ...(use.retentionDays === undefined ? {} : { retentionDays: use.retentionDays }),
       at: this.deps.now(),
-      recipientAllowed: (label) => this.recipientAllows(use.recipient, label),
+      recipientAllowed: (role) => {
+        const resolution = this.recipientRole(use.recipient, role);
+        if (resolution?.outcome === "blocked") recipientBlock = resolution;
+        return resolution?.outcome === "accepted";
+      },
+    });
+    return { terms: verdict, recipientBlock };
+  }
+
+  private recipientRole(party: string | undefined, role: string): Resolution | undefined {
+    if (!party) return undefined;
+    return this.deps.gate.resolver?.resolveRecipient({
+      party,
+      task: role,
+      taskLabel: idWords(role, this.name),
+      registeredRole: true,
+      at: this.deps.now(),
     });
   }
 
   private recipientAllows(party: string | undefined, role: string): boolean {
-    return (
-      !!party &&
-      this.deps.gate.resolver?.resolveRecipient({
-        party,
-        task: role,
-        taskLabel: idWords(role, this.name),
-        registeredRole: true,
-        at: this.deps.now(),
-      }).outcome === "accepted"
-    );
+    return this.recipientRole(party, role)?.outcome === "accepted";
   }
 
-  private missingRecipientRole(terms: ItemTerms | undefined, recipient: Iri | undefined): boolean {
-    return (
-      (!!terms?.recipientMustBe && !this.recipientAllows(recipient, terms.recipientMustBe.task)) ||
-      !!terms?.inherited?.some(({ terms }) =>
-        this.missingRecipientRole(terms ?? undefined, recipient),
-      )
-    );
+  private missingRecipientRole(
+    terms: ItemTerms | undefined,
+    recipient: Iri | undefined,
+  ): { block?: Resolution } | undefined {
+    if (terms?.recipientMustBe) {
+      const resolution = this.recipientRole(recipient, terms.recipientMustBe.task);
+      if (resolution?.outcome !== "accepted")
+        return { block: resolution?.outcome === "blocked" ? resolution : undefined };
+    }
+    for (const inherited of terms?.inherited ?? []) {
+      const missing = this.missingRecipientRole(inherited.terms ?? undefined, recipient);
+      if (missing) return missing;
+    }
   }
 
   /** Data terms: do the terms on each item allow this use and this recipient? */
@@ -2800,6 +2877,7 @@ export class OutboundGate {
     const ruledItems = p.evidence.map((id) => {
       const fact = this.disclosedFact(intent, String(id));
       const terms: ItemTerms | undefined = fact?.terms;
+      let recipientBlock: Resolution | undefined;
       const t = evaluateItemTerms(terms, {
         name: this.deps.gate.name,
         agent: this.deps.identity.actor,
@@ -2811,23 +2889,30 @@ export class OutboundGate {
           ? { retentionDays: p.retentionDays }
           : {}),
         at: this.deps.now(),
-        recipientAllowed: (label) => this.recipientAllows(scope.recipient, label),
+        recipientAllowed: (role) => {
+          const resolution = this.recipientRole(scope.recipient, role);
+          if (resolution?.outcome === "blocked") recipientBlock = resolution;
+          return resolution?.outcome === "accepted";
+        },
       });
-      return { id: String(id), fact, terms, t };
+      return { id: String(id), fact, terms, t, recipientBlock };
     });
     const allRulesPermit = ruledItems.every(({ t }) => t.verdict === "pass");
     const accessPlan = access && allRulesPermit ? this.planAccess(intent, mandate) : undefined;
     if (access) this.checkedAccess.delete(subject);
 
-    for (const { id, fact, terms, t: rules } of ruledItems) {
+    for (const { id, fact, terms, t: rules, recipientBlock: blockedRole } of ruledItems) {
       const own = release ? this.principalUse(fact, scope, release.approved) : undefined;
       const t: PrincipalUseVerdict =
         own ?? (allRulesPermit ? this.modelTerms(rules, intent, id) : rules);
       let verdict = t.verdict;
       let text = t.text;
       let reason = t.reason;
+      let recipientBlock = blockedRole;
       if (verdict === "pass" && terms?.recipientMustBe && scope.recipient) {
-        if (!this.recipientAllows(scope.recipient, terms.recipientMustBe.task)) {
+        const resolution = this.recipientRole(scope.recipient, terms.recipientMustBe.task);
+        if (resolution?.outcome !== "accepted") {
+          if (resolution?.outcome === "blocked") recipientBlock = resolution;
           verdict = "fail";
           reason = "not-authorised";
           text = `Its terms allow sharing only with ${terms.recipientMustBe.label}; ${this.name(scope.recipient)} is not shown to be one.`;
@@ -2858,6 +2943,12 @@ export class OutboundGate {
         }
         blocked ??= reason ?? "indeterminate-policy";
       }
+      const { resolution, linkedInputs: trustInputs } = recipientBlock
+        ? resolutionTrace(recipientBlock, this.deps.gate)
+        : {};
+      if (resolution)
+        text = "The principal blocked the authority for the recipient's registration.";
+      const { linkedInputs: termsInputs } = termsLinks(this.deps.gate.sink?.linked, terms);
       this.verdict(
         verdicts,
         subject,
@@ -2866,7 +2957,10 @@ export class OutboundGate {
         `${fact?.label ?? "An item"}: ${lower(text)}`,
         {
           ...(reason ? { reason } : {}),
-          ...termsLinks(this.deps.gate.sink?.linked, terms),
+          ...(resolution ? { resolution } : {}),
+          ...(termsInputs || trustInputs
+            ? { linkedInputs: [...(termsInputs ?? []), ...(trustInputs ?? [])] }
+            : {}),
           rule: {
             id: terms?.policy?.id ?? "default-terms",
             text: terms
@@ -3128,6 +3222,7 @@ export class OutboundGate {
       envelope.messageKind === "accept" &&
       opts.operation === this.deps.gate.negotiatedMeaning.operation
     ) {
+      const at = this.deps.now();
       const approved =
         negotiatedRequestMatches(
           this.deps.offerTerms(String(body.termsDigest ?? "")),
@@ -3137,8 +3232,18 @@ export class OutboundGate {
           envelope.conversationId,
           this.deps.identity.party,
           intent.recipient,
-          this.deps.now(),
+          at,
         );
+      if (
+        approved &&
+        this.refuseUntrustedDeliberation(
+          verdicts,
+          digest,
+          this.deps.gate.negotiatedMeaning.platform,
+          at,
+        )
+      )
+        return finish("stop", "source-not-authoritative");
       this.verdict(
         verdicts,
         digest,
@@ -3632,24 +3737,22 @@ export class OutboundGate {
         this.deps.gate.taskId ?? envelope.conversationId,
       )) {
         if (!payload.claims.includes(item.claimType)) continue;
-        const terms = evaluateItemTerms(item.terms, {
-          name: this.deps.gate.name,
-          agent: this.deps.identity.actor,
-          action: "distribute",
+        const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
           target: item.id,
           purpose,
           recipient: intent.recipient,
-          ...(retentionDays === undefined ? {} : { retentionDays }),
-          at: this.deps.now(),
-          recipientAllowed: (label) => this.recipientAllows(intent.recipient, label),
+          retentionDays,
         });
         this.verdict(
           verdicts,
           digest,
           "data-terms",
           terms.verdict,
-          `${item.label}: ${terms.text}`,
-          { reason: terms.reason },
+          `${item.label}: ${recipientBlock ? "The principal blocked the authority for the recipient's registration." : terms.text}`,
+          {
+            reason: terms.reason,
+            ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),
+          },
         );
         if (terms.verdict !== "pass") {
           this.decide(
@@ -3700,16 +3803,26 @@ export class OutboundGate {
     if (free.length > 0) {
       // Every item is assessed separately, including items about someone other than our principal.
       for (const item of context) {
-        if (this.missingRecipientRole(item.terms, intent.recipient)) {
+        const missing = this.missingRecipientRole(item.terms, intent.recipient);
+        if (missing) {
+          const { block } = missing;
           this.verdict(
             verdicts,
             digest,
             "data-terms",
             "fail",
-            `${item.label}: the recipient lacks the registration its terms require.`,
-            { reason: "not-authorised" },
+            block
+              ? `${item.label}: the principal blocked the authority for the recipient's registration.`
+              : `${item.label}: the recipient lacks the registration its terms require.`,
+            { reason: "not-authorised", ...(block ? resolutionTrace(block, this.deps.gate) : {}) },
           );
-          this.decide("stop", "The required recipient registration is missing.", "not-authorised");
+          this.decide(
+            "stop",
+            block
+              ? "The recipient registration authority is blocked."
+              : "The required recipient registration is missing.",
+            "not-authorised",
+          );
           return finish("stop", "not-authorised");
         }
         const minimal = !!needed?.includes(item.claimType);
@@ -3974,16 +4087,28 @@ export class OutboundGate {
         approved &&
         repetitions.some((itemText) => itemText.length >= 4) &&
         explicitlyProhibits(item.terms, item.id);
-      if (repetitions.length && this.missingRecipientRole(item.terms, scope.recipient)) {
+      const missing = repetitions.length
+        ? this.missingRecipientRole(item.terms, scope.recipient)
+        : undefined;
+      if (missing) {
+        const { block } = missing;
         this.verdict(
           verdicts,
           subject,
           "data-terms",
           "fail",
-          `The email repeats ${item.label}'s value and the recipient lacks the registration its terms require.`,
-          { reason: "not-authorised" },
+          block
+            ? `The email repeats ${item.label}'s value and the principal blocked the authority for the recipient's registration.`
+            : `The email repeats ${item.label}'s value and the recipient lacks the registration its terms require.`,
+          { reason: "not-authorised", ...(block ? resolutionTrace(block, this.deps.gate) : {}) },
         );
-        this.decide("stop", "The required recipient registration is missing.", "not-authorised");
+        this.decide(
+          "stop",
+          block
+            ? "The recipient registration authority is blocked."
+            : "The required recipient registration is missing.",
+          "not-authorised",
+        );
         return verdicts;
       }
       if (prohibited) {

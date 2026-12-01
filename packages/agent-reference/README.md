@@ -162,6 +162,12 @@ The mortgage reference entry points load the data engine; their complete maintai
 outlines are unchanged. Public mortgage operation handlers remain available and supply
 the closed checked implementations installed by the scenarios.
 
+If an opening proposal or invocation needs approval again during `submitApproval()`,
+the result has disposition `pending-approval` and carries the current `pendingApproval`.
+Its `actionDigest` still identifies the exact action. A host can enable
+`retainApprovalPrompts` to store the question with the pending action and its scope.
+`runtime.approvalPrompt(digest)` returns the question only for the current saved hold.
+
 Free text is detected recursively through the vocabulary's types and closed values.
 Unknown strings remain text, wherever they occur. Vocabulary paths use `*` for one
 member or index and `~1` for a literal dot in a key. Optional `claimType` labels
@@ -318,10 +324,24 @@ Each executable main path passes confinement and has a configuration-only failur
 | Configuration | Execution | Failure |
 |---|---|---|
 | `transport-solid-inbox` | Receiver-description discovery, authenticated POST, receiver listing and read of the original signed bytes. | Changed stored signature: `integrity` / `bad-signature`. |
-| `accountability-pod-mirror` | Sam's signed ledger entries reach independent, principal-controlled storage before release. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
+| `accountability-pod-mirror` | Sam's signed release evidence reaches independent, principal-controlled storage before outbox publication. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
 | `identity-webid` | Safely fetched Controlled Identifier Multikey profiles, bound to independently signed register thumbprints and key lifetimes. | Changed profile key: `integrity` / `sender-key-mismatch`. |
 | `data-access-by-reference-solid` | Sam grants Read on the balance statement and releases a signed pointer. The lender admits the delivery, then reads and checks the statement. | Folder grant: `disclosure` / `excessive-scope`. Read after withdrawal: `source` / `not-authorised`. |
 | `usage-control-solid-access-control` | Builds on reference access. The signed evidence terms and agreement govern the translated WAC grant, which records its permission provenance. | Write mode in the translation: `data-terms` / `prohibited`. |
+
+Hosts can read `runtime.hasRecordMirror` to check whether a mirror is configured.
+For a non-pointer release with a mirror, the gate flushes `message-release-intended`
+and other staged evidence before inserting the outbox entry and recording `message-out`.
+The runtime removes the queued entry if the release decision fails to record. The
+ledger can retain attempt evidence, including a `message-out` row from a failed
+decision. Once `go` is recorded, the outbox entry and response link survive a
+presentation error. The error still reaches the caller.
+Recovery during the final flush keeps the same gate run open for mandate audit.
+The audit counts `go` as the release decision and reports releases with no action
+or ambiguous message evidence as unjudged. This includes releases with another
+authorisation recorded between `message-out` and `go`.
+If recovery fails, the gate closes the run with `ask-more` and withholds the message.
+The local release record reaches the mirror on a subsequent flush.
 
 The shared storage is a fictional provider with its own signing key, WAC on each supported
 HTTP operation, guarded in-process fetches and an operator-visible read log. Its request
@@ -459,6 +479,12 @@ The runtime batches inbound rate-limit refusals for the next checkpoint or norma
 The refusal list keeps the latest 64 entries, each with a timestamp and a wire digest
 when available. The batch also records the total and how many entries were dropped.
 
+When `AgentRuntime.create` opens a file ledger with an uncommitted suffix, it leaves
+the file intact for inspection. A writer can call `runtime.recoverRecord()` at startup
+to verify the saved prefix and durably remove the suffix. The first record write
+performs the same recovery automatically. Recovery throws if the saved prefix fails
+verification. Deferred startup records are appended on the first record write.
+
 `FileLedger` writes new segments as N-Quads. Each entry occupies a named graph
 identified by its existing chain hash. The hash still seals canonical JSON.
 Existing JSONL segments are read as JSONL, including appends to an existing
@@ -466,7 +492,16 @@ current segment until its normal rotation. The configured file name can keep
 its `.jsonl` suffix. Use `readLedgerSegment(path)` for one file or
 `FileLedger.entries()` for the retained ledger. The `segmentFormat: "jsonl"`
 constructor option creates legacy segments for compatibility tests and hosts
-holding a rollout.
+holding a rollout. By default, opening or reading a ledger rejects an incomplete
+append. A writer with a separately saved checkpoint can open
+`new FileLedger(path, { allowIncompleteTail: true })` to read through the last
+complete entry of the active segment. Appends are blocked until recovery verifies
+the saved checkpoint and removes the tail. This covers N-Quads blocks interrupted
+at a quad newline before the final hash line. Malformed complete rows and
+incomplete archived segments still fail parsing. A terminated quad with the
+entry's own hash and a damaged terminator is corruption. Use
+`FileLedger.entries({ allowIncompleteTail: false })` to require a complete active
+segment when reading an instance opened for recovery.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned

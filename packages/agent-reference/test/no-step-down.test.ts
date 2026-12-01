@@ -101,7 +101,7 @@ async function fixture(allowDecision = true) {
   const make = async (
     accepted = [entry, CONFIG_ED25519, CONFIG_TRANSPORT_EMAIL],
     store: StateStore = f.store,
-    extra: Partial<Pick<AgentRuntimeOptions, "limits" | "ledger">> = {},
+    extra: Partial<Pick<AgentRuntimeOptions, "limits" | "ledger" | "retainApprovalPrompts">> = {},
     gates: AgentRuntimeOptions["gates"] = {},
     unboundKid?: string,
   ) =>
@@ -1278,7 +1278,8 @@ it.each([
   "deny",
 ] as const)("holds a new weaker conversation until the principal says %s", async (decision) => {
   const f = await fixture();
-  let runtime = await f.make();
+  const open = () => f.make(undefined, f.store, { retainApprovalPrompts: true });
+  let runtime = await open();
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
   const weak = f.invoke(2, entry);
   const held = await f.send(runtime, weak);
@@ -1294,8 +1295,11 @@ it.each([
     layers: expect.arrayContaining([expect.objectContaining({ layer: "identity" })]),
   });
   expect(JSON.stringify(request)).not.toContain("private fixture content");
+  const prompt = runtime.approvalPrompt(request.actionDigest);
+  expect(prompt).toContain(`Allow ${sender.party} to use ${entry} after ${CONFIG_ED25519}?`);
   runtime.close();
-  runtime = await f.make();
+  runtime = await open();
+  expect(runtime.approvalPrompt(request.actionDigest)).toBe(prompt);
   const result = await runtime.submitApproval(
     await f.cast.approval(principal.name, request.actionDigest, weak.conversation, decision),
   );

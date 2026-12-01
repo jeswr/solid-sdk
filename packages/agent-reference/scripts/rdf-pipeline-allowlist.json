@@ -71,13 +71,6 @@
   },
   {
     "file": "src/derive/verification.ts",
-    "function": "proofPolicy",
-    "rule": "json-signature",
-    "count": 1,
-    "reason": "Opaque/joint evidence verification still consumes the legacy signed statement and native backend records. The graph-native proof/session/assurance models are unfinished; verifier decisions remain oracle-stable."
-  },
-  {
-    "file": "src/derive/verification.ts",
     "function": "verifyOpaqueDerivation",
     "rule": "json-signature",
     "count": 4,

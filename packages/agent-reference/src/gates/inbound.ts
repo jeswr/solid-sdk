@@ -14,6 +14,10 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 
 import {
   type AccessPointer,
@@ -30,7 +34,7 @@ import { readCarried } from "../settlement/carried.js";
 // AUTHORED-BY Codex GPT-6
 
 import { digestBytes as credentialDigest } from "../core/canonical.js";
-import { mapCodeClaim } from "../mechanisms/code-mapping.js";
+import { mapCodeClaim, type PublisherBlockCheck } from "../mechanisms/code-mapping.js";
 import { isClaimEvidence, verifySelectivePresentation } from "../mechanisms/selective.js";
 import { copyData } from "../model/copy.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -137,7 +141,7 @@ import { BASELINE } from "../suites/baseline.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
-import type { Resolution } from "../trust/resolver.js";
+import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
@@ -1367,7 +1371,9 @@ export class InboundGate {
   async pointerAtDelivery(
     item: EvidenceItem,
     msg: AnyMessage,
-  ): Promise<{ pointer: AccessPointer; claim: Claim } | { reason: ReasonCode }> {
+  ): Promise<
+    { pointer: AccessPointer; claim: Claim } | { reason: ReasonCode; resolution?: Resolution }
+  > {
     const at = this.deps.now();
     const checked = await verifyAccessPointer(item.value, {
       trust: this.deps.trust,
@@ -1416,8 +1422,10 @@ export class InboundGate {
       subject: p.owner,
       at,
     };
-    const accepted =
-      this.deps.gate.resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
+    const resolution = this.deps.gate.resolver?.resolveSource(lookup);
+    if (resolution?.outcome === "blocked")
+      return { reason: "source-not-authoritative", resolution };
+    const accepted = resolution ?? this.deps.trust.assessSource(lookup);
     const sources = this.deps.gate.claimSources?.[p.item.claimType];
     if (accepted.outcome !== "accepted" || (sources && !sources.includes(p.item.issuer)))
       return { reason: "evidence-invalid" };
@@ -1460,6 +1468,8 @@ export class InboundGate {
     verdict: Verdict;
     reason?: string;
     claim?: Claim;
+    signerParty?: Iri;
+    indexReceiptFailed?: true;
     verifiedCondition?: false;
     methodOverride?: string;
     resolution?: Resolution;
@@ -1608,7 +1618,12 @@ export class InboundGate {
       s.derivation &&
       ((s.derivation as JsonObject).assurance === "recomputed" || opaqueDerivation(s as JsonObject))
     )
-      return { verdict: "pass", reason: "source-accepted", claim: s };
+      return {
+        verdict: "pass",
+        reason: "source-accepted",
+        claim: s,
+        signerParty: check.signer.role === "actor" ? check.signer.party : undefined,
+      };
     const about = sourceSubject ?? (subjectOf ? subjectOf(s) : subject);
     const input = {
       evaluator: this.deps.identity.actor,
@@ -1627,6 +1642,21 @@ export class InboundGate {
         claim: s,
         ...(resolution ? { resolution } : {}),
       };
+    const signerParty = check.signer.role === "actor" ? check.signer.party : undefined;
+    if (
+      outcome === "accepted" &&
+      signerParty &&
+      metadata.method === "derived" &&
+      (s.derivation as JsonObject | undefined)?.assurance === "attested"
+    ) {
+      const block = this.deps.gate.resolver?.resolveBlock({
+        party: signerParty,
+        at,
+        question: `May the receiver rely on ${this.name(signerParty)} to attest this derived statement?`,
+      });
+      if (block)
+        return { verdict: "fail", reason: "source-not-authoritative", claim: s, resolution: block };
+    }
     const verdict: Verdict =
       outcome === "accepted" ? "pass" : outcome === "unresolved" ? "indeterminate" : "fail";
     const reason =
@@ -1950,23 +1980,49 @@ export class InboundGate {
     return result;
   }
 
-  private acceptsDerivationSource(
-    issuer: string,
-    claimType: string,
-    subject: string | undefined,
-  ): boolean {
-    const lookup = {
-      evaluator: this.deps.identity.actor,
-      source: issuer,
-      claimType,
-      subject,
-      at: this.deps.now(),
+  private derivationSourceCheck() {
+    const recordedBlocks = new Set<string>();
+    return (issuer: string, claimType: string, subject: string | undefined): boolean => {
+      const lookup = {
+        evaluator: this.deps.identity.actor,
+        source: issuer,
+        claimType,
+        subject,
+        at: this.deps.now(),
+      };
+      const resolution = this.deps.gate.resolver?.resolveSource(lookup);
+      const key = JSON.stringify([issuer, claimType, subject]);
+      if (resolution?.outcome === "blocked" && !recordedBlocks.has(key)) {
+        recordedBlocks.add(key);
+        this.verdictEvent(
+          "source",
+          "fail",
+          "The receiver cannot rely on this proof input's source.",
+          {
+            reason: "source-not-authoritative",
+            ...resolutionTrace(resolution, this.deps.gate),
+          },
+        );
+      }
+      const assessed = resolution ?? this.deps.trust.assessSource(lookup);
+      const permitted = this.deps.gate.claimSources?.[claimType];
+      return assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
     };
-    const assessed =
-      this.deps.gate.resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
-    const permitted = this.deps.gate.claimSources?.[claimType];
-    return assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
   }
+
+  private readonly mappingPublisherBlock: PublisherBlockCheck = (lookup) => {
+    const { assessment, resolution } = assessSourceAuthority(
+      { ...lookup, at: this.deps.now() },
+      this.deps.trust,
+      this.deps.gate.resolver,
+    );
+    if (!resolution) return undefined;
+    this.verdictEvent("source", "fail", "The receiver cannot rely on this mapping publisher.", {
+      reason: "source-not-authoritative",
+      ...resolutionTrace(resolution, this.deps.gate),
+    });
+    return assessment;
+  };
 
   async claimChecks(
     item: EvidenceItem,
@@ -2000,6 +2056,7 @@ export class InboundGate {
       this.deps.gate.trustedIndex &&
       need.carriedBy === this.deps.gate.trustedIndex.source
     ) {
+      let indexBlock: Resolution | undefined;
       const ok = await checkIndexReceipt(
         item,
         need.messageEvidence ?? [],
@@ -2008,9 +2065,24 @@ export class InboundGate {
         this.deps.now(),
         this.deps.identity.actor,
         (entry) => this.deps.record(entry),
+        (lookup) => {
+          const { assessment, resolution } = assessSourceAuthority(
+            lookup,
+            this.deps.trust,
+            this.deps.gate.resolver,
+          );
+          indexBlock = resolution;
+          return assessment;
+        },
       );
       if (!ok) {
-        r = { ...r, verdict: "fail", reason: "evidence-invalid" };
+        r = {
+          verdict: "fail",
+          reason: indexBlock ? "source-not-authoritative" : "evidence-invalid",
+          indexReceiptFailed: true,
+          claim: r.claim,
+          resolution: indexBlock,
+        };
         cache.set(item.value, r);
       }
     }
@@ -2106,7 +2178,7 @@ export class InboundGate {
                         tokens,
                         need.authenticatedSender,
                       ),
-                    (issuer, kind, subject) => this.acceptsDerivationSource(issuer, kind, subject),
+                    this.derivationSourceCheck(),
                     need.purpose ?? "",
                     this.deps.now(),
                     (step) =>
@@ -2161,49 +2233,37 @@ export class InboundGate {
       }
     }
     if (phase === "source" && r.verdict === "pass" && c?.derivation && opaque) {
-      const proof = (c.derivation as JsonObject).proof as JsonObject | undefined;
-      if (
-        proof?.method === "sparq-zk-result/5" &&
-        this.deps.gate.proofSystems?.get("sparq-zk-result/5")?.kind === "real"
-      ) {
-        const request = this.deps.gate.derivedRequests?.[String(proof.nonce)];
-        const checked = admittedResultPolicy(
-          this.deps.memory,
-          request?.policy,
-          this.deps.gate.proofIssuerKeys ?? [],
-          {
-            agent: this.deps.identity.actor,
-            purpose: need.purpose,
-            at: this.deps.now(),
-            reliance: this.deps.gate.reliance,
-          },
-        );
-        if (!checked.ok) {
-          this.verdictEvent("source", "fail", checked.detail, {
-            reason: checked.reason,
-            rule: {
-              id: "DER-key-binding",
-              text: "Admit each identity-signed result key statement and status snapshot before using its native policy.",
-            },
-          });
-          cache.set(item.value, { ...r, verdict: "fail", reason: checked.reason });
-          this.failedClaim(c, checked.reason, need.taskId ?? need.task);
-          return false;
-        }
-      }
+      const acceptsSource = this.derivationSourceCheck();
       const result = await verifyOpaqueDerivation({
         statement: c as JsonObject,
+        signerParty: r.signerParty,
         gate: this.deps.gate,
         purpose: need.purpose ?? "",
         at: this.deps.now(),
+        now: this.deps.now,
+        evaluator: this.deps.identity.actor,
         receiver: this.deps.identity.party ?? this.deps.identity.actor,
-        acceptsSource: (issuer, kind) =>
-          this.acceptsDerivationSource(issuer, kind, c?.subject ?? subject),
+        acceptsSource: (issuer, kind) => acceptsSource(issuer, kind, c?.subject ?? subject),
+        checkResultMetadata: (policy, presentation, publisherPins) =>
+          admittedResultPolicy(
+            this.deps.memory,
+            policy,
+            presentation,
+            publisherPins,
+            this.deps.gate.proofIssuerKeys ?? [],
+            {
+              agent: this.deps.identity.actor,
+              purpose: need.purpose,
+              at: this.deps.now(),
+              reliance: this.deps.gate.reliance,
+            },
+          ),
         verifyAttestations: this.checkInputAttestations.bind(this),
         event: (event) =>
           this.verdictEvent("source", event.ok ? "pass" : "fail", event.text, {
             reason: event.reason,
             rule: { id: event.clause, text: event.text },
+            ...(event.resolution ? resolutionTrace(event.resolution, this.deps.gate) : {}),
           }),
       });
       if (!result.ok) {
@@ -2308,11 +2368,15 @@ export class InboundGate {
         r.verdict,
         r.rule?.id === "DA-13" && r.verdict === "fail"
           ? "The signed query answer does not match the reader’s presented grant."
-          : r.reason === "evidence-invalid"
-            ? `${label} does not verify against its issuer's pinned key.`
-            : r.verdict === "pass"
-              ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
-              : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
+          : r.indexReceiptFailed
+            ? r.resolution
+              ? "The receiver cannot rely on the blocked index."
+              : "The index receipt does not establish the lender statement's inclusion in an accepted index history."
+            : r.reason === "evidence-invalid"
+              ? `${label} does not verify against its issuer's pinned key.`
+              : r.verdict === "pass"
+                ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
+                : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
         {
           ...(r.reason ? { reason: r.reason } : {}),
           ...(r.rule ? { rule: r.rule } : {}),
@@ -2422,6 +2486,7 @@ export class InboundGate {
     ) {
       const interpretation = await interpretEmployment(c, {
         ...this.deps.gate.registryMeaning,
+        publisherBlock: this.mappingPublisherBlock,
         seenVersions: this.mappingVersions,
         trust: this.deps.trust,
         at,
@@ -2605,6 +2670,7 @@ export class InboundGate {
     ) {
       const result = await mapCodeClaim(c as JsonObject, {
         ...this.deps.gate.codeMappings,
+        publisherBlock: this.mappingPublisherBlock,
         attestedDerivers: this.deps.gate.attestedDerivers,
         purpose: need.purpose ?? "",
         trust: this.deps.trust,
@@ -3387,8 +3453,14 @@ export class Admission {
           [...this.pointers.values()].some((p) => p.item.id === result.pointer.item.id)
         ) {
           const reason = "reason" in result ? result.reason : "evidence-invalid";
-          const detail = "The signed pod reference did not meet the receiver’s conditions.";
-          this.gate.verdictEvent("source", "fail", detail, { reason });
+          const resolution = "reason" in result ? result.resolution : undefined;
+          const detail = resolution
+            ? "The receiver cannot rely on the blocked source named by the signed pod reference."
+            : "The signed pod reference did not meet the receiver’s conditions.";
+          this.gate.verdictEvent("source", "fail", detail, {
+            reason,
+            ...(resolution ? resolutionTrace(resolution, this.deps.gate) : {}),
+          });
           this.sourceFailure = { reason, detail };
           return;
         }
