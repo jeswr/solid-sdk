@@ -76,8 +76,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:46a04dcbbfba2460f8be1f46db57f8c96217561dc1530a16948fae85a0174672"
   },
   "standIns": [
     {
@@ -353,7 +354,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:40df87edf33bef9a89552dff21979c264d553d56ff9a1b708950024a295094d7"
+        "sha-256:3ed15836b3faa269e18a8dafccd9badeca93ce9adabf0262c848e880bbfef382"
       ]
     },
     {
@@ -808,7 +809,7 @@
         }
       ],
       "linked": [
-        "sha-256:3d6097bd5517c8b2d882a263d6facd13bd666365b610862c9448a8ddf24c00a2"
+        "sha-256:20aaf93aeb8abdbd208f62baec694a55b8ddb5d0dcb3c82b90bf473931225ebc"
       ]
     }
   ],

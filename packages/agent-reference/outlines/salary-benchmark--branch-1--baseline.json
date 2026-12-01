@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "schema": "agent-outline/0.1",
   "entries": [
     {
@@ -350,6 +350,14 @@
       "agent": "contributor-1-agent",
       "part": "inbound-gate",
       "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "contributor-1-agent",
+      "part": "inbound-gate",
+      "kind": "check",
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid"
@@ -476,6 +484,14 @@
       "agent": "contributor-2-agent",
       "part": "inbound-gate",
       "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "contributor-2-agent",
+      "part": "inbound-gate",
+      "kind": "check",
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid"
@@ -581,6 +597,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "computer-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "computer-agent",
@@ -640,6 +664,14 @@
       "agent": "computer-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "computer-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -903,6 +935,14 @@
       "check": "disclosure",
       "verdict": "pass",
       "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "contributor-1-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
     },
     {
       "agent": "contributor-1-agent",
@@ -926,6 +966,14 @@
       "check": "disclosure",
       "verdict": "pass",
       "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "contributor-2-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
     },
     {
       "agent": "contributor-2-agent",

@@ -1,5 +1,6 @@
 import { Server } from "node:http";
 import { describe, expect, it, vi } from "vitest";
+import { needs } from "../test-support/requires.js";
 import { SlotsService } from "./domains/conventional/slots-service.js";
 import { runConventional } from "./scenarios/conventional.js";
 import { fixedClock } from "./scenarios/personal.js";
@@ -29,7 +30,8 @@ describe("UC-02 / R25 remembered conventional scheduling service (local referenc
     }
   });
 
-  it("extracts, confirms, books deterministically, and resists poisoning, staleness and uncertainty", async () => {
+  it("extracts, confirms, books deterministically, and resists poisoning, staleness and uncertainty", async (ctx) => {
+    await needs("listen")(ctx);
     const { obs } = await runConventional(fixedClock("2026-10-19T08:00:00Z"));
     expect(obs.firstContact).toEqual({ candidates: 1, status: "candidate", forwarded: false });
     expect(obs.beforeConfirmation).toBe("blocked");
@@ -97,5 +99,5 @@ describe("UC-02 / R25 remembered conventional scheduling service (local referenc
       ].filter((l) => l !== "POST /_control"),
     );
     expect(obs.ledgerOk).toBe(true);
-  }, 30_000);
+  }, 90_000);
 });

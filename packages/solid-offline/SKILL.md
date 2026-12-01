@@ -1,6 +1,6 @@
 ---
 name: solid-offline
-description: Use when implementing or changing the solid-offline service-worker cache, proactive warmer, StorageClient reads, pod-notifications invalidation, app-shell precache, WebID-scoped storage, logout purge, status surface, or React offline hooks.
+description: Use when implementing or changing the solid-offline service-worker cache, proactive warmer, StorageClient reads, pod-notifications invalidation, app-shell precache, WebID-scoped storage, logout purge, status surface, React offline hooks, or durable compound intent journals.
 ---
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
@@ -136,7 +136,10 @@ Run the package and full workspace gates. For an intentional public API change, 
 
 Import `createOutbox`, `withOutbox` and the `Outbox`, `OutboxItem`, `ConflictRecord`,
 `QueueingStorageClient` types from `@jeswr/solid-offline/outbox`. Construct one outbox per
-active WebID, optionally injecting `idb` and `now`. Await `outbox.ready` before reading the
+active WebID, optionally injecting `idb` and `now`. An application that must not share the
+default queue passes `namespace` (`/^[a-z][a-z0-9.-]{0,63}$/`, else `TypeError` before storage
+opens): it gets its own database, BroadcastChannel and replay lock for that WebID, and its
+replay/retry/purge never touch other queues' records. Await `outbox.ready` before reading the
 initial synchronous `pending()` and `conflicts()` snapshots. Queue bodies live only in the
 separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously returns a copy.
 
@@ -212,6 +215,12 @@ separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously re
   URL while other URLs proceed. Other failures become failed items with readable errors.
   `retry(id?)` uses the decorated client or latest replay client. Per-item progress is only
   `(0, size)` and successful `(size, size)`; streaming progress is deferred.
+- `enqueue` accepts `initialStatus: 'waiting' | 'failed'` (default waiting; other values throw
+  `TypeError` before storing). A failed intent is skipped by replay until `retry(id)`.
+  `discard(id)` takes an item ID (a conflict ID matches nothing) and deletes the intent in any
+  status, clearing a conflict from `conflicts()`. It skips the replay lock, so an in-flight
+  replay, retry or mine/both request elsewhere may still complete; status saves skip records
+  that no longer exist, so a late failure never resurrects it and a late success is a no-op.
 - `resolve(id, 'mine')` must freshly HEAD and use its ETag (never wildcard when absent).
   `theirs` drops local state; `both` creates binary `-conflict-<ms>` or RDF ` (copy)` siblings
   before the extension. Failed resolution retains local bytes. Keep-both rejects deletes.
@@ -235,3 +244,30 @@ Test outbox behavior over fake-indexeddb and fake StorageClients with no network
 ordering, durable failures/conflicts, resolution validators and create-only copy headers,
 progress, per-WebID isolation, cross-tab refresh, opt-in behavior and logout races. Update the
 API report after rebuilding both new entry points.
+
+## Durable compound intent journals
+
+Use `DurableJournal`, `browserIntentStorage`, `withJournalLock` and `IntentStorage` from
+`@jeswr/solid-offline/journal` for application-owned multi-document recovery. Keep domain
+codecs, pod-scope checks, conditional writes, replay and compensation in the application.
+The journal entry has no React, worker or authenticated transport dependency.
+
+- Supply an unambiguous prefix containing the encoded active account and normalized pod or
+  collection URL. Decode and validate the version and both identities inside each record too.
+  IDs form per-operation keys; `startedAt` determines replay order. Revive only known date fields.
+- Checkpoint with `put` before each pod write. `put` returns true for durable persistence and
+  false for memory fallback. Remove records only after confirmed completion or compensation.
+  Never persist credentials. Read-cache logout cleanup does not retire compound intents.
+- Preserve shared fallback state across provider remounts. Synchronize observed deletions,
+  including null reads and deletions learned after a quota failure. Do not reload a stale
+  persistent checkpoint over dirty memory or discard a never-persisted record merely because
+  storage lacks it. Corrupt observed records must fail decoding rather than revive older data.
+- Storage failure warns once per prefix. Unreadable storage leaves only the last observed
+  snapshot; reload durability is unavailable. Inject a lazy `() => IntentStorage` for tests.
+- Wrap foreground and recovery work in `journal.lock`. `withJournalLock(key, work)` also
+  coordinates a legacy handoff across pod namespaces. Copy all valid records durably before
+  removing the old source; stop migration/replay if put returns false. Use stable imported IDs
+  and retain newer checkpoints on retry. Preserve unrelated pods and reject mixed-scope records.
+- Test external deletion followed by storage failure, partial observations, quota failures,
+  dirty checkpoints, corrupt records, remounts and concurrency. The journal file must retain
+  100% statement, branch, function and line coverage. Rebuild and regenerate the API report.

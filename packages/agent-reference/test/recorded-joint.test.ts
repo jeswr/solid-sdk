@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -9,11 +11,11 @@ import { expect, it, vi } from "vitest";
 // @ts-expect-error Standalone Node installer is deliberately JavaScript.
 import { install } from "../scripts/install-sparq.mjs";
 // @ts-expect-error Standalone artifact writer is deliberately JavaScript.
-import { jointPaths, recordedJoint } from "../scripts/recorded-joint.mjs";
+import { jointPaths, recordedJoint, shouldRecordJoint } from "../scripts/recorded-joint.mjs";
 import { availableAdapters } from "../src/derive/adapters/index.js";
 
 const root = join(import.meta.dirname, "..");
-it("keeps all six hash-checked recorded traces and runs rows when the package is absent", async () => {
+it("keeps all ten hash-checked recorded traces and runs rows when the package is absent", async () => {
   const manifest = JSON.parse(readFileSync(join(root, "scenario-runs.json"), "utf8"));
   const before = readFileSync(join(root, "scenario-runs.json"));
   vi.stubEnv("ANSWERABLE_SPARQ_AGGREGATE", join(tmpdir(), "absent-sparq-brief23-package"));
@@ -30,7 +32,7 @@ it("keeps all six hash-checked recorded traces and runs rows when the package is
       expect(readFileSync(join(root, "traces", row.trace)).equals(bytes)).toBe(true);
       retained++;
     }
-    expect(retained).toBe(6);
+    expect(retained).toBe(10);
     expect(readFileSync(join(root, "scenario-runs.json")).equals(before)).toBe(true);
   } finally {
     vi.unstubAllEnvs();
@@ -78,4 +80,22 @@ it("rejects an incorrect tarball hash before creating or changing an installatio
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it("only replaces an existing joint recording when explicitly re-recording the targeted scenario", () => {
+  const options = {
+    record: true,
+    selected: "cohort-count",
+    scenario: "cohort-count",
+    hasTrace: true,
+    hasRecording: true,
+  };
+  expect(shouldRecordJoint(options)).toBe(false);
+  expect(shouldRecordJoint({ ...options, rerecord: true })).toBe(true);
+  expect(shouldRecordJoint({ ...options, rerecord: true, selected: undefined })).toBe(false);
+  expect(shouldRecordJoint({ ...options, rerecord: true, record: false })).toBe(false);
+  expect(shouldRecordJoint({ ...options, rerecord: true, selected: "salary-benchmark" })).toBe(
+    false,
+  );
+  expect(shouldRecordJoint({ ...options, hasRecording: false })).toBe(true);
 });

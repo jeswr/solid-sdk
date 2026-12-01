@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 import { AdmissionError, emitLockfile, generateModel } from "@jeswr/federation-codegen";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -26,6 +27,7 @@ const isStoreEntity = (entity) =>
   [
     "RecordEntry",
     "WithheldRecordEntry",
+    "ConfigurationMemoryEviction",
     "TrustPin",
     "MandateRevocation",
     "PaymentReservation",

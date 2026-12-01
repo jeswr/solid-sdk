@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 
 # @jeswr/agent-channels
 
@@ -10,6 +11,51 @@ Channel contracts, carriage profiles, capability RDF and origin enforcement for 
 (A-014 / sst-wxu), Microsoft Graph mail (A-024 / sst-1zu), Graph Teams (A-025 / sst-688)
 and Discord (A-030 / sst-r57).
 The `ChannelBinding` and `CarriageProfile` declarations follow §3.1.
+
+Every implemented send half exposes `preview(wire): Promise<string>`. It parses the
+exact wire without re-rendering, signature verification, credentials or I/O. Parsing
+is bounded and fails with `ChannelParseError` on malformed, oversized, truncated or
+unsupported input. The executor compares this result byte for byte with the approved
+`proposal.renderedPreview` on every attempt, before mandate/approval work or transport;
+a difference or parse refusal records `refused(preview-mismatch)` and a
+`tamper-suspected` audit outcome, like `wire-mismatch`.
+
+Preview strings preserve visible text and whitespace, with LF line endings. Where the
+wire also delivers the signed envelope to the recipient's agent (email, Teams, native
+Matrix), the preview starts with `Signed message sent to the recipient's agent:\n`, the
+canonical JSON of the raw JWS payload on one line, then `\n\nWhat the recipient sees:\n`
+and the human text, so the owner approves everything that is sent, not only the summary.
+Human text containing either heading refuses, so it can't imitate the signed section.
+Any preview longer than the proposal record's 16384-character `renderedPreview` limit
+refuses. Character classes come from the runtime's Unicode tables, so run the proposer and
+the executor on the same Node version: otherwise a newly assigned emoji can preview on one
+side and refuse on the other, which the executor records as preview-mismatch.
+Proposals queued before this format change fail the executor's preview check
+(preview-mismatch); drain or re-propose them when deploying.
+
+| Send family | Preview |
+| --- | --- |
+| MIME renderer, Gmail, Graph mail (including Workspace) | `To: <To header>\nSubject: <Subject header>\n\n<decoded text/plain>` (footer included, only decoded CRLF becomes LF), after the signed message. The HTML alternative must equal the renderer's HTML for that text and carrier; any header beyond the renderer's own (Cc, Bcc, Reply-To…) refuses |
+| Matrix | The signed message from the native envelope, then exact `content.body`. Content must be exactly `msgtype: m.text`, `body` and the envelope: edits, relations and formatted bodies refuse |
+| Signal/WhatsApp bridges | Exact `content.body` (bridges send no envelope; the body already includes every body value) |
+| Graph Teams | The signed message from the card data, then the card's single `TextBlock.text`. The HTML chat body must equal that text, escaped, plus the attachment marker; extra card, request or attachment fields refuse |
+| Mastodon | Exact `request.status`; the request must be exactly a `direct` status (no spoiler, poll or media) |
+| Discord | Exact `content`, LF, then the embed `footer.text`; no components, polls or mention changes |
+| Direct | The signed message as canonical JSON, decoded from the JWS payload: native carriage has no human text, so the owner approves the message itself |
+| A2A, MCP | The signed message, then the human-text heading and `Carried over A2A to the endpoint the operator pinned:\n<endpoint>` (or `MCP`): the executor's supported layout, so the owner approves the message and where it goes |
+
+All preview text refuses characters that render as nothing: controls, bidi and other
+format characters, default-ignorable code points (other variation selectors, Hangul
+fillers), U+2800, line/paragraph separators, private use, unassigned code points and
+noncharacters. Some legitimate text therefore refuses (ZWNJ/ZWJ in Persian or Indic
+conjuncts, subdivision flags, CJK ideographic variation selectors), and in envelope
+carriages that applies to the whole signed message. Emoji sequences survive: a
+variation selector directly after a pictograph or keycap base, and a zero-width joiner
+only between pictographs. Markdown is not interpreted: Discord and Teams may render
+markup in the text differently from the plain preview.
+
+Reserved send scaffolds, including Slack, have no renderer or send capability yet.
+When implemented, their preview must decode the wire's visible text and footer.
 
 The root exports the shared legacy `BridgeMessage`, email projection helpers,
 `ChannelAdapter`, explicit-parser `InMemoryChannelAdapter`, `TokenProvider`, profile
@@ -86,6 +132,8 @@ optional read-only X binding are implemented; see their sections below.
 | Binding | Ingest | Send | Carriage |
 | --- | --- | --- | --- |
 | `graph-teams` | Per-chat messages and joined-team channel messages | Existing pinned chats | `teams-card/0.1` |
+| A2A (`./a2a/send`) | None (the daemon's cloud listener receives A2A) | Operator-pinned peer endpoints | `a2a-data-part/1.0` |
+| MCP (`./mcp/send`) | None | One operator-pinned remote tool server per binding | `mcp-tool/2026-07-28` |
 
 Gmail notification triage labels recognised LinkedIn notification senders as
 `linkedin-proxy`, retaining the email provenance and an explicit unverified warning.
@@ -624,3 +672,71 @@ from the explanatory detail. Lookup still returns `unknown` on setup failures.
 The A-036 registry importer already corrects ODI email's provider to
 `google_workspace`, preserving the Microsoft provider for Teams. See the
 [Workspace allow-list runbook](../../docs/runbooks/workspace-allowlist.md) for admin setup.
+
+### A2A and MCP send carriage (Brief 60-80d / sst-ans.30)
+
+`./a2a/send` exports `createA2aSend(options)` and `./mcp/send` exports `createMcpSend(options)`.
+Both are executor-only send halves (layer lint refuses other importers, including the daemon)
+that carry a gate-released compact JWS, byte for byte, in the reference bindings' framing:
+
+- A2A: the reference `a2aRequest` JSON-RPC `SendMessage` body, with the message ID as both
+  JSON-RPC `id` and `messageId`, one data part `{ data: { bytes, mediaType }, mediaType }`
+  whose bytes are `{"format":"awp-jws-compact/0.1","jws":…}` as
+  `application/vnd.answerable.signed+json`, and the `A2A-Version: 1.0` and
+  `A2A-Extensions: https://w3id.org/jeswr/awp#message-format/v1` headers. A2A sends no
+  channel credential.
+- MCP (revision 2026-07-28): `server/discover`, then `tools/list`, then one
+  `tools/call` of `answerable_exchange` with the same copy as `arguments`. Discovery must
+  name the revision, a tools capability and a server name and version. The tool list
+  must be complete and hold exactly one tool, `answerable_exchange`, whose input and
+  output schemas equal the reference message schema. Its description is dropped
+  unread. Any other answer refuses before the call. All three requests carry
+  `Authorization: Bearer <TokenProvider.send access token>`. Each binding reaches one
+  tool server (`peer`), and the send grant must name that endpoint exactly as its
+  `resource` (RFC 8707): a grant for another resource, or without one, is refused before
+  any request, so the credential never reaches another server (TR-7). The executor's
+  authority fence (`io.assertAuthority()`, plus the signed message's freshness) runs
+  immediately before each of the three requests; only `tools/call` counts as dispatch,
+  so a refusal during discovery or listing leaves the send not-sent.
+
+The wire (`application/vnd.jeswr.a2a-request+json` or `…mcp-request+json`) is the
+canonical JSON of `{ endpoint, request }`. The peer is selected by the signed
+`to.actor` from operator-pinned `PinnedPeer { actor, endpoint }` entries; message content,
+agent cards and responses never supply an endpoint. Endpoints must be absolute `https`
+URLs without credentials, query or fragment (`transport.allowLoopback` admits `http`
+loopback for tests only). The scoped fetch refuses redirects. `transmit` re-reads the
+wire, re-verifies the signature with the injected local `verify`, and requires
+the signed payload, the proposal and the request to agree before dispatch.
+
+Options: `{ account, verify, receiveReply, now?, maxResponseBytes?, transport? }`.
+Responses are read up to `maxResponseBytes` (default 64 KiB, at most 1 MiB). The bound
+is applied by the origin-scoped transport while it reads the network body
+(`OriginFetchOptions.maxResponseBytes`), so a larger declared or streamed body is
+cancelled at once, and the attempt stays uncertain.
+The response is carriage only (TR-8): HTTP status, A2A task state and MCP
+`isError` carry no verdict. The send half hands the bounded
+`CarriageResponse { status, headers, body }` and the `SentMessage { id, conversation,
+recipient, endpoint, resource? }` (`resource` is the MCP grant's) to `receiveReply`,
+which must pass any signed copy to the host's inbound gate correlated with `id` (TR-4)
+and report `{ admitted }`. The executor records the send as `accepted` (delivered) when
+the gate admitted a reply, or when a 2xx body is a JSON-RPC 2.0 `result` for the sent ID
+with no `error` whose result is structurally valid: for A2A exactly one message
+(`messageId`, `ROLE_USER` or `ROLE_AGENT`, and `parts` whose every entry is exactly one
+of `text`, `raw` or `url` (string), `file` (a string `uri` or `bytes`) or `data` (object), with optional
+`mediaType`, `filename` and `metadata` only) or one task (an `id` and a `status.state` from
+the A2A 1.0 `TaskState` enum, with any `status.message` itself valid); for MCP a completed
+tool result (`resultType: "complete"`, a `content` array in which `text` has a string
+`text`, `image` and `audio` have string `data` and `mimeType`, `resource` has a `resource`
+object with a string `uri` and a string `text` or `blob`, `raw` parts are base64, `type` is a string, and `resource_link` has string `uri` and `name`, any other type
+refusing; `isError` absent or exactly `false`). Anything else, including `result: {}`, a partial result, a string `isError`, a
+JSON-RPC error, a body that is not JSON-RPC, another ID or a hook failure, is uncertain.
+The send grant is read once per attempt (`access`, `accessToken`, `resource`), and only
+that snapshot is checked and presented on every request. Neither
+path asserts that the peer acted. The daemon's `createCarriageReplies(gate)` supplies
+both hooks.
+
+The reference bindings make no idempotency guarantee, so neither send half advertises
+`lookup`, `finalAbsence` or `idempotentResend`: an unresolved attempt stays uncertain for
+the operator, and any retry the executor makes resends identical bytes under the same
+message ID. The base64 copy is bounded at 16 KiB (the reference string bound), so larger
+signed messages refuse before rendering.

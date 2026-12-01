@@ -1,8 +1,19 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import { expect, it } from "vitest";
 import { envelopeBytes } from "../src/bindings/bytes.js";
-import { FOOTER_LINK, footerHtml, footerText, splitFooter } from "../src/bindings/email-footer.js";
+import {
+  FOOTER_LINK,
+  footerHtml,
+  footerText,
+  footerVariant,
+  splitFooter,
+} from "../src/bindings/email-footer.js";
 import { readEmail, writeEmail } from "../src/bindings/email-mime.js";
+import type { JsonObject, Message } from "../src/core/types.js";
+import { CONFIG_ED25519, CONFIG_TRANSPORT_EMAIL } from "../src/profile/configurations.js";
+import { BASELINE_REQUIRED_SCENARIOS } from "../src/profile/description.js";
 
 const names = { agent: "Sam's agent", principal: "Sam" };
 
@@ -87,4 +98,50 @@ it("splits only an exact suffix for the signed sender", () => {
   ]) {
     expect(splitFooter(readable, names)).toEqual({ body: readable, variant: "none" });
   }
+});
+
+it("names Answerable only for the sender's CF-10 claim for the signed configuration", () => {
+  const configuration = "baseline/0.1";
+  const actor = "urn:test:agent";
+  const claim = {
+    configuration,
+    scenarios: [...BASELINE_REQUIRED_SCENARIOS],
+    level: 1,
+    commit: "0123456789abcdef",
+    evidence: "scenario-runs.json",
+  };
+  const message = (conformance: JsonObject[], describes = actor): Message<"description"> => ({
+    kind: "description",
+    id: "urn:test:message",
+    conversation: "urn:test:conversation",
+    profile: "urn:test:profile",
+    createdAt: "2026-11-13T09:00:00.000Z",
+    expiresAt: "2026-11-13T10:00:00.000Z",
+    configuration,
+    from: { actor },
+    to: { actor: "urn:test:peer" },
+    body: { description: { type: "ImplementationDescription", describes, conformance } },
+  });
+  expect(footerVariant(message([claim]))).toBe("named");
+  expect(footerVariant({ ...message([claim]), configuration: CONFIG_ED25519 })).toBe("named");
+  expect(footerVariant(message([{ ...claim, configuration: "email/0.1" }]))).toBe("neutral");
+  expect(
+    footerVariant(
+      message([{ claim: configuration, level: "self-test-real-crypto", evidence: "fixture" }]),
+    ),
+  ).toBe("neutral");
+  expect(footerVariant(message([]))).toBe("neutral");
+  expect(footerVariant(message([{ ...claim, level: 0, scenarios: [] }]))).toBe("neutral");
+  expect(footerVariant(message([{ ...claim, scenarios: ["mortgage-core"] }]))).toBe("neutral");
+  expect(
+    footerVariant(message([{ ...claim, scenarios: [...claim.scenarios, "mortgage-core"] }])),
+  ).toBe("neutral");
+  const email = (scenarios: string[]) => ({
+    ...message([{ ...claim, configuration: CONFIG_TRANSPORT_EMAIL, scenarios }]),
+    configuration: CONFIG_TRANSPORT_EMAIL,
+  });
+  expect(footerVariant(email([]))).toBe("neutral");
+  expect(footerVariant(email(["mortgage-core"]))).toBe("neutral");
+  expect(footerVariant(email(["mortgage-main"]))).toBe("named");
+  expect(footerVariant(message([claim], "urn:test:other"))).toBe("neutral");
 });

@@ -1,5 +1,8 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 
 # @jeswr/agent-reference
 
@@ -33,6 +36,40 @@ data through the same checked runtime:
 callers and tests are unchanged. Each module is reachable by path, for example
 `@jeswr/agent-reference/runtime/agent`.
 
+## Platform
+
+Engine code imports Node built-ins, `Buffer` and `process` through
+`src/platform/index.ts`, which re-exports the native Node objects. Use
+`packageFile(name)` for bytes and `packageText(name)` for UTF-8 text from
+bundled files, with paths relative to the package root. The platform seam
+test checks import boundaries, Node object identity and bundled file bytes.
+
+The package's `browser` map points bundlers at the compiled browser platform.
+It provides the engine's byte operations and synchronous SHA-256, HMAC and gzip.
+It accepts Ed25519 PKCS#8 DER private keys, derives public JWKs and DER SPKI, and
+signs byte arrays with `sign(null, data, key)`.
+The browser requires a secure context for `crypto.randomUUID()`. Browser byte allocations
+are zero-initialized. Gzip verifies member framing, CRC and size, and checks the decompressed
+size against `maxOutputLength` before allocating the output. A DEFLATE measuring pass
+sets the output size, then fflate inflates into that buffer and the browser platform
+checks the resulting CRC. Compressed bytes and the ledger hashes that include them
+can differ between Node and the browser.
+
+Browser deep equality covers acyclic JSON-like data, `undefined`, arrays, plain
+objects and `Uint8Array`. The browser async store is visible during the synchronous
+part of `run`. The runtime detects synchronous re-entry. An asynchronous re-entrant
+call waits on the runtime's queue. Browser file, OS and subprocess operations throw.
+
+Run `pnpm run embed` after changing the bundled assets. The generator embeds their exact
+bytes, and `node scripts/embed-package-files.mjs --check` checks for drift.
+
+Run `pnpm exec vitest run --config vitest.browser-platform.config.ts` to exercise the
+browser platform in Node. The suite checks committed scenario outlines, including the
+`pay-an-invoice` baseline, and exercises `AgentRuntime` stop and task-budget behaviour.
+The static import graph check covers the package's browser platform and Errand entry
+points. Optional SPARQ archive loaders use lazy imports.
+The browser map substitutes loaders that report the archives are unavailable.
+
 ## Gates, suites and traces
 
 - `suites/` — `SuiteRegistry`: one interface per layer (ids from the explorer model),
@@ -58,6 +95,15 @@ and review the diff. The five maintained mortgage outlines retain their original
 Traces carry outcomes, trust-resolution paths, labelled facts and declared stand-ins. New
 cases use the core reason registry; the public pilot extension-code union remains available
 for compatibility. A signature establishes attribution, not truth or permission.
+
+`compactTrace(trace)` writes the lossless `agent-trace/0.2` form, with digest references
+for settlement, packet documents and large layer payloads. `readTrace(value)` accepts parsed
+input in either public version and returns inline events after validating and expanding compact
+references. Use `readTraceText(text)` for JSON text or UTF-8 bytes so duplicate member names are
+rejected before verification. The default limits for both versions are 128,000,000 bytes
+(file bytes plus the serialized bytes of each reference occurrence) and 100 input JSON
+container levels. Use `maxExpandedBytes` and `maxDepth` to raise them. The committed traces use
+0.1. Pass `--compact` to the scenario runner to opt into 0.2.
 
 The trace generators add optional RDF views of stored facts, record entries,
 policies and trust entries. Each event's `linked` list contains keys into a
@@ -137,6 +183,23 @@ results; principal instructions may include structured task data in `instruct(te
 A protected compound term needs an installed signature verifier, strict schema and
 vocabulary for its claims; a signature alone does not type prose or grant authority.
 
+### Prose replies
+
+To opt an operation in, set `contentProfile.proseReply.maxBytes` on its handler.
+Pass `sendMessage(conversation, { kind: "reply", inReplyTo, digest, text, intent })` the
+admitted step's `messageId` and `messageDigest` as `inReplyTo` and `digest`. The intent must name
+the conversation, peer party and operation. Set `intent.parameters.inReplyTo` to the same
+message ID and `intent.parameters.contentDigest` to `digestContent(text)`.
+
+The runtime builds and signs the delivery and its `text/plain` content part. A reply
+completes a plain invocation. Under an agreement it fulfils only the outstanding request.
+The conversation's idle limit governs when a reply can be proposed, and a replacement
+challenge may impose a shorter deadline. When the disclosure check asks the principal,
+approval binds the whole held document. Approval must arrive within the held document's
+validity window. A proposal that needs action-level approval returns `approval-required`
+without creating an approval request. Combined action and document approval is tracked in
+sst-ans.116.
+
 <!-- AUTHORED-BY Codex GPT-6 -->
 
 Brief 11 adds closed derived-data templates in `src/derive/rules.ts`: `sum`, `count`,
@@ -150,6 +213,12 @@ rule's output; cycles fail at load, and derivations have a maximum depth of thre
 inputs from its own task memory. `by-source` additionally requires a host-installed
 `sourceKey` pinned to the source party, and every input must be that source's own claim.
 `proved`, `joint` and `attested` scenario assurances remain blocked.
+
+Joint sessions fixed before signed questions were added must be restarted after upgrade.
+A changed session binding returns `replay-conflict`. Previously admitted outputs keep
+their stored evidence. Presenting a legacy joint result again requires a fresh computation
+with a signed question and one identity-signed input attestation per holder.
+
 
 Profiles can declare agreement-bound `assessments`, `personDecisions`, claim-level
 `corroboration`, and own-list-only `trust`. Assessment discard removes payloads and accepted
@@ -249,10 +318,24 @@ Each executable main path passes confinement and has a configuration-only failur
 | Configuration | Execution | Failure |
 |---|---|---|
 | `transport-solid-inbox` | Receiver-description discovery, authenticated POST, receiver listing and read of the original signed bytes. | Changed stored signature: `integrity` / `bad-signature`. |
-| `accountability-pod-mirror` | Sam's signed ledger entries reach independent, principal-controlled storage before release. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
+| `accountability-pod-mirror` | Sam's signed release evidence reaches independent, principal-controlled storage before outbox publication. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
 | `identity-webid` | Safely fetched Controlled Identifier Multikey profiles, bound to independently signed register thumbprints and key lifetimes. | Changed profile key: `integrity` / `sender-key-mismatch`. |
 | `data-access-by-reference-solid` | Sam grants Read on the balance statement and releases a signed pointer. The lender admits the delivery, then reads and checks the statement. | Folder grant: `disclosure` / `excessive-scope`. Read after withdrawal: `source` / `not-authorised`. |
 | `usage-control-solid-access-control` | Builds on reference access. The signed evidence terms and agreement govern the translated WAC grant, which records its permission provenance. | Write mode in the translation: `data-terms` / `prohibited`. |
+
+Hosts can read `runtime.hasRecordMirror` to check whether a mirror is configured.
+For a non-pointer release with a mirror, the gate flushes `message-release-intended`
+and other staged evidence before inserting the outbox entry and recording `message-out`.
+The runtime removes the queued entry if the release decision fails to record. The
+ledger can retain attempt evidence, including a `message-out` row from a failed
+decision. Once `go` is recorded, the outbox entry and response link survive a
+presentation error. The error still reaches the caller.
+Recovery during the final flush keeps the same gate run open for mandate audit.
+The audit counts `go` as the release decision and reports releases with no action
+or ambiguous message evidence as unjudged. This includes releases with another
+authorisation recorded between `message-out` and `go`.
+If recovery fails, the gate closes the run with `ask-more` and withholds the message.
+The local release record reaches the mirror on a subsequent flush.
 
 The shared storage is a fictional provider with its own signing key, WAC on each supported
 HTTP operation, guarded in-process fetches and an operator-visible read log. Its request
@@ -323,7 +406,72 @@ are unsigned, fetched only at register-bound addresses and cannot be forwarded a
 The two recorded branch disagreements and the supported protocol subsets are explained in
 [ENGINE-REPORT.md](ENGINE-REPORT.md#brief-26d).
 
+## Embedding the runtime
+
+Import the runtime, memory stores, signing helpers, direct carriage, tracing,
+and scenario handlers from `@jeswr/agent-reference/host`.
+
+Before creating a runtime, load its saved JSON snapshot and ledger entries.
+Pass the snapshot to `MemoryStateStore.from(snapshot)` and the entries to
+`MemoryLedger.from(entries, { expectedHead: head })`. The ledger verifies the
+chain and requires the saved head to match its last entry. Each runtime save
+records the ledger head in the state snapshot. Runtime creation refuses a restored
+ledger if that snapshot has a missing or different head. On the first run, create
+empty stores with `new MemoryStateStore()` and `new MemoryLedger()`.
+
+Hosts that track final delivery verdicts can pass a local `admissionReceipt` to
+`receive` and the corresponding `isAdmittedReceipt` predicate to `admittedFacts`.
+Recall selects the latest confirmed revision per statement ID in the configured
+task. Supersession takes effect when the original winning delivery or a delivery
+of the same winning revision for the same task and purpose is confirmed. Erasure
+removes the winning payload and retains the revision digest and receipt as evidence
+of supersession. A refused delivery or a refused tie preserves earlier confirmed
+facts for recall. With `includeSuperseded`, callers also get confirmed facts held by
+precedence, marked with `supersededBy`. Legacy ID-only holds stay in force because
+the winning revision can be absent from the retained task history.
+
+The gate records revisions held before core exposure in its precedence history.
+Outbound context checks use the items that entered core context, including
+previously exposed revisions that were later held by precedence. A `describeFor`
+hook reads the original evidence array. Its held revisions enter outbound context
+with their source terms, including when a checkpoint omits the optional `accepted`
+field on the hold. The checkpoint records the exposure on the existing hold, which
+continues to withhold that revision and older revisions of the same fact from the
+active view. On reopen, the runtime can recover exposure from a retained signed
+`describe` and its matching core context entry. Older snapshots that already stored
+held revisions as core context keep their existing context checks.
+
+After a step finishes, check that the head in `state.snapshot()` matches
+`ledger.head()` before writing the checkpoint. Save the snapshot, the new
+entries from `ledger.entriesSince(lastSavedHead)`, and the head together in
+one host transaction. Use `LEDGER_GENESIS` as the cursor before the first save.
+`state.revision` starts at zero on construction or load and increases
+on every save, even when the JSON text is identical. Compare it with the value
+at the previous checkpoint to decide whether the snapshot needs writing.
+
+A successful mandate reload checkpoints its version and policy digest. At startup,
+the same mandate id must present the saved version and digest or a newer version.
+The authorization-server grant loader runs at startup. A runtime using this loader
+returns `authorization-grant-reload-unsupported` from `reloadMandate`.
+
+The mandate adapter uses the shared ODRL constraint comparator to apply `pay`
+recipient constraints to the payee established by the signed offer. The selected
+policy engine receives the scoped policy.
+An unknown payee satisfies the recipient part of a prohibition and cannot satisfy
+the recipient part of a permission. The built-in ODRL engine uses the first
+matching permission in the selected policy, in mandate order. Put a store rule
+ahead of overlapping general pay rules if its limits should govern the payment.
+
+The hash chain is unkeyed. It detects corruption. Someone with write access to
+storage can deliberately change the data and recompute the hashes. Detecting the
+rollback of an older state, ledger and head restored together requires a monotonic
+counter kept outside browser storage. That work belongs to host persistence (60-06f).
+
 ## Durable evidence ledger
+
+The runtime batches inbound rate-limit refusals for the next checkpoint or normal close.
+The refusal list keeps the latest 64 entries, each with a timestamp and a wire digest
+when available. The batch also records the total and how many entries were dropped.
 
 `FileLedger` writes new segments as N-Quads. Each entry occupies a named graph
 identified by its existing chain hash. The hash still seals canonical JSON.
@@ -338,6 +486,19 @@ The store ontology and SHACL shapes are published in `vocab/answerable-stores.tt
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
 `vocab/context/store-v1.jsonld` context is for display. The engine keeps the scenario
 ledger in memory and builds record graphs only when a consumer requests them.
+
+A range shown to a forum proves less about the implementation statement than the whole
+record does. The peer's anchor receipt carries the statement digest that the subject gave
+it. The peer cannot check it. `verifyLedgerRange` shows that the entries after the anchor
+are sealed under that digest, or under one that an activation entry in the range brings into
+force. It does not show that the anchor's statement was ever activated, and it does not
+verify the signature inside an activation entry. The forum verifies every disclosed
+activation using an actor key it has pinned for the subject's actor and party, so a
+subject that signs statements with a separate gate key must have that key pinned too. If
+the terminal receipt carries a
+statement digest, the forum requires it to match the last entry's. If the anchor receipt
+has no digest, entries without a statement pass until the first activation in the range.
+See AC-10 to AC-16 in `docs/specs/agent/19-accountability.md`.
 
 ## Durable runtime state and trust
 

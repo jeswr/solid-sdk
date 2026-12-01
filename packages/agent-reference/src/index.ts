@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * `@jeswr/agent-reference` — the reference agent runtime, lifted out of
  * `@jeswr/personal-agent/pilot` (which re-exports it). Every module is also reachable by its
@@ -111,10 +112,15 @@ export {
 } from "./profile/configurations.js";
 export { type ContentType, type ContentVocabulary, freeStrings } from "./profile/content.js";
 export {
+  BASELINE_REQUIRED_SCENARIOS,
+  baselineClaim,
   buildDescription,
+  type ConformanceClaim,
+  ConformanceClaimError,
   type DescribedPolicyModule,
   type ImplementationDescription,
   type OperationDescription,
+  type ScenarioRunManifest,
   selectConfiguration,
 } from "./profile/description.js";
 export {
@@ -135,9 +141,11 @@ export {
 export type {
   EffectAdapter,
   EffectPlan,
+  FollowUpPlan,
   HandlerContext,
   HandlerReply,
   OperationHandler,
+  ReplyPlan,
 } from "./runtime/operations.js";
 export { compactState, DEFAULT_RETENTION, type RetentionPolicy } from "./runtime/retention.js";
 export {
@@ -172,3 +180,19 @@ export {
 } from "./setup.js";
 export { FileLedger, MemoryLedger, verifyLedger } from "./store/ledger.js";
 export { FileStateStore, MemoryStateStore, type WireMessage } from "./store/state.js";
+
+export {
+  compactTrace,
+  expandTrace,
+  readTrace,
+  readTraceText,
+  type TraceReadOptions,
+  TraceRecordError,
+} from "./trace/compact.js";
+export {
+  type CompactPacketView,
+  type CompactTraceEvent,
+  type CompactTraceFile,
+  TRACE_SCHEMA_COMPACT,
+  type TraceRecordKey,
+} from "./trace/types.js";

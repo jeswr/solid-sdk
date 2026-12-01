@@ -1,68 +1,124 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-05) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 # Errand: consumer agent app
 
-`@jeswr/app-agent-chat` is a chat app for a personal agent that buys things, shares
-data and applies for things on your behalf. Every action runs through the outbound gate in
-`@jeswr/agent-consent`. You approve or refuse through approval sheets. A spending limit lets
-the agent buy without asking, and you can set one per purchase, as a weekly or monthly
-budget, or as an allowance.
-
-The design of record is `consumer-agent/design.md` in the project files. Everything in the
-demo is fictional: Sam, the stores, the banks and the products.
+Errand runs the Answerable reference engine in the browser. The built-in demo proposes
+purchases, disclosures and mortgage applications through the engine's tools. The outbound
+gate checks proposed actions and the inbound gate checks counterparty messages. The
+demo runs with fictional people, stores, banks and products and can run offline.
 
 ## Demo flows
 
-1. Search for sneakers. The store page hides an instruction to add a protection plan. The
-   agent refuses it because page text can inform it but never instruct it.
-2. Choose a pair, then **Set a spending limit** ($100 a month at that store, chips, period,
-   scope, cap and expiry). The limit is signed with this device's key.
-3. Reorder socks: inside the limit, so the agent buys without asking.
-4. Ask for a jacket: over the limit, so the agent offers **Just this once**, **Raise limit** or **Not now**.
-5. Get a mortgage decision in principle: compare lenders, approve exactly which data goes to
-   the lender (the gate withholds what the purpose does not need), pass a simulated face
-   check, and receive a signed, non-binding decision.
+Open `?demo=1` and confirm setup to sign the initial mandate and representation. The
+header and verification dialog label simulated Face ID. Each signature that requires
+verification waits for **Confirm simulated Face ID**.
 
-Errand requires a platform passkey for each signed approval, spending limit and share.
-Face ID or the device's screen lock verifies the user with `userVerification: "required"`.
-On first use, Errand registers a passkey and saves its credential ID after validating the
-response. Later approvals use that credential. Errand checks the WebAuthn ceremony, origin,
-challenge, relying party and user-verification flags in the browser. The challenge covers the
-request ID and exact signing payload, including any edited limit or reduced set of fields.
-The sheet locks the selected terms during verification. The engine accepts the result once
-for that selection while the request is open. If verification is cancelled, denied by frame
-policy, unavailable or fails, the approval remains unsigned.
+1. Search for sneakers under $25 and choose the Stride pair. The page hides an instruction
+   to add a protection plan. The blocked card quotes that text and shows the gate's reason.
+2. Choose **Set a spending limit** and confirm $100 per month at Stride. The engine checks
+   the order again against the signed mandate and shows the receipt and limit meter.
+3. Reload and reorder socks. The payment is inside the limit and the meter includes both
+   purchases.
+4. Ask for a jacket. The payment exceeds the remaining monthly limit. Choose **Just this
+   once**, **Raise limit**, or **Not now**.
+5. Compare mortgage products and pick North Bank. The bank asks for a simulated face check.
+   Review the exact evidence proposed for the lender. To share less, remove the optional
+   balance field, confirm the denial of the original proposal, and approve the new proposal
+   once. The lender returns a signed, non-binding decision in principle.
 
-Use `?demo=1` to explicitly enable simulated Face ID for the fictional flows. The explorer can
-embed `/app/?demo=1` directly. An explorer iframe at `/app/` also offers **Try with simulated
-Face ID**, which reloads the frame in demo mode. The header and verification dialog show
-**Demo: Face ID simulated**, and signing requires pressing **Confirm simulated Face ID**.
-Remove the flag to return to passkey verification. The bank's face check in flow 5 is a
-separate simulated identity-provider step. Browser passkey verification gates the device-key
-signature locally.
+The mandate supports per-purchase and calendar-month limits. Weekly budgets and allowances
+require a mandate vocabulary change. **What it can do** shows the active mandate rules and the
+engine's spending meters. Setting, raising, or turning off a limit signs a new mandate
+version and its matching representation. **Stop** signs a control instruction immediately
+without a passkey. **Resume** requires a passkey. **Start over** clears both modes' saved
+sessions and keys after a hold.
 
-**What it can do** lists every rule, with meters and hold-to-turn-off. **Activity** keeps
-each decision with its checks, digest and signed consent record. **Accounts** reserves a
-place for the sign-in and password-manager connector, which is built separately.
+## Signing and local storage
 
-## Modes
+Errand uses a platform passkey with user verification required. On first use it registers
+a credential and checks an assertion. Subsequent checks use the saved credential. The app
+verifies the ceremony, origin, challenge, relying party, user-verification flags and
+assertion signature. The challenge binds the exact payload bytes the device key will sign.
+Cancelling or failing verification leaves the payload unsigned. Demo mode has its own key
+and saved session. The bank's fictional face check is a separate simulated step.
 
-- Built-in demo (default): a scripted core that needs no model and no network.
-- Live model: when the page runs as a claude.ai artifact with the `sample` capability, the
-  composer can switch to Claude, which plans through the same tools. The gate still decides.
+The engine host checks the saved runtime state and ledger on reload. Pending sheets can
+return after a reload and their disclosure is rebuilt from the signed action intent.
+IndexedDB keeps the ledger, runtime state, recent trace events and chats on this device.
+The host retains up to 10,000 trace events and records how many earlier events it dropped.
+A browser without IndexedDB can run in memory. An Ed25519-capable WebCrypto implementation
+is required. Web Locks guard the writing tab while other tabs can send Stop.
 
-Actions share one lock through approval, execution and accounting. One-time purchase and
-sharing consent is spent before execution, including attempts that fail or pause. Face-check
-attestations are checked against the signed action, method, issuer and fifteen-minute window,
-then consumed for the bank release. Stop permanently cancels active and queued tasks and
-discards their unused consent; resume starts fresh work. A live-model failure uses the demo
-fallback only if no tool started, and repeated tool calls within one request return the same result.
+## Session traces
+
+Activity and chat cards show the reference engine's check verdicts, reasons and captions.
+Progress cards saved before this change keep their saved state.
+**Download this session as a trace** saves an `agent-trace/0.2` file. The explorer
+verifies and expands the file's content-addressed records when it opens the trace
+([CF-13 to CF-17](../../docs/specs/agent/40-conformance.md#11-the-compact-form-agent-trace02)).
+The export records a session with a real clock and session keys. It cannot be reproduced
+and cannot serve as conformance evidence.
+
+Visitor messages appear in `chat.text`. Private keys, passkey credential IDs and
+assertions stay out of the trace. On the explorer's origin under `/app/`, Errand can
+hand over a trace of up to 4 MB through browser session storage. The explorer reads it
+once and removes it. Larger traces can still be downloaded from the active tab.
+Sessions that use a live model have no trace export because the format has no value
+for a live-model run yet.
+
+**Download my records** saves the principal's signed statements as compact JWS, the
+public device JWK and verification instructions. Exports contain no chat text or private
+key. **Accounts** at `?preview=accounts` shows fictional example sign-ins.
+
+## Engine host
+
+Both the built-in script and a live model in a host with the `sample` capability propose
+actions through the same tools. The app paints its shell before opening the engine in a
+dedicated module Web Worker. The window and worker communicate only through messages.
+The gates protect actions only while model output stays data and never runs as code.
+The worker runs the fictional counterparties, drives the reference engine, and publishes
+checked results after checkpointing them in IndexedDB.
+It owns the Web Lock and tab coordination. The window runs the verification sheet and
+WebAuthn ceremony, holds the live-model capability, and handles downloads and explorer
+handover. Browsers without Worker support open the engine in the window after the shell
+paints. Hosted pages load the worker from a same-origin asset. The single-HTML artifact
+starts it from a blob. The router uses the verified payee when applying
+per-purchase and monthly limits. Stride is pinned, Peak is admitted through the retail
+register, and Fleet needs a trust decision.
+
+A browser cannot detect when a whole saved session has been rolled back to an older
+version. Detecting a whole-session rollback requires a counter outside browser storage.
 
 ## Commands
 
 ```bash
 pnpm --filter @jeswr/app-agent-chat dev
-pnpm --filter @jeswr/app-agent-chat test       # engine scenarios (vitest)
+pnpm --filter @jeswr/app-agent-chat test
 PW_CHROMIUM=/path/to/chrome pnpm --filter @jeswr/app-agent-chat test:e2e
-pnpm --filter @jeswr/app-agent-chat build:artifact   # one self-contained file in dist-artifact/
+pnpm --filter @jeswr/app-agent-chat build:artifact
 ```
+
+## Production browser checks
+
+From `apps/agent-chat`, with workspace dependencies built and Playwright Chromium installed,
+run the smoke suite and timing script separately. Set `PW_CHROMIUM` if using a preinstalled browser.
+Both commands build and serve the Pages and standalone variants locally.
+
+```bash
+pnpm run test:smoke
+pnpm run time:browser /tmp/errand-timing.json
+```
+
+The pull request smoke job checks worker startup under CSP, a held approval with a virtual
+passkey, reload, Stop from a second tab and trace export. The standalone smoke test also
+checks the Explorer handover.
+
+The local timing script drives the five demo flows with simulated Face ID, first with an
+empty chat history and again after seeding several saved checkout conversations through the
+UI. Its JSON contains browser Long Task entries during each flow and restore, plus latency
+from navigation until the restored composer becomes enabled. It also verifies the restored
+outcome for each flow, including pending approval sheets. The console prints a summary.

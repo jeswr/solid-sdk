@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+
 import { z } from "zod";
 import { parseBoundedJson } from "../core/limits.js";
+import { Buffer } from "../platform/index.js";
 import { assertUniqueKeys } from "./document.js";
 
 const documentSchema = z.strictObject({
