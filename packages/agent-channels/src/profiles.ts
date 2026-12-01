@@ -50,19 +50,21 @@ export const TEAMS_CARD = profile(
   64 * 1024,
   "application/ld+json",
 );
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+/** The reference A2A and MCP bindings carry the legacy signed serialization as a data copy. */
 export const A2A_DATA_PART = profile(
-  "a2a-data-part/0.2",
+  "a2a-data-part/1.0",
   "native",
   "none",
   64 * 1024,
-  "application/vnd.jeswr.agent-envelope+json",
+  "application/vnd.answerable.signed+json",
 );
 export const MCP_STRUCTURED = profile(
-  "mcp-structured/0.1",
+  "mcp-tool/2026-07-28",
   "native",
   "none",
   64 * 1024,
-  "application/ld+json",
+  "application/vnd.answerable.signed+json",
 );
 /** Local full-request ceiling; Discord also limits content to 2000 and footer text to 2048 characters. */
 export const DISCORD_FOOTER = profile(

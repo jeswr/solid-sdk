@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import type { ProposalContext } from "@jeswr/agent-channels/provider/send";
 import type { Approval, Mandate, MandateVerifier, PolicyEngine } from "@jeswr/agent-mandate";
 import type {
@@ -30,6 +31,8 @@ export interface AccountRef {
 export interface SendGrant {
   readonly access: "send";
   readonly accessToken: string;
+  /** The resource an audience-bound token was issued for; bindings may require it (TR-7). */
+  readonly resource?: string;
 }
 /** Deliberately has no read capability. Compatible with the channels send token projection. */
 export interface TokenProvider {
