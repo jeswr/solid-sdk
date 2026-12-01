@@ -293,7 +293,7 @@ export class GateMemory {
   context(task: string): readonly ContextItem[] {
     return this.history(task).filter(
       (item) =>
-        item.kind !== "precedence-hold" || (item.exposedToCore === true && item.accepted === false),
+        item.kind !== "precedence-hold" || (item.exposedToCore === true && item.accepted !== true),
     );
   }
   history(task: string): readonly ContextItem[] {

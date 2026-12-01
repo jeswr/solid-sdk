@@ -193,3 +193,52 @@ signed request and its matching context entry. [Runtime](src/runtime/agent.ts),
   contained only those five rows. I restored the six files with `git checkout --`
   using a temporary copy of the worktree index. The trace directory and
   `scenario-runs.json` match HEAD.
+
+## Review fixes (round 6)
+
+On `7f85bb820`, reopening a receipt-free hold with the optional `accepted`
+field omitted let an approved test email reach the adapter after `describeFor`
+read the held revision. The explicit-`false` control stopped the email.
+Outbound context now includes exposed holds for both checkpoint forms and
+enforces the stored distribution prohibition. The checkpoint keeps the hold
+and its precedence decision. After reopening, the winner remains the sole
+active fact. [Regression tests](test/admitted-precedence.test.ts),
+[gate memory](src/gates/common.ts)
+
+The legacy test verifies that an ID-only hold with a single retained refused
+successor keeps the earlier fact out of default recall after reopening.
+`includeSuperseded` still returns the fact with its hold marker. The legacy row
+records a successor ID. A retained refusal with that ID leaves open which
+revision won, so releasing the hold would require signed, durable evidence on
+the hold identifying the winning revision and its refusal.
+[Regression tests](test/admitted-precedence.test.ts),
+[runtime recall](src/runtime/agent.ts)
+
+### Round 6 verification
+
+- The focused precedence and admitted-facts suites passed all 27 tests. The
+  omitted-field case failed on the original engine with `go` and a test adapter
+  call. After the fix it records `stop` with `prohibited` and leaves the adapter
+  untouched.
+- Package typechecking, Biome at error level, and the RDF pipeline check passed.
+- Both oracle suites passed all three tests.
+- The configuration matrix passed all 43 tests.
+- The final engine and conformance batch passed all 107 tests across 11 files,
+  including `engine.test.ts`, the other three matrices and the related claim,
+  precedence, terms, email, state, vocabulary and codegen suites. In total,
+  180 tests passed across 16 files.
+- All five build steps passed, including the exported schema check. The full
+  scenario runner reported 290 runs, zero disagreements and ten blocked paths.
+  The five additional blocked paths require the locally unavailable
+  `sparq-zk-result/5` package. Eight recorded joint paths retained their original
+  SHA-256-verified trace bytes.
+- `check-no-trace-change.mjs` matched the published traces, outlines and
+  manifest rows for its two scenarios. The five reference traces matched
+  apart from generation metadata, and the reference index selected their five
+  existing rows. The full runner also regenerated linked views, packet and
+  settlement data, and their digests. Every regenerated trace kept its event
+  and decision sequence, and all outlines matched byte for byte. The five
+  manifest row differences corresponded to the missing local proof adapter.
+  The runner starts from fresh stores, where holds record `accepted: false`.
+  I restored the tracked traces, outlines and manifest from HEAD and removed
+  the two untracked generated linked tables.

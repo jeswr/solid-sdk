@@ -413,11 +413,12 @@ The gate records revisions held before core exposure in its precedence history.
 Outbound context checks use the items that entered core context, including
 previously exposed revisions that were later held by precedence. A `describeFor`
 hook reads the original evidence array. Its held revisions enter outbound context
-with their source terms. The checkpoint records the exposure on the existing hold,
-which continues to withhold that revision and older revisions of the same fact
-from the active view. On reopen, the runtime can recover exposure from a retained
-signed `describe` and its matching core context entry. Older snapshots that already
-stored held revisions as core context keep their existing context checks.
+with their source terms, including when a checkpoint omits the optional `accepted`
+field on the hold. The checkpoint records the exposure on the existing hold, which
+continues to withhold that revision and older revisions of the same fact from the
+active view. On reopen, the runtime can recover exposure from a retained signed
+`describe` and its matching core context entry. Older snapshots that already stored
+held revisions as core context keep their existing context checks.
 
 After a step finishes, check that the head in `state.snapshot()` matches
 `ledger.head()` before writing the checkpoint. Save the snapshot, the new

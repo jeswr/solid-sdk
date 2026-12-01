@@ -45,13 +45,24 @@ function statement(id: string, day: number, value: string) {
   };
 }
 
-function restrictedAppointment() {
+function restrictedAppointment(usePurpose?: string): JsonObject {
   return {
     ...statement(weaker, 11, appointment),
     terms: {
       policy: {
         id: "urn:test:no-appointment-distribution",
-        permissions: [{ type: "permission", action: "use" }],
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            ...(usePurpose && {
+              target: weaker,
+              constraints: [
+                { leftOperand: "purpose", operator: "isAnyOf", rightOperand: [usePurpose] },
+              ],
+            }),
+          },
+        ],
         prohibitions: [{ type: "prohibition", action: "distribute" }],
       },
     },
@@ -387,35 +398,58 @@ it.each([
   expect(f.activeFacts()).toEqual([freshest]);
 });
 
-it("keeps a receipt-free precedence hold after describeFor reads the held revision", async () => {
+it.each([
+  { variant: "explicit accepted flag", omitAccepted: false },
+  { variant: "omitted accepted flag", omitAccepted: true },
+])("keeps a receipt-free hold and its terms after describeFor reads it ($variant)", async ({
+  omitAccepted,
+}) => {
   const seen: JsonObject[] = [];
   const f = await fixture((_ctx, evidence) => {
     seen.push(...evidence.map(unverifiedEvidenceClaim));
     return undefined;
   });
   const original = statement(weaker, 10, "original assessment");
-  const replacement = statement(weaker, 11, "revised assessment");
+  // The purpose-bound revision reaches the describe hook without a fresh admission.
+  const usePurpose = omitAccepted ? purpose : null;
+  const replacement = restrictedAppointment(usePurpose ?? undefined);
   const winner = statement(stronger, 12, "winning assessment");
-  await f.deliver(original, { withReceipt: false, usePurpose: null });
+  await f.deliver(original, { withReceipt: false, usePurpose });
   expect(f.activeFacts()).toEqual([original]);
-  await f.deliver([replacement, winner], { withReceipt: false, usePurpose: null });
-  await f.restart();
+  await f.deliver([replacement, winner], { withReceipt: false, usePurpose });
+  await f.restart(
+    omitAccepted
+      ? (state) => {
+          const items = required(state.contextItems[task]);
+          const index = items.findIndex(
+            (item) => item.kind === "precedence-hold" && item.id === weaker,
+          );
+          const { accepted, ...hold } = required(items[index]);
+          expect(accepted).toBe(false);
+          items[index] = hold;
+        }
+      : undefined,
+  );
   expect(f.activeFacts()).toEqual([winner]);
 
   await f.deliver(replacement, { describe: true, withReceipt: false });
   expect(seen).toEqual([replacement]);
   expect.soft(f.activeFacts()).toEqual([winner]);
+  await f.sendEmail(appointment);
+  expect.soft(f.emailDecision()).toMatchObject({ outcome: "stop", reason: "prohibited" });
+  expect.soft(f.sent).toEqual([]);
   await f.restart((state) => {
-    expect.soft(state.contextItems[task]).toContainEqual(
-      expect.objectContaining({
-        kind: "precedence-hold",
-        statement: replacement,
-        accepted: false,
-        exposedToCore: true,
-        supersededBy: winner.id,
-        admissionOrder: expect.any(Number),
-      }),
+    const hold = required(state.contextItems[task]).find(
+      (item) => item.kind === "precedence-hold" && item.id === weaker,
     );
+    expect.soft(hold).toMatchObject({
+      statement: replacement,
+      exposedToCore: true,
+      supersededBy: winner.id,
+      admissionOrder: expect.any(Number),
+    });
+    if (omitAccepted) expect(hold).not.toHaveProperty("accepted");
+    else expect(hold).toHaveProperty("accepted", false);
   });
   expect(f.activeFacts()).toEqual([winner]);
   expect(f.coreFacts()).toEqual([winner]);
@@ -442,7 +476,13 @@ it.each([
   await f.deliver(loser);
   await f.deliver(winner, refusal ? { refusal } : {});
   expect(f.recall()).toEqual([{ statement: refusal ? loser : winner }]);
-  await f.restart(legacySnapshot);
+  await f.restart((state) => {
+    legacySnapshot(state);
+    expect(state.precedenceHolds[weaker]).not.toHaveProperty("supersedingRevision");
+    expect(required(state.contextItems[task]).filter((item) => item.id === stronger)).toEqual([
+      expect.objectContaining({ statement: winner }),
+    ]);
+  });
   expect(f.recall()).toEqual(refusal ? [] : [{ statement: winner }]);
   const held = { statement: loser, supersededBy: stronger };
   expect(f.recall(true)).toEqual(refusal ? [held] : [held, { statement: winner }]);
