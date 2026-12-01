@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
@@ -1466,11 +1467,7 @@ async function openRuntime(
       handlers: [...new Set([...(admission?.handlers ?? []), ...(outbound?.handlers ?? [])])],
       gates: {
         ...(admission && { taskId: admission.taskId, reliance: admission.reliance }),
-        // The resolver answers source and recipient questions only when the operator has
-        // configured registers or blocks; without them the pinned trust store decides as before.
-        ...((lookups.config.registers.length > 0 || lookups.config.blocked.length > 0) && {
-          resolver: lookups.resolver,
-        }),
+        resolver: lookups.resolver,
         webId: lookups.keySeam,
       },
       store,

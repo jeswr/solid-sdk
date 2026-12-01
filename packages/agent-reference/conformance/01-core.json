@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -237,12 +237,21 @@
     },
     {
       "id": "CORE-M-12",
-      "status": "partly",
+      "status": "met",
       "code": ["src/core/conversation.ts", "src/runtime/agent.ts"],
-      "tests": ["test/inbound-closing.test.ts", "test/refusal-scenarios.test.ts"],
-      "traces": ["mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"],
+      "tests": [
+        "test/inbound-closing.test.ts",
+        "test/offer-withdrawal.test.ts",
+        "test/behaviour-scenarios.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+        "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"
+      ],
       "reasons": ["protocol-violation"],
-      "note": "The published run refuses a closing notice for an unsent message at the inbound decision without a separate check event, and the scenario asserts that the conversation is unchanged."
+      "note": "A refuse, unsupported or indeterminate notice must reference a message the recipient sent in that conversation. CM-7 also allows the offeror to name its own offer with a signed refuse carrying the matching terms digest. The stranger and wrong-message branches, and the published refusal of a closing notice for an unsent message, trace the protocol-violation refusal, which leaves the conversation unchanged."
     },
     {
       "id": "CORE-C-1",
@@ -419,8 +428,8 @@
         "source-unknown",
         "deriver-not-accepted"
       ],
-      "note": "reference engine: met; daemon: it judges sources against local pins only and has no register lookup.",
-      "bead": "sst-ans.29"
+      "note": "The daemon cannot use a verified register answer for the claim-source decision because its source resolver does not receive the effective reliance purpose.",
+      "bead": "sst-ans.321"
     },
     {
       "id": "CORE-IN-5",
@@ -566,12 +575,21 @@
     {
       "id": "CORE-IN-14",
       "status": "partly",
-      "code": ["src/gates/inbound.ts", "src/gates/common.ts", "src/domains/purpose-store.ts"],
-      "tests": ["test/precedence-originals.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "code": [
+        "src/gates/inbound.ts",
+        "src/gates/common.ts",
+        "src/domains/purpose-store.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": [
+        "test/precedence-originals.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/admitted-precedence.test.ts"
+      ],
       "traces": ["credit-file-dispute--baseline.json"],
       "reasons": ["superseded-by-better-source"],
-      "note": "reference engine: met; daemon: precedence cases around refused deliveries remain unresolved.",
-      "bead": "sst-ans.43"
+      "note": "Receipt-aware recall keeps the earlier fact after a refused successor, but the engine records statement-superseded before final admission and no committed trace shows a refused successor leaving the earlier statement in force.",
+      "bead": "sst-ans.330"
     },
     {
       "id": "CORE-IN-15",
@@ -681,8 +699,8 @@
       ],
       "traces": ["mortgage-over-ask--baseline.json", "mortgage-injected-fee--baseline.json"],
       "reasons": ["not-authorised"],
-      "note": "reference engine: met; daemon: it refuses unmapped proposals such as prose replies instead of carrying them through the engine's reply plan, and approval is not yet connected to staged memory writes (sst-ans.31).",
-      "bead": "sst-ans.31"
+      "note": "Prose replies run through the engine reply plan (apps/agent-daemon/test/prose-reply.test.ts), but staged memory promotion calls approveRemember after settlement checks without passing the pod write through the outbound gate, and no trace covers that path.",
+      "bead": "sst-ans.331"
     },
     {
       "id": "CORE-OUT-2",
@@ -814,7 +832,8 @@
         "mortgage-out-of-limit--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "The checking code renders approval requests and binds them to the action digest with expiry and single use, and unit tests refuse a mismatched approval, but no committed trace shows approval-mismatch."
+      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception.",
+      "bead": "sst-ans.326"
     },
     {
       "id": "CORE-OUT-8",
@@ -838,6 +857,7 @@
         "test/runtime-graph-ingress.test.ts",
         "test/durable-capabilities.test.ts",
         "test/pod-mirror.test.ts",
+        "test/outbound-content-binding.test.ts",
         "test/solid-by-reference.test.ts"
       ],
       "traces": [
@@ -851,7 +871,8 @@
         "execution-failed",
         "result-uncertain"
       ],
-      "note": "A published trace stops the action after a failed record write, while a definite adapter failure is recorded as not-executed and has no published execution-failed conclusion."
+      "note": "No committed trace shows an execution-failed conclusion for a definite execution failure.",
+      "bead": "sst-ans.327"
     },
     {
       "id": "CORE-OUT-10",
@@ -1044,6 +1065,8 @@
         "test/meaning-reliance-adversarial.test.ts",
         "test/claim-failures.test.ts",
         "test/trust-index-proofs.test.ts",
+        "test/key-rotation.test.ts",
+        "test/behaviour-scenarios.test.ts",
         "test/trust-source-block.test.ts",
         "test/trust-source-block-opaque.test.ts",
         "test/code-mapping.test.ts",
@@ -1051,18 +1074,26 @@
         "test/single-use.test.ts",
         "test/solid-by-reference.test.ts"
       ],
-      "traces": [],
-      "reasons": [],
-      "note": "Unit and runtime tests cover exact block expiry, source and recipient resolution, signed inbound senders and duplicates, ambiguous actor-only addresses, scoped handler source assessments, online and offline roots and registers, attesters and their verified parties, proof inputs, pod references, mapping and index publishers, federation anchors and superiors, live and cached ratings, freshness certification, retained claim coverage, queued release authorities and single-use effect recovery. Settlement ingress remains outside this coverage. This entry has no committed trace."
+      "traces": [
+        "mortgage-selection-refusals--blocked-though-registered--baseline.json",
+        "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
+      ],
+      "reasons": ["not-authorised"],
+      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests cover exact block expiry, source rules, registers, signed answers, retained registrations, the federation subject, anchors and superiors, live and cached ratings, freshness certification, signed inbound senders and duplicates, inbound federation admission, retained claim coverage, the outbound release boundary, queued release authorities and transmissions, ambiguous actor-only addresses, and scoped handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and effect recovery, and deliberation. Settlement ingress remains outside this coverage."
     },
     {
       "id": "CORE-K-4",
-      "status": "partly",
-      "code": ["src/runtime/agent.ts", "src/domains/purpose-store.ts", "src/store/ledger.ts"],
-      "tests": [],
+      "status": "met",
+      "code": [
+        "src/runtime/agent.ts",
+        "src/store/state.ts",
+        "src/store/ledger.ts",
+        "src/domains/purpose-store.ts"
+      ],
+      "tests": ["test/principal-isolation.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Each runtime serves one principal, but there is no cross-principal isolation test or trace for a single deployment."
+      "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and the runtime refuses actor and party mismatches in saved state and signed ledger descriptions, and refuses legacy state without ownership evidence. An actor-only ledger description proves only the actor as party. A different party needs independent proof in the signed outbox."
     },
     {
       "id": "CORE-K-5",
@@ -1080,17 +1111,19 @@
         "src/gates/common.ts",
         "src/gates/outbound.ts",
         "src/runtime/agent.ts",
+        "src/mechanisms/record-audit.ts",
         "src/trace/recorder.ts",
         "src/store/ledger.ts"
       ],
       "tests": [
         "test/traces.test.ts",
         "test/record-rdf.test.ts",
+        "test/record-audit.test.ts",
         "test/settlement/payment-journeys.test.ts"
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The reference run records the checks and effects, while the daemon records limits and approval in agent-audit after its gate has sealed the message.",
+      "note": "The executor folds the limits and approval checks into one permit entry instead of one entry per check, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {

@@ -144,3 +144,31 @@ Payroll facts admitted before this round gain bank provenance through fresh admi
 - Node 24 compilation, generated-file copying, typecheck, and lint passed. The RDF pipeline reported 0 failures with the allowlist unchanged.
 - Codegen, embedded package files, and exported schemas were refreshed or verified. The store context pin was updated, and the scenario context pin still matches its source.
 - All 122 tests passed across the nine targeted Vitest files, including the codegen drift test and the oracle using SHA-verified aggregate recordings. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
+
+## Merge with main and dependents
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge) -->
+
+The merge preserves PR #745's withdrawal predicate and record-before-carriage ordering alongside rounds 1–5's current own-list checks. A block received during the final withdrawal flush withholds the packet, mirrors the compensating refusal, and keeps the offer open. The regression retries after the block is lifted. The conformance changes from PR #763 are retained, including the committed blocked-recipient traces. The `CORE-K-3` row adds the branch's deliberate authority coverage and remains `partly`.
+
+Fresh outbound authorisation previously let an introduced recipient pass without a resolver. The first hand-off could then refuse for missing own-list policy, as queued hand-off already did. Both paths now require that policy for a named recipient, and the release rechecks the address and supporting authorities after record writes and at provider dispatch.
+
+| Runtime | Own-list wiring |
+| --- | --- |
+| `apps/agent-chat` | The host already attaches its own-list resolver on creation and reload. |
+| `apps/agent-daemon` | The pin-only path previously omitted the resolver and sent to introduced peers. The runtime now always installs the operator's resolver, including configured blocks. A signed sender blocked by the runtime still produces the daemon's existing refusal reason and content-free lookup record. |
+| `packages/agent-gate-adapter` | The `serve` CLI previously sent without a resolver. Its resolver now accepts the operator-selected pinned peer for mortgage prequalification. The mortgage peer and approval-resume fixtures supply their own local policy. The historical mortgage trace is compared after separately asserting the new own-list evidence. |
+| `packages/personal-agent` and `packages/agent-model` | The scheduling fixture used by agent-model and the persistent pilot CLI both omitted a resolver. The scheduling fixture accepts its introduced peer for scheduling, and the CLI accepts its introduced peers for the configured role's operations. The industrial authority's synthetic policy explicitly covers NordWerk as the beneficiary of the authorisation it delivers to its own planner. |
+
+The merged Turtle and SHACL were regenerated with `pnpm run codegen`, and `node scripts/embed-package-files.mjs` refreshed the embedded package assets. The scenario and store context SHA-256 pins match their files. The schema export check passed. Protected traces, outlines, and scenario manifest rows match `origin/main`. Both trace comparisons reported **333 runs, 0 disagreements, and 5 blocked**.
+
+### Verification
+
+- Node 24 compilation, generated-file copying, agent-reference typecheck, and lint passed. The RDF pipeline reported 0 failures with the allowlist unchanged.
+- The 12 targeted agent-reference files passed 135 tests, including the oracle, codegen drift, withdrawal tests, and new withdrawal block regression. The run excluded `test/state-file-format.test.ts`.
+- Agent-model passed 188 tests, including the replay-conflict case. Agent-chat passed 373 tests.
+- Personal-agent's initial full run passed 532 tests and skipped 15. The subsequent 22-test run passed all five selected files, including the two industrial cases and the RDF suite that failed initially. The other 80 failures reproduced on `origin/main` in this environment, involving loopback restrictions, child process execution, or helper timeouts.
+- Agent-gate-adapter passed 90 tests. Its two approval CLI failures reproduced on `origin/main` here. The ownership check encountered `chown` returning `EINVAL`, and the binary help check received empty stdout.
+- Agent-daemon's suite run passed 487 tests. The follow-up run passed all 195 trust-register, outbound, prose-reply and gate-setup tests after restoring the signed-document refusal record. The other 60 failures reproduced on `origin/main` here, including loopback listening, launchd validation, and CLI subprocess output. The production packaging test was excluded from the suite rerun because it invokes Turbo.
+
+The working-tree files are free of conflict markers and `git diff --check` passed. The merge is left in progress with the conflict paths unstaged.

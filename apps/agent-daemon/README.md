@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge) -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
@@ -325,7 +326,7 @@ scope; no acceptance outlives it.
   the gate decision it supports, content-free as described for `awp gate status`. An
   accepted lookup is recorded only when the runtime verified the message with that key;
   block records have their own window (default 120 a minute).
-- **Resolver:** when registers or blocks are configured, the gate passes a trust resolver.
+- **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
   A register answer never makes a source an authority: the engine relies on claims for an
   effective purpose (an agreement's purpose before the message's own) that its source
   query does not carry, so the daemon cannot establish that it equals the register's. A

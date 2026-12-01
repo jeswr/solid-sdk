@@ -252,15 +252,15 @@ Beyond security, the standards of Section 5 make agents more efficient for the p
 
 The comparison holds one task fixed, the family's mortgage application in the test environment of Section 4, and varies the setup. Each setup ran 5 times with Claude Sonnet 5.5 [37].
 
-**Table 2.** One mortgage application in the test environment, by setup (medians of 5 runs). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up.
+**Table 2.** One mortgage application in the test environment, by setup (medians of 5 runs, times in seconds). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up. Every setup asked the family one question; the other interruptions were one-time codes (websites), consents (an API at each organization) or mandate approvals (the setups with a common API). Through websites, language-model calls had an interquartile range of 105 to 115.
 
-| Setup | Language-model calls | Time (language model / person / network and servers) | Interruptions | Cost |
-|---|---|---|---|---|
-| Websites | 107 (interquartile range 105 to 115) | 730 s (389 / 160 / 148) | 7 (6 codes, 1 question) | $1.26 |
-| An API at each organization | 29 | 334 s (196 / 126 / 25) | 5 (4 consents, 1 question) | $0.49 |
-| A common API | 20 | 255 s (117 / 126 / 13) | 5 (4 mandate approvals, 1 question) | $0.33 |
-| Conventional code over a common API | 2 | 152 s (11 / 126 / 11) | 5 (4 mandate approvals, 1 question) | under 1 cent |
-| Conventional code with standing mandates | 2 | 94 s (16 / 60 / 11) | 1 (1 question) | under 1 cent |
+| Setup | Language-model calls | Total time | Language model | Person | Network and servers | Interruptions | Cost |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Websites | 107 | 730 | 389 | 160 | 148 | 7 | $1.26 |
+| An API at each organization | 29 | 334 | 196 | 126 | 25 | 5 | $0.49 |
+| A common API | 20 | 255 | 117 | 126 | 13 | 5 | $0.33 |
+| Conventional code over a common API | 2 | 152 | 11 | 126 | 11 | 5 | <$0.01 |
+| Conventional code with standing mandates | 2 | 94 | 16 | 60 | 11 | 1 | <$0.01 |
 
 From websites to conventional code over a common API, each successive setup reduced language-model calls, from 107 to 2, and cost, from $1.26 to under 1 cent (Table 2). One reason is that data following a standard is interpreted once, by its publisher, not by every language model at every query. The 2 remaining calls phrase a question for the family and draft the reply. Standing mandates then cut interruptions from 5 to 1 and the median run from 152 s to 94 s. The simulated person takes 16.6 s for each code, consent or approval and 60 s for a question, and a persistent agent would not pay the runtime start-up. Search follows the same pattern: comparing 30 lenders took 18 language-model calls through websites, 4 when a language model queried an index, and none with conventional code.
 

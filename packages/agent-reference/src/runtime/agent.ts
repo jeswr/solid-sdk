@@ -1,8 +1,13 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -25,6 +30,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
@@ -37,6 +43,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -147,7 +155,7 @@ import {
   recordSegmentSchema,
   verifiedWitnessReceipt,
 } from "../mechanisms/forum.js";
-import { verifiedImplementationRecord } from "../mechanisms/implementation-record.js";
+import { readImplementationRecord } from "../mechanisms/implementation-record.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
 import {
   attestedQuality,
@@ -161,6 +169,7 @@ import {
 } from "../mechanisms/joint-attestation.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
 import {
+  checkPinnedRecord,
   generateSigningKey,
   type KeyAlg,
   type SigningKey,
@@ -273,7 +282,7 @@ import type {
   TaskState,
   WireMessage,
 } from "../store/state.js";
-import { domainValue } from "../store/state.js";
+import { domainValue, emptyState } from "../store/state.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
@@ -631,6 +640,9 @@ export interface RecordAuditResult {
   readonly entry?: { readonly seq: number; readonly hash: string };
 }
 
+/** CORE-K-4: the saved-state entry naming the principal the state was written for. */
+const PRINCIPAL_KEY = "_principal";
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -683,6 +695,11 @@ export class AgentRuntime {
   private readonly paymentOffers = new Map<string, PaymentOfferNode>();
   /** The admission of the inbound message being processed now (serial executor). */
   private admission: Admission | undefined;
+  private trustRetry?: {
+    requestId: string;
+    approvalId: Iri;
+    pin: RuntimeState["trustPins"][number];
+  };
   /** Set while an approved action resumes, so the core is not shown proposing it twice. */
   private settlementIngress: Promise<void> = Promise.resolve();
   private resuming = false;
@@ -691,6 +708,8 @@ export class AgentRuntime {
   private retrying = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
   private readonly seenByWireDigest = new Map<string, Iri>();
+  private readonly loadedFresh: boolean;
+  private readonly retainedProofDigests = new WeakMap<object, string>();
   private readonly approvalQuestions = new Map<string, string>();
   private savedPending: Readonly<Record<string, PendingAction>> | undefined;
   private savedConfigurationHolds: RuntimeState["configurationHolds"];
@@ -787,7 +806,7 @@ export class AgentRuntime {
       throw new RangeError("configurationEvictionAlertThreshold must be a positive safe integer");
     this.configurationEvictionCap = cap;
     this.configurationEvictionAlertThreshold = Math.min(threshold, cap);
-    this.trust = options.trust;
+    this.trust = options.trust.withReceipts((digest) => this.localReceiptTime(digest));
     this.store = options.store;
     this.ledger = options.ledger;
     this.ledger.deferPruning?.();
@@ -810,6 +829,12 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    this.checkSavedPrincipal();
+    const { ledgerAuditHead, ...snapshot } = this.state;
+    this.loadedFresh =
+      this.getDomain(PRINCIPAL_KEY) === undefined &&
+      (ledgerAuditHead?.seq ?? 0) === 0 &&
+      canonicalJson(snapshot) === canonicalJson(emptyState());
     this.captureSavedApprovals();
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
@@ -841,6 +866,7 @@ export class AgentRuntime {
           head.hash === checkpoint.hash &&
           !this.ledger.hasIncompleteTail &&
           verifyLedgerAtHead(this.ledger.entries(), checkpoint).ok));
+    // The gates share these in-memory maps with the runtime, including on a fresh start.
     this.state.domain.derivedRequests ??= {};
     this.state.domain.fixedJointSessions ??= {};
     const originalSink = options.gates?.sink;
@@ -1146,26 +1172,20 @@ export class AgentRuntime {
       },
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
       recipientBound: (actor, party) =>
-        this.trust.data.keys.some(
-          (key) => key.role === "actor" && key.subject === actor && (!party || key.party === party),
-        ),
+        this.trust.keysFor(actor, "actor", this.now()).some((key) => !party || key.party === party),
       ...(gate.trust
         ? {
-            recipientPinned: (party: string, purpose: string | undefined, actor?: string) => {
-              const kid = actor
-                ? this.trust.data.keys.find((key) => key.role === "actor" && key.subject === actor)
-                    ?.kid
-                : undefined;
+            recipientPinned: (party, purpose, recipient) => {
               const email = this.verifiedEmailPins.get(party);
               if (
-                !actor &&
+                !recipient?.actor &&
                 email &&
                 purpose &&
                 email.purposes.includes(purpose) &&
                 Date.parse(email.validUntil) > Date.parse(this.now())
               )
                 return true;
-              return (!actor || !!kid) && this.hasTrustPin(party, purpose, kid);
+              return this.hasTrustPin(party, purpose, recipient ?? {});
             },
           }
         : {}),
@@ -1437,12 +1457,16 @@ export class AgentRuntime {
         ...(options.identity.party ? { party: options.identity.party } : {}),
       }));
     const trust = selfKeys.length
-      ? await TrustStore.load({
-          ...options.trust.data,
-          keys: [...options.trust.data.keys, ...selfKeys],
-        })
+      ? await TrustStore.load(
+          {
+            ...options.trust.data,
+            keys: [...options.trust.data.keys, ...selfKeys],
+          },
+          options.now?.().toISOString(),
+        )
       : options.trust;
     const rt = new AgentRuntime({ ...options, conformance, trust });
+    await rt.claimPrincipal();
     // Use first load as the last-seen time for undated legacy entries.
     const configurationMemory = rt.state.strongestConfigurations;
     if (configurationMemory) {
@@ -1499,6 +1523,7 @@ export class AgentRuntime {
               entry.wire,
               record?.direction === "out" ? record.jws : undefined,
               rt.trust,
+              rt.now(),
             )
           : inspectMessagePacket(entry.wire));
         if (message) rt.inbound.stageCredentials(message)();
@@ -1514,8 +1539,8 @@ export class AgentRuntime {
     let legacyDecisions: ReturnType<AgentRuntime["legacyCredentialDecisions"]> | undefined;
     for (const [id, record] of Object.entries(rt.state.recordMessages)) {
       const read = await (recordedMessages
-        ? recordedMessages.read(record.jws, rt.trust)
-        : verifyRecordedMessage(record.jws, rt.trust));
+        ? recordedMessages.read(record.jws, rt.trust, rt.now())
+        : verifyRecordedMessage(record.jws, rt.trust, rt.now()));
       if (!read) continue;
       rt.retainedMessageViews.set(id, read.message);
       const remember = rt.inbound.stageCredentials(read.message);
@@ -1992,7 +2017,7 @@ export class AgentRuntime {
     if (!signed) return this.chargeShared("unsigned") ? undefined : refuse();
 
     const now = this.clock().getTime();
-    const pinned = kid ? this.trust.resolver("actor")(kid) : undefined;
+    const pinned = kid ? this.trust.resolver("actor", undefined, this.now())(kid) : undefined;
     const active = kid ? this.senderWindow(`key:${kid}`, now).length : 0;
     if (
       active >= this.limits.maxMessagesPerSenderWindow ||
@@ -2010,7 +2035,7 @@ export class AgentRuntime {
   }
 
   private senderCapacityReached(now: number, prefix: "key:" | "duplicate:" = "key:"): boolean {
-    const pinned = this.trust.resolver("actor");
+    const pinned = this.trust.resolver("actor", undefined, this.now());
     let discovered = 0;
     for (const key of Object.keys(this.state.senderWindows ?? {})) {
       if (!key.startsWith(prefix) || !this.senderWindow(key, now).length) continue;
@@ -2049,7 +2074,7 @@ export class AgentRuntime {
     if (
       active.length >= max ||
       (!active.length &&
-        !this.trust.resolver("actor")(kid) &&
+        !this.trust.resolver("actor", undefined, this.now())(kid) &&
         this.senderCapacityReached(now, prefix))
     )
       return false;
@@ -2058,7 +2083,7 @@ export class AgentRuntime {
   }
 
   private rememberSender(key: PinnedKey): void {
-    if (this.trust.resolver("actor")(key.kid)) return;
+    if (this.trust.resolver("actor", undefined, this.now())(key.kid)) return;
     this.recentSenders.delete(key.kid);
     this.recentSenders.set(key.kid, key);
     if (this.recentSenders.size > MAX_SENDER_BUCKETS) {
@@ -2197,6 +2222,102 @@ export class AgentRuntime {
       this.gateMemory.rememberIdentifiers("*", description);
       this.persist();
     });
+  }
+
+  private principalMatches(actor: unknown, party: unknown): boolean {
+    return (
+      actor === this.identity.actor &&
+      (this.identity.party === undefined || party === this.identity.party)
+    );
+  }
+
+  private checkSavedPrincipal(): void {
+    const saved = this.getDomain(PRINCIPAL_KEY) as { actor?: unknown; party?: unknown } | undefined;
+    if (saved !== undefined && !this.principalMatches(saved?.actor, saved?.party))
+      throw new Error(
+        `Cannot open the runtime for ${this.identity.actor}: the saved state belongs to another principal`,
+      );
+  }
+
+  /** Claim an existing snapshot only when it names this principal or has local proof. */
+  private async claimPrincipal(): Promise<void> {
+    const { actor, party } = this.identity;
+    const entries = this.auditEntries();
+    const checkpoint = checkpointedImplementation(entries);
+    const activations = [
+      ...(checkpoint ? [checkpoint] : []),
+      ...entries.filter(
+        ({ record }) => record.type === "implementation-statement" && record.producer !== "core",
+      ),
+    ];
+    const verified = new Set<string>();
+    const { ledgerAuditHead } = this.state;
+    const localKeys = [
+      ...this.keysByAlg.values(),
+      ...(this.options.gateKey ? [this.options.gateKey] : []),
+    ];
+    let ledgerProvesPrincipal = false;
+    let ledgerOmitsParty = false;
+    for (const entry of activations) {
+      const jws = entry.record.jws;
+      if (typeof jws !== "string" || verified.has(jws)) continue;
+      const statement = await this.readImplementationRecord(entry);
+      if (!statement) continue;
+      const describedParty = statement.description.onBehalfOf;
+      if (
+        statement.issuer !== actor ||
+        (describedParty !== undefined && !this.principalMatches(statement.issuer, describedParty))
+      )
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
+        );
+      verified.add(jws);
+      if (describedParty === undefined && party !== actor) {
+        ledgerOmitsParty = true;
+      } else if (
+        ledgerAuditHead &&
+        entry.seq <= ledgerAuditHead.seq &&
+        localKeys.some(({ kid }) => kid === statement.key)
+      ) {
+        ledgerProvesPrincipal = true;
+      }
+    }
+    if (this.getDomain(PRINCIPAL_KEY) !== undefined) return;
+
+    const prefix = ledgerAuditHead && entries.filter(({ seq }) => seq <= ledgerAuditHead.seq);
+    const paired =
+      ledgerProvesPrincipal &&
+      ledgerAuditHead &&
+      ledgerAuditHead.seq > 0 &&
+      prefix &&
+      verifyLedgerAtHead(prefix, ledgerAuditHead).ok;
+    if ((!this.loadedFresh || entries.length > 0) && !paired) {
+      let proven = false;
+      for (const entry of Object.values(this.state.outbox)) {
+        const proof = isMessagePacket(entry.wire)
+          ? encodeMessageProof(entry.wire)
+          : entry.wire.format === "awp-jws-compact/0.1"
+            ? entry.wire.jws
+            : undefined;
+        if (!proof) continue;
+        const read = await verifyRecordedMessage(proof, this.trust, entry.createdAt);
+        if (!read || !localKeys.some(({ kid }) => kid === read.pinned.kid)) continue;
+        if (!this.principalMatches(read.message.from.actor, read.message.from.onBehalfOf))
+          throw new Error(
+            `Cannot open the runtime for ${actor}: the saved state belongs to another principal`,
+          );
+        proven = true;
+      }
+      if (!proven && ledgerOmitsParty)
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
+        );
+      if (!proven)
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved state has no proof of its principal`,
+        );
+    }
+    this.setDomain(PRINCIPAL_KEY, { actor, ...(party ? { party } : {}) });
   }
 
   private async signImplementation(
@@ -2512,7 +2633,7 @@ export class AgentRuntime {
     const retained = this.state.recordMessages[id];
     if (!retained || retained.direction !== "in" || this.state.seen[id]?.disposition !== "accepted")
       throw new TypeError("No admitted provider order");
-    const message = (await verifyRecordedMessage(retained.jws, this.trust))?.message;
+    const message = (await verifyRecordedMessage(retained.jws, this.trust, this.now()))?.message;
     if (
       message?.kind !== "invoke" ||
       message.body.operation.id !== "urn:op:payment" ||
@@ -2547,7 +2668,9 @@ export class AgentRuntime {
   }
 
   agreements(): readonly Agreement[] {
-    return Object.values(this.state.agreements);
+    return Object.values(this.state.agreements).map(
+      ({ crossingEligible: _eligible, ...agreement }) => agreement,
+    );
   }
 
   effectStates(): readonly EffectState[] {
@@ -2663,6 +2786,11 @@ export class AgentRuntime {
     });
   }
 
+  private ownVerificationKey(kid: string, digest: string) {
+    if (!this.trust.allowsKeyAt(kid, this.trust.receiptTime(digest, this.now()))) return undefined;
+    return [...this.keysByAlg.values()].find((key) => key.kid === kid);
+  }
+
   /** Verify one of this agent's own outbound envelopes (pre-send self-check). */
   async selfCheck(wire: WireMessage): Promise<{ ok: boolean; detail: string }> {
     if (isMessagePacket(wire)) {
@@ -2676,7 +2804,7 @@ export class AgentRuntime {
         suite,
         unsigned: !declared.signed,
         resolve: (id) =>
-          [...this.keysByAlg.values()].find((key) => key.kid === id.replace(/^urn:awp:key:/, "")),
+          this.ownVerificationKey(id.replace(/^urn:awp:key:/, ""), digestBytes(wire.jsonld)),
       });
       return checked.ok
         ? { ok: true, detail: "complete document checked with own key" }
@@ -2684,12 +2812,8 @@ export class AgentRuntime {
     }
     if (wire.format !== "awp-jws-compact/0.1")
       return { ok: true, detail: "unsigned anonymous request" };
-    const own = [...this.keysByAlg.values()];
     const v = await verifyCompact(wire.jws, {
-      resolve: (kid) => {
-        const k = own.find((x) => x.kid === kid);
-        return k ? { kid: k.kid, alg: k.alg, publicJwk: k.publicJwk } : undefined;
-      },
+      resolve: (kid) => this.ownVerificationKey(kid, digestBytes(wire.jws)),
       typ: TYP.message,
       allowedAlgs: ["EdDSA", "ES256"],
       limits: this.limits,
@@ -2712,7 +2836,6 @@ export class AgentRuntime {
     transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult>;
     checkTransmission(req: TransmitRequest): Promise<{ ok: true } | TransmitResult>;
   } {
-    const own = [...this.keysByAlg.values()];
     return {
       verifyOwnEnvelope: async (jws) => {
         if (isMessagePacket(jws)) {
@@ -2723,7 +2846,8 @@ export class AgentRuntime {
               : "jws";
           const checked = await verifyMessagePacket(jws, {
             suite,
-            resolve: (id) => own.find((key) => key.kid === id.replace(/^urn:awp:key:/, "")),
+            resolve: (id) =>
+              this.ownVerificationKey(id.replace(/^urn:awp:key:/, ""), digestBytes(jws.jsonld)),
           });
           if (!checked.ok) return { ok: false, detail: checked.detail };
           const message = new MessageNode(checked.root, checked.dataset);
@@ -2738,10 +2862,7 @@ export class AgentRuntime {
         }
         if (typeof jws !== "string") return { ok: false, detail: "unsupported envelope" };
         const v = await verifyCompact(jws, {
-          resolve: (kid) => {
-            const k = own.find((x) => x.kid === kid);
-            return k ? { kid: k.kid, alg: k.alg, publicJwk: k.publicJwk } : undefined;
-          },
+          resolve: (kid) => this.ownVerificationKey(kid, digestBytes(jws)),
           typ: TYP.message,
           allowedAlgs: ["EdDSA", "ES256"],
           limits: this.limits,
@@ -2760,7 +2881,7 @@ export class AgentRuntime {
             }
           : { ok: false, detail: "message has no audience actor" };
       },
-      endpointsFor: (actor) => this.trust.actorEndpoints(actor),
+      endpointsFor: (actor) => this.trust.actorEndpoints(actor, this.now()),
       emailDescriptionAddress: () => this.emailDescriptionAddress(),
       transmit: (req, io) => this.transmit(req, io),
       checkTransmission: (req) => this.checkTransmission(req),
@@ -2810,11 +2931,11 @@ export class AgentRuntime {
 
   /** Pinned endpoints for an actor (from the local trust store only). */
   endpointsFor(actor: Iri): readonly string[] {
-    return this.trust.actorEndpoints(actor);
+    return this.trust.actorEndpoints(actor, this.now());
   }
 
   isPinnedActor(actor: Iri): boolean {
-    return this.trust.keysFor(actor, "actor").length > 0;
+    return this.trust.keysFor(actor, "actor", this.now()).length > 0;
   }
 
   /** The principal tells the agent something (shown in a trace's chat column). */
@@ -3419,14 +3540,34 @@ export class AgentRuntime {
     return { conclusion: "completed", observed: { duty: duty.id } };
   }
 
-  private hasTrustPin(party: string, purpose: string | undefined, kid?: string): boolean {
-    return [...(this.options.gates?.pins ?? []), ...this.state.trustPins].some(
-      (pin) =>
-        pin.party === party &&
-        pin.purpose === purpose &&
-        (!kid || pin.kid === kid) &&
-        Date.parse(pin.expiresAt) > Date.parse(this.now()),
-    );
+  private hasTrustPin(
+    party: string,
+    purpose: string | undefined,
+    identity: { actor?: Iri; party?: Iri; kid?: string },
+  ): boolean {
+    const at = this.now();
+    const pins: readonly RuntimeState["trustPins"][number][] = [
+      ...(this.options.gates?.pins ?? []),
+      ...this.state.trustPins,
+      ...(this.trustRetry ? [this.trustRetry.pin] : []),
+    ];
+    return pins.some((pin) => {
+      if (
+        pin.party !== party ||
+        pin.purpose !== purpose ||
+        (identity.kid !== undefined && pin.kid !== identity.kid) ||
+        !instantBefore(at, pin.expiresAt)
+      )
+        return false;
+      const key = this.trust.actorResolver(at, () => pin.verifiedKey)(pin.kid);
+      return (
+        key?.role === "actor" &&
+        (identity.actor === undefined || key.subject === identity.actor) &&
+        (identity.actor === undefined ||
+          identity.party === undefined ||
+          key.party === identity.party)
+      );
+    });
   }
 
   /**
@@ -3437,23 +3578,15 @@ export class AgentRuntime {
    */
   private senderBlock(
     message: AnyMessage,
-    signedBy: { readonly subject: Iri; readonly party?: Iri },
+    signedBy: { readonly kid: string; readonly subject: Iri; readonly party?: Iri },
     at: string,
   ): import("../trust/resolver.js").Resolution | undefined {
-    const resolver = this.options.gates?.resolver;
-    if (!resolver) return undefined;
-    const question = `Is ${message.from.onBehalfOf ?? message.from.actor ?? "this sender"} allowed to send me this message?`;
-    for (const party of new Set([
-      message.from.onBehalfOf,
-      message.from.actor,
-      signedBy.subject,
-      signedBy.party,
-    ])) {
-      if (!party) continue;
-      const blocked = resolver.resolveBlock({ party, at, question });
-      if (blocked) return blocked;
-    }
-    return undefined;
+    return this.options.gates?.resolver?.resolveSenderBlock({
+      actor: message.from.actor,
+      party: message.from.onBehalfOf,
+      signedBy,
+      at,
+    })?.resolution;
   }
 
   private acceptRegisteredSender(
@@ -3466,7 +3599,7 @@ export class AgentRuntime {
     if (
       !gates?.trust?.levels.includes("register") ||
       !gates.resolver ||
-      this.trust.resolver("actor")(kid)?.party !== party
+      this.trust.resolver("actor", undefined, at)(kid)?.party !== party
     )
       return false;
     const conversation = this.state.conversations[message.conversation];
@@ -3542,9 +3675,9 @@ export class AgentRuntime {
         Date.parse(hold.expiresAt) <= Date.parse(this.now())
       )
         return this.result("rejected", { reason: "approval-denied", outbound: [] });
-      this.state.usedApprovals[approval.approval.id] = true;
-      delete this.state.trustHolds[requestId];
       if (approval.approval.decision === "deny") {
+        this.state.usedApprovals[approval.approval.id] = true;
+        delete this.state.trustHolds[requestId];
         this.state.trustRefusals[digestOf(hold.message)] = true;
         this.inbound.verdictEvent("source", "fail", "The principal refused this trust decision.", {
           reason: "source-unknown",
@@ -3555,23 +3688,39 @@ export class AgentRuntime {
       }
       if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
         return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
-      this.state.trustPins.push({
+      const key = hold.verifiedKey;
+      if (
+        key &&
+        (key.role !== "actor" ||
+          key.kid !== hold.kid ||
+          key.subject !== hold.message.from.actor ||
+          !(await checkPinnedRecord(key)))
+      )
+        return this.result("rejected", { reason: "unknown-key", outbound: [] });
+      const pin = {
         kid: hold.kid,
         party: hold.party,
         purpose: hold.purpose,
-        expiresAt: hold.expiresAt,
-      });
-      this.record({
-        type: "trust-pinned",
-        requestId,
-        kid: hold.kid,
-        party: hold.party,
-        purpose: hold.purpose,
-        expiresAt: hold.expiresAt,
-        at: this.now(),
-      });
-      this.persist();
-      return this.receiveGuarded(hold.wire, { binding: hold.binding });
+        expiresAt: instantBefore(hold.expiresAt, approval.approval.validUntil)
+          ? hold.expiresAt
+          : approval.approval.validUntil,
+        ...(key ? { verifiedKey: key } : {}),
+      };
+      const meta = { binding: hold.binding };
+      this.trustRetry = { requestId, approvalId: approval.approval.id, pin };
+      try {
+        return await this.receiveGuarded(hold.wire, meta, () =>
+          this.inbound.verifyIntegrity(
+            hold.wire,
+            meta,
+            (id) => Boolean(this.state.outbox[id]),
+            undefined,
+            instantBefore(this.now(), pin.expiresAt) ? key : undefined,
+          ),
+        );
+      } finally {
+        this.trustRetry = undefined;
+      }
     });
   }
 
@@ -4120,7 +4269,8 @@ export class AgentRuntime {
     const author = source ? this.identity.party : this.identity.actor;
     const key = source ? this.options.sourceKey : this.keysByAlg.get("EdDSA");
     const sourcePin = key
-      ? (this.trust.resolver("issuer")(key.kid) ?? this.trust.resolver("party")(key.kid))
+      ? (this.trust.resolver("issuer", undefined, this.now())(key.kid) ??
+        this.trust.resolver("party", undefined, this.now())(key.kid))
       : undefined;
     if (!author || (source && (!key || sourcePin?.subject !== author)))
       return { ok: false as const, reason: "deriver-not-accepted" };
@@ -4980,8 +5130,48 @@ export class AgentRuntime {
     return item;
   }
 
+  private localReceiptTime(digest: string): string | undefined {
+    const entries = this.auditEntries();
+    const verification = entries.find(
+      ({ record }) =>
+        record.type === "verification" &&
+        record.producer !== "core" &&
+        record.protectedObject === digest,
+    );
+    let at = verification?.at;
+    for (const [id, retained] of Object.entries(this.state.recordMessages)) {
+      let proofDigest = this.retainedProofDigests.get(retained);
+      if (!proofDigest) {
+        proofDigest = digestBytes(retained.jws);
+        this.retainedProofDigests.set(retained, proofDigest);
+      }
+      const wire = this.state.outbox[id]?.wire;
+      const message = this.retainedMessageViews.get(id);
+      if (
+        proofDigest !== digest &&
+        retained.envelopeDigest !== digest &&
+        !(isMessagePacket(wire) && digestBytes(wire.jsonld) === digest) &&
+        !(
+          (retained.direction === "out" || retained.credentialsAdmitted) &&
+          message?.evidence?.some(({ value }) => digestBytes(value) === digest)
+        )
+      )
+        continue;
+      const received =
+        retained.recordedAt ??
+        entries.find(
+          ({ record }) =>
+            record.type === `message-${retained.direction}` &&
+            record.id === id &&
+            record.digest === retained.digest,
+        )?.at;
+      if (received && (!at || instantBefore(received, at))) at = received;
+    }
+    return at;
+  }
+
   private readRecordMessage(jws: string) {
-    return verifyRecordedMessage(jws, this.trust, (kid) => {
+    return verifyRecordedMessage(jws, this.trust, this.now(), (kid) => {
       const key = [...this.keysByAlg.values()].find((value) => value.kid === kid);
       return key && this.identity.party
         ? {
@@ -5026,14 +5216,25 @@ export class AgentRuntime {
       typ,
       limits: RECORD_LIMITS,
       allowedAlgs: ["EdDSA"],
-      resolve: (kid) => [...this.keysByAlg.values()].find((key) => key.kid === kid),
+      resolve: (kid) => this.ownVerificationKey(kid, digestBytes(jws)),
     });
     return checked.outcome === "valid" ? checked.payload : undefined;
   }
 
   /** Verify the only public JWS carried inline in an implementation activation row. */
   private async verifiedImplementationRecord(entry: LedgerRangeEntry): Promise<boolean> {
-    return verifiedImplementationRecord(entry, this.identity.actor, RECORD_LIMITS);
+    return (await this.readImplementationRecord(entry))?.issuer === this.identity.actor;
+  }
+
+  private async readImplementationRecord(
+    entry: LedgerRangeEntry,
+  ): Promise<ImplementationStatement | undefined> {
+    const statement = await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
+      this.trust.allowsKeyAt(kid, at),
+    );
+    return statement?.description?.describes === statement?.issuer
+      ? (statement as unknown as ImplementationStatement | undefined)
+      : undefined;
   }
 
   /** Whole-record rows may repeat original statements. Inspect both the row and its proof. */
@@ -6530,11 +6731,10 @@ export class AgentRuntime {
         (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
         this.purposeOf(msg.conversation);
       const scoped =
-        this.hasTrustPin(
-          party,
-          typeof purpose === "string" ? purpose : undefined,
-          checked.signedBy.kid,
-        ) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
+        this.hasTrustPin(party, typeof purpose === "string" ? purpose : undefined, {
+          actor: checked.signedBy.subject,
+          kid: checked.signedBy.kid,
+        }) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
       if (!scoped) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(
@@ -6581,6 +6781,9 @@ export class AgentRuntime {
           party,
           purpose: typeof purpose === "string" ? purpose : "",
           expiresAt: msg.expiresAt,
+          ...(checked.fetchedKey && {
+            verifiedKey: copyData({ ...checked.fetchedKey, validFrom: checked.verification.at }),
+          }),
         };
         this.state.trustHolds[requestId] = hold;
         const trustRule = "The sender's key is in no own list accepted for this purpose.";
@@ -6669,6 +6872,10 @@ export class AgentRuntime {
         digest: msgDigest,
         jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
         credentialsAdmitted: false,
+        recordedAt: at,
+        envelopeDigest: isMessagePacket(wire)
+          ? digestBytes(wire.jsonld)
+          : digestBytes((wire as { jws: string }).jws),
       };
     this.retainedMessageViews.set(msg.id, msg);
     let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
@@ -6718,6 +6925,23 @@ export class AgentRuntime {
       disposition: outbound.disposition,
       responses: [...new Set([...recorded, ...outbound.outbound.map((o) => o.id)])],
     };
+    const retry = this.trustRetry;
+    // Checkpoint the trust decision with the accepted replay result.
+    if (retry && admission.admitted && (admitted || outbound.disposition === "pending-approval")) {
+      const { kid, party, purpose, expiresAt } = retry.pin;
+      this.state.usedApprovals[retry.approvalId] = true;
+      delete this.state.trustHolds[retry.requestId];
+      this.state.trustPins.push(retry.pin);
+      this.record({
+        type: "trust-pinned",
+        requestId: retry.requestId,
+        kid,
+        party,
+        purpose,
+        expiresAt,
+        at,
+      });
+    }
     this.persist();
     if (admitted) rememberCredentials?.();
     return this.result(outbound.disposition, {
@@ -7231,6 +7455,25 @@ export class AgentRuntime {
     );
   }
 
+  private acknowledgesAcceptance(
+    message: AnyMessage,
+    conv: ConversationState,
+    acceptance: Iri,
+  ): boolean {
+    return (
+      conv.agreement !== undefined &&
+      conv.peer.actor !== undefined &&
+      message.from.actor === conv.peer.actor &&
+      (!conv.peer.party || message.from.onBehalfOf === conv.peer.party) &&
+      (message.inReplyTo === acceptance ||
+        ("ref" in message.body &&
+          (message.body.ref === acceptance || message.body.ref === conv.agreement)) ||
+        ((message.kind === "invoke" || message.kind === "deliver") &&
+          message.body.basis.kind === "agreement" &&
+          message.body.basis.agreement === conv.agreement))
+    );
+  }
+
   private async dispatch(msg: AnyMessage): Promise<{
     disposition: Disposition;
     outbound: OutboundMessage[];
@@ -7248,6 +7491,7 @@ export class AgentRuntime {
       msg.kind === "unsupported" ||
       msg.kind === "indeterminate";
     let conv = this.state.conversations[msg.conversation];
+    const withdrawal = msg.kind === "refuse" && msg.body.termsDigest !== undefined;
     let created = false;
 
     if (
@@ -7281,6 +7525,8 @@ export class AgentRuntime {
           "message from a different actor than the conversation peer",
         );
       }
+      if (withdrawal && conv.peer.party && msg.from.onBehalfOf !== conv.peer.party)
+        this.reject("protocol-violation", "withdrawal from a different party than the offeror");
       if (!conv.peer.actor && msg.from.actor) {
         this.reject("protocol-violation", "conversation peer is anonymous");
       }
@@ -7288,9 +7534,17 @@ export class AgentRuntime {
         !isTerminal(conv.phase) &&
         Date.parse(this.now()) - Date.parse(conv.openedAt) > this.limits.conversationTtlMs
       ) {
-        if (peerNotice)
-          this.reject("conversation-closed", "conversation is expired", { conversation: conv.id });
-        conv = this.apply(conv, { type: "expire", at: this.now() });
+        if (withdrawal && !conv.agreement)
+          this.reject("protocol-violation", "a withdrawal cannot close an expired offer", {
+            conversation: conv.id,
+          });
+        if (!withdrawal) {
+          if (peerNotice)
+            this.reject("conversation-closed", "conversation is expired", {
+              conversation: conv.id,
+            });
+          conv = this.apply(conv, { type: "expire", at: this.now() });
+        }
       }
     } else {
       if (!opening) this.reject("protocol-violation", `no conversation for ${msg.kind}`);
@@ -7298,11 +7552,63 @@ export class AgentRuntime {
       created = true;
     }
 
+    const agreement =
+      withdrawal && conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const sentAcceptIndex = conv.agreement
+      ? conv.history.findLastIndex(
+          ({ kind, direction }) => kind === "accept" && direction === "out",
+        )
+      : -1;
+    const sentAccept = conv.history[sentAcceptIndex];
+    const conversation = conv;
+    const acknowledged =
+      withdrawal &&
+      conv.agreement &&
+      (conv.peerAcknowledgedAgreement === conv.agreement ||
+        (sentAccept &&
+          conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
+            const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
+            return (
+              reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
+            );
+          })));
+    if (acknowledged)
+      this.reject("protocol-violation", "the offeror already acknowledged the acceptance", {
+        conversation: conv.id,
+      });
+    const crossing =
+      agreement?.offeror.actor === msg.from.actor &&
+      agreement?.acceptor.actor === this.identity.actor
+        ? agreement
+        : undefined;
+    // An acceptance with only the offeror's credential proof can leave a provisional
+    // conversation without an installed agreement. The withdrawal still closes it.
+    const retainedAccept =
+      sentAccept && !agreement ? this.retainedMessageViews.get(sentAccept.id) : undefined;
+    const withdrawalAgreement =
+      crossing ??
+      (retainedAccept?.kind === "accept" && retainedAccept.body.agreement === conv.agreement
+        ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
+        : undefined);
+    if (
+      withdrawal &&
+      this.offerLapsed(
+        msg.body.ref,
+        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
+      ) &&
+      (crossing?.crossingEligible !== true ||
+        crossing.offer !== msg.body.ref ||
+        crossing.termsDigest !== msg.body.termsDigest)
+    )
+      this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
+        conversation: conv.id,
+      });
     const next = transition(
       conv,
       {
         type: "message",
         direction: "in",
+        withdrawalAgreement,
         message: copyData(msg!),
         at: this.now(),
         agreementDelivery: conv.operation
@@ -7340,8 +7646,12 @@ export class AgentRuntime {
       }
       this.reject(next.reason, next.detail, { conversation: conv.id });
     }
-    if (peerNotice) return this.onClosed(next.state, msg);
-    conv = this.saveConversation(next.state);
+    const nextState =
+      sentAccept && this.acknowledgesAcceptance(msg, conv, sentAccept.id)
+        ? { ...next.state, peerAcknowledgedAgreement: conv.agreement }
+        : next.state;
+    if (peerNotice) return this.onClosed(nextState, msg, crossing);
+    conv = this.saveConversation(nextState);
     const declaredPurpose =
       msg.kind === "invoke"
         ? msg.body.purpose
@@ -7711,6 +8021,7 @@ export class AgentRuntime {
   private async onClosed(
     conv: ConversationState,
     msg: Extract<AnyMessage, { kind: "refuse" | "challenge" | "unsupported" | "indeterminate" }>,
+    crossing?: Agreement,
   ) {
     const notice = peerConfigurationNotice(msg);
     const admission = await this.admission?.complete(conv, msg);
@@ -7721,6 +8032,7 @@ export class AgentRuntime {
         reason: admission.reason,
         detail: admission.detail,
       };
+    if (crossing) this.voidAgreement(crossing, msg.id);
     this.saveConversation(conv);
     if (msg.kind === "challenge") {
       this.setDomain(`_challenge:${conv.id}`, msg.body.needs as unknown as Json, conv.id);
@@ -7739,12 +8051,80 @@ export class AgentRuntime {
       reason: msg.body.reason,
       at: this.now(),
     });
+    if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
+      this.record({
+        type: "offer-withdrawn",
+        conversation: conv.id,
+        offer: msg.body.ref,
+        termsDigest: msg.body.termsDigest,
+        by: "peer",
+        withdrawal: msg.id,
+        at: this.now(),
+      });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
-    handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     for (const [digest, p] of Object.entries(this.state.pending)) {
       if (p.conversation === conv.id) delete this.state.pending[digest];
     }
+    handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     return { disposition: "accepted" as const, outbound: [] };
+  }
+
+  private voidAgreement(agreement: Agreement, withdrawal: Iri): void {
+    const effects = Object.values(this.state.effects).filter(
+      (effect) => effect.conversation === agreement.conversation,
+    );
+    const duties = Object.values(this.state.duties.work).filter(
+      (duty) => duty.source === agreement.id,
+    );
+    this.record({
+      type: "agreement-voided",
+      agreement: agreement.id,
+      conversation: agreement.conversation,
+      withdrawal,
+      effects: effects
+        .filter((effect) => effect.attempts > 0)
+        .map((effect) => ({
+          activity: effect.activity,
+          key: effect.key,
+          attempts: effect.attempts,
+          outcome: effect.conclusion ?? "uncertain",
+        })),
+      duties: duties
+        .filter(({ status }) => status !== "pending")
+        .map(({ id, status }) => ({ id, status })),
+      released: Object.values(this.state.outbox)
+        .filter(({ conversation }) => conversation === agreement.conversation)
+        .map(({ id }) => id),
+      at: this.now(),
+    });
+    delete this.state.agreements[agreement.id];
+    if (
+      !Object.values(this.state.agreements).some(
+        ({ termsDigest }) => termsDigest === agreement.termsDigest,
+      )
+    ) {
+      this.paymentOffers.delete(agreement.termsDigest);
+      this.options.gates?.agreementCredential?.forget(agreement.termsDigest);
+    }
+    for (const duty of duties) delete this.state.duties.work[duty.id];
+    for (const transfer of [...this.state.duties.transfers, ...this.state.duties.incoming])
+      if (transfer.agreement === agreement.id) transfer.duties = [];
+    for (const effect of effects) {
+      if (effect.status === "planned") {
+        delete this.state.effects[effect.key];
+        delete this.state.domain[`_effectIntent:${effect.key}`];
+      } else if (effect.status === "attempting") {
+        this.state.effects[effect.key] = {
+          ...effect,
+          status: "concluded",
+          conclusion: "uncertain",
+          endedAt: this.now(),
+          receiptDisposition: "conversation-closed",
+        };
+      }
+    }
+    for (const entry of Object.values(this.state.outbox))
+      if (entry.conversation === agreement.conversation) delete this.state.outbox[entry.id];
   }
 
   private async onInvoke(conv: ConversationState, msg: Message<"invoke">) {
@@ -7988,9 +8368,9 @@ export class AgentRuntime {
             }
           }),
       );
-      const introducedSource = this.trust.data.keys.find(
-        (key) => key.role === "actor" && key.subject === msg.from.actor,
-      )?.party;
+      const introducedSource =
+        msg.from.actor &&
+        this.trust.keysFor(msg.from.actor, "actor", this.now()).find((key) => key.party)?.party;
       const authorities = source ? source.authorities : [];
       const item = {
         id: part.id,
@@ -8198,7 +8578,7 @@ export class AgentRuntime {
           acceptor: this.selfRef(),
           formedAt: this.now(),
         };
-        this.state.agreements[agreement.id] = agreement;
+        this.state.agreements[agreement.id] = { ...agreement, crossingEligible: true };
         this.record(agreement);
         this.installAgreementDuties(agreement);
         const rest = handler.onAgreement
@@ -8384,6 +8764,68 @@ export class AgentRuntime {
           : {}),
       });
     });
+  }
+
+  /**
+   * CM-7: withdraw this agent's own open offer before it is accepted. The signed `refuse`
+   * names the offer in `ref` and its terms digest, so the offeree can check both. An offer
+   * that was accepted, countered or closed cannot be withdrawn; nothing is sent.
+   */
+  withdrawOffer(conversation: Iri): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const state = this.state.conversations[conversation];
+      const conv = state ? this.expireIfIdle(state) : undefined;
+      const open = conv?.openProposal;
+      const reason: ReasonCode | undefined = !conv
+        ? "protocol-violation"
+        : isTerminal(conv.phase)
+          ? "conversation-closed"
+          : !open || open.by !== "self" || this.offerLapsed(open.id)
+            ? "protocol-violation"
+            : undefined;
+      if (reason || !conv || !open) {
+        this.record({
+          type: "plan-message-blocked",
+          conversation,
+          kind: "refuse",
+          reason: reason ?? "protocol-violation",
+          at: this.now(),
+        });
+        this.persist();
+        return this.result("rejected", {
+          conversation,
+          reason: reason ?? "protocol-violation",
+          outbound: [],
+        });
+      }
+      const out = await this.emit(
+        conv.id,
+        "refuse",
+        {
+          ref: open.id,
+          reason: "status-withdrawn",
+          termsDigest: open.termsDigest,
+        },
+        {},
+      );
+      for (const [digest, p] of Object.entries(this.state.pending))
+        if (p.conversation === conv.id) delete this.state.pending[digest];
+      this.persist();
+      return this.result("local", {
+        conversation: conv.id,
+        outbound: [out],
+        phase: this.state.conversations[conv.id]?.phase,
+      });
+    });
+  }
+
+  /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
+  private offerLapsed(
+    offer: Iri,
+    terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined,
+  ): boolean {
+    const until = terms?.validUntil;
+    return until !== undefined && !instantBefore(this.now(), until);
   }
 
   private replyAdmission(id: Iri): { digest: string; conversation: Iri } | undefined {
@@ -8840,21 +9282,22 @@ export class AgentRuntime {
         current(f),
     );
     if (!declaration) return undefined; // ordinary mandate applies without the signed declaration
-    const key = this.trust.data.keys.find((k) => k.role === "actor" && k.subject === peer.actor);
+    const keys = new Set(this.trust.keysFor(peer.actor, "actor", this.now()).map(({ kid }) => kid));
     for (const rule of rules) {
       const role = facts.find(
         (f) =>
           f.claimType === "organization.role" &&
           f.subject === peer.party &&
           f.statement?.role === rule.when.requesterRole &&
-          f.statement?.subjectKey === key?.kid &&
+          typeof f.statement?.subjectKey === "string" &&
+          keys.has(f.statement.subjectKey) &&
           f.statement?.withdrawn !== true &&
           f.statement?.status !== "withdrawn" &&
           !facts.some(
             (later) =>
               later.claimType === "organization.role" &&
               later.subject === peer.party &&
-              later.statement?.subjectKey === key?.kid &&
+              later.statement?.subjectKey === f.statement?.subjectKey &&
               (later.statement?.withdrawn === true || later.statement?.status === "withdrawn"),
           ) &&
           current(f),
@@ -9103,8 +9546,9 @@ export class AgentRuntime {
         this.dutyExecutor().add({ kind: "delete", source, items: rule.items, due: this.now() });
       if (rule.kind === "notify" && rule.event === event)
         for (const party of rule.parties) {
+          const resolve = this.trust.resolver("actor", undefined, this.now());
           const actor = this.trust.data.keys.find(
-            (k) => k.role === "actor" && k.party === party,
+            (key) => key.party === party && resolve(key.kid),
           )?.subject;
           if (!actor) {
             this.record({ type: "duty-unroutable", source, party, event, reason: "lookup-failed" });
@@ -10176,28 +10620,7 @@ export class AgentRuntime {
   }
 
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
-    const block = this.recipientBlocked(message);
-    if (block) return { detail: block.path[0]?.says ?? block.answer, block, recipient: true };
-    if (entry.authorities === undefined)
-      return { detail: "Release authority provenance is missing." };
-    const { to } = message;
-    const authorities = new Set(entry.authorities);
-    if (to?.party) authorities.add(to.party);
-    if (to?.actor) authorities.add(to.actor);
-    return this.outbound.checkAuthorityBlocks([...authorities], this.now());
-  }
-
-  /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
-  private recipientBlocked(
-    message: AnyMessage,
-  ): import("../trust/resolver.js").Resolution | undefined {
-    const to = message.to;
-    if (!to?.party && !to?.actor) return undefined;
-    return this.options.gates?.resolver?.resolveAddressBlock({
-      ...(to.party ? { party: to.party } : {}),
-      ...(to.actor ? { actor: to.actor } : {}),
-      at: this.now(),
-    });
+    return this.outbound.checkReleaseAuthorities(message, entry.authorities);
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -12479,13 +12902,15 @@ export class AgentRuntime {
       );
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
+    const withdrawal = kind === "refuse" && (body as JsonObject).termsDigest !== undefined;
     const relayed = bindings.length > 0;
-    const recordRelayedAbort = async (
+    const recordStagedAbort = async (
       reason: string,
       staged = false,
       detail?: string,
     ): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
+      // The message ID also compensates any staged offer withdrawal.
       this.record({
         type: "message-release-aborted",
         id: message.id,
@@ -12501,12 +12926,12 @@ export class AgentRuntime {
         }
       }
     };
-    const abortRelayedRelease = async (
+    const abortStagedRelease = async (
       reason: string,
       staged = false,
       detail?: string,
     ): Promise<never> => {
-      await recordRelayedAbort(reason, staged, detail);
+      await recordStagedAbort(reason, staged, detail);
       throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
@@ -12517,19 +12942,22 @@ export class AgentRuntime {
       return refusal.detail;
     };
     let rollbackReservation: (() => void) | undefined;
+    const rollbackStagedRelease = (entry: OutboxEntry): void => {
+      rollbackReservation?.();
+      // The staged message may already have advanced the conversation.
+      this.saveConversation(conv);
+      delete this.state.recordMessages[entry.id];
+      this.retainedMessageViews.delete(entry.id);
+      this.state.duties.transfers = this.state.duties.transfers.filter(
+        (transfer) => transfer.message !== entry.id,
+      );
+    };
     const requireReleaseAuthorities = (entry: OutboxEntry): void => {
       const detail = releaseAuthorityFailure(entry);
       if (detail) {
         const reason = "not-authorised";
-        rollbackReservation?.();
+        rollbackStagedRelease(entry);
         this.outbound.discardPendingRelease(opts.intent);
-        // The staged message may already have advanced the conversation.
-        this.saveConversation(conv);
-        delete this.state.recordMessages[entry.id];
-        this.retainedMessageViews.delete(entry.id);
-        this.state.duties.transfers = this.state.duties.transfers.filter(
-          (transfer) => transfer.message !== entry.id,
-        );
         this.record({ type: "message-release-aborted", id: entry.id, reason, detail });
         throw new MessageReleaseError(
           this.result("rejected", {
@@ -12618,7 +13046,7 @@ export class AgentRuntime {
           );
         compact = { format: "awp-jws-compact/0.1", jws };
       }
-      if (!relayed && !pointers && opts.intent?.purpose)
+      if (!relayed && !pointers && !withdrawal && opts.intent?.purpose)
         this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
       let nextConversation = replyState;
       if (!replyState && (!opts.force || !isTerminal(conv.phase))) {
@@ -12648,7 +13076,7 @@ export class AgentRuntime {
           }
           if (!opts.force)
             throw new Error(`internal: outbound ${kind} violates state machine: ${next.detail}`);
-        } else if (pointers || relayed) nextConversation = next.state;
+        } else if (pointers || relayed || withdrawal) nextConversation = next.state;
         else this.saveConversation(next.state);
       }
       let wire: WireMessage;
@@ -12720,6 +13148,19 @@ export class AgentRuntime {
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
       const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      const recordWithdrawal = () => {
+        if (withdrawal && message.kind === "refuse") {
+          this.record({
+            type: "offer-withdrawn",
+            conversation: conv.id,
+            offer: message.body.ref,
+            termsDigest: message.body.termsDigest,
+            by: "self",
+            withdrawal: message.id,
+            at: this.now(),
+          });
+        }
+      };
       const mirroredRelease = !pointers && this.hasRecordMirror;
       if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
@@ -12732,7 +13173,7 @@ export class AgentRuntime {
         // Recovery can wait too, so recheck the bindings only once the record is ready.
         const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
         const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) return abortRelayedRelease(failure);
+        if (failure) return abortStagedRelease(failure);
       }
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
       const budget = this.taskBudget(conversationId);
@@ -12767,28 +13208,30 @@ export class AgentRuntime {
             });
         };
         this.recordItemTransfer(message, conv, false);
-        // Signatures, reservations and transfers must reach the principal before carriage.
-        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        let failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (!failure && mirroredRelease) {
-          try {
+        let failure: string | undefined;
+        try {
+          recordWithdrawal();
+          // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
+          const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+          failure = ready ? recheckBindings(message) : "record-unavailable";
+          if (!failure && mirroredRelease) {
             recordDelivery();
-          } catch (error) {
-            rollback("execution-failed");
-            await recordRelayedAbort("execution-failed", true);
-            throw error;
+            // Require the principal's copy of the delivery row before exposing the packet.
+            const delivered = await this.outbound.ensureRecord(message.id, {
+              retryBeforeDecision: true,
+            });
+            failure = delivered ? recheckBindings(message) : "record-unavailable";
           }
-          // Require the principal's copy of the delivery row before exposing the packet.
-          const delivered = await this.outbound.ensureRecord(message.id, {
-            retryBeforeDecision: true,
-          });
-          failure = delivered ? recheckBindings(message) : "record-unavailable";
+        } catch (error) {
+          rollback("execution-failed");
+          await recordStagedAbort("execution-failed", true);
+          throw error;
         }
         const detail = failure ? undefined : releaseAuthorityFailure(entry);
         if (detail) failure = "not-authorised";
         if (failure) {
           rollback(failure);
-          return abortRelayedRelease(failure, true, detail);
+          return abortStagedRelease(failure, true, detail);
         }
         rememberOffer();
       }
@@ -12802,7 +13245,7 @@ export class AgentRuntime {
           recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!mirroredRelease && !relayed) announce();
+      } else if (!mirroredRelease && !relayed && !withdrawal) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -12827,30 +13270,57 @@ export class AgentRuntime {
               }
             }
       }
-      if (isMessagePacket(wire))
+      if (isMessagePacket(wire) || wire.format === "awp-jws-compact/0.1")
         this.state.recordMessages[message.id] = {
           direction: "out",
           conversation: message.conversation,
           digest: digestOf(message),
-          jws: encodeMessageProof(wire),
+          jws: isMessagePacket(wire) ? encodeMessageProof(wire) : wire.jws,
+          recordedAt: message.createdAt,
+          envelopeDigest: digestBytes(isMessagePacket(wire) ? wire.jsonld : wire.jws),
         };
       this.retainedMessageViews.set(message.id, message);
       // Releases without relayed content mirror their staged records here.
       if (!relayed) {
         this.recordItemTransfer(message, conv, false);
-        if (!(await this.outbound.ensureRecord(message.id, { deferWaitDecision: mirroredRelease })))
+        recordWithdrawal();
+        // Mirror the staged records before exposing the message to carriage.
+        let ready = false;
+        try {
+          ready = await this.outbound.ensureRecord(message.id, {
+            deferWaitDecision: mirroredRelease,
+          });
+        } finally {
+          if (withdrawal && !ready) {
+            delete this.state.recordMessages[message.id];
+            this.retainedMessageViews.delete(message.id);
+            this.record({
+              type: "message-release-aborted",
+              id: message.id,
+              reason: "record-unavailable",
+            });
+          }
+        }
+        if (!ready)
           throw new MessageReleaseError(
             this.result("rejected", { reason: "record-unavailable", outbound: [] }),
           );
+        if (withdrawal) {
+          const detail = releaseAuthorityFailure(entry);
+          if (detail) {
+            rollbackStagedRelease(entry);
+            return abortStagedRelease("not-authorised", true, detail);
+          }
+        }
       }
       if (pointers) requireReleaseAuthorities(entry);
-      if (pointers || relayed) {
+      if (pointers || relayed || withdrawal) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      if (!pointers && relayed && !mirroredRelease) announce();
+      if (!pointers && (relayed || withdrawal) && !mirroredRelease) announce();
       // Publish without yielding after the last binding recheck.
       return finish(
         entry,
@@ -12987,7 +13457,7 @@ export class AgentRuntime {
       conversation: entry.conversation,
       kind: entry.kind as MessageKind,
       ...(entry.toActor ? { toActor: entry.toActor } : {}),
-      endpoints: entry.toActor ? this.trust.actorEndpoints(entry.toActor) : [],
+      endpoints: entry.toActor ? this.trust.actorEndpoints(entry.toActor, this.now()) : [],
       wire: entry.wire,
       message: copyData(msg!),
     };
@@ -13129,7 +13599,11 @@ export class AgentRuntime {
         valid = check.verification.outcome === "valid";
       } else {
         const v = await verifyCompact(item.value, {
-          resolve: this.trust.resolver("issuer"),
+          resolve: this.trust.resolver(
+            "issuer",
+            undefined,
+            this.trust.receiptTime(digestBytes(item.value), this.now()),
+          ),
           typ: TYP.statement,
           allowedAlgs: ["EdDSA", "ES256"],
           limits: this.limits,

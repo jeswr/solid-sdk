@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80i)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
@@ -102,6 +103,7 @@ async function fixture(directory: string) {
         now,
         retainApprovalPrompts: true,
         gates: {
+          resolver: cast.ownListResolver(sender.name, trust),
           sink: {
             agent: sender.actor,
             emit(event) {
@@ -656,7 +658,9 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
     store.close();
     rmSync(directory, { recursive: true, force: true });
   }
-});
+  // Two runtimes (one loaded from source by the shared fixture) and a payment
+  // fixture: about 7 s locally and 30 s on loaded CI runners, past the 30 s default.
+}, 120_000);
 
 test("refreshes a payment request with the saved task-budget scope on restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-payment-renewal-"));

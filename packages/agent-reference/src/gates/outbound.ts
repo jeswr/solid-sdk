@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
@@ -191,7 +193,7 @@ export interface OutboundDeps {
   readonly recipientPinned?: (
     party: string,
     purpose: string | undefined,
-    actor?: string,
+    recipient?: { actor?: Iri; party?: Iri },
   ) => boolean;
   readonly paymentApprovalMatches?: (facts: PaymentFacts, intent: ActionIntent) => boolean;
   readonly paymentRecord?: (facts: PaymentFacts, intent: ActionIntent) => HeldPayment;
@@ -379,6 +381,16 @@ export class OutboundGate {
           block,
         };
     }
+  }
+
+  checkReleaseAuthorities(message: AnyMessage, authorities: readonly Iri[] | undefined) {
+    const recipient = this.releaseRecipientRefusal(message.to);
+    if (recipient) return { ...recipient, recipient: true };
+    if (authorities === undefined) return { detail: "Release authority provenance is missing." };
+    const parties = new Set(authorities);
+    if (message.to?.party) parties.add(message.to.party);
+    if (message.to?.actor) parties.add(message.to.actor);
+    return this.checkAuthorityBlocks([...parties], this.deps.now());
   }
 
   refuseQueuedRelease(
@@ -2516,6 +2528,18 @@ export class OutboundGate {
     return resolution ? { party: label, resolution } : undefined;
   }
 
+  private releaseRecipientRefusal(address: Partial<AudienceRef> | undefined) {
+    if (!address?.party && !address?.actor) return undefined;
+    if (!this.deps.gate.resolver)
+      return { detail: "The current own-list policy is unavailable for the recipient." };
+    const blocked = this.recipientBlock(address);
+    if (blocked)
+      return {
+        detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
+        block: blocked.resolution,
+      };
+  }
+
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */
   private recipient(
     verdicts: CheckVerdict[],
@@ -3279,7 +3303,7 @@ export class OutboundGate {
         return { ...checked, outcome: "stop" as const, reason: "stopped-by-principal" };
       }
       if (checked.outcome === "go") {
-        const refusal = this.checkAuthorityBlocks([...authorities], this.deps.now());
+        const refusal = this.checkReleaseAuthorities(message, [...authorities]);
         if (refusal) {
           this.refuseQueuedRelease(message, refusal);
           return {
@@ -3310,6 +3334,7 @@ export class OutboundGate {
   ): {
     outcome: OutboundOutcome;
     reason?: string;
+    detail?: string;
     digest: string;
     intent: ActionIntent;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
@@ -3505,9 +3530,17 @@ export class OutboundGate {
     const anonymous =
       !envelope.participant.actor &&
       configurationById(envelope.configurationId)?.requesterAuthentication === "not-applicable";
+    const recipientPinned =
+      envelope.to &&
+      this.deps.recipientPinned?.(
+        envelope.to.party ?? envelope.to.actor ?? "",
+        purpose,
+        envelope.to,
+      );
     if (
       (envelope.to?.actor &&
         this.deps.recipientBound &&
+        !recipientPinned &&
         !this.deps.recipientBound(envelope.to.actor, envelope.to.party)) ||
       (["pay", "distribute"].includes(opts.intent?.action ?? "") &&
         opts.intent?.recipient &&
@@ -3548,33 +3581,30 @@ export class OutboundGate {
     // CORE-K-3: the release boundary reads the principal's block before the registration
     // check and before the shortcut that skips the recipient check for a matching intent. An
     // address that names only the actor is checked against the party its key is bound to.
-    const releaseBlock = this.recipientBlock(envelope.to);
-    if (releaseBlock) {
+    const recipientRefusal = this.releaseRecipientRefusal(envelope.to);
+    if (recipientRefusal) {
+      const { block, detail } = recipientRefusal;
       this.verdict(
         verdicts,
         digest,
         "recipient",
         "fail",
-        `${this.name(releaseBlock.party)}: ${releaseBlock.resolution.answer}`,
-        { reason: "not-authorised", ...resolutionTrace(releaseBlock.resolution, this.deps.gate) },
+        block ? `${this.name(intent.recipient)}: ${block.answer}` : detail,
+        { reason: "not-authorised", ...(block && resolutionTrace(block, this.deps.gate)) },
       );
       this.decide(
         "stop",
-        "The principal blocked this recipient; nothing leaves.",
+        block ? "The principal blocked this recipient; nothing leaves." : detail,
         "not-authorised",
       );
-      return finish("stop", "not-authorised");
+      return { ...finish("stop", "not-authorised"), detail };
     }
     if (envelope.to?.party) this.authorities?.add(envelope.to.party);
     if (envelope.to?.actor) this.authorities?.add(envelope.to.actor);
     if (
       this.deps.recipientPinned &&
       envelope.to &&
-      !this.deps.recipientPinned(
-        envelope.to.party ?? envelope.to.actor ?? "",
-        purpose,
-        envelope.to.actor,
-      ) &&
+      !recipientPinned &&
       !this.registeredRecipient(
         envelope.to.actor,
         envelope.to.party,

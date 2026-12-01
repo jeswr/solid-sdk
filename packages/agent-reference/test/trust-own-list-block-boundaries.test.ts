@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -739,11 +740,16 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
       reason: "not-authorised",
       detail: expect.stringContaining("own-list policy is unavailable"),
     });
+    const deliveries = f.ledger.entries().filter(({ record }) => record.type === "message-out");
     expect(await f.start(withoutPolicy)).toMatchObject({
       disposition: "rejected",
       reason: "not-authorised",
+      detail: expect.stringContaining("own-list policy is unavailable"),
       outbound: [],
     });
+    expect(f.ledger.entries().filter(({ record }) => record.type === "message-out")).toEqual(
+      deliveries,
+    );
   });
 
   it("filters a blocked outbox entry without adding checks to the next audit decision", async () => {

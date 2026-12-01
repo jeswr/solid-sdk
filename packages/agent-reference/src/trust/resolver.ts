@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -403,6 +404,22 @@ export class TrustResolver {
       input.question ?? `Is ${this.opts.name(input.party)} a party I can send this message to?`,
       input.at,
     );
+  }
+
+  /** Check the declared sender and the exact binding of the key that verified the envelope. */
+  resolveSenderBlock(input: {
+    actor?: Iri;
+    party?: Iri;
+    signedBy: { readonly kid: string; readonly subject: Iri; readonly party?: Iri };
+    at: string;
+  }): { party: Iri; resolution: Resolution } | undefined {
+    const { actor, party, signedBy, at } = input;
+    const question = `Is ${party ?? actor ?? "this sender"} allowed to send me this message?`;
+    for (const identity of new Set([party, actor, signedBy.subject, signedBy.party])) {
+      if (!identity) continue;
+      const resolution = this.resolveBlock({ party: identity, at, question });
+      if (resolution) return { party: identity, resolution };
+    }
   }
 
   /** The current veto, if any, across the identities required for one reliance decision. */

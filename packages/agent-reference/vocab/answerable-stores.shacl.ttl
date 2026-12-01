@@ -1,5 +1,9 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+# AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -235,6 +239,7 @@ awp:TypedStateEntryShape a sh:NodeShape;
 awp:TrustPinShape a sh:NodeShape;
     sh:targetClass awp:TrustPin;
     sh:name "TrustPin";
+    sh:property [ sh:path awp:trustActorKey; sh:name "verifiedKey"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:kid; sh:name "kid"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:party; sh:name "party"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:admittedPurpose; sh:name "purpose"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
@@ -309,6 +314,7 @@ awp:PinnedRecordKeyShape a sh:NodeShape;
 awp:RecordKeyDelegationShape a sh:NodeShape;
     sh:targetClass awp:RecordKeyDelegation;
     sh:name "RecordKeyDelegation";
+    sh:property [ sh:path awp:at; sh:name "provisionedAt"; sh:maxCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
     sh:property [ sh:path awp:identity; sh:name "identity"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:datatype xsd:string ] [ sh:datatype rdf:JSON ] ) ];
     sh:property [ sh:path awp:recordPublicKey; sh:name "recordPublicKey"; sh:maxCount 1; sh:minCount 1; sh:node awp:PinnedRecordKeyShape ];
     sh:property [ sh:path awp:delegation; sh:name "delegation"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:datatype xsd:string ] [ sh:datatype rdf:JSON ] ) ];
@@ -324,6 +330,7 @@ awp:TrustControllerShape a sh:NodeShape;
 awp:TrustHoldShape a sh:NodeShape;
     sh:targetClass awp:TrustHold;
     sh:name "TrustHold";
+    sh:property [ sh:path awp:trustActorKey; sh:name "verifiedKey"; sh:maxCount 1; sh:node awp:PinnedKeyShape ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:trustMessage; sh:name "trustMessage"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreNamedValuesShape ];
     sh:property [ sh:path awp:trustWire; sh:name "trustWire"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreNamedValuesShape ];
@@ -599,6 +606,17 @@ awp:ConfigurationRefusalShape a sh:NodeShape;
 awp:ConfigurationDecisionExpiryShape a sh:PropertyShape;
     sh:path awp:effectiveUntil; sh:name "expiresAt"; sh:maxCount 1; sh:minCount 1;
     sh:datatype xsd:dateTime .
+
+awp:OfferWithdrawnRecordShape a sh:NodeShape;
+    sh:targetClass awp:OfferWithdrawnRecord;
+    sh:name "OfferWithdrawnRecord";
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:withdrawnOffer; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:termsDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:withdrawalBy; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:withdrawal; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:DerivationRecordShape a sh:NodeShape;
     sh:targetClass awp:DerivationRecord;

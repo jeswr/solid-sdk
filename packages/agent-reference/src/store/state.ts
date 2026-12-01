@@ -1,4 +1,8 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -36,6 +40,7 @@ import type {
   OutcomeConclusion,
 } from "../core/types.js";
 import type { ContextItem } from "../gates/common.js";
+import type { PinnedKey } from "../mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo, SnapshotReader } from "../model/store/state.js";
 import {
   closeSync,
@@ -239,6 +244,9 @@ export interface RuntimeState {
       conversation: string;
       digest: string;
       jws: string;
+      /** Local recording time and digest of the original envelope bytes. */
+      recordedAt?: string;
+      envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
     }
@@ -262,7 +270,7 @@ export interface RuntimeState {
       releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
     }
   >;
-  agreements: Record<Iri, Agreement>;
+  agreements: Record<Iri, Agreement & { readonly crossingEligible?: boolean }>;
   /** Operation-scoped state; owned entries wrap their JSON as { owner, value }. Legacy/shared entries stay unowned. */
   domain: Record<string, Json>;
   /** Owner revocations of mandates (by id + version, and digest). Never dropped. */
@@ -292,7 +300,13 @@ export interface RuntimeState {
       message?: string;
     }
   >;
-  trustPins: { kid: string; party: string; purpose: string; expiresAt: string }[];
+  trustPins: {
+    kid: string;
+    party: string;
+    purpose: string;
+    expiresAt: string;
+    verifiedKey?: PinnedKey;
+  }[];
   trustHolds: Record<
     string,
     {
@@ -304,6 +318,7 @@ export interface RuntimeState {
       party: string;
       purpose: string;
       expiresAt: string;
+      verifiedKey?: PinnedKey;
     }
   >;
   trustRefusals: Record<string, true>;

@@ -89,6 +89,12 @@ article table.matrix thead th { vertical-align: bottom; }
 article table.matrix th.rot { padding: 8px 4px; }
 article table.matrix th.rot span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
 article table.matrix td:not(:first-child) { text-align: center; white-space: nowrap; padding: 8px 6px; }
+article table.results th { vertical-align: bottom; }
+article table.results th, article table.results td { padding: 8px 7px; }
+article table.results th.group { text-align: center; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+article table.results th.num { text-align: right; }
+article table.results td:first-child { min-width: 10.5em; }
+article table.results td:not(:first-child) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 a.cite { text-decoration: none; }
 a.cite:hover { text-decoration: underline; }
 #references + ol { font: 14px/1.5 var(--font); color: var(--ink-2); }
@@ -174,7 +180,7 @@ a.cite:hover { text-decoration: underline; }
 <div class="table-wrap"><table class="matrix"><thead>
 <tr class="header">
 <th>Failure</th>
-<th class="rot"><span>Semantic interoperability</span></th>
+<th class="rot"><span>Semantic<br>interoperability</span></th>
 <th class="rot"><span>Identifiers</span></th>
 <th class="rot"><span>Mandate</span></th>
 <th class="rot"><span>Provenance</span></th>
@@ -448,59 +454,59 @@ a.cite:hover { text-decoration: underline; }
 <h2 id="what-we-built-and-measured">7. What we built and measured</h2>
 <p>Beyond security, the standards of Section 5 make agents more efficient for the people they act for: fewer language-model calls and interruptions, lower cost and less time. We implemented Figure 1 as Answerable on existing standards: Verifiable Credentials, DIDs, ODRL and PROV-O, with email and the agent protocols A2A [<a class="cite" href="#supp-54">S54</a>] and MCP [<a class="cite" href="#supp-55">S55</a>] as transports, and AP2 and x402 for payments. Our draft specifications add only the gates and the tamper-evident log. The mortgage is one instance: the same gates, unchanged, run 70 use cases across 15 sectors in a public explorer [<a class="cite" href="#supp-56">S56</a>].</p>
 <p>The comparison holds one task fixed, the family’s mortgage application in the test environment of Section 4, and varies the setup. Each setup ran 5 times with Claude Sonnet 5.5 [<a class="cite" href="#ref-37">37</a>].</p>
-<p><strong>Table 2.</strong> One mortgage application in the test environment, by setup (medians of 5 runs). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up.</p>
-<div class="table-wrap"><table>
-<colgroup>
-<col style="width: 20%" />
-<col style="width: 20%" />
-<col style="width: 20%" />
-<col style="width: 20%" />
-<col style="width: 20%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Setup</th>
-<th>Language-model calls</th>
-<th>Time (language model / person / network and servers)</th>
-<th>Interruptions</th>
-<th>Cost</th>
-</tr>
+<p><strong>Table 2.</strong> One mortgage application in the test environment, by setup (medians of 5 runs, times in seconds). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up. Every setup asked the family one question; the other interruptions were one-time codes (websites), consents (an API at each organization) or mandate approvals (the setups with a common API). Through websites, language-model calls had an interquartile range of 105 to 115.</p>
+<div class="table-wrap"><table class="results"><thead><tr class="header"><th rowspan="2">Setup</th><th rowspan="2" style="text-align: right;">Language-model calls</th><th class="group" colspan="4">Time (s)</th><th rowspan="2" style="text-align: right;">Interruptions</th><th rowspan="2" style="text-align: right;">Cost</th></tr><tr class="header"><th class="num">Total</th><th class="num">Language model</th><th class="num">Person</th><th class="num">Network and servers</th></tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td>Websites</td>
-<td>107 (interquartile range 105 to 115)</td>
-<td>730 s (389 / 160 / 148)</td>
-<td>7 (6 codes, 1 question)</td>
-<td>$1.26</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">730</td>
+<td style="text-align: right;">389</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">148</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">$1.26</td>
 </tr>
 <tr class="even">
 <td>An API at each organization</td>
-<td>29</td>
-<td>334 s (196 / 126 / 25)</td>
-<td>5 (4 consents, 1 question)</td>
-<td>$0.49</td>
+<td style="text-align: right;">29</td>
+<td style="text-align: right;">334</td>
+<td style="text-align: right;">196</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">$0.49</td>
 </tr>
 <tr class="odd">
 <td>A common API</td>
-<td>20</td>
-<td>255 s (117 / 126 / 13)</td>
-<td>5 (4 mandate approvals, 1 question)</td>
-<td>$0.33</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">255</td>
+<td style="text-align: right;">117</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">$0.33</td>
 </tr>
 <tr class="even">
 <td>Conventional code over a common API</td>
-<td>2</td>
-<td>152 s (11 / 126 / 11)</td>
-<td>5 (4 mandate approvals, 1 question)</td>
-<td>under 1 cent</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">152</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">&lt;$0.01</td>
 </tr>
 <tr class="odd">
 <td>Conventional code with standing mandates</td>
-<td>2</td>
-<td>94 s (16 / 60 / 11)</td>
-<td>1 (1 question)</td>
-<td>under 1 cent</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">94</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">&lt;$0.01</td>
 </tr>
 </tbody>
 </table></div>
