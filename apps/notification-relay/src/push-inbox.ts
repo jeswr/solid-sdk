@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { randomBytes } from "node:crypto";
 import { matchesHash, sha256 } from "./device-proof.js";
 import { activityPayload, type PushSink } from "./push-payload.js";
@@ -120,24 +121,27 @@ export function createPushInbox(options: {
       } else unauthenticated = true;
     } else {
       if (envelope.storage !== registration.storage || envelope.type !== "Notification") return 202;
+      let signed: Awaited<ReturnType<typeof options.verifyWebhook>>;
       try {
-        const signed = await options.verifyWebhook({
+        signed = await options.verifyWebhook({
           url,
           method: request.method,
           headers: Object.fromEntries(request.headers),
           body,
           storage: registration.storage,
         });
-        if (
-          !(await options.store.insertIfAbsent(
-            `push-webhook:${id}:${signed.fingerprint}`,
-            Math.max(1, signed.expires - options.now() + 1),
-          ))
-        )
-          return 202;
       } catch {
         return 202;
       }
+      // Outside the catch above on purpose: a store failure must reach the route's 503 so the
+      // storage retries. Answering 202 here would drop a validly signed delivery in silence.
+      if (
+        !(await options.store.insertIfAbsent(
+          `push-webhook:${id}:${signed.fingerprint}`,
+          Math.max(1, signed.expires - options.now() + 1),
+        ))
+      )
+        return 202;
     }
     // Store transactions may be replayed; choose entropy outside their pure callback.
     const payloadId = randomBytes(16).toString("hex");
