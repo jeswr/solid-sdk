@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /** Host-installed verification capabilities. A method name alone establishes nothing. */
 import type { Iri, Json, JsonObject } from "../core/types.js";
 import type { JointQuestion } from "../mechanisms/joint-attestation.js";
@@ -171,6 +172,15 @@ export interface DerivedRequest {
   query: string;
   policy: JsonObject;
   consumed: boolean;
+}
+export interface ResultStatusPublisher {
+  readonly issuer: string;
+  readonly statusList: string;
+  readonly version: number;
+}
+export interface StoredDerivedRequest extends DerivedRequest {
+  /** Receiver-owned pins in the same order as the issued verifier policy's snapshots. */
+  readonly resultStatusPublishers?: readonly ResultStatusPublisher[];
 }
 export interface FixedJointSession {
   consumed?: boolean;

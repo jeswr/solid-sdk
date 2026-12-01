@@ -28,6 +28,10 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -86,14 +90,18 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
-  SourceAuthorityAssessment,
   VerificationResult,
 } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
 import { evaluateRule, isBooleanRule, queryFor } from "../derive/rules.js";
-import { contributorUpperBound, proofPolicy } from "../derive/verification.js";
-import type { DerivedRequest, FixedJointSession, ProofBinds } from "../derive/verifiers.js";
+import { contributorUpperBound, proofRequestPolicy } from "../derive/verification.js";
+import type {
+  DerivedRequest,
+  FixedJointSession,
+  ProofBinds,
+  StoredDerivedRequest,
+} from "../derive/verifiers.js";
 import { checkApprovalRelease } from "../gates/approval-release.js";
 import { checkOrganisationApprovals, organisationApprovalSchema } from "../gates/approvals.js";
 import {
@@ -262,6 +270,7 @@ import type {
 import { domainValue } from "../store/state.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
+import { assessSourceAuthority } from "../trust/resolver.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import { snapshotApprovalRelease } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
@@ -927,7 +936,7 @@ export class AgentRuntime {
       ...(options.gates ?? {}),
       derivedRequests: this.state.domain.derivedRequests as unknown as Record<
         string,
-        DerivedRequest
+        StoredDerivedRequest
       >,
       fixedJointSessions: this.state.domain.fixedJointSessions as unknown as Record<
         string,
@@ -3468,6 +3477,17 @@ export class AgentRuntime {
       incoming: true,
       at,
     });
+    if (resolution.outcome === "blocked") {
+      this.inbound.verdictEvent(
+        "source",
+        "fail",
+        "The register route cannot establish this sender's authority.",
+        {
+          ...resolutionTrace(resolution, gates),
+          reason: "source-not-authoritative",
+        },
+      );
+    }
     if (resolution.outcome !== "accepted") return false;
     this.inbound.verdictEvent("source", "pass", resolution.answer, {
       ...resolutionTrace(resolution, gates, resolution.rule?.id),
@@ -3559,19 +3579,20 @@ export class AgentRuntime {
     const rule = this.options.gates?.rules?.find((r) => r.id === input.rule);
     if (!rule) throw new Error("rule-not-accepted");
     const gate = this.options.gates ?? {};
-    const requests = this.state.domain.derivedRequests as unknown as Record<string, DerivedRequest>;
+    const requests = this.state.domain.derivedRequests as unknown as Record<
+      string,
+      StoredDerivedRequest
+    >;
     let nonce = this.newId();
     for (let attempts = 0; requests[nonce]; attempts++) {
       if (attempts >= 32) throw new Error("replay-conflict");
       nonce = this.newId();
     }
-    const request: DerivedRequest = {
-      ...input,
-      ruleDigest: digestOf(rule),
-      nonce,
-      query: queryFor(rule),
-      consumed: false,
-      policy: proofPolicy(gate, rule, input.subject, (source, claimType) => {
+    const { policy, resultStatusPublishers } = proofRequestPolicy(
+      gate,
+      rule,
+      input.subject,
+      (source, claimType) => {
         const query = {
           evaluator: this.identity.actor,
           source,
@@ -3584,11 +3605,20 @@ export class AgentRuntime {
             "accepted" &&
           (!gate.claimSources?.[claimType] || gate.claimSources[claimType].includes(source))
         );
-      }),
+      },
+    );
+    const request: DerivedRequest = {
+      ...input,
+      ruleDigest: digestOf(rule),
+      nonce,
+      query: queryFor(rule),
+      consumed: false,
+      policy,
     };
-    (this.state.domain.derivedRequests as unknown as Record<string, DerivedRequest>)[
-      request.nonce
-    ] = copyData(request);
+    requests[nonce] = copyData({
+      ...request,
+      ...(resultStatusPublishers && { resultStatusPublishers }),
+    });
     this.persist(); // Before the caller can send this nonce.
     return copyData(request);
   }
@@ -9404,17 +9434,41 @@ export class AgentRuntime {
     }
   }
 
-  private async redeemForEffect(plan: EffectPlan): Promise<boolean> {
-    const policy = this.options.gates?.singleUse;
-    const rules = policy?.actions.filter((r) => r.action === plan.intent.action) ?? [];
+  private refuseSingleUseEffect(
+    plan: EffectPlan,
+    reason: string,
+    blocked?: import("../trust/resolver.js").Resolution,
+  ): false {
+    for (const verdict of this.outbound.rejectEffect(plan.intent, reason, blocked))
+      this.record(verdict);
+    this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
+    return false;
+  }
+
+  private singleUseAllowed(plan: EffectPlan, registers: readonly string[]) {
+    if (!registers.length) return true;
+    const resolver = this.options.gates?.resolver;
+    if (!resolver) return this.refuseSingleUseEffect(plan, "source-not-authoritative");
+    const blocked = resolver.resolveAuthorityBlock(
+      registers,
+      this.now(),
+      (party) => `May the agent rely on ${party} to manage this single-use item?`,
+    );
+    return !blocked || this.refuseSingleUseEffect(plan, "source-not-authoritative", blocked);
+  }
+
+  private async redeemForEffect(
+    plan: EffectPlan,
+    rules: NonNullable<GateContext["singleUse"]>["actions"],
+    allowed: () => boolean,
+  ): Promise<boolean> {
+    const gates = this.options.gates;
+    const policy = gates?.singleUse;
     if (!rules.length) return true;
-    const fail = (reason: string) => {
-      for (const verdict of this.outbound.rejectEffect(plan.intent, reason)) this.record(verdict);
-      this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
-      return false;
-    };
+    const fail = (reason: string) => this.refuseSingleUseEffect(plan, reason);
     const key = this.keysByAlg.get("EdDSA");
     if (!key || !this.identity.party || !policy) return fail("not-authorised");
+    if (!allowed()) return false;
     for (const rule of rules) {
       if (plan.intent.parameters.item !== rule.item) return fail("evidence-invalid");
       if (rule.parametersDigest && digestOf(plan.intent.parameters) !== rule.parametersDigest)
@@ -9437,12 +9491,13 @@ export class AgentRuntime {
         };
         let answer: import("../mechanisms/single-use.js").RegisterResult;
         try {
-          answer = await service.request(
-            await signCompact(key, "awp-single-use-request+jws", request),
-          );
+          const token = await signCompact(key, "awp-single-use-request+jws", request);
+          if (!allowed()) return false;
+          answer = await service.request(token);
         } catch {
           return fail("lookup-failed");
         }
+        if (!allowed()) return false;
         if (!answer.ok) return fail(answer.reason);
         const checked = await verifyStatement(answer.jws, {
           trust: this.trust,
@@ -9453,6 +9508,7 @@ export class AgentRuntime {
           at: this.now(),
           verifier: this.identity.actor,
         });
+        if (!allowed()) return false;
         this.record(checked.verification);
         const status = checked.payload;
         if (
@@ -9726,14 +9782,20 @@ export class AgentRuntime {
         "direct-response",
       );
     }
-    if (!(await this.redeemForEffect(plan))) {
+    const singleUseRules =
+      this.options.gates?.singleUse?.actions.filter((r) => r.action === plan.intent.action) ?? [];
+    const registers = [...new Set(singleUseRules.map(({ register }) => register))];
+    const singleUseAllowed = () => this.singleUseAllowed(plan, registers);
+    const singleUseRefused = () => {
       if (expiryGrant) return [];
       return this.conclude(
         planned,
         { conclusion: "not-executed", reason: "single-use check refused" },
         "direct-response",
       );
-    }
+    };
+    if (!(await this.redeemForEffect(plan, singleUseRules, singleUseAllowed)))
+      return singleUseRefused();
     if (!(await this.outbound.ensureRecord(plan.key))) {
       if (expiryGrant) return [];
       return this.conclude(
@@ -9742,6 +9804,7 @@ export class AgentRuntime {
         "direct-response",
       );
     }
+    if (!singleUseAllowed()) return singleUseRefused();
     this.outbound.sealEffect(plan.intent, plan.key, plan.params);
     if (!(await this.outbound.ensureRecord(plan.key))) {
       if (expiryGrant) return [];
@@ -9751,6 +9814,7 @@ export class AgentRuntime {
         "direct-response",
       );
     }
+    if (!singleUseAllowed()) return singleUseRefused();
     const attempting: EffectState = {
       ...planned,
       status: "attempting",
@@ -13101,30 +13165,17 @@ export class AgentRuntime {
       },
       assessSource: (input) => {
         const query = { evaluator: this.identity.actor, at: this.now(), ...input };
-        // CORE-K-3: a handler's source question also meets the principal's block first.
-        const blocked = this.options.gates?.resolver?.resolveBlock({
-          party: query.source,
-          at: query.at,
-          question: `Is ${query.source} an authority for ${query.claimType} claims?`,
-        });
-        const a: SourceAuthorityAssessment = blocked
-          ? {
-              type: "source-authority",
-              evaluator: query.evaluator,
-              source: query.source,
-              claimType: query.claimType,
-              ...(query.subject ? { subject: query.subject } : {}),
-              at: query.at,
-              outcome: "not-accepted",
-              reason: "the principal blocked this source",
-            }
-          : this.trust.assessSource(query);
-        this.record(a);
-        this.admission?.sourceAssessed(
-          a,
-          blocked && resolutionTrace(blocked, this.options.gates ?? {}),
+        const { assessment, resolution } = assessSourceAuthority(
+          query,
+          this.trust,
+          this.options.gates?.resolver,
         );
-        return a;
+        this.record(assessment);
+        this.admission?.sourceAssessed(
+          assessment,
+          resolution && resolutionTrace(resolution, this.options.gates ?? {}),
+        );
+        return assessment;
       },
     };
   }

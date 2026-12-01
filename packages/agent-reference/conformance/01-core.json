@@ -1038,11 +1038,17 @@
         "test/trust-own-list-block.test.ts",
         "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
-        "test/trust-index-proofs.test.ts"
+        "test/trust-index-proofs.test.ts",
+        "test/trust-source-block.test.ts",
+        "test/trust-source-block-opaque.test.ts",
+        "test/code-mapping.test.ts",
+        "test/meaning-negotiated.test.ts",
+        "test/single-use.test.ts",
+        "test/solid-by-reference.test.ts"
       ],
       "traces": [],
       "reasons": [],
-      "note": "Unit and runtime tests show a live own-list block, read at the decision time with exact expiry, prevailing at the resolver (source rules, registers, signed answers, retained registrations, the federation subject, reputation), at signed inbound sender admission including duplicates, inbound federation admission, the outbound release boundary and queued transmissions, with ambiguous actor-only addresses refused, and handler source assessments; vetoes on supplying authorities and settlement ingress are not covered and no committed trace demonstrates it."
+      "note": "Unit and runtime tests cover exact block expiry, source and recipient resolution, signed inbound senders and duplicates, federation and reputation, queued and outbound releases, ambiguous actor-only addresses, and scoped handler source assessments. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and deliberation. Settlement ingress remains outside this coverage. This entry has no committed trace."
     },
     {
       "id": "CORE-K-4",
