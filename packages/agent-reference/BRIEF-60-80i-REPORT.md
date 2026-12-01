@@ -289,3 +289,12 @@ working tree.
   marker once more after queueing. If the request was withheld meanwhile, it
   exits with an error saying the answer is kept and applies only if the adapter
   restores that exact request, instead of printing `Signed answer queued.`
+
+### Review fixes (round 6c, adjudicated)
+
+GPT round 6b noted that the adapter can still withhold the request after the CLI's
+last check. No CLI message can be atomic with a separate process without a shared
+lock, and safety does not depend on it: the adapter never submits an answer for a
+withheld request. The success message now states that condition ("The adapter
+submits it only while it presents this request.") instead of implying the answer
+will be used. Claude adjudicated the remaining note as accepted.
