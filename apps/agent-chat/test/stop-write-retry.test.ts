@@ -11,6 +11,7 @@ import {
 } from "../src/engine/storage.js";
 import { sessionStorage } from "./helpers/session-storage.js";
 import { idbKeyRange, stagedIndexedDb } from "./helpers/staged-indexed-db.js";
+import { waitForTakeover } from "./helpers/takeover.js";
 
 const STOP_ERROR = "Stop could not be saved. Please try again.";
 
@@ -334,7 +335,7 @@ it("restores a resumed session after the waiting tab misses a Stop control read"
     const { deviceKid } = owner;
     await owner.close();
     f.grantLock();
-    await vi.waitFor(() => expect(reader?.readOnly).toBe(false));
+    await waitForTakeover(() => expect(reader?.readOnly).toBe(false));
     expect(reader.deviceKid).toBe(deviceKid);
     expect(reader.halted).toBe(false);
     expect(reader.stopped).toBe(false);

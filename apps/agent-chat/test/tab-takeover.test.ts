@@ -2,9 +2,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
+import { CHAT_SAVE_TIMEOUT_MS } from "../src/engine/storage.js";
 import type { FromHost, ToHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { sessionStorage } from "./helpers/session-storage.js";
+import { waitForTakeover } from "./helpers/takeover.js";
 import { channelWorker } from "./helpers/worker.js";
 
 function browser() {
@@ -152,7 +154,7 @@ it("returns the lock when the reloaded tab asks during a visible peer's restore"
     expect(reloaded.readOnly).toBe(true);
     finish.resolve();
     await waiting.exportRecords();
-    await vi.waitFor(() => expect(f.released).toHaveBeenCalledTimes(2));
+    await waitForTakeover(() => expect(f.released).toHaveBeenCalledTimes(2));
     await reloaded.exportRecords();
     expect(reloaded.readOnly).toBe(false);
     expect(waiting.readOnly).toBe(true);
@@ -175,7 +177,7 @@ it.each([
     const follower = await f.open();
     expect(follower.readOnly).toBe(true);
     presence(follower, false, false, true);
-    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower.readOnly).toBe(false));
     expect(owner.readOnly).toBe(true);
   } finally {
     await f.close();
@@ -189,12 +191,12 @@ it("keeps the requester read-only while the visible owner has an open verificati
     presence(owner, false, true);
     const follower = await f.open();
     presence(follower, false, false, true);
-    await vi.waitFor(() => expect(f.post).toHaveBeenCalledWith(takeover));
+    await waitForTakeover(() => expect(f.post).toHaveBeenCalledWith(takeover));
     expect(owner.readOnly).toBe(false);
     expect(follower.readOnly).toBe(true);
 
     presence(owner, false);
-    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower.readOnly).toBe(false));
   } finally {
     await f.close();
   }
@@ -229,7 +231,7 @@ it("keeps the lock when the visible owner reopens a sheet after acknowledging th
     expect(follower.readOnly).toBe(true);
 
     presence(owner, false);
-    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower.readOnly).toBe(false));
   } finally {
     await f.close();
   }
@@ -254,7 +256,7 @@ it("publishes a queued owner's checkpoint read failure and releases its lock", a
     expect(failed.notices).toContain("The saved session could not be loaded. Reload to try again.");
     expect(failed.readOnly && failed.halted && failed.stopped).toBe(true);
     expect(failed.ownerGeneration).toBeUndefined();
-    await vi.waitFor(() => expect(next.readOnly).toBe(false));
+    await waitForTakeover(() => expect(next.readOnly).toBe(false));
     expect(f.released).toHaveBeenCalledTimes(2);
     expect(next.deviceKid).toBe(kid);
     expect(next.hasMandate).toBe(true);
@@ -289,8 +291,12 @@ it.each([
     const update = owner.setMandate(draft);
     await started.promise;
 
+    const posted = deferred();
+    f.post.mockImplementationOnce(posted.resolve);
     presence(follower, false, false, true);
-    await vi.waitFor(() => expect(f.post).toHaveBeenCalledTimes(1));
+    // Observe the first post before the retry timer can post again.
+    await posted.promise;
+    expect(f.post).toHaveBeenCalledTimes(1);
     expect(follower.readOnly).toBe(true);
     expect(owner.readOnly).toBe(false);
     // The old tab's visibility event can arrive after the new tab's focus request.
@@ -302,7 +308,7 @@ it.each([
 
     finish.resolve();
     await update;
-    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower.readOnly).toBe(false));
     expect(follower.meters()).toMatchObject([{ limit: { minor: 10000 } }]);
   } finally {
     finish.resolve();
@@ -344,7 +350,7 @@ it("finishes the outgoing tab's chat save before the next owner reads it", async
 
     finish.resolve();
     await owner.engine.flushPersistence();
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     expect(follower.engine.getState().chats[0]?.messages).toContainEqual(
       expect.objectContaining({ text: "Save this before switching tabs" }),
     );
@@ -387,7 +393,7 @@ it("keeps the visible owner's lock while a Stop write is pending outside the che
       finish.resolve();
       await stop;
     }
-    await vi.waitFor(() => expect(follower.readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower.readOnly).toBe(false));
     expect(follower.stopped).toBe(true);
   } finally {
     await f.close();
@@ -470,9 +476,9 @@ it("discards the first grant's chat read after another owner saves and yields ba
     follower.engine.updateTab(false, false, true);
     await started.promise;
     expect(followerView).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(owner.engine.getState().readOnly).toBe(true));
+    await waitForTakeover(() => expect(owner.engine.getState().readOnly).toBe(true));
     owner.engine.updateTab(false, false, true);
-    await vi.waitFor(() => expect(owner.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(owner.engine.getState().readOnly).toBe(false));
     owner.engine.push(owner.engine.getState().activeChat, {
       type: "text",
       role: "user",
@@ -481,9 +487,9 @@ it("discards the first grant's chat read after another owner saves and yields ba
     await owner.engine.flushPersistence();
 
     follower.engine.updateTab(false, false, true);
-    await vi.waitFor(() => expect(followerView).toHaveBeenCalledTimes(2));
+    await waitForTakeover(() => expect(followerView).toHaveBeenCalledTimes(2));
     finish.resolve();
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     follower.engine.newChat();
     await follower.engine.flushPersistence();
     const { deviceKid, activeChat } = follower.engine.getState();
@@ -534,13 +540,13 @@ it("commits the denial to chat when a hidden owner yields after the approval che
     await checkpointed.promise;
 
     follower.engine.updateTab(false, false, true);
-    await vi.waitFor(() => expect(f.post).toHaveBeenCalledWith(takeover));
+    await waitForTakeover(() => expect(f.post).toHaveBeenCalledWith(takeover));
     // A queue barrier after the takeover request lets the old worker start its flush.
     await owner.engine.exportRecords();
     finish.resolve();
     await denial;
     await granted.promise;
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     const restored = follower.engine.getState();
     expect(restored.pending).toBeUndefined();
     expect(restored.chats.flatMap(({ messages }) => messages)).toContainEqual(
@@ -615,7 +621,7 @@ it.each([
       await turn;
     }
 
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     const { chats, activeChat } = follower.engine.getState();
     expect(chats.find(({ id }) => id === activeChat)?.messages).toEqual(
       expect.arrayContaining([
@@ -660,7 +666,7 @@ it("does not save a New chat click after the outgoing window acknowledges its fl
     expect(follower.engine.getState().readOnly).toBe(true);
     follower.engine.updateTab(false, false, true);
     await acknowledged.promise;
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     follower.engine.newChat();
     await follower.engine.flushPersistence();
     const { activeChat, deviceKid } = follower.engine.getState();
@@ -713,7 +719,7 @@ it("hands over a hidden owner's live reply that arrives just after the chat flus
       message,
     );
 
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     expect(follower.engine.getState().chats.flatMap(({ messages }) => messages)).toContainEqual(
       message,
     );
@@ -753,7 +759,7 @@ it("hands over a hidden owner's saved prompt while its live sample is stalled", 
     follower = f.session();
     await follower.engine.ready;
     follower.engine.updateTab(false, false, true);
-    await vi.waitFor(() => expect(follower?.engine.getState().readOnly).toBe(false));
+    await waitForTakeover(() => expect(follower?.engine.getState().readOnly).toBe(false));
     await turn;
     expect(signal.aborted).toBe(true);
     expect(owner.engine.getState()).toMatchObject({ readOnly: true, working: false });
@@ -790,13 +796,13 @@ it("re-requests the lock when the outgoing owner focuses before release", async 
     presence(owner, true);
     const requester = await f.open();
     presence(requester, false, true, true);
-    await vi.waitFor(() => expect(requester.readOnly).toBe(false));
+    await waitForTakeover(() => expect(requester.readOnly).toBe(false));
     expect(refocused).toBe(true);
     expect(f.released).toHaveBeenCalledTimes(1);
     expect(owner.readOnly).toBe(true);
 
     presence(requester, true);
-    await vi.waitFor(() => expect(owner.readOnly).toBe(false));
+    await waitForTakeover(() => expect(owner.readOnly).toBe(false));
     expect(requester.readOnly).toBe(true);
     expect(f.released).toHaveBeenCalledTimes(2);
   } finally {
@@ -832,7 +838,7 @@ it("keeps asking when another waiting tab gets the lock first", async () => {
     const focused = await f.open();
     presence(focused, false, false, true);
 
-    await vi.waitFor(() => expect(f.released).toHaveBeenCalledTimes(2));
+    await waitForTakeover(() => expect(f.released).toHaveBeenCalledTimes(2));
     await focused.exportRecords();
     expect(focused.readOnly).toBe(false);
     expect(owner.readOnly).toBe(true);
@@ -861,9 +867,9 @@ it.each([
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     presence(follower, false, false, true);
     await started.promise;
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(CHAT_SAVE_TIMEOUT_MS);
     vi.useRealTimers();
-    await vi.waitFor(() =>
+    await waitForTakeover(() =>
       expect(owner.notices).toContain("The outgoing tab could not save its chat."),
     );
     expect(follower.readOnly).toBe(true);

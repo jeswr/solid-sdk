@@ -43,14 +43,31 @@ async function limit(host: EngineHost) {
   );
 }
 
-/** Add enough history for the next user step to write a boundary. */
-async function openWithHistory(f: Fixture, party: string | readonly string[], rows: number) {
+/** Capture the real runtime ledgers so history can be added before closing the writer. */
+async function openForHistory(f: Fixture) {
   const create = vi.spyOn(AgentRuntime, "create");
-  const host = await f.open();
-  for (const [options] of create.mock.calls)
-    if ([party].flat().some((id) => id === options.identity.party))
-      for (let i = 0; i < rows; i++) options.ledger?.append({ type: "test-history" }, START);
-  create.mockRestore();
+  try {
+    const host = await f.open();
+    const ledgers = new Map(
+      create.mock.calls.map(([options]) => [options.identity.party, options.ledger]),
+    );
+    return {
+      host,
+      appendHistory(party: string, rows: number) {
+        const ledger = ledgers.get(party);
+        if (!ledger) throw new Error(`Missing fixture ledger for ${party}`);
+        for (let i = 0; i < rows; i++) ledger.append({ type: "test-history" }, START);
+      },
+    };
+  } finally {
+    create.mockRestore();
+  }
+}
+
+/** Add enough history for the next user step to write a boundary. */
+async function openWithHistory(f: Fixture, party: string, rows: number) {
+  const { host, appendHistory } = await openForHistory(f);
+  appendHistory(party, rows);
   await host.tools.explainRules();
   await host.close();
 }
@@ -155,7 +172,48 @@ async function editBoundarySeal(f: Fixture, edit: (evidence: Record<string, unkn
 
 it("opens a checkpoint with 5,000 historical rows without reading or walking those rows", async () => {
   const f = trustStorage();
-  const host = await f.open();
+  const { host, appendHistory } = await openForHistory(f);
+  await limit(host);
+  expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
+  const [bought] = host.receipts();
+  appendHistory(SAM, LEDGER_CHECKPOINT_INTERVAL);
+  appendHistory(PROVIDER, 5_000);
+  await host.tools.explainRules();
+  await host.close();
+
+  const sealed = [...f.rows.keys()].filter((key) => key.startsWith("engine-ledger:"));
+  expect(sealed.length).toBeGreaterThan(5_000);
+  const reads = f.countLedgerReads();
+  const walked = f.countLedgerKeys();
+  const replay = vi.spyOn(PaymentLedger.prototype, "transfer");
+  const restored = await f.open();
+  expect(restored.notices).toEqual([]);
+  expect(restored.receipts()).toMatchObject([{ receipt: bought?.receipt }]);
+  expect(restored.receipts()[0]?.savedHistory).toBeUndefined();
+  expect(replay).not.toHaveBeenCalled();
+  expect(f.countLedgerReads() - reads).toBeLessThan(100);
+  expect(f.countLedgerKeys() - walked).toBeLessThan(100);
+  for (const key of sealed) expect(f.rows.has(key)).toBe(true);
+  await restored.close();
+
+  // An explicit history read can still verify the complete chain.
+  const history = (await f.storage.load()).snapshot as EngineSnapshot;
+  const entries = history.runtimes[PROVIDER]?.entries ?? [];
+  expect(entries.length).toBeGreaterThan(5_000);
+  expect(verifyLedger(entries).ok).toBe(true);
+
+  const boundary = f.checkpoint().runtimes[PROVIDER]?.ledgerFrom;
+  const boundaryRow = f.rows.get(rowKey(PROVIDER, boundary ?? 0));
+  if (!boundary || !boundaryRow) throw new Error("Missing ledger boundary");
+  Object.assign(boundaryRow, { prev: "changed" });
+  const damaged = await f.open();
+  expect(damaged.notices).toContain(DISCARDED);
+  await damaged.close();
+});
+
+it("keeps recent receipts, verifies archived approvals and pays after checkpoint restore", async () => {
+  const f = trustStorage();
+  const { host, appendHistory } = await openForHistory(f);
   await host.setMandate(host.mandateDraft());
   expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
   const [ask] = host.pending();
@@ -173,15 +231,11 @@ it("opens a checkpoint with 5,000 historical rows without reading or walking tho
   for (let i = 1; i < 8; i++)
     expect((await host.tools.buyProduct("p:socks")).status).toBe("settled");
   const bought = host.receipts().at(-1);
+  for (const [id, { ledgerThrough }] of Object.entries(f.checkpoint().runtimes))
+    if ((ledgerThrough ?? 0) > 12) appendHistory(id, LEDGER_CHECKPOINT_INTERVAL);
+  await host.tools.explainRules();
   await host.close();
-  const busy = Object.keys(f.checkpoint().runtimes).filter((id) => ledgerRows(f, id).length > 12);
-  await openWithHistory(f, busy, 1_100);
-  await openWithHistory(f, PROVIDER, 5_000);
-  const sealed = [...f.rows.keys()].filter((key) => key.startsWith("engine-ledger:"));
-  expect(sealed.length).toBeGreaterThan(5_000);
 
-  const reads = f.countLedgerReads();
-  const walked = f.countLedgerKeys();
   const replay = vi.spyOn(PaymentLedger.prototype, "transfer");
   const restored = await f.open();
   expect(restored.notices).toEqual([]);
@@ -193,9 +247,6 @@ it("opens a checkpoint with 5,000 historical rows without reading or walking tho
   expect(restored.receipts().at(-1)).toMatchObject({ receipt: bought?.receipt });
   expect(restored.receipts().every(({ savedHistory }) => !savedHistory)).toBe(true);
   expect(restored.meters()).toMatchObject([{ used: { minor: 8400 } }]);
-  expect(f.countLedgerReads() - reads).toBeLessThan(100);
-  expect(f.countLedgerKeys() - walked).toBeLessThan(100);
-  for (const key of sealed) expect(f.rows.has(key)).toBe(true);
   const shopperBoundary = ledgerRows(f, SAM).findLast(
     ({ record }) => record.type === "ledger-checkpoint",
   );
@@ -263,20 +314,6 @@ it("opens a checkpoint with 5,000 historical rows without reading or walking tho
   } finally {
     await session.engine.close();
   }
-
-  // An explicit history read can still verify the complete chain.
-  const history = (await f.storage.load()).snapshot as EngineSnapshot;
-  const entries = history.runtimes[PROVIDER]?.entries ?? [];
-  expect(entries.length).toBeGreaterThan(5_000);
-  expect(verifyLedger(entries).ok).toBe(true);
-
-  const boundary = f.checkpoint().runtimes[PROVIDER]?.ledgerFrom;
-  const boundaryRow = f.rows.get(rowKey(PROVIDER, boundary ?? 0));
-  if (!boundary || !boundaryRow) throw new Error("Missing ledger boundary");
-  Object.assign(boundaryRow, { prev: "changed" });
-  const damaged = await f.open();
-  expect(damaged.notices).toContain(DISCARDED);
-  await damaged.close();
 });
 
 it("keeps a Stop sealed into the shopper boundary and honours a later Resume", async () => {

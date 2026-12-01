@@ -59,6 +59,7 @@ import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
 import { Activity } from "../src/ui/screens.js";
 import { approval, faceCheck } from "./helpers/host.js";
 import { idbKeyRange, stagedIndexedDb } from "./helpers/staged-indexed-db.js";
+import { waitForTakeover } from "./helpers/takeover.js";
 import { channelWorker } from "./helpers/worker.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
@@ -814,7 +815,7 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       expect(engine.getState().usedLive).toBe(false);
       expect(await engine.sessionTrace()).toBeUndefined();
       release.resolve();
-      await vi.waitFor(() =>
+      await waitForTakeover(() =>
         expect(engine.getState()).toMatchObject({ readOnly: false, usedLive: true }),
       );
       expect(await engine.sessionTrace()).toBeUndefined();

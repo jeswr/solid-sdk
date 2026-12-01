@@ -7,9 +7,9 @@ const STORE = "session";
 const LEGACY_KEY = "current";
 const CHAT_KEY = "engine-chat";
 const OWNER_KEY = "engine-owner";
-const CHAT_SAVE_TIMEOUT_MS = 5_000;
-const TAKEOVER_RETRY_MS = 250;
-const TAKEOVER_LEASE_MS = 2_000;
+export const CHAT_SAVE_TIMEOUT_MS = 5_000;
+export const TAKEOVER_RETRY_MS = 250;
+export const TAKEOVER_LEASE_MS = 2_000;
 export const CHAT_HANDOVER_FAILED = "The outgoing tab could not save its chat.";
 export const IN_MEMORY = "This session will not be kept.";
 
