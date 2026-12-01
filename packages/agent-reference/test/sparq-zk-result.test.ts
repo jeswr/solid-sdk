@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 // Research-grade, unaudited; sparq commitment-signed credentials, not standard VCs;
 // test-only issuer keys. Diagnostic adapter tests are never scenario recordings.
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -39,7 +40,7 @@ import { queryFor, ruleSchema } from "../src/derive/rules.js";
 import { verifyOpaqueDerivation } from "../src/derive/verification.js";
 import {
   DERIVATION_LIMITS,
-  type DerivedRequest,
+  type StoredDerivedRequest,
   verifierRegistry,
 } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
@@ -51,6 +52,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { signClaim } from "../src/scenarios/common.js";
 import type { TraceEventInput } from "../src/trace/types.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const root = join(import.meta.dirname, "..");
 const installed = existsSync(
@@ -70,6 +72,7 @@ const issuer = "urn:result:issuer",
   holder = subject,
   purpose = "urn:purpose:result-diagnostic";
 const status = { status_list: "urn:result:status", version: 1, index: 0 };
+const publisherPins = [{ issuer, statusList: status.status_list, version: status.version }];
 const at = "2026-11-13T09:00:00.000Z";
 const names = [
   "age-check",
@@ -217,7 +220,7 @@ it("claims the receiver nonce before any verifier await", async () => {
     assurances: ["attested"],
     proofQuery: query,
   });
-  const request: DerivedRequest = {
+  const request: StoredDerivedRequest = {
     rule: rule.id,
     ruleDigest: digestOf(rule),
     subject,
@@ -225,7 +228,13 @@ it("claims the receiver nonce before any verifier await", async () => {
     assurances: ["attested"],
     nonce: "race",
     query,
-    policy: {},
+    policy: {
+      trustedIssuers: ["key"],
+      snapshots: [{ status_list: status.status_list, version: status.version, bits: [0] }],
+      minVersion: status.version,
+      maxVersion: status.version,
+    },
+    resultStatusPublishers: publisherPins,
     consumed: false,
   };
   const system = new SparqZkResult({
@@ -239,8 +248,15 @@ it("claims the receiver nonce before any verifier await", async () => {
     await paused;
     return { ok: false, reason: "controlled failure" };
   };
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: "urn:result:receiver",
+    keys: [],
+    sourceAuthority: [],
+  });
   const gate: GateContext = {
     ...verifierRegistry([system]),
+    resolver: new TrustResolver({ principal: "receiver", trust, ownList: [], name: String }),
     rules: [rule],
     derivedRequests: { race: request },
     acceptedProofs: [
@@ -274,6 +290,7 @@ it("claims the receiver nonce before any verifier await", async () => {
       gate,
       purpose,
       acceptsSource: () => true,
+      checkResultMetadata: () => ({ ok: true }),
       event: () => {},
     });
   const first = check();
@@ -317,7 +334,7 @@ async function gateFixture(
     assurances: ["attested"],
     proofQuery: expectedQuery,
   });
-  const request: DerivedRequest = {
+  const request: StoredDerivedRequest = {
     rule: rule.id,
     ruleDigest: digestOf(rule),
     subject: requestedSubject,
@@ -326,6 +343,7 @@ async function gateFixture(
     nonce: data.nonce,
     query: queryFor(rule),
     policy: data.policy,
+    resultStatusPublishers: publisherPins,
     consumed: false,
   };
   const events: TraceEventInput[] = [],
@@ -362,6 +380,7 @@ async function gateFixture(
   let saved = "";
   const gate: GateContext = {
     ...verifierRegistry([system]),
+    resolver: new TrustResolver({ principal: "receiver", trust, ownList: [], name: String }),
     rules: [rule],
     taskId: "urn:task:diagnostic",
     proofIssuerKeys: [{ issuer, key: data.keys.publicKey, claimTypes: ["identity.verified"] }],

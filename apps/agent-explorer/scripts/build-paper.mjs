@@ -21,6 +21,17 @@ let { stdout: html } = await conversion;
 // Tables scroll sideways on a phone instead of widening the page; table 1's dots are centred.
 html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 html = html.replace(/<td>●<\/td>/g, '<td class="mark" aria-label="yes">●</td>');
+// Table 1 (the failure-by-property matrix) sets its property headers sideways so that eleven
+// columns fit the page width; its cells hold only OWASP risk numbers.
+html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>[\s\S]*?<\/colgroup>\s*)?(<thead>\s*<tr class="header">\s*<th>Failure<\/th>)([\s\S]*?)<\/thead>/, (_, head, rest) =>
+  `<div class="table-wrap"><table class="matrix">${head}${rest.replace(/<th>([^<]*)<\/th>/g, '<th class="rot"><span>$1</span></th>').replace('<span>Semantic interoperability</span>', '<span>Semantic<br>interoperability</span>')}</thead>`);
+// Table 2 (the measured runs) drops pandoc's equal column widths so the setup names get room,
+// and groups its four time columns under one "Time (s)" header.
+html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>[\s\S]*?<\/colgroup>\s*)?<thead>\s*<tr class="header">\s*<th>Setup<\/th>\s*(<th[^>]*>Language-model calls<\/th>)\s*<th[^>]*>Total time<\/th>\s*<th[^>]*>Language model<\/th>\s*<th[^>]*>Person<\/th>\s*<th[^>]*>Network and servers<\/th>\s*(<th[^>]*>Interruptions<\/th>)\s*(<th[^>]*>Cost<\/th>)\s*<\/tr>/, (_, calls, stops, cost) => {
+  const span = (th) => th.replace('<th', '<th rowspan="2"');
+  const sub = ['Total', 'Language model', 'Person', 'Network and servers'].map((t) => `<th class="num">${t}</th>`).join('');
+  return `<div class="table-wrap"><table class="results"><thead><tr class="header"><th rowspan="2">Setup</th>${span(calls)}<th class="group" colspan="4">Time (s)</th>${span(stops)}${span(cost)}</tr><tr class="header">${sub}</tr>`;
+});
 
 // Number the references and link each in-text citation such as [21, 26] to its entry. Web
 // sources sit in an optional "## Online supplement" after the references, as paragraphs that

@@ -426,7 +426,7 @@ awp:RefuseBodyShape a sh:NodeShape;
     sh:name "RefuseBody";
     sh:closed true;
     sh:ignoredProperties _:b1_b1_b0_n3-114;
-    sh:property _:b1_b1_b0_n3-115, _:b1_b1_b0_n3-116, _:b1_b1_b0_n3-193;
+    sh:property _:b1_b1_b0_n3-115, _:b1_b1_b0_n3-116, _:b1_b1_b0_n3-193, _:b1_b1_b0_n3-604;
     sh:property awp:AcceptedConfigurationsProperty;
     rdfs:comment "The refuse body defined by the interaction model.".
 _:b1_b1_b0_n3-114 rdf:first rdf:type;
@@ -449,6 +449,12 @@ _:b1_b1_b0_n3-193 sh:name "detail";
     sh:severity sh:Violation;
     sh:maxCount 1;
     sh:datatype xsd:string.
+_:b1_b1_b0_n3-604 sh:name "termsDigest";
+    sh:path awp:termsDigest;
+    sh:severity sh:Violation;
+    sh:maxCount 1;
+    sh:datatype xsd:string;
+    rdfs:comment "CM-7: present only when the offeror withdraws its own open offer named by ref.".
 _:b1_b1_b0_n3-117 rdf:first <https://w3id.org/jeswr/awp#reason/malformed>;
     rdf:rest _:b1_b1_b0_n3-118.
 _:b1_b1_b0_n3-118 rdf:first <https://w3id.org/jeswr/awp#reason/bounds-exceeded>;

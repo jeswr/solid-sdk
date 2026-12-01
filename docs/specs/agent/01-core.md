@@ -1,5 +1,8 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 # Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
@@ -183,8 +186,10 @@ treats them.
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
   challenge. Binding structured deliveries is tracked in sst-ans.119.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
-  the recipient sent in the same conversation. If the reference fails this check, the recipient
-  MUST reject the notice as `protocol-violation` and leave the conversation unchanged.
+  the recipient sent in the same conversation. An offeror's signed `refuse` carrying the
+  matching terms digest may instead name its own offer as permitted by CM-7. If the
+  reference fails this check, the recipient MUST reject the notice as `protocol-violation`
+  and leave the conversation unchanged.
 
 ## 5. The checks
 
@@ -446,6 +451,12 @@ come from a domain profile.
   memory, policies and record apart.
 - **CORE-K-5.** The checks MUST NOT depend on any rule staying secret from the core or from
   the other party. Secrets, such as keys, are kept out of the core's reach altogether.
+
+CORE-K-4 also applies when adopting saved state without an ownership marker. The
+implementation MUST establish the actor and party through local signed evidence. A
+verified description in the checkpointed ledger that names only the actor can establish
+that actor as its own party. A different party requires independent proof, such as a
+locally signed outgoing envelope in the saved state that names the party.
 
 ## 7. The record
 

@@ -718,6 +718,9 @@ async function jointSender(options: { legacy?: boolean; requireCompleteness?: bo
   if (options.legacy) {
     const { question, ...legacy } = f.fixed;
     const snapshot = store.load();
+    // Restore the legacy session in a snapshot bound to the sender.
+    const { actor, party } = sender.identity;
+    snapshot.domain._principal = { actor, ...(party ? { party } : {}) };
     snapshot.domain.fixedJointSessions = {
       [f.outcomeMessage.sessionId]: legacy as unknown as Json,
     };

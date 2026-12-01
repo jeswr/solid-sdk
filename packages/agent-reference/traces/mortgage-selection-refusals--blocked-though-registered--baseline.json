@@ -1,0 +1,175 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "mortgage-in-principle",
+  "path": {
+    "index": 1,
+    "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing."
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "name": "Sam, the fictional applicant"
+    },
+    {
+      "id": "north",
+      "name": "The fictional lender"
+    },
+    {
+      "id": "sam-agent",
+      "name": "Sam’s agent"
+    },
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider"
+    },
+    {
+      "id": "harbour",
+      "name": "Sam’s fictional bank"
+    }
+  ],
+  "scenario": {
+    "id": "mortgage-selection-refusals--blocked-though-registered",
+    "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+    "steps": {
+      "2": "Sam asks for a mortgage in principle.",
+      "3": "Sam's agent looks North Bank up before contacting it.",
+      "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+      "5": "North Bank receives Sam's application and says what evidence it needs.",
+      "6": "Each side checks its own record."
+    }
+  },
+  "configuration": {
+    "id": "baseline",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-value",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "sams-agent",
+      "name": "Sam’s agent",
+      "actsFor": "sam",
+      "role": "agent"
+    },
+    {
+      "id": "lender",
+      "name": "The fictional lender’s agent",
+      "actsFor": "north",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "4182a416fa409c45fd1f64016c39d090bef232d5",
+    "core": "scripted",
+    "statement": "sha-256:3713e7703bbd7bb38bed54db377af8b04fe644799fb37cd175218fce238b4a31"
+  },
+  "standIns": [
+    {
+      "what": "Lender, bank, payroll, product index, register and identity-provider services",
+      "replacedBy": "Fictional separately keyed local parties and issuer-only sources, serving the same checked mortgage protocol"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "step": 2,
+      "agent": "sams-agent",
+      "part": "principal",
+      "kind": "principal-instruction",
+      "chat": {
+        "who": "principal",
+        "text": "I'd like a mortgage in principle for a flat: price $450,000, borrowing $380,000."
+      },
+      "caption": "Sam, the fictional applicant asks the agent in chat. This starts a task; it authorizes nothing by itself: the mandate does."
+    },
+    {
+      "seq": 2,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:bb62c3048598a5d87a09b1403aab334183f224fb9ce27a1b40d0add5bd91a255",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-selection-refusals-blocked-though-registered:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "reason": "not-authorised",
+      "resolution": {
+        "question": "Is The fictional lender a party I can send this message to?",
+        "path": [
+          {
+            "at": "Sam, the fictional applicant's own list",
+            "kind": "own-list",
+            "says": "The fictional lender is blocked."
+          }
+        ],
+        "answer": "Blocked."
+      },
+      "caption": "The fictional lender: Blocked.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:e724dba730b0cace02cdd484653375f25507c5ffc31a158ef3da1d32477ac761"
+      ]
+    },
+    {
+      "seq": 3,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:bb62c3048598a5d87a09b1403aab334183f224fb9ce27a1b40d0add5bd91a255",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-selection-refusals-blocked-though-registered:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "fail",
+      "outcome": "stop",
+      "reason": "not-authorised",
+      "caption": "The principal blocked this recipient; nothing leaves.",
+      "gateRun": 1,
+      "segmentEnd": "payment",
+      "linked": [
+        "sha-256:d70d97b09fb1fa5d897d6931a0e8b53e4dc917bc92dce39738859f12c6aac862"
+      ]
+    }
+  ],
+  "linkedTable": "linked/mortgage-selection-refusals--baseline.json"
+}

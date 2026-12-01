@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 // AUTHORED-BY Claude Opus 5.5
@@ -1553,6 +1554,37 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
     const { seq, hash } = required(after.entries.at(-1));
     expect(JSON.parse(after.state).ledgerAuditHead).toEqual({ seq, hash });
     await restored.close();
+  });
+
+  it("reopens a pre-principal-marker Errand checkpoint with saved activity", async () => {
+    const f = fixture();
+    const first = await f.open();
+    await first.tools.searchProducts("shoes");
+    await first.close();
+    const before = (await f.storage.load()).snapshot as EngineSnapshot;
+    const [storageKey, { snapshot }] = f.savedRow();
+    const runtimes = Object.fromEntries(
+      Object.entries(snapshot.runtimes).map(([id, runtime]) => {
+        const state = JSON.parse(runtime.state);
+        expect(state.domain._principal).toBeDefined();
+        delete state.domain._principal;
+        return [id, { ...runtime, state: JSON.stringify(state) }];
+      }),
+    );
+    expect(required(before.runtimes[SAM]).entries.length).toBeGreaterThan(1);
+    f.rows().set(storageKey, { snapshot: { ...snapshot, runtimes } });
+
+    const restored = await f.open();
+    try {
+      expect(restored.notices).toEqual([]);
+      expect(restored.readOnly).toBe(false);
+      const after = (await f.storage.load()).snapshot as EngineSnapshot;
+      expect(after.principal.kid).toBe(before.principal.kid);
+      expect(required(after.runtimes[SAM]).entries).toEqual(required(before.runtimes[SAM]).entries);
+      expect((await restored.tools.searchProducts("socks")).map(({ id }) => id)).toContain(socks);
+    } finally {
+      await restored.close();
+    }
   });
 
   it("writes each new ledger row once during a long session", async () => {

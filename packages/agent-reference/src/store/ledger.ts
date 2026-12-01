@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /**
  * The evidence ledger: an append-only, hash-chained log of the separate records
  * (verification, representation, source authority, authorisation, agreement, grant,
@@ -24,7 +25,7 @@
 
 import { DataFactory } from "n3";
 import { digestOf } from "../core/canonical.js";
-import { recordEntryDataset, recordEntryFrom } from "../model/store/record.js";
+import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../model/store/record.js";
 import {
   appendFileSync,
   Buffer,
@@ -101,6 +102,8 @@ export interface EvidenceLedger {
   head?(): LedgerHead;
   enableRangeCommitments?(): void;
   deferPruning?(): void;
+  /** The active segment contains an incomplete final append beyond its readable head. */
+  readonly hasIncompleteTail?: boolean;
   /** Resume writes at a verified state-store head, excluding any uncommitted tail. */
   recoverUncommittedSuffix?(head: LedgerHead): void;
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
@@ -276,9 +279,17 @@ export interface LedgerBounds {
 
 export const DEFAULT_LEDGER_BOUNDS: LedgerBounds = { segmentMaxEntries: 5_000, maxSegments: 40 };
 
+/** Index of the last line feed, or -1. Indexed reads keep to the browser platform's Buffer shapes. */
+function lastNewline(bytes: Uint8Array): number {
+  for (let i = bytes.length - 1; i >= 0; i--) if (bytes[i] === 0x0a) return i;
+  return -1;
+}
+
 export interface FileLedgerOptions extends Partial<LedgerBounds> {
   /** Format for segments created by this writer. Existing segments keep their format. */
   readonly segmentFormat?: "nquads" | "jsonl";
+  /** Open a torn active segment for recovery against a separately saved head. Defaults to false. */
+  readonly allowIncompleteTail?: boolean;
 }
 
 type SegmentFormat = NonNullable<FileLedgerOptions["segmentFormat"]>;
@@ -371,13 +382,16 @@ function writeRecordBlock(path: string, entry: LedgerEntry): void {
 
 type SegmentRow = { entry: LedgerEntry; end: number };
 
-function readRecordBlock(block: string, graph: string, rowIndex: number): LedgerEntry {
-  let dataset: ReturnType<typeof readNQuads>;
+function readRecordQuads(block: string, rowIndex: number) {
   try {
-    dataset = readNQuads(block);
+    return readNQuads(block);
   } catch {
     throw new LedgerRowError(rowIndex, "invalid N-Quads block");
   }
+}
+
+function readRecordBlock(block: string, graph: string, rowIndex: number): LedgerEntry {
+  const dataset = readRecordQuads(block, rowIndex);
   if (dataset.countQuads(null, null, null, DataFactory.namedNode(graph)) !== dataset.size)
     throw new LedgerRowError(rowIndex, "Record block contains another graph");
   let entry: LedgerRangeEntry;
@@ -413,13 +427,22 @@ function rememberDecodedSegment(path: string, bytes: Buffer, rows: readonly Segm
   }
 }
 
-function readSegment(path: string) {
+function readSegment(path: string, allowIncompleteTail = false) {
   const bytes = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
   const cached = decodedSegments.get(path);
   forgetDecodedSegment(path);
   const prefix =
     cached && bytes.subarray(0, cached.bytes.length).equals(cached.bytes) ? cached : undefined;
-  const text = decodeLocalStoreUtf8(bytes.subarray(prefix?.bytes.length ?? 0));
+  const suffix = bytes.subarray(prefix?.bytes.length ?? 0);
+  const unterminated =
+    allowIncompleteTail && suffix.length > 0 && suffix[suffix.length - 1] !== 0x0a;
+  // A torn append can end inside a UTF-8 code point. The streaming decode still
+  // rejects invalid bytes and leaves only an unfinished terminal code point buffered.
+  const text = unterminated
+    ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(suffix, { stream: true })
+    : decodeLocalStoreUtf8(suffix);
+  const lastLineStart = text.lastIndexOf("\n") + 1;
+  if (unterminated && !text.slice(lastLineStart).trim()) decodeLocalStoreUtf8(suffix);
   const first = text.trimStart()[0];
   // Store RDF begins with a named subject (or a comment). Legacy JSON can begin with a scalar.
   const format: SegmentFormat | undefined =
@@ -430,12 +453,30 @@ function readSegment(path: string) {
   if (lines.at(-1) === "") lines.pop();
   let start = 0;
   let end = 0;
+  let incompleteTail = false;
   for (const line of lines) {
     end += line.length + 1;
+    const incompleteLine = unterminated && end > text.length;
     if (format === "jsonl") {
-      rows.push({ entry: readLegacyLine(line, rows.length), end });
+      let entry: LedgerEntry;
+      try {
+        entry = readLegacyLine(line, rows.length);
+      } catch (error) {
+        if (
+          !incompleteLine ||
+          !line.trimStart().startsWith("{") ||
+          !(error instanceof LedgerRowError) ||
+          error.rule !== "invalid JSON syntax"
+        )
+          throw error;
+        incompleteTail = true;
+        break;
+      }
+      if (incompleteLine && Buffer.byteLength(text) !== suffix.length) decodeLocalStoreUtf8(suffix);
+      rows.push({ entry, end });
       continue;
     }
+    if (incompleteLine) break;
     if (!line.trim()) continue;
     const match = ENTRY_BOUNDARY.exec(line);
     if (!match?.[1]) continue;
@@ -444,18 +485,41 @@ function readSegment(path: string) {
     rows.push({ entry, end: offset + end });
     start = end;
   }
-  if (format === "nquads" && text.slice(start).trim())
-    throw new LedgerRowError(rows.length, "Incomplete record block");
+  if (format === "nquads" && text.slice(start).trim()) {
+    if (!allowIncompleteTail) throw new LedgerRowError(rows.length, "Incomplete record block");
+    // Every newline-terminated quad in the partial block must still parse.
+    const quads = readRecordQuads(text.slice(start, lastLineStart), rows.length);
+    const [graph, other] = quads.getGraphs(null, null, null);
+    if (
+      other ||
+      (graph &&
+        (graph.termType !== "NamedNode" ||
+          !/^urn:awp:record:[a-f0-9]{64}$/.test(graph.value) ||
+          rows.some(({ entry }) => recordGraphIri(entry.hash) === graph.value)))
+    )
+      throw new LedgerRowError(rows.length, "Record block contains another graph");
+    // The entry's own hash belongs in the terminator. A complete quad carrying
+    // that hash outside the boundary marks a damaged block.
+    if (graph) {
+      const hash = DataFactory.literal(`sha-256:${graph.value.slice("urn:awp:record:".length)}`);
+      if (quads.countQuads(graph, null, hash, graph))
+        throw new LedgerRowError(rows.length, "invalid record block terminator");
+    }
+    incompleteTail = true;
+  }
   // A saved prefix must end at a block boundary so an append can resume parsing there.
   if (format === "nquads" && start === text.length) rememberDecodedSegment(path, bytes, rows);
-  return { format, rows, bytes };
+  return { format, rows, bytes, incompleteTail };
+}
+
+function segmentEntries({ format, rows }: ReturnType<typeof readSegment>): LedgerEntry[] {
+  // The public rows must never alias the private cache, even through nested values.
+  return rows.map(({ entry }) => (format === "nquads" ? structuredClone(entry) : entry));
 }
 
 /** Read one retained segment, choosing its durable format from the first non-blank byte. */
 export function readLedgerSegment(path: string): LedgerEntry[] {
-  const { format, rows } = readSegment(path);
-  // The public rows must never alias the private cache, even through nested values.
-  return rows.map(({ entry }) => (format === "nquads" ? structuredClone(entry) : entry));
+  return segmentEntries(readSegment(path));
 }
 
 /**
@@ -471,7 +535,9 @@ export class FileLedger implements EvidenceLedger {
   private pruningDeferred = false;
   private readonly bounds: LedgerBounds;
   private readonly segmentFormat: SegmentFormat;
+  private readonly allowIncompleteTail: boolean;
   private currentFormat?: SegmentFormat;
+  private incompleteTail: boolean;
 
   constructor(
     private readonly path: string,
@@ -479,7 +545,9 @@ export class FileLedger implements EvidenceLedger {
   ) {
     this.bounds = { ...DEFAULT_LEDGER_BOUNDS, ...bounds };
     this.segmentFormat = bounds.segmentFormat ?? "nquads";
-    const current = readSegment(path);
+    this.allowIncompleteTail = bounds.allowIncompleteTail ?? false;
+    const current = readSegment(path, this.allowIncompleteTail);
+    this.incompleteTail = current.incompleteTail;
     this.currentFormat = current.format;
     this.currentCount = current.rows.length;
     const tail =
@@ -501,10 +569,14 @@ export class FileLedger implements EvidenceLedger {
     return this.last ? { seq: this.last.seq, hash: this.last.hash } : { seq: 0, hash: GENESIS };
   }
 
+  get hasIncompleteTail(): boolean {
+    return this.incompleteTail;
+  }
+
   recoverUncommittedSuffix(head: LedgerHead): void {
     const paths = [...this.segments(), this.path];
     const segments = paths.map((path) => {
-      const segment = readSegment(path);
+      const segment = readSegment(path, this.allowIncompleteTail && path === this.path);
       const kept = segment.rows.filter(({ entry }) => entry.seq <= head.seq);
       return { path, ...segment, kept };
     });
@@ -524,7 +596,7 @@ export class FileLedger implements EvidenceLedger {
     // Drop the newest segments first. Every intermediate state retains the saved head.
     this.currentCount = 0;
     this.currentFormat = undefined;
-    for (const { path, kept, rows, bytes, format } of segments.reverse()) {
+    for (const { path, kept, rows, bytes, format, incompleteTail } of segments.reverse()) {
       const tail = kept.at(-1);
       if (!tail) {
         rmSync(path, { force: true });
@@ -532,7 +604,7 @@ export class FileLedger implements EvidenceLedger {
         fsyncDir(dirname(this.path));
         continue;
       }
-      if (format === "jsonl" || kept.length !== rows.length) {
+      if (format === "jsonl" || kept.length !== rows.length || incompleteTail) {
         const tmp = `${this.path}.recovery-tmp`;
         rmSync(tmp, { force: true });
         if (format === "jsonl")
@@ -540,7 +612,10 @@ export class FileLedger implements EvidenceLedger {
             tmp,
             kept.map(({ entry }) => entry),
           );
-        else writeFileDurable(tmp, decodeLocalStoreUtf8(bytes).slice(0, tail.end), "wx");
+        else {
+          const completeLines = bytes.subarray(0, lastNewline(bytes) + 1);
+          writeFileDurable(tmp, decodeLocalStoreUtf8(completeLines).slice(0, tail.end), "wx");
+        }
         renameSync(tmp, path);
         forgetDecodedSegment(path);
         fsyncDir(dirname(this.path));
@@ -553,6 +628,7 @@ export class FileLedger implements EvidenceLedger {
     }
     const tail = prefix.at(-1);
     this.last = tail && { seq: tail.seq, hash: tail.hash };
+    this.incompleteTail = false;
     this.committed ||= tail?.recordDigest !== undefined;
     this.statement = tail?.statement;
   }
@@ -598,6 +674,7 @@ export class FileLedger implements EvidenceLedger {
   }
 
   append<T extends LedgerRecord>(record: T, at: string, statement = this.statement): LedgerEntry {
+    if (this.incompleteTail) throw new Error("Cannot append to an incomplete ledger segment");
     const snapshot = snapshotRecord(record);
     if (this.currentCount >= this.bounds.segmentMaxEntries) this.rotate(at);
     const entry = this.sealNext(snapshot, at, statement);
@@ -622,6 +699,7 @@ export class FileLedger implements EvidenceLedger {
     const archived = this.segments();
     const excess = archived.length - this.bounds.maxSegments;
     if (excess <= 0) return undefined;
+    if (this.incompleteTail) throw new Error("Cannot append to an incomplete ledger segment");
     if (statement !== this.statement)
       throw new Error("Cannot checkpoint a statement outside its activation interval");
     const pruned = archived.slice(0, excess);
@@ -662,9 +740,14 @@ export class FileLedger implements EvidenceLedger {
     };
   }
 
-  /** All retained entries (archived segments + current), oldest first. Bounded by policy. */
-  entries(): readonly LedgerEntry[] {
-    return [...this.segments().flatMap(readLedgerSegment), ...readLedgerSegment(this.path)];
+  /** All retained entries, oldest first. By default, use the constructor's read mode. */
+  entries(options?: { allowIncompleteTail?: boolean }): readonly LedgerEntry[] {
+    return [
+      ...this.segments().flatMap(readLedgerSegment),
+      ...segmentEntries(
+        readSegment(this.path, options?.allowIncompleteTail ?? this.allowIncompleteTail),
+      ),
+    ];
   }
 }
 
