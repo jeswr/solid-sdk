@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
 /** Research-grade, unaudited; sparq commitment-signed credentials (not standard VCs);
  * test-only issuer keys. Authenticate public inputs from admitted statements. */
 import { z } from "zod";
@@ -99,54 +100,47 @@ export function admittedResultPolicy(
         at: use.at,
       }).verdict === "pass",
   );
-  const bindings = [...usedKeys].flatMap((publicKey) => {
-    const pinned = keys.find((k) => resultPublicKey.safeParse(k.key).data?.publicKey === publicKey);
-    if (!pinned) return [];
-    const binding = facts.flatMap((f) => {
-      const value = keyStatement.safeParse(f.statement?.value);
-      return f.claimType === "proof.issuer-key" &&
-        f.source === pinned.issuer &&
-        f.subject === pinned.issuer &&
-        f.method === "recorded-by-authority" &&
-        value.success &&
-        f.digest === digestOf(f.statement) &&
-        value.data.publicKey === publicKey
-        ? [{ issuer: pinned.issuer, value: value.data }]
-        : [];
-    })[0];
-    return binding ? [binding] : [];
-  });
-  if (
-    !usedKeys.size ||
-    bindings.length !== usedKeys.size ||
-    policy.trustMembers?.some(
-      (member) =>
-        usedKeys.has(member.publicKey) &&
-        !bindings.some(
-          (binding) =>
-            binding.issuer === member.issuer &&
-            binding.value.publicKey === member.publicKey &&
-            binding.value.verificationMethod === member.verificationMethod,
-        ),
-    )
-  )
-    return {
-      ok: false as const,
-      reason: "source-not-accepted",
-      detail: "A trusted result issuer key has no admitted identity-signed key statement.",
-    };
+  const bindings = new Map(
+    [...new Set(policy.trustedIssuers)].flatMap((publicKey) => {
+      const pinned = keys.find(
+        (k) => resultPublicKey.safeParse(k.key).data?.publicKey === publicKey,
+      );
+      if (!pinned) return [];
+      const binding = facts.flatMap((f) => {
+        const value = keyStatement.safeParse(f.statement?.value);
+        return f.claimType === "proof.issuer-key" &&
+          f.source === pinned.issuer &&
+          f.subject === pinned.issuer &&
+          f.method === "recorded-by-authority" &&
+          value.success &&
+          f.digest === digestOf(f.statement) &&
+          value.data.publicKey === publicKey
+          ? [{ issuer: pinned.issuer, value: value.data }]
+          : [];
+      })[0];
+      return binding ? [[publicKey, binding] as const] : [];
+    }),
+  );
+  const missingKey = {
+    ok: false as const,
+    reason: "source-not-accepted",
+    detail: "A trusted result issuer key has no admitted identity-signed key statement.",
+  };
+  if (!usedKeys.size || [...usedKeys].some((key) => !bindings.has(key))) return missingKey;
   const missingStatus = {
     ok: false as const,
     reason: "source-not-accepted",
     detail: "A result status snapshot has no admitted statement from its bound issuer.",
   };
-  const hasUnusedKeys = policy.trustedIssuers.some((key) => !usedKeys.has(key));
-  const covered = new Set<string>();
+  const requiredKeys = new Set(usedKeys);
+  const statusPublishers = new Set<string>();
+  // The native verifier selects by list ID and version. A credential can use a
+  // snapshot published by an issuer whose key is absent from the issuer slots.
   for (const snapshot of policy.snapshots) {
-    const bound = bindings.filter((b) => b.value.statusLists.includes(snapshot.status_list));
+    const bound = [...bindings.values()].filter((b) =>
+      b.value.statusLists.includes(snapshot.status_list),
+    );
     const [binding] = bound;
-    // Snapshots outside the selected issuers' bindings remain in the issued native policy.
-    if (!binding && hasUnusedKeys) continue;
     if (
       !binding ||
       bound.length !== 1 ||
@@ -170,8 +164,20 @@ export function admittedResultPolicy(
       })
     )
       return missingStatus;
-    covered.add(binding.value.publicKey);
+    requiredKeys.add(binding.value.publicKey);
+    statusPublishers.add(binding.issuer);
   }
-  if (covered.size !== bindings.length) return missingStatus;
-  return { ok: true as const, policy };
+  if (!statusPublishers.size) return missingStatus;
+  if (
+    policy.trustMembers?.some((member) => {
+      if (!requiredKeys.has(member.publicKey)) return false;
+      const binding = bindings.get(member.publicKey);
+      return (
+        binding?.issuer !== member.issuer ||
+        binding.value.verificationMethod !== member.verificationMethod
+      );
+    })
+  )
+    return missingKey;
+  return { ok: true as const, policy, statusPublishers };
 }

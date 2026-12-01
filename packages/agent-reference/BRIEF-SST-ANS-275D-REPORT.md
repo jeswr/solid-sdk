@@ -1,5 +1,6 @@
 <!-- // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d) -->
 <!-- // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3) -->
+<!-- // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4) -->
 
 # sst-ans.275d own-list block coverage
 
@@ -78,3 +79,11 @@ Vitest ran with `NODE_OPTIONS=--max-old-space-size=3072` and `--maxWorkers=1`. T
 Verification ran from `packages/agent-reference` with `PATH=/opt/node24/bin:$PATH`. TypeScript compilation, the generated-file copy, typecheck, and Biome passed. Biome reported 28 existing warnings and two informational diagnostics. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest. Removing only the check immediately after the register reply in a temporary Vitest transform made both new escrow regressions fail.
 
 Vitest ran with `NODE_OPTIONS=--max-old-space-size=3072` and `--maxWorkers=1`. The 11-file run passed 212 tests and skipped 23 cases that require optional native proof packages. `test/state-file-format.test.ts` was excluded. An additional broader run was stopped before it reported results.
+
+## Fix round 4
+
+- **Finding 1. Status-list publishers.** Every snapshot in the issued verifier policy requires an admitted identity-signed key statement binding its list to the publisher and an admitted status statement matching the snapshot. Admission checks each publisher against the own list before verification and includes those publishers in the existing recheck after verification. The regression refuses an A-signed credential using B's list when B is blocked, names B's entry, and leaves the nonce unused. It admits A using B's list when B is unblocked and admits an A-only proof when C is blocked and publishes no snapshots. The pinned native package was unavailable, so the regression uses the real TypeScript adapter with a native verifier double that selects the snapshot by list ID and version. [Result policy](src/derive/result-trust.ts), [proof gate](src/derive/verification.ts), [regressions](test/trust-source-block-opaque.test.ts)
+- **Finding 2. Pre-existing fitness refusal.** The nonce can already be consumed when fitness refuses the proof. Main already skips the nonce assertion for this case, and this round leaves the behavior in place. [Proof test](test/proofs.test.ts#L228)
+- **Finding 3. Escrow verification race.** The regression blocks the register while signature verification is pending and then lets the verifier return `bad-signature`. The refusal names the register's own-list entry and the effect does not execute. Removing the post-verification recheck in a temporary Vitest transform caused the test to fail with `evidence-invalid`. [Runtime](src/runtime/agent.ts), [escrow regression](test/single-use.test.ts)
+
+With `PATH=/opt/node24/bin:$PATH`, the package-local TypeScript compile, generated-file copy, typecheck, and lint passed. The RDF pipeline reported `0 failures`. The 12-file Vitest run passed 209 tests and skipped 23 that require optional native proof packages. The run used `NODE_OPTIONS=--max-old-space-size=3072` and `--maxWorkers=1` and excluded `test/state-file-format.test.ts`. The blocked-publisher regression failed against round 3, and the unblocked A-only control failed when a temporary transform added all issuer pins to the block precheck. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest. An initial root-level `typecheck` started Turbo and a dependency build task in error and was interrupted.

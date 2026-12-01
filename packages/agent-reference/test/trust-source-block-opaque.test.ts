@@ -1,13 +1,15 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
 import {
+  type ResultPackage,
   resultVerificationMethod,
-  SPARQ_ZK_RESULT,
+  SparqZkResult,
 } from "../src/derive/adapters/sparq-zk-result.js";
 import { queryFor, ruleSchema } from "../src/derive/rules.js";
 import { proofPolicy } from "../src/derive/verification.js";
@@ -348,22 +350,79 @@ it.each([
   expect(result.events).toContainEqual(blockedSource(party));
 });
 
+const alternateIssuer = "urn:proof:issuer-b";
+const unrelatedIssuer = "urn:proof:issuer-c";
 it.each([
-  { slot: "key-a", blockBeforeIssue: true, accepted: true },
-  { slot: "key-a", blockBeforeIssue: false, accepted: true },
-  { slot: "key-a", blockBeforeIssue: false, accepted: false, omit: "proof.status" },
-  { slot: "key-b", blockBeforeIssue: false, accepted: false },
-])("checks $slot through inbound admission (block before issuance: $blockBeforeIssue, omitted metadata: $omit)", async ({
-  slot,
-  blockBeforeIssue,
+  {
+    name: "admits A when B was blocked before issuance",
+    blocked: alternateIssuer,
+    blockBeforeIssue: true,
+    accepted: true,
+  },
+  {
+    name: "admits A with unrelated blocked C",
+    blocked: unrelatedIssuer,
+    accepted: true,
+  },
+  {
+    name: "admits A using B's only status list",
+    statusPublisher: alternateIssuer,
+    omitASnapshot: true,
+    accepted: true,
+  },
+  {
+    name: "refuses A using blocked B's status list",
+    statusPublisher: alternateIssuer,
+    blocked: alternateIssuer,
+    accepted: false,
+  },
+  { name: "refuses A without a status statement", omittedPublisher: issuer, accepted: false },
+  {
+    name: "refuses B without a status statement",
+    omittedPublisher: alternateIssuer,
+    accepted: false,
+  },
+  {
+    name: "refuses B without a key statement",
+    omittedPublisher: alternateIssuer,
+    omittedClaim: "proof.issuer-key",
+    accepted: false,
+  },
+  {
+    name: "refuses blocked B in the issuer slots",
+    slot: "key-b",
+    statusPublisher: alternateIssuer,
+    blocked: alternateIssuer,
+    accepted: false,
+  },
+])("$name", async ({
+  slot = "key-a",
+  statusPublisher = issuer,
+  blocked,
+  blockBeforeIssue = false,
   accepted,
-  omit,
+  omittedPublisher,
+  omittedClaim = "proof.status",
+  omitASnapshot = false,
 }) => {
-  const alternateIssuer = "urn:proof:issuer-b";
-  const block = { party: alternateIssuer, tasks: [], block: true };
-  const ownList: OwnListEntry[] = blockBeforeIssue ? [block] : [];
+  const block = blocked ? { party: blocked, tasks: [], block: true } : undefined;
+  const ownList: OwnListEntry[] = blockBeforeIssue && block ? [block] : [];
   const holderKey = await testKey("sst-ans.275d/result-holder");
-  const issuerKey = await testKey("sst-ans.275d/result-issuer");
+  const issuers = await Promise.all(
+    [
+      { source: issuer, publicKey: "key-a", publishesStatus: !omitASnapshot },
+      { source: alternateIssuer, publicKey: "key-b", publishesStatus: true },
+      { source: unrelatedIssuer, publicKey: "key-c", publishesStatus: false },
+    ].map(async ({ source, publicKey, publishesStatus }) => ({
+      issuer: source,
+      publicKey,
+      signingKey: await testKey(`sst-ans.275d/result/${source}`),
+      snapshot: publishesStatus
+        ? { status_list: `${source}:status`, version: 1, bits: [0] }
+        : undefined,
+    })),
+  );
+  const sources = issuers.map(({ issuer }) => issuer);
   const metadataKinds = ["proof.issuer-key", "proof.status"];
   const trust = await TrustStore.load({
     version: 1,
@@ -376,15 +435,15 @@ it.each([
         role: "issuer",
         subject: holder,
       },
-      {
-        kid: issuerKey.kid,
-        alg: issuerKey.alg,
-        publicJwk: issuerKey.publicJwk,
+      ...issuers.map(({ issuer, signingKey }) => ({
+        kid: signingKey.kid,
+        alg: signingKey.alg,
+        publicJwk: signingKey.publicJwk,
         role: "issuer",
         subject: issuer,
-      },
+      })),
     ],
-    sourceAuthority: [issuer, alternateIssuer].map((source) => ({
+    sourceAuthority: sources.map((source) => ({
       id: `${source}:authority`,
       version: "1",
       source,
@@ -398,53 +457,75 @@ it.each([
     template: "membership",
     params: { input: kind, values: [true] },
     output: "test.eligibility",
-    inputsFrom: [issuer, alternateIssuer],
+    inputsFrom: sources,
     assurances: ["attested"],
   });
-  const binds: ProofBinds[] = ["rule", "issuers", "fresh"];
-  const verify = vi.fn<ProofSystem["verify"]>(async ({ nonce, seenNonces }) => {
-    seenNonces?.add(nonce);
-    return {
-      ok: true,
-      released: [{ subject: { kind: "iri", value: subject } }],
-      binds,
-      issuerKeys: [{ publicKey: slot }],
-    };
+  const statusRef = { status_list: `${statusPublisher}:status`, version: 1, index: 0 };
+  // The native verifier resolves the credential's private status reference by list ID and version.
+  const verify = vi.fn<ResultPackage["verify"]>(
+    async ({ policy, presentation, nonce, seenNonces }) => {
+      const snapshot = policy.snapshots.find(
+        ({ status_list, version }) =>
+          status_list === statusRef.status_list && version === statusRef.version,
+      );
+      if (snapshot?.bits[statusRef.index] !== 0)
+        return {
+          verified: false,
+          released: [],
+          reason: "credential status is unavailable or inactive",
+        };
+      seenNonces.add(nonce);
+      return {
+        verified: true,
+        released: [{ subject: { kind: "iri", value: subject } }],
+        report: {
+          rule: { query: presentation.query, member: "test-member" },
+          issuers: [slot],
+          subject: [],
+          fresh: nonce,
+          complete: false,
+        },
+      };
+    },
+  );
+  const system = new SparqZkResult({
+    testIssue: vi.fn(),
+    testIssuerKeygen: vi.fn(),
+    prove: vi.fn(),
+    verify,
   });
-  const method = SPARQ_ZK_RESULT.method;
-  const resultSnapshots = [issuer, alternateIssuer].map((issuer) => ({
-    issuer,
-    snapshot: { status_list: `${issuer}:status`, version: 1, bits: [0] },
-  }));
+  const { method, binds } = system;
   const gate = {
-    ...verifierRegistry([
-      {
-        method,
-        kind: "real",
-        binds,
-        verify,
-        issue: vi.fn(),
-        issuerKeygen: vi.fn(),
-        prove: vi.fn(),
-      },
-    ]),
+    ...verifierRegistry([system]),
     resolver,
     rules: [rule],
     acceptedProofs: [
-      { rule: rule.id, method, assurance: "attested" as const, binds, purposes: [purpose] },
+      {
+        rule: rule.id,
+        method,
+        assurance: "attested" as const,
+        binds: [...binds],
+        purposes: [purpose],
+      },
     ],
-    proofIssuerKeys: [
-      { issuer, key: { publicKey: "key-a" }, claimTypes: [kind] },
-      { issuer: alternateIssuer, key: { publicKey: "key-b" }, claimTypes: [kind] },
-    ],
-    proofStatusPolicy: { resultSnapshots },
+    proofIssuerKeys: issuers.map(({ issuer, publicKey }) => ({
+      issuer,
+      key: { publicKey },
+      claimTypes: [kind],
+    })),
+    proofStatusPolicy: {
+      resultSnapshots: issuers.flatMap(({ issuer, snapshot }) =>
+        snapshot ? [{ issuer, snapshot }] : [],
+      ),
+    },
   };
   const acceptsSource = (source: string, claimType: string) =>
     resolver.resolveSource({ evaluator: owner, source, claimType, subject, at }).outcome ===
     "accepted";
   const policy = proofPolicy(gate, rule, subject, acceptsSource);
-  expect(policy.trustedIssuers).toEqual(blockBeforeIssue ? ["key-a"] : ["key-a", "key-b"]);
-  if (!blockBeforeIssue) ownList.push(block);
+  expect(policy.trustedIssuers).toEqual(
+    blockBeforeIssue ? ["key-a", "key-c"] : ["key-a", "key-b", "key-c"],
+  );
   const nonce = "test-result-nonce";
   const ruleDigest = digestOf(rule);
   const request = {
@@ -487,34 +568,37 @@ it.each([
     agreementTerms: () => undefined,
   });
   const opts = { task: "urn:proof:task", purpose };
-  const snapshot = { status_list: `${issuer}:status`, version: 1, bits: [0] };
-  for (const [claimType, value] of [
-    [
-      "proof.issuer-key",
-      {
-        method,
-        publicKey: "key-a",
-        verificationMethod: resultVerificationMethod(issuer),
-        statusLists: [snapshot.status_list],
-      },
-    ],
-    ["proof.status", { method, ...snapshot }],
-  ] as const) {
-    if (claimType === omit) continue;
-    const jws = await signClaim(issuerKey, {
-      id: `urn:metadata:${claimType}`,
-      subject: issuer,
-      issuer,
-      claimType,
-      value,
-      method: "recorded-by-authority",
-      asOf: at,
-    });
-    expect(await inbound.admitStatements([{ jws }], { ...opts, policyMetadata: true })).toEqual({
-      admitted: 1,
-      refused: 0,
-    });
+  for (const { issuer, publicKey, signingKey, snapshot } of issuers) {
+    if (blockBeforeIssue && issuer === blocked) continue;
+    for (const [claimType, value] of [
+      [
+        "proof.issuer-key",
+        {
+          method,
+          publicKey,
+          verificationMethod: resultVerificationMethod(issuer),
+          statusLists: snapshot ? [snapshot.status_list] : [],
+        },
+      ],
+      ...(snapshot ? ([["proof.status", { method, ...snapshot }]] as const) : []),
+    ] as const) {
+      if (issuer === omittedPublisher && claimType === omittedClaim) continue;
+      const jws = await signClaim(signingKey, {
+        id: `${issuer}:${claimType}`,
+        subject: issuer,
+        issuer,
+        claimType,
+        value,
+        method: "recorded-by-authority",
+        asOf: at,
+      });
+      expect(await inbound.admitStatements([{ jws }], { ...opts, policyMetadata: true })).toEqual({
+        admitted: 1,
+        refused: 0,
+      });
+    }
   }
+  if (block && !blockBeforeIssue) ownList.push(block);
   const statement: JsonObject = {
     id: "urn:proof:result",
     subject,
@@ -530,8 +614,19 @@ it.each([
       deriver: holder,
       at,
       outputDigest: digestOf(true),
-      proofBinds: binds,
-      proof: { method, nonce, presentation: { issuer_slots: [slot] } },
+      proofBinds: [...binds],
+      proof: {
+        method,
+        nonce,
+        presentation: {
+          version: 5,
+          query: request.query,
+          rows: [],
+          challenge: nonce,
+          issuer_slots: [slot],
+          proof: [0],
+        },
+      },
     },
   };
   const jws = await signClaim(holderKey, statement);
@@ -542,22 +637,18 @@ it.each([
   expect(verify).toHaveBeenCalledTimes(accepted ? 1 : 0);
   expect(saveDerivationState).toHaveBeenCalledTimes(accepted ? 1 : 0);
   expect(request.consumed).toBe(accepted);
-  if (slot === "key-b") {
-    expect(events).toContainEqual(blockedSource(alternateIssuer, "DER-18"));
-  } else {
-    expect(events).not.toContainEqual(blockedSource(alternateIssuer));
-    if (accepted) expect(verify.mock.calls[0]?.[0].policy).toEqual(policy);
-    else
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          check: "source",
-          verdict: "fail",
-          reason: "source-not-accepted",
-          rule: expect.objectContaining({ id: "DER-key-binding" }),
-          caption: expect.stringContaining("status snapshot"),
-        }),
-      );
-  }
+  if (accepted) expect(verify.mock.calls[0]?.[0].policy).toEqual(policy);
+  else if (blocked) expect(events).toContainEqual(blockedSource(blocked, "DER-18"));
+  else
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        check: "source",
+        verdict: "fail",
+        reason: "source-not-accepted",
+        rule: expect.objectContaining({ id: "DER-key-binding" }),
+        caption: expect.stringContaining("status snapshot"),
+      }),
+    );
 });
 
 it("checks an issuer named in the signed input references before verification", async () => {

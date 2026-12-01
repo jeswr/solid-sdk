@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -226,6 +227,7 @@ it.each([
   "signing",
   "positive reply",
   "negative reply",
+  "invalid reply verification",
   "first flush",
   "second flush",
 ] as const)("stops the first escrow effect when its register is blocked during %s", async (pendingStep) => {
@@ -291,8 +293,20 @@ it.each([
   });
   const request = LocalSingleUseRegister.prototype.request;
   const pendingReply = pendingStep === "positive reply" || pendingStep === "negative reply";
-  const verification = vi.spyOn(statements, "verifyStatement");
+  const pendingVerification = pendingStep === "invalid reply verification";
   let statusJws: string | undefined;
+  let invalidSignature = false;
+  const verifyStatement = statements.verifyStatement;
+  const verification = vi
+    .spyOn(statements, "verifyStatement")
+    .mockImplementation(async (token, options) => {
+      if (!pendingVerification || token !== statusJws) return verifyStatement(token, options);
+      await pause();
+      const checked = await verifyStatement(token, options);
+      invalidSignature =
+        checked.verification.outcome === "invalid" && checked.error === "bad-signature";
+      return checked;
+    });
   const requests = vi
     .spyOn(LocalSingleUseRegister.prototype, "request")
     .mockImplementation(async function (this: LocalSingleUseRegister, token) {
@@ -303,6 +317,13 @@ it.each([
         if (answer.ok) statusJws = answer.jws;
         await pause();
         if (pendingStep === "negative reply") return { ok: false, reason: "status-withdrawn" };
+      }
+      if (pendingVerification && answer.ok && operation === "status") {
+        const [header, payload, signature] = answer.jws.split(".");
+        const original = required(signature);
+        const first = original.startsWith("A") ? "B" : "A";
+        statusJws = `${header}.${payload}.${first}${original.slice(1)}`;
+        return { ...answer, jws: statusJws };
       }
       return answer;
     });
@@ -326,8 +347,9 @@ it.each([
         resolution: expect.objectContaining({
           path: [
             expect.objectContaining({
+              at: `${owner.name}'s own list`,
               kind: "own-list",
-              says: expect.stringContaining("The escrow register"),
+              says: "The escrow register is blocked.",
             }),
           ],
         }),
@@ -335,12 +357,15 @@ it.each([
     );
     const operations = requests.mock.calls.map(([token]) => decodeCompactPayload(token).operation);
     expect(operations).toEqual(
-      pendingStep === "signing" || pendingReply ? ["status"] : ["status", rule.operation],
+      pendingStep === "signing" || pendingReply || pendingVerification
+        ? ["status"]
+        : ["status", rule.operation],
     );
     if (pendingStep === "positive reply") {
       expect(statusJws).toBeDefined();
       expect(verification.mock.calls.some(([token]) => token === statusJws)).toBe(false);
     }
+    if (pendingVerification) expect(invalidSignature).toBe(true);
     expect(execute).not.toHaveBeenCalled();
     if (pendingStep === "first flush") expect(flushesAfterRedemption).toBe(1);
   } finally {

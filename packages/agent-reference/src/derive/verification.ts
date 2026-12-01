@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
 import { instantAtOrBefore } from "../core/schema.js";
@@ -675,6 +676,11 @@ export async function verifyOpaqueDerivation(input: {
         });
         return fail(metadata.reason);
       }
+      const publishers = [...metadata.statusPublishers].filter(
+        (issuer) => !knownIssuers.has(issuer),
+      );
+      if (issuerBlocked(publishers)) return fail("source-not-authoritative");
+      for (const issuer of publishers) knownIssuers.add(issuer);
     }
 
     // Hold the native verifier's nonce claim in flight until the authority and output checks
