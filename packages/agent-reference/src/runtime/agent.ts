@@ -13,6 +13,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
@@ -83,6 +84,7 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
+  SourceAuthorityAssessment,
   VerificationResult,
 } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
@@ -3421,6 +3423,33 @@ export class AgentRuntime {
     });
   }
 
+  /**
+   * CORE-K-3: the own-list block of a signed message's sender. The claimed party, the actor and
+   * the verified binding of the key that verified the message (its subject and party, also for
+   * a discovered key the local store does not hold) are each checked exactly. No other party
+   * that merely shares the actor is consulted.
+   */
+  private senderBlock(
+    message: AnyMessage,
+    signedBy: { readonly subject: Iri; readonly party?: Iri },
+    at: string,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    const resolver = this.options.gates?.resolver;
+    if (!resolver) return undefined;
+    const question = `Is ${message.from.onBehalfOf ?? message.from.actor ?? "this sender"} allowed to send me this message?`;
+    for (const party of new Set([
+      message.from.onBehalfOf,
+      message.from.actor,
+      signedBy.subject,
+      signedBy.party,
+    ])) {
+      if (!party) continue;
+      const blocked = resolver.resolveBlock({ party, at, question });
+      if (blocked) return blocked;
+    }
+    return undefined;
+  }
+
   private acceptRegisteredSender(
     message: AnyMessage,
     party: Iri,
@@ -6412,19 +6441,51 @@ export class AgentRuntime {
     }
     this.current = { id: msg.id, ...(checked.signedBy ? { kid: checked.signedBy.kid } : {}) };
     this.pruneSeen(now);
+    // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
+    // registration, register answer and unknown-sender prompt, in every configuration, and is
+    // read before a redelivery is answered from the record.
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(msg, checked.signedBy, at)
+      : undefined;
+    const refuseBlockedSender = (blocked: import("../trust/resolver.js").Resolution) => {
+      this.inbound.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
+        ...resolutionTrace(blocked, this.options.gates ?? {}),
+        reason: "not-authorised",
+      });
+      this.inbound.decisionEvent(
+        "refuse",
+        "The principal blocked this sender; the message remains outside the core.",
+        "not-authorised",
+      );
+      return this.result("rejected", { reason: "not-authorised", outbound: [] });
+    };
+    if (seen && senderBlocked) {
+      this.admission = undefined;
+      this.persist();
+      return refuseBlockedSender(senderBlocked);
+    }
     if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e))
         .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
+      // Each cached response is a new handoff and must pass the current recipient block check.
+      this.admission = undefined;
+      for (const response of responses) {
+        const blocked = this.recipientBlocked(response.message);
+        if (!blocked) continue;
+        const detail = blocked.path[0]?.says ?? blocked.answer;
+        this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
+        this.persist();
+        return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
+      }
       // An entry still `processing`/`interrupted` means a crash cut dispatch short after a
       // write-ahead snapshot. The message is NOT re-dispatched (its partial effects are
       // durable); recover() completes the recorded work, and the responses recorded so far
       // are returned here.
       const interrupted = seen.disposition === "processing" || seen.disposition === "interrupted";
       // A redelivery is answered from the record, not admitted again.
-      this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted, at });
       this.persist();
       return this.result("duplicate", {
@@ -6442,6 +6503,7 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     admission.passIntegrity(checked);
+    if (senderBlocked) return refuseBlockedSender(senderBlocked);
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
@@ -9358,6 +9420,8 @@ export class AgentRuntime {
         if (previous) {
           if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
           const message = peekWire(previous.wire);
+          // CORE-K-3: a stored duty message is not handed off again to a blocked recipient.
+          if (message && this.recipientBlocked(message)) continue;
           if (message) {
             this.dutyExecutor().sent(duty.id, previous.id, conversation);
             outbound.push(this.outboundFromEntry(previous, message));
@@ -10212,13 +10276,30 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- hand-off & retention
 
-  /** Outbox entries a binding has not yet confirmed taking (hand-off tracking only). */
+  /**
+   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only). An entry
+   * whose recipient the principal now blocks is withheld (CORE-K-3).
+   */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
       .filter((e) => !e.handedOff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((e) => this.outboundFromEntry(e));
+      .map((e) => this.outboundFromEntry(e))
+      .filter((out) => !this.recipientBlocked(out.message));
+  }
+
+  /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
+  private recipientBlocked(
+    message: AnyMessage,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    const to = message.to;
+    if (!to?.party && !to?.actor) return undefined;
+    return this.options.gates?.resolver?.resolveAddressBlock({
+      ...(to.party ? { party: to.party } : {}),
+      ...(to.actor ? { actor: to.actor } : {}),
+      at: this.now(),
+    });
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -10656,6 +10737,10 @@ export class AgentRuntime {
     if (unlisted) return unlisted;
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
+    // CORE-K-3: every handoff or resend rechecks the stored envelope's recipient against the
+    // blocks in force now, also when no saved intent exists.
+    const blocked = this.recipientBlocked(message);
+    if (blocked) return ["not-authorised", blocked.path[0]?.says ?? blocked.answer];
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {
@@ -12985,13 +13070,30 @@ export class AgentRuntime {
         return check;
       },
       assessSource: (input) => {
-        const a = this.trust.assessSource({
-          evaluator: this.identity.actor,
-          at: this.now(),
-          ...input,
+        const query = { evaluator: this.identity.actor, at: this.now(), ...input };
+        // CORE-K-3: a handler's source question also meets the principal's block first.
+        const blocked = this.options.gates?.resolver?.resolveBlock({
+          party: query.source,
+          at: query.at,
+          question: `Is ${query.source} an authority for ${query.claimType} claims?`,
         });
+        const a: SourceAuthorityAssessment = blocked
+          ? {
+              type: "source-authority",
+              evaluator: query.evaluator,
+              source: query.source,
+              claimType: query.claimType,
+              ...(query.subject ? { subject: query.subject } : {}),
+              at: query.at,
+              outcome: "not-accepted",
+              reason: "the principal blocked this source",
+            }
+          : this.trust.assessSource(query);
         this.record(a);
-        this.admission?.sourceAssessed(a);
+        this.admission?.sourceAssessed(
+          a,
+          blocked && resolutionTrace(blocked, this.options.gates ?? {}),
+        );
         return a;
       },
     };

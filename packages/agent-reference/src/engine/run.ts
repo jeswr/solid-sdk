@@ -6,6 +6,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
@@ -145,7 +146,7 @@ import {
   type TraceEvent,
   type TraceFile,
 } from "../trace/types.js";
-import { TrustResolver } from "../trust/resolver.js";
+import { TrustResolver, unblockedEntries } from "../trust/resolver.js";
 import { AgreementCredentialProtocol } from "../wire/agreement-credential.js";
 import { alterDocumentForTest, changeSelectiveSalt } from "../wire/document-faults.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
@@ -2280,8 +2281,11 @@ async function runPath(
     const pinnedRegistrations = pinnedOnly
       ? scenario.trust.root?.delegates.flatMap(({ entries, answerTtlMs }) =>
           entries.flatMap((entry) => {
-            const pin = ownList?.find(({ party }) => party === entry.party);
-            return pin?.expiresAt && !pin.block
+            // CORE-K-3: a party with a live block gets no retained registration.
+            const pin = unblockedEntries(ownList, now().toISOString()).find(
+              ({ party }) => party === entry.party,
+            );
+            return pin?.expiresAt
               ? [
                   {
                     ...entry,
@@ -2647,9 +2651,9 @@ async function runPath(
       agreementDeadlineSeconds: profile.agreementDeadlineSeconds,
       notificationRecipients: profile.notificationRecipients,
       trust: profile.trust,
-      pins: (scenario.trust.ownLists[agent.id] ?? [])
-        .filter((entry) => !entry.block)
-        .flatMap((entry) => {
+      // CORE-K-3: filtered by party, so a block listed after an accepting entry removes the pin.
+      pins: unblockedEntries(scenario.trust.ownLists[agent.id], now().toISOString()).flatMap(
+        (entry) => {
           const peer = agents.find((p) => parties.get(p.actsFor ?? "")?.identity === entry.party);
           if (!peer) return [];
           return (entry.purposes ?? []).map((purpose) => ({
@@ -2658,7 +2662,8 @@ async function runPath(
             kid: cast.get(peer.id).actorKey.kid,
             expiresAt: entry.expiresAt ?? "1970-01-01T00:00:00Z",
           }));
-        }),
+        },
+      ),
       claimSources: Object.fromEntries(profile.claims.map((c) => [c.kind, c.sources])),
       recordBackedClaims: profile.claims.filter((c) => c.recordBacked).map((c) => c.kind),
       ...(negotiated && deliberation && agent.id === negotiated.proposer
@@ -4742,6 +4747,7 @@ async function runPath(
       steps.set(event.seq, {
         id: step.id,
         descriptor: event.part === "inbound-gate" ? inboundDescriptor : descriptor,
+        at: new Date(clock).toISOString(),
       });
     if (step.type === "admit") {
       const decisions = events.filter(

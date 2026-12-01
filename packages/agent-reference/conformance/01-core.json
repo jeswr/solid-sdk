@@ -969,11 +969,18 @@
       "status": "partly",
       "code": [
         "src/trust/resolver.ts",
-        "src/gates/common.ts",
+        "src/suites/trust-federation.ts",
+        "src/suites/trust-reputation.ts",
         "src/gates/outbound.ts",
+        "src/gates/inbound.ts",
+        "src/runtime/agent.ts",
+        "src/engine/run.ts",
+        "src/gates/common.ts",
         "src/mechanisms/trust.ts"
       ],
       "tests": [
+        "test/trust-own-list-block.test.ts",
+        "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
         "test/trust-index-proofs.test.ts",
         "test/key-rotation.test.ts",
@@ -984,7 +991,7 @@
         "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
       ],
       "reasons": ["not-authorised"],
-      "note": "Sam’s own block stops a send to a lender the register authorises. Tests cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Evidence for all key paths is incomplete."
+      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests show a live own-list block, read at the decision time with exact expiry, prevailing at the resolver (source rules, registers, signed answers, retained registrations, the federation subject, reputation), at signed inbound sender admission including duplicates, inbound federation admission, the outbound release boundary and queued transmissions, with ambiguous actor-only addresses refused, and handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Vetoes on supplying authorities and settlement ingress are not covered."
     },
     {
       "id": "CORE-K-4",
