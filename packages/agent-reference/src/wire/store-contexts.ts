@@ -19,7 +19,7 @@ export const STORE_CONTEXT_SHA256 =
   "3765c7117bc234e2d391ea900e85403f350488a13a11f5d5482e8b31b2a2705e";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
-  "3a3da9bafaef125df0de70540cd5d4338115c4c0ddc7b1727dfb2840c585805d";
+  "23bb96d867bf4a298fdf8e4626d129a99e2a89f9474eea10b0528c0ab53346d9";
 
 let storeContext: Record<string, unknown> | undefined;
 let scenario: Record<string, unknown> | undefined;

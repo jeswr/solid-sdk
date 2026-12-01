@@ -1643,3 +1643,25 @@ the holder refuses copies declared under the same identifier for two kinds.
 The requested compile, generated-file copy, typecheck and lint passed. The
 dataset-query and release suites passed all 169 tests, and the conformance
 matrix passed all 16 tests.
+
+## Merge main #761 (60-29n)
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+Merged the refusal schema and decision witnesses with the subject-grant and
+dataset input-source additions. Preserved both sides’ authorship, regenerated
+the embedded assets, and recalculated the pinned context digest.
+
+The manifest contains every row from both parents, with 328 paths, 323 runs,
+206 baseline runs, and 5 blocked paths. The decision oracle retains main’s
+200 paths. Its two existing payroll entries now reflect the subject-grant
+traces. The mortgage suite covers the new second-person refusal branch.
+
+Compile, generated-file copy, typecheck, lint, and the agent layer guard passed.
+Schema export, embedded assets, and all 161 fixture digests passed their drift
+checks. Vitest passed 431 tests across 17 files, plus 11 browser-platform tests.
+The 3 decision-oracle tests passed using SHA-verified aggregate recordings.
+The isolated trace check passed for both selected scenarios.
+
+All seven worktree conflicts are resolved. Staging and committing remain with
+the lead.

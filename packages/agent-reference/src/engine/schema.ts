@@ -10,6 +10,7 @@
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
+import { DEFAULT_LIMITS } from "../core/limits.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
 import { ruleSchema, validateRules } from "../derive/rules.js";
@@ -284,6 +285,19 @@ const expectation = z.strictObject({
   continues: z.literal(true).optional(),
 });
 const catalogueExpectation = expectation.omit({ check: true, continues: true });
+const branchExpectation = expectation
+  .partial({ check: true })
+  .refine(
+    ({ check, outcome, continues }) =>
+      check !== undefined || (outcome === "refuse" && continues === undefined),
+    { error: "Only a refusal without continues may omit the deciding check", path: ["check"] },
+  )
+  .meta({
+    anyOf: [
+      { required: ["check"] },
+      { properties: { outcome: { const: "refuse" } }, not: { required: ["continues"] } },
+    ],
+  });
 const party = z.strictObject({
   id: slug,
   identity: iri,
@@ -311,6 +325,7 @@ const party = z.strictObject({
   role: z.enum(["principal", "agent", "source", "register"]),
   runs: z.enum(["agent", "issuer-only", "mailbox"]),
   actsFor: slug.optional(),
+  maxStepsPerTask: z.number().int().positive().max(DEFAULT_LIMITS.maxStepsPerTask).optional(),
 });
 const ownEntry = z.strictObject({
   party: iri,
@@ -1247,7 +1262,7 @@ export const scenarioSchema = z.strictObject({
         })
         .meta({ not: { required: ["profileChange"] } }),
       profileChange: object.optional(),
-      expect: expectation,
+      expect: branchExpectation,
       catalogueExpected: catalogueExpectation.optional(),
       outline: outlineSchema,
       blocked: z.string().optional(),

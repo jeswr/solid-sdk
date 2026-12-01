@@ -114,3 +114,5 @@ export type * from "./trace/types.js";
 export { TRACE_SCHEMA_COMPACT } from "./trace/types.js";
 export { TrustResolver, type TrustResolverOptions } from "./trust/resolver.js";
 export { carriageBytes } from "./wire/carriage.js";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+export { RecordedMessageRestore } from "./wire/recorded-message.js";

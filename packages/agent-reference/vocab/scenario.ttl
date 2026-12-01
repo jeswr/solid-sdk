@@ -1249,6 +1249,11 @@ awps:maxStatusAgeSeconds a rdf:Property;
     rdfs:comment "Records max status age seconds in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:maxStepsPerTask a rdf:Property;
+    rdfs:label "max steps per task";
+    rdfs:comment "Lowers the number of proposals an agent can make for one scenario task.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
 awps:mayDelegate a rdf:Property;
     rdfs:label "may delegate";
     rdfs:comment "Records may delegate in the authored fixture.";

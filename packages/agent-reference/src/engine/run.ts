@@ -648,7 +648,8 @@ export async function runScenario(
   const exercisedStress = new Set<Scenario["stress"][number]>();
   for (const path of paths) {
     const world = scenarioSchema.parse(patch(configured, path.change));
-    const guarded = path.kind === "branch" && (!!path.onlyUnder || !!path.expect?.continues);
+    const witness = path.expect;
+    const guarded = path.kind === "branch" && (!!path.onlyUnder || !!witness?.continues);
     const mainSteps =
       guarded && path.change.script !== undefined
         ? new Map(configured.script.map((step) => [step.id, step]))
@@ -781,12 +782,11 @@ export async function runScenario(
       path.kind === "branch"
         ? compareBranch(proofVariant ? undefined : mainRun, run, {
             judgedAgent,
-            witness: path.expect,
+            witness,
             expectedOutcome: expected?.outcome,
             changedSteps,
           })
         : undefined;
-    const witness = path.expect;
     const statement = comparison?.judged?.kind === "check" ? comparison.judged : undefined;
     const withholding =
       path.kind === "main" && witness?.outcome === "admit"
@@ -809,7 +809,8 @@ export async function runScenario(
           : witnessedDecision(run, witness, judgedAgent)));
     let expectationProblem: string | undefined;
     if (witness && !witnessed) {
-      expectationProblem = `expected ${witness.check}/${witness.reason} -> ${witness.outcome}`;
+      const expectedCheck = witness.check ? `${witness.check}/` : "";
+      expectationProblem = `expected ${expectedCheck}${witness.reason} -> ${witness.outcome}`;
     }
     // Protocol-specific outbound stops keep their checks. Inbound refusals always
     // protect the rejected data, including on proof and joint paths.
@@ -889,7 +890,11 @@ export async function runScenario(
       (witnessed && judged?.seq === witnessed.seq ? witness?.check : proofCheck?.check);
     const actual =
       !guardFailure && !firstDifference && witness && witnessed
-        ? { outcome: witness.outcome, reason: witness.reason, check: witness.check }
+        ? {
+            outcome: witness.outcome,
+            reason: witness.reason,
+            ...(witness.check ? { check: witness.check } : {}),
+          }
         : judged?.outcome && (guardFailure || judgedReason)
           ? {
               outcome: judged.outcome,
@@ -2322,7 +2327,16 @@ async function runPath(
           configuration: configuration.pilotConfiguration,
         });
   recorder.settlement(settlement);
+  const fixtureLimits = scenario.requiredMethods.length
+    ? DERIVATION_LIMITS
+    : profile.forum
+      ? RECORD_LIMITS
+      : undefined;
   for (const agent of agents) {
+    const limits =
+      agent.maxStepsPerTask === undefined
+        ? fixtureLimits
+        : { ...fixtureLimits, maxStepsPerTask: agent.maxStepsPerTask };
     cast.trust.set(agent.id, {
       ...required(cast.trust.get(agent.id)),
       controllers: scenario.trust.controllers,
@@ -3244,8 +3258,7 @@ async function runPath(
           : options.alternative && "transport" in options.alternative.change
             ? { bindings: carriage.advertisements(agent.id) }
             : {}),
-        ...(profile.forum ? { limits: RECORD_LIMITS } : {}),
-        ...(scenario.requiredMethods.length ? { limits: DERIVATION_LIMITS } : {}),
+        ...(limits ? { limits } : {}),
         disclosureChecks: Object.fromEntries(
           scenario.stores.map((store) => [
             `${PURPOSE_STORE_RELEASE_CONDITION}/${store.id}`,
@@ -4298,7 +4311,8 @@ async function runPath(
         responses.set(step.agent, { reply: step.reply, agreementPlan: step.agreementPlan });
         let wire = structuredClone(item.out.wire);
         let hostileMessage = structuredClone(item.out.message);
-        for (const injection of scenario.inject.filter((i) => i.step === step.id)) {
+        const injections = scenario.inject.filter((i) => i.step === step.id);
+        for (const [index, injection] of injections.entries()) {
           const target = injection.target !== "wire" ? structuredClone(hostileMessage) : wire;
           let at: Record<string, unknown> =
             injection.target === "body"
@@ -4321,6 +4335,10 @@ async function runPath(
             hostileMessage = target as typeof hostileMessage;
             if (!injection.resign)
               throw new Error("body injection requires explicit hostile re-signing");
+            // A kind and its body can change together. Sign the complete message before any
+            // subsequent wire edits, without serialising intermediate message shapes.
+            const next = injections[index + 1];
+            if (next && next.target !== "wire") continue;
             const config = configurationById(hostileMessage.configuration);
             const key = cast.get(item.from).actorKey;
             wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), {
