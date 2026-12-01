@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
@@ -1055,6 +1056,47 @@ it("refuses to load rows whose input kind has no declared source", async () => {
   expect(() => new LocalDatasetHolder({ ...f.options, inputSources: {} })).toThrow(
     "rule-not-accepted",
   );
+});
+
+it.each([
+  "population",
+  "subject",
+] as const)("refuses both query scopes when saved version 7 %s history has no source bindings", async (scope) => {
+  const f = await sumFixture([
+    [0, 1],
+    [0, 1, 2],
+  ]);
+  if (scope === "population") expectSum(await f.population(0), 30);
+  else expectSum(await f.subject(0), 10);
+
+  const history = f.options.holderState.load();
+  expect(history.version).toBe(7);
+  const saved = f.options.holderState.store.load();
+  const sourcesKey = "dataset-input-sources:urn:holder";
+  delete saved.domain[sourcesKey];
+  const store = MemoryStateStore.from(saved);
+  const renamed = { ...f.sum, params: { ...f.sum.params, input: "research.renamed" } };
+  const options = {
+    ...f.options,
+    rows: f.options.rows.map((row) => ({
+      ...row,
+      claims: row.claims.map((claim) => ({ ...claim, claimType: renamed.params.input })),
+    })),
+    inputSources: { [renamed.params.input]: required(f.options.inputSources[f.sum.params.input]) },
+    ruleCatalogue: [[renamed]],
+  };
+  const resumed = new LocalDatasetHolder({ ...options, holderState: freshHolderState(store) });
+  expect(await f.population(1, 2, resumed, renamed)).toEqual(ruleNotAccepted);
+  expect(await f.subject(2, undefined, resumed, renamed)).toEqual(ruleNotAccepted);
+  expect(store.load().domain[sourcesKey]).toBeUndefined();
+  expect(resumed.options.holderState.load().readers).toEqual(history.readers);
+
+  const fresh = new LocalDatasetHolder({
+    ...options,
+    holderState: freshHolderState(new MemoryStateStore()),
+  });
+  expectSum(await f.subject(2, undefined, fresh, renamed), 30);
+  expectSum(await f.population(1, 2, fresh, renamed), 60);
 });
 
 it("groups a derived view with the raw input atoms of its dependencies", async () => {

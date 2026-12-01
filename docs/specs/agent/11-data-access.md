@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j) -->
@@ -174,6 +175,8 @@ request-admission failures for either kind.
   digest with the reader's history. The holder MUST refuse population and
   subject-scoped queries that read a kind whose field set differs from the set
   in that reader's history.
+  The holder MUST treat release history recorded without source bindings like a
+  changed field set and refuse both population and subject-scoped queries.
 
   A *group* is a largest set of atoms with the same membership pattern across
   population evaluations, subject answers and co-consented releases to the
@@ -258,14 +261,19 @@ request-admission failures for either kind.
   a distribution even when the input records stay the same.
   The holder controls this through the rules it approves. Split registries and
   undetected loss of release history defeat the history check.
+  The reader relies on the holder's schema for source identity. A holder that
+  gives one source two identifiers defeats the rule, just as it would by
+  misreporting a record.
 
   Because release history persists, a small change in who contributes or in their
   input records can keep a cohort unanswerable for that reader until the change reaches
   the minimum.
 
-  For DA-16 conformance, check that the holder refuses a schema that declares the
-  same source for two input kinds, including across its datasets. Check that a
-  derived view releases under the same atoms as its dependencies.
+  For DA-16 conformance, check the source declarations in the schema and verify
+  that the holder refuses copies declared under the same source identifier for
+  two input kinds, including across its datasets. Check that both query scopes
+  are refused when release history has no source bindings and that a derived
+  view releases under the same atoms as its dependencies.
   [Reference holder](../../../packages/agent-reference/src/mechanisms/dataset-query.ts) ·
   [Regression tests](../../../packages/agent-reference/test/dataset-query.test.ts)
 

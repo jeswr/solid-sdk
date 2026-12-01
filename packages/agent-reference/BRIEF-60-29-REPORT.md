@@ -1618,3 +1618,28 @@ The requested compile, typecheck and lint gate passed. All 162 signed
 dataset-query tests and five release-oracle tests passed. The 14 fixture
 JSON-LD and vocabulary tests, agent layer guard, schema export check,
 embedded-context check and fixture digest check also passed.
+
+## Release history without source bindings (60-29m)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m) -->
+
+The holder initializes a missing source map only when it has no recorded
+releases. With existing release history and no map, it keeps that history and
+refuses population and subject-scoped queries with `rule-not-accepted`, the same
+reason as for a changed field set. It checks for bindings again before saving a
+release. Registry version 7 covers snapshots with and without a source map, so
+the persisted map determines whether bindings are available.
+
+The signed-query regressions reopen saved version 7 history without the source
+map, once after an A+B population release and once after a subject release.
+Both scopes refuse access to the same source under a different input kind. A
+fresh holder with that declaration serves both queries.
+
+DA-16 and its conformance entry state that readers rely on the holder's schema
+for source identity. Giving one source two identifiers defeats the check, just
+as misreporting a record would. Conformance checks the schema and verifies that
+the holder refuses copies declared under the same identifier for two kinds.
+
+The requested compile, generated-file copy, typecheck and lint passed. The
+dataset-query and release suites passed all 169 tests, and the conformance
+matrix passed all 16 tests.

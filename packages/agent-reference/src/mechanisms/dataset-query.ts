@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
@@ -263,6 +264,7 @@ interface VerifiedConsent {
 export class DatasetHolderState {
   private static readonly byParty = new Map<string, DatasetHolderState>();
   private readonly key: string;
+  private readonly inputSourcesKey: string;
   private closed = false;
   // FileStateStore locks across processes. The synchronous reservation spans every
   // dataset service using this holder object, until its answer is saved or refused.
@@ -273,6 +275,7 @@ export class DatasetHolderState {
     readonly store: StateStore,
   ) {
     this.key = `dataset-holder:${party}`;
+    this.inputSourcesKey = `dataset-input-sources:${party}`;
   }
 
   static shared(candidate: DatasetHolderState): DatasetHolderState {
@@ -393,20 +396,43 @@ export class DatasetHolderState {
 
   registerInputSources(inputSources: Readonly<Record<string, string>>) {
     this.assertOpen();
-    // Loading a catalogue must not initialise the release registry before legacy recovery.
-    const key = `dataset-input-sources:${this.party}`;
     const state = this.store.load();
-    const previous = (state.domain[key] ?? {}) as Record<string, string>;
-    const kindsBySource = new Map(Object.entries(previous));
+    const previous = state.domain[this.inputSourcesKey] as
+      | Record<string, string>
+      | null
+      | undefined;
+    const kindsBySource = new Map(Object.entries(previous ?? {}));
     const previousSize = kindsBySource.size;
     for (const [kind, source] of Object.entries(inputSources)) {
       const existing = kindsBySource.get(source);
       if (existing !== undefined && existing !== kind) throw new Error("rule-not-accepted");
       kindsBySource.set(source, kind);
     }
-    if (kindsBySource.size === previousSize) return;
-    state.domain[key] = Object.fromEntries(kindsBySource);
+    if (previous && kindsBySource.size === previousSize) return;
+    if (!previous) {
+      // A new catalogue cannot establish which sources past releases used.
+      const registry = this.load(state);
+      if (
+        registry.unknownLegacyPopulations ||
+        Object.values(registry.readers).some(
+          (releases) =>
+            releases.populations.length ||
+            releases.known.length ||
+            releases.coConsented?.length ||
+            releases.legacyPopulations?.length ||
+            releases.legacyKnown?.length ||
+            releases.legacyCoConsented?.length ||
+            releases.legacySubjects?.length,
+        )
+      )
+        return;
+    }
+    state.domain[this.inputSourcesKey] = Object.fromEntries(kindsBySource);
     this.store.save(state);
+  }
+
+  hasSourceBindings(state: RuntimeState): boolean {
+    return state.domain[this.inputSourcesKey] != null;
   }
 
   prune(now: string) {
@@ -1216,9 +1242,14 @@ export class LocalDatasetHolder {
     const fieldDigests = Object.fromEntries(
       [...offeredKinds].map((kind) => [kind, digestOf(this.aggregableFields.get(kind) ?? [])]),
     );
-    const checkHistory = (registry: HolderRegistry, releases: ReaderReleases) => {
+    const checkHistory = (
+      state: RuntimeState,
+      registry: HolderRegistry,
+      releases: ReaderReleases,
+    ) => {
       const priorFields = releases.aggregableFields ?? {};
       if (
+        !holderState.hasSourceBindings(state) ||
         historyUnavailable(registry, releases) ||
         Object.entries(fieldDigests).some(
           ([kind, digest]) => Object.hasOwn(priorFields, kind) && priorFields[kind] !== digest,
@@ -1233,7 +1264,7 @@ export class LocalDatasetHolder {
       if (reason)
         return release(reason === "limit-exceeded" ? "limits-approval" : "data-terms", reason);
     };
-    const missingHistory = checkHistory(registry, releases);
+    const missingHistory = checkHistory(state, registry, releases);
     if (missingHistory) return missingHistory;
     if (g.type === "SubjectQueryGrant" && consent && capKey) {
       const unavailable = this.unavailable(g, consent, registry);
@@ -1483,7 +1514,7 @@ export class LocalDatasetHolder {
             ? undefined
             : "expired";
       if (unavailable) return required(release("data-terms", unavailable));
-      const historyRefusal = checkHistory(latestRegistry, latestReleases);
+      const historyRefusal = checkHistory(latest, latestRegistry, latestReleases);
       if (historyRefusal) return historyRefusal;
       const checked = checkBasis(latestRegistry, latestReleases);
       if (checked.refusal) return checked.refusal;
