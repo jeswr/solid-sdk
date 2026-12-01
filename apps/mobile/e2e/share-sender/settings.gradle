@@ -1,0 +1,17 @@
+// AUTHORED-BY Claude Fable 5.2
+// Test-only share sender for the MOB-07 emulator run. Never part of the shipped app: the
+// production Gradle project (../../android) does not include it.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'share-sender'

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import assert from "node:assert/strict";
-import { execFile, fork, spawn } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +14,9 @@ import {
   checkShare,
   redactLogcat,
   reportStatus,
+  SHARE_SENDER,
+  SHARE_SENDER_AUTHORITY,
+  senderIntent,
   sendIntent,
 } from "./real-suite-checks.ts";
 import { CLIENT_ID, ORIGIN, PRIVATE_BODY } from "./real-suite-server.mjs";
@@ -195,7 +198,9 @@ async function collectLogcat(serial, secrets = []) {
     // Mirror the app/WebView tail into the job log; the artifact store may be unreachable.
     const tail = redacted
       .split("\n")
-      .filter((line) => /Capacitor|chromium|Console|AndroidRuntime|org\.jeswr\.suite/.test(line))
+      .filter((line) =>
+        /Capacitor|chromium|Console|AndroidRuntime|DatabaseUtils|org\.jeswr\.suite/.test(line),
+      )
       .filter((line) => !line.includes("[redacted sensitive log line]"))
       .slice(-80);
     for (const line of tail) console.log(`MOB-07 logcat: ${line}`);
@@ -219,11 +224,11 @@ async function trustedRun(tlsDir) {
   let emulatorVerified = false;
   let app;
   let browser;
-  let mediaUri;
+  let senderInstalled = false;
   let seed;
   const forwards = [];
   let reversed = false;
-  const share = { amClean: null, grantRecorded: null };
+  const share = { senderStarted: null, grantRecorded: null };
   const login = {
     customTab: false,
     passwordSubmitted: false,
@@ -463,6 +468,16 @@ async function trustedRun(tlsDir) {
         join(mobile, "android/app/build/outputs/apk/debug/app-debug.apk"),
         join(tlsDir, "real-suite-debug.apk"),
       );
+      // The test-only sender is its own Gradle project, so the suite's APK never contains it.
+      await execute(
+        "./gradlew",
+        ["--no-daemon", "--stacktrace", "-p", "../e2e/share-sender", "assembleDebug"],
+        { cwd: join(mobile, "android"), env, timeout: 600000, maxBuffer: 32 * 1024 * 1024 },
+      );
+      await cp(
+        join(mobile, "e2e/share-sender/build/outputs/apk/debug/share-sender-debug.apk"),
+        join(tlsDir, "share-sender-debug.apk"),
+      );
       return {
         target: info.target,
         bundledOrigin: "https://localhost",
@@ -515,10 +530,14 @@ async function trustedRun(tlsDir) {
     );
     await shell("am", "set-debug-app", "--persistent", CHROME);
     await shell("cmd", "role", "add-role-holder", "android.app.role.BROWSER", CHROME);
-    assert(!(await adb(["reverse", "--list"])).includes("tcp:8443"));
+    // A killed earlier run can leave its reverse behind; this emulator is disposable.
+    if ((await adb(["reverse", "--list"])).includes("tcp:8443"))
+      await adb(["reverse", "--remove", "tcp:8443"]);
     await adb(["reverse", "--no-rebind", "tcp:8443", "tcp:8443"]);
     reversed = true;
     await adb(["install", "-r", join(tlsDir, "real-suite-debug.apk")], 120000);
+    await adb(["install", "-r", join(tlsDir, "share-sender-debug.apk")], 120000);
+    senderInstalled = true;
     assert.equal(await shell("pm", "clear", APP), "Success");
     await shell("am", "start", "-W", "-n", MAIN);
     const socket = await poll("app WebView socket", async () => {
@@ -633,75 +652,21 @@ async function trustedRun(tlsDir) {
   async function fileShareScenario() {
     const name = `mob07-${randomUUID()}.pdf`;
     const bytes = Buffer.from("%PDF-1.4\nMOB-07 incoming file\n%%EOF\n");
-    lastWait = "MediaStore insert";
-    await shell(
-      "content",
-      "insert",
-      "--uri",
-      "content://media/external/file",
-      "--bind",
-      `_display_name:s:${name}`,
-      "--bind",
-      "mime_type:s:application/pdf",
-      "--bind",
-      "relative_path:s:Download/",
-    );
-    // `content insert` prints nothing on current Android, so find the row by its unique name.
-    lastWait = "MediaStore row lookup";
-    const rows = await shell(
-      "content",
-      "query",
-      "--uri",
-      "content://media/external/file",
-      "--projection",
-      "_id",
-      "--where",
-      `_display_name='${name}'`,
-    );
-    const ids = [...rows.matchAll(/\b_id=(\d+)/gu)].map((match) => match[1]);
-    assert.equal(ids.length, 1, "MediaStore must hold exactly one row for the shared file");
-    mediaUri = `content://media/external/file/${ids[0]}`;
-    lastWait = "MediaStore write";
-    await new Promise((resolve, reject) => {
-      const writer = spawn(
-        "adb",
-        ["-s", serial, "shell", `content write --uri ${quoteAndroidShell(mediaUri)}`],
-        { stdio: ["pipe", "ignore", "ignore"] },
-      );
-      const timer = setTimeout(() => {
-        writer.kill("SIGKILL");
-        reject(new Error("MediaStore write timeout"));
-      }, 30000);
-      writer.on("error", reject);
-      writer.on("exit", (code) => {
-        clearTimeout(timer);
-        code === 0 ? resolve() : reject(new Error("MediaStore write failed"));
-      });
-      writer.stdin.on("error", reject);
-      writer.stdin.end(bytes);
-    });
-    lastWait = "MediaStore read-back";
-    const encoded = await shell(
-      "sh",
-      "-c",
-      `content read --uri ${quoteAndroidShell(mediaUri)} | base64 -w 0`,
-    );
-    assert(Buffer.from(encoded, "base64").equals(bytes), "Source file must be readable and exact");
-    lastWait = "file share intent";
-    // Share the row through the Downloads collection, as a downloads or files app would.
-    const sharedUri = mediaUri.replace("/external/file/", "/external/downloads/");
-    const started = await shell(...sendIntent(undefined, sharedUri));
+    lastWait = "file share from the sender app";
+    // The sender writes the file into its own storage and shares it through its own provider,
+    // then finishes: the suite reads it with the grant on the intent, after the sender has gone.
+    const started = await shell(...senderIntent(name, bytes));
     // Booleans only: whether `am` reported a problem and whether the grant reached the app.
-    share.amClean = !/error|warning|denial|exception/iu.test(started);
+    share.senderStarted = !/error|warning|denial|exception/iu.test(started);
+    const observed = await assertShare(`${name}\napplication/pdf · ${bytes.length} bytes`);
     share.grantRecorded = (await shell("dumpsys", "activity", "permissions"))
       .split("\n")
-      .some((line) => line.includes(sharedUri));
-    const observed = await assertShare(`${name}\napplication/pdf · ${bytes.length} bytes`);
+      .some((line) => line.includes(`content://${SHARE_SENDER_AUTHORITY}/${name}`));
     await clickText(app, "Discard batch");
     await poll("file batch discarded", () =>
       app.evaluate(`!document.querySelector('[aria-label="Shared items"]')`),
     );
-    return { ...observed, sourceBytesVerified: true };
+    return { ...observed, sender: SHARE_SENDER, senderStarted: share.senderStarted };
   }
   try {
     await scenario("Seed private CSS pod and local mobile Client ID Document", seedScenario);
@@ -733,7 +698,7 @@ async function trustedRun(tlsDir) {
         () => shell("rm", "-f", "/data/local/tmp/webview-command-line"),
         ...forwards.map((port) => () => adb(["forward", "--remove", `tcp:${port}`])),
         ...(reversed ? [() => adb(["reverse", "--remove", "tcp:8443"])] : []),
-        ...(mediaUri ? [() => shell("content", "delete", "--uri", mediaUri)] : []),
+        ...(senderInstalled ? [() => adb(["uninstall", SHARE_SENDER])] : []),
       ];
       for (const cleanup of cleanups) {
         try {

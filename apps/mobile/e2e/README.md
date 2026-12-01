@@ -304,11 +304,18 @@ The driver owns these seven scenarios, each with bounded readiness/result waits 
 6. Send a unique `ACTION_SEND` text, including shell metacharacters, and require exactly that
    item on `/share` with “Save to Suite” and the controls that render only for a ready
    signed-in ShareSession. Discard through the UI.
-7. Create a real external MediaStore PDF, write and read back its exact source bytes, then send
-   its typed `content://media/external/file/...` URI with a read grant using `ACTION_SEND`.
-   Require its exact name, MIME type and byte count in the signed-in `/share` screen
-   (the shared-item list renders only after its session is ready).
-   Discard through the UI. No pod save is triggered.
+7. Ask the test-only sender app (`e2e/share-sender`, package `org.jeswr.suite.e2e.sharesender`)
+   to share a PDF. The sender writes the bytes into its own cache, sends `ACTION_SEND` with a
+   `content://` URI from its own non-exported provider and a read grant, then finishes, so the
+   suite reads the file after the sender's activity has gone. Require the exact name, MIME type
+   and byte count in the signed-in `/share` screen (the shared-item list renders only after its
+   session is ready). Discard through the UI. No pod save is triggered.
+
+   adb cannot play the sender: a read grant attached by `am start` comes from the shell, and
+   MediaProvider refuses the suite's read of a MediaStore row shared that way. The sender is its
+   own small Gradle project, built with the shipped project's wrapper
+   (`./gradlew -p ../e2e/share-sender assembleDebug` from `android/`), and is never part of the
+   suite's APK. The driver installs it for the run and uninstalls it afterwards.
 
 Each run creates a two-day localhost certificate and private key outside the repository. Node
 trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that
@@ -317,7 +324,7 @@ errors only for that certificate's SHA-256 SPKI; it does not disable web securit
 validation. This tests native auth with a local TLS service, not public CA deployment.
 The driver restores the original iOS plist, Capacitor Gradle files/config and Android debug
 network policy in `finally`, removes its temporary trust resource, forwards/reverse, Chrome
-flags, source MediaStore entry, CSS server and temporary key/APK directory, and stops both apps.
+flags, the sender app, CSS server and temporary key/APK directory, and stops both apps.
 It leaves the chosen browser and cleared app data on the disposable emulator.
 
 Reports contain public evidence and fixed failure labels only. CSS/subprocess output and CDP

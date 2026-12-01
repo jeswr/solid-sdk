@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AUTHORED-BY Claude Fable 5.2: test-only sender for the MOB-07 emulator run. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <queries>
+        <package android:name="org.jeswr.suite" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="Suite share sender (test)">
+
+        <!-- Exported so the adb driver can start it. It only shares bytes its caller supplied. -->
+        <activity
+            android:name=".SendActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- Not exported: the suite can read a file only through the grant on the share intent. -->
+        <provider
+            android:name=".SharedFileProvider"
+            android:authorities="org.jeswr.suite.e2e.sharesender.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
