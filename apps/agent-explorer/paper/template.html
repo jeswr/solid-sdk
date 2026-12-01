@@ -89,6 +89,12 @@ article table.matrix thead th { vertical-align: bottom; }
 article table.matrix th.rot { padding: 8px 4px; }
 article table.matrix th.rot span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
 article table.matrix td:not(:first-child) { text-align: center; white-space: nowrap; padding: 8px 6px; }
+article table.results th { vertical-align: bottom; }
+article table.results th, article table.results td { padding: 8px 7px; }
+article table.results th.group { text-align: center; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+article table.results th.num { text-align: right; }
+article table.results td:first-child { min-width: 10.5em; }
+article table.results td:not(:first-child) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 a.cite { text-decoration: none; }
 a.cite:hover { text-decoration: underline; }
 #references + ol { font: 14px/1.5 var(--font); color: var(--ink-2); }
