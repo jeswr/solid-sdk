@@ -157,6 +157,9 @@ const INVALID: unknown[] = [
   undefined,
   {},
 ];
+/** Absent values and malformed STRINGS keep the drop policy; other non-strings throw. */
+const INVALID_TEXT = INVALID.filter((v) => v == null || typeof v === "string");
+const NOT_TEXT: unknown[] = [10.5, 0, Number.NaN, true, {}, ["1.0"]];
 
 describe("isExactDecimalLexical — the closed exact decimal grammar", () => {
   it.each(VALID)("accepts %j", (v) => expect(isExactDecimalLexical(v)).toBe(true));
@@ -164,7 +167,9 @@ describe("isExactDecimalLexical — the closed exact decimal grammar", () => {
   it("caps the lexical at 64 characters and rejects a bigint", () => {
     expect(EXACT_DECIMAL_MAX_LENGTH).toBe(64);
     expect(isExactDecimalLexical(10n)).toBe(false);
-    expect(price.build(DOC, { amount: 10n, currency: "USD" }).size).toBe(2);
+    expect(() => price.build(DOC, { amount: 10n, currency: "USD" })).toThrow(
+      /exact decimal: supply its lexical string, not a bigint/,
+    );
   });
 });
 
@@ -275,12 +280,22 @@ describe("exact decimal fields — build / parse / round trip", () => {
     });
   });
 
-  it.each(INVALID)("build drops the invalid optional value %j", (v) => {
+  it.each(INVALID_TEXT)("build drops the invalid optional value %j", (v) => {
     const store = price.build(DOC, { amount: "1", fee: v, currency: "USD" });
     expect(objects(store, "fee")).toHaveLength(0);
   });
 
-  it.each(INVALID)("build never writes an invalid required value %j", (v) => {
+  it.each(NOT_TEXT)("build throws on the non-string value %j instead of dropping it", (v) => {
+    expect(() => price.build(DOC, { amount: "1", fee: v, currency: "USD" })).toThrow(TypeError);
+    expect(() => price.build(DOC, { amount: v, currency: "USD" })).toThrow(
+      /exact decimal: supply its lexical string/,
+    );
+    expect(() => price.build(DOC, { amount: "1", currency: "USD", parts: ["1.0", v] })).toThrow(
+      TypeError,
+    );
+  });
+
+  it.each(INVALID_TEXT)("build never writes an invalid required value %j", (v) => {
     const store = price.build(DOC, { amount: v, currency: "USD" });
     expect(objects(store, "amount")).toHaveLength(0);
     // The required field is absent, so the record does not parse back.
@@ -325,7 +340,7 @@ describe("exact decimal fields — build / parse / round trip", () => {
     const store = price.build(DOC, {
       amount: "1",
       currency: "USD",
-      parts: ["1.10", "1.1", "1e3", ".5", 2, "0.00"],
+      parts: ["1.10", "1.1", "1e3", ".5", "0.00"],
     });
     expect(
       objects(store, "part")
@@ -336,20 +351,28 @@ describe("exact decimal fields — build / parse / round trip", () => {
       parts: Set<unknown>;
     };
     w.parts.add("5.");
-    w.parts.add(3.5);
+    expect(() => w.parts.add(3.5)).toThrow(/exact decimal: supply its lexical string/);
     w.parts.add("-2.500");
     expect([...w.parts].sort()).toEqual(["-2.500", "0.00", "1.1", "1.10"]);
     const hostile = doc('ex:amount 1.0 ; ex:currency "USD" ; ex:part 2.0, "2e1"^^xsd:decimal');
     expect(price.parse(DOC, hostile)?.parts).toEqual(["2.0"]);
   });
 
-  it("wrapper accessors read and write the exact string; invalid writes clear", () => {
+  it("wrapper accessors read and write the exact string; a number throws and keeps the value", () => {
     const store = price.build(DOC, { amount: "1", currency: "USD" });
     const w = new price.Wrapper(DOC, store, DataFactory) as unknown as { fee?: unknown };
     w.fee = "007.50";
     expect(w.fee).toBe("007.50");
-    w.fee = 7.5;
-    expect(w.fee).toBeUndefined();
+    // pr576 F7: a number already lost its scale; it must not silently clear the amount.
+    expect(() => {
+      w.fee = 7.5;
+    }).toThrow(/field fee is an exact decimal: supply its lexical string, not a number/);
+    expect(w.fee).toBe("007.50");
+    expect(objects(store, "fee").map((t) => t.value)).toEqual(["007.50"]);
+    w.fee = undefined;
+    expect(objects(store, "fee")).toHaveLength(0);
+    w.fee = "1.00";
+    w.fee = null;
     expect(objects(store, "fee")).toHaveLength(0);
     w.fee = "7.5e0";
     expect(objects(store, "fee")).toHaveLength(0);
@@ -515,14 +538,14 @@ describe("manifest validation fails closed", () => {
     ["decimal with in", literal({ decimal: "exact", in: ["1.0"] }), /field.in/],
     ["decimal with numeric in", literal({ decimal: "exact", in: [1] }), /field.in/],
     [
-      "decimal with minInclusive",
-      literal({ decimal: "exact", guards: { minInclusive: 0 } }),
-      /numeric/,
+      "decimal with a fractional minInclusive",
+      literal({ decimal: "exact", guards: { minInclusive: 0.5 } }),
+      /minInclusive on an exact decimal field must be a safe integer/,
     ],
     [
-      "decimal with maxInclusive",
-      literal({ decimal: "exact", guards: { maxInclusive: 0 } }),
-      /numeric/,
+      "decimal with an unsafe maxInclusive",
+      literal({ decimal: "exact", guards: { maxInclusive: 2 ** 53 } }),
+      /maxInclusive on an exact decimal field must be a safe integer/,
     ],
     ["decimal with minLength", literal({ decimal: "exact", guards: { minLength: 1 } }), /exact/],
     ["decimal with nonBlank", literal({ decimal: "exact", guards: { nonBlank: true } }), /exact/],

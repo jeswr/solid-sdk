@@ -68,8 +68,15 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
   `"decimal": "exact"` into `model.json`, so drift tests pin the choice. The runtime keeps
   the lexical byte-for-byte (`10.50`, `9007199254740993.01`) within a closed 64-character
   grammar. Compilation rejects it on other datatypes (including integer subtypes), IRI
-  fields, `sh:in` and numeric bounds; fidelity requires its config provenance. Unconfigured
+  fields, `sh:in`, `sh:hasValue` and any `sh:minInclusive` / `sh:maxInclusive` that is not a
+  safe integer (integer bounds compile to guards the runtime compares by exact value);
+  fidelity requires its config provenance. Unconfigured
   fields keep the number mapping and byte-identical output.
+- **Closed config keys:** `codegen.config.json` is a closed vocabulary. An unknown key at the
+  top level (other than `$comment`), on an entity, subject, composite node or field config
+  throws before generation, so a misspelt `"decimals": "exact"` cannot silently fall back to
+  the number mapping. A config `default` or shape `sh:in` member that does not match a
+  field's `^[A-Z]{3}$` pattern is also rejected at generation.
 - **The fidelity assertion** re-derives an order-independent projection of the merged shapes and
   asserts, field-for-field and constraint-for-constraint, that `model.json` covers it exactly — and
   that every guard flag with no shapes source traces to the committed config. A seeded manifest
