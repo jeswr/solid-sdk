@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
 # Derived data and inference
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix DER.
@@ -155,10 +156,17 @@ rely on besides the sources and the rule.
   method. Attested currencies or units MUST all be the same, and the output states that
   one; otherwise the derivation fails. Where the receiver's joint policy requires a
   completeness claim for the rule and purpose, each holder's attestation MUST refer to a
-  statement of that kind. If any required reference is missing or names another kind, the
-  receiver MUST refuse with `completeness-not-established`. Joint result records omit
-  `partial`. The receiver MUST recompute these values from the attestations and refuse a
-  record whose stated inputs, time, basis, currency or completeness differ from them.
+  statement of that kind. If any required reference is missing or names another kind, or
+  the holder is not an accepted source for that kind, the receiver MUST refuse with
+  `completeness-not-established`. The reference states its method and observation time,
+  and is checked as any input is: the receiver MUST refuse a reference observed before the
+  question's `notBefore`, and MUST run the fitness check for the reference's kind on its
+  method, time and any expiry, refusing with the check's reason (`stale-data` when it is
+  too old or below the floor). A reference the profile has no rule for is refused.
+  Joint result records omit `partial`. The output expires at the earliest expiry among
+  the attested inputs and the completeness references, and states none when none has one.
+  The receiver MUST recompute these values from the attestations and refuse a record whose
+  stated inputs, time, expiry, basis, currency or completeness differ from them.
 - **DER-14d. The question travels with the result.** A `joint` derivation record MUST
   carry the signed question. The output's subject is the question's subject. The
   receiver MUST check that the question in the record is the one it fixed for the

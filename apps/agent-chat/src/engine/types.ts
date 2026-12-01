@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -69,6 +70,8 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
   | {
       readonly type: "progress";
       readonly title: string;
+      /** The current approval in this operation, retained across chat persistence. */
+      readonly requestId?: string;
       readonly steps: readonly {
         readonly id: string;
         readonly label: string;

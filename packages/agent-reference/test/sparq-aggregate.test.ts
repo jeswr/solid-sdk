@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // Research-grade, unaudited package: these checks establish integration, not an audit.
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { randomBytes } from "crypto";
@@ -24,6 +25,7 @@ import { JointParty } from "../src/mechanisms/joint.js";
 import {
   buildAttestation,
   JOINT_INPUT_ATTESTATION,
+  jointInputFailure,
   type VerifyAttestations,
 } from "../src/mechanisms/joint-attestation.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -429,10 +431,12 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       ),
     ).toMatchObject({ verdict: "pass", claim: { issuer: party } });
     expect(
-      await inbound.checkInputAttestations(fixed, f.contributions, [
-        replacement,
-        ...tokens.slice(1),
-      ]),
+      await inbound.checkInputAttestations(
+        fixed,
+        f.contributions,
+        [replacement, ...tokens.slice(1)],
+        f.parties,
+      ),
     ).toMatchObject({ ok: false, partyAtFault: party });
   });
   it("answers once to open/contribute, refuses a rule mismatch, and routes partials only to their encrypted recipient", async () => {
@@ -448,6 +452,8 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
     const signingKey = await testKey("aggregate/holder-identity");
     const runtime = {
       admittedStatements: () => jointFacts(party),
+      jointInputFailure: (facts: unknown[], question: Parameters<typeof jointInputFailure>[1]) =>
+        jointInputFailure(facts, question, now),
       acceptedJointPolicy: () => ({
         rule: question.rule,
         method: f.protocol.method,

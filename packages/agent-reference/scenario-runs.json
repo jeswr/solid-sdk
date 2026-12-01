@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)",
   "schema": "agent-scenario-runs/0.1",
   "paths": [
     {
@@ -17328,7 +17328,7 @@
       },
       "consequences": [],
       "trace": "mortgage-deposit--baseline.json",
-      "traceSha256": "fc859ca13469ce9e46e1a2322cf28e14168bb5bf1e80be24d3ec8005547257d4",
+      "traceSha256": "66d2da236a73b392a18b5c8c83b79089a598d47c6fc8e5ed2666d2dbbc28c4cd",
       "recordedWith": {
         "method": "sparq-aggregate/1",
         "package": "sparq-verifiable-aggregate",
@@ -17354,7 +17354,7 @@
       },
       "consequences": [],
       "trace": "mortgage-deposit-missing-attestation--baseline.json",
-      "traceSha256": "5b4380b231627ce9fd3bd2e38f76cee8676e9fbe3b1fed11a08de9e10b79cca7",
+      "traceSha256": "fd455f1d0b8ac240776c3e90f10cfbc3ec99c01d89bb3ba42d23e1c27479f9ef",
       "recordedWith": {
         "method": "sparq-aggregate/1",
         "package": "sparq-verifiable-aggregate",
@@ -17403,7 +17403,7 @@
         }
       ],
       "trace": "mortgage-deposit--wrong-subject--baseline.json",
-      "traceSha256": "3fe648cb83a8b9c91e58d567b8247614a0dcf904c548356799eb1189ddd4b899",
+      "traceSha256": "be9e90ebd6cfbab102f34d6db105523804cbaa978c5f1d276f8cc8688a6db084",
       "recordedWith": {
         "method": "sparq-aggregate/1",
         "package": "sparq-verifiable-aggregate",
@@ -17563,7 +17563,7 @@
         }
       ],
       "trace": "mortgage-deposit--missing-completeness--baseline.json",
-      "traceSha256": "3d6a43fc1d50a8c1281719e66479e8534c2501a386901b2221f99500b71947ee",
+      "traceSha256": "f1841d00c2fe70a56c07a08748343d25958af8d9380d8105a754634b676c5a72",
       "recordedWith": {
         "method": "sparq-aggregate/1",
         "package": "sparq-verifiable-aggregate",

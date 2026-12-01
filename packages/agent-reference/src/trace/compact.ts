@@ -1,8 +1,27 @@
-// AUTHORED-BY Codex GPT-6.2 Sol (Briefs 60-32 and 60-32b)
-import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)
+import { canonicalJson, digestBytes } from "../core/canonical.js";
 import { copyData } from "../model/copy.js";
 import { strictJson } from "../wire/strict-json.js";
-import { anyTraceFileSchema, packetDocumentSchema, recordKeyPattern } from "./schema.js";
+import {
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_EXPANDED_BYTES,
+  DEFAULT_MAX_EXPANDED_NODES,
+  documentFields,
+  isJsonData,
+  isObject,
+  measureRecord,
+  measureTrace,
+  measureTraceStructure,
+  recordParentDepth,
+  TraceRecordError,
+  validDocument,
+  validSettlement,
+  verifyCompactRecords,
+} from "./records.js";
+import { traceShapeSchemaWithLinkedTable } from "./schema.js";
 import {
   type CompactPacketView,
   type CompactTraceEvent,
@@ -17,28 +36,18 @@ import {
 } from "./types.js";
 
 const RECORD_INLINE_LIMIT = 256;
-const DEFAULT_MAX_EXPANDED_BYTES = 128_000_000;
-const DEFAULT_MAX_DEPTH = 100;
 const encoder = new TextEncoder();
-const documentFields = Object.keys(packetDocumentSchema.shape);
-const settlementFields = ["suite", "objects", "facts", "from", "sameDocument", "note"];
-const settlementObjectFields = ["name", "form", "shown", "raw"];
 
-export class TraceRecordError extends Error {
-  constructor(
-    readonly path: string,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(`${path}: ${message}`, options);
-    this.name = "TraceRecordError";
-  }
-}
+export { TraceRecordError } from "./records.js";
 
 export interface TraceReadOptions {
   /** UTF-8 file bytes plus the JSON bytes of every resolved occurrence. Defaults to 128,000,000. */
   readonly maxExpandedBytes?: number;
-  /** Maximum input JSON container levels, including the root. Defaults to 100. */
+  /** Input JSON nodes plus every resolved occurrence. Defaults to 2,000,000. */
+  readonly maxExpandedNodes?: number;
+  /** Resolve a shared linked view table by its trace-relative reference. */
+  readonly resolveLinkedTable?: (reference: string) => unknown;
+  /** Maximum input and expanded JSON container levels, including the root. Defaults to 100. */
   readonly maxDepth?: number;
   /** Original UTF-8 file size for parsed input. Defaults to the serialized JSON size. */
   readonly fileBytes?: number;
@@ -60,31 +69,84 @@ function replaceFields<T>(owner: object, fields: string[], replacement: object):
 
 export function compactTrace(trace: TraceFile): CompactTraceFile {
   const records = new Map<TraceRecordKey, { value: unknown; json: string }>();
-  const memo = new WeakMap<object, TraceRecordKey | undefined>();
-  function intern(value: unknown): TraceRecordKey | undefined {
-    if (isObject(value) && Object.hasOwn(value, "__proto__")) return undefined;
-    const object = value !== null && typeof value === "object" ? value : undefined;
-    if (object && memo.has(object)) return memo.get(object);
-    if (!isJsonData(value)) throw new TypeError("Record is not canonicalisable JSON");
-    const canonical = canonicalJson(value);
-    // UTF-8 uses at least one byte per code unit. Avoid encoding large strings twice.
-    let key =
-      canonical.length >= RECORD_INLINE_LIMIT ||
-      encoder.encode(canonical).length >= RECORD_INLINE_LIMIT
-        ? digestBytes(canonical)
-        : undefined;
-    if (key) {
-      const json = JSON.stringify(value);
-      const stored = records.get(key);
-      if (!stored) records.set(key, { value: copyData(value), json });
-      else if (stored.json !== json) key = undefined;
+  let nodes = measureTraceStructure(trace, "$", DEFAULT_MAX_EXPANDED_NODES).nodes;
+  let bytes = measureTrace(trace, DEFAULT_MAX_EXPANDED_BYTES);
+
+  function prepareRecord(value: unknown, settlementPath?: string) {
+    let hasUndefined = false;
+    if (
+      !isJsonData(value, () => {
+        hasUndefined = true;
+      })
+    ) {
+      if (settlementPath)
+        throw new TraceRecordError(settlementPath, "Settlement is not canonicalisable JSON");
+      throw new TypeError("Record is not canonicalisable JSON");
     }
-    if (object) memo.set(object, key);
+    const normalized: unknown = hasUndefined ? JSON.parse(JSON.stringify(value)) : value;
+    const canonical = canonicalJson(normalized);
+    // UTF-8 uses at least one byte per code unit. Avoid encoding large strings twice.
+    if (
+      canonical.length < RECORD_INLINE_LIMIT &&
+      encoder.encode(canonical).length < RECORD_INLINE_LIMIT
+    )
+      return undefined;
+    const json = JSON.stringify(normalized);
+    return {
+      value: normalized,
+      key: digestBytes(canonical),
+      json,
+      size: measureRecord(normalized, json),
+    };
+  }
+
+  const memo = new WeakMap<object, ReturnType<typeof prepareRecord>>();
+  function intern(
+    value: unknown,
+    ref: keyof typeof recordParentDepth,
+    settlementPath?: string,
+  ): TraceRecordKey | undefined {
+    if (ref === "rawRef" && isObject(value) && Object.hasOwn(value, "__proto__")) return undefined;
+    const object = value !== null && typeof value === "object" ? value : undefined;
+    const candidate =
+      object && memo.has(object) ? memo.get(object) : prepareRecord(value, settlementPath);
+    if (object) memo.set(object, candidate);
+    if (!candidate) return undefined;
+    const { key, size, json } = candidate;
+    const stored = records.get(key);
+    if (stored && stored.json !== json) return undefined;
+    if (recordParentDepth[ref] + size.depth > DEFAULT_MAX_DEPTH) return undefined;
+
+    // The removed inline value and the expanded occurrence cancel out. The reference adds
+    // one node, and a document record also adds its wrapper, whose braces were absent inline.
+    const document = ref === "documentRef";
+    const refBytes = ref.length + key.length + 5; // quotes around both strings, plus the colon
+    const inlineOverhead = document ? -2 : ref.length; // the inline name is the ref name without "Ref"
+    let addedBytes = refBytes - inlineOverhead;
+    let addedNodes = document ? 2 : 1;
+    if (!stored) {
+      addedBytes += key.length + 3 + size.bytes + (records.size ? 1 : ',"records":{}'.length);
+      addedNodes += size.nodes + (records.size ? 0 : 1);
+    }
+    if (
+      nodes + addedNodes > DEFAULT_MAX_EXPANDED_NODES ||
+      bytes + addedBytes > DEFAULT_MAX_EXPANDED_BYTES
+    )
+      return undefined;
+    if (ref === "settlementRef" && !validSettlement(candidate.value)) return undefined;
+    if (document && !validDocument(candidate.value)) return undefined;
+
+    if (!stored) records.set(key, { value: copyData(candidate.value), json });
+    bytes += addedBytes;
+    nodes += addedNodes;
     return key;
   }
 
-  const events = trace.events.map((event): CompactTraceEvent => {
-    const settlementRef = event.settlement === undefined ? undefined : intern(event.settlement);
+  const events = trace.events.map((event, index): CompactTraceEvent => {
+    const settlementRef =
+      event.settlement === undefined
+        ? undefined
+        : intern(event.settlement, "settlementRef", `events[${index}].settlement`);
     const compactEvent = settlementRef
       ? replaceFields<CompactTraceEvent>(event, ["settlement"], { settlementRef })
       : event;
@@ -97,14 +159,14 @@ export function compactTrace(trace: TraceFile): CompactTraceFile {
     const documentRef =
       group.length === documentFields.length &&
       group.every(([name]) => documentFields.includes(name))
-        ? intern(Object.fromEntries(group))
+        ? intern(Object.fromEntries(group), "documentRef")
         : undefined;
     const compactPacket = documentRef
       ? replaceFields<CompactPacketView>(packet, documentFields, { documentRef })
       : packet;
     const layers = Object.fromEntries(
       Object.entries(packet.layers).map(([name, layer]) => {
-        const rawRef = layer.raw === undefined ? undefined : intern(layer.raw);
+        const rawRef = layer.raw === undefined ? undefined : intern(layer.raw, "rawRef");
         return [name, rawRef ? replaceFields(layer, ["raw"], { rawRef }) : layer];
       }),
     ) as CompactPacketView["layers"];
@@ -127,109 +189,30 @@ export function compactTrace(trace: TraceFile): CompactTraceFile {
   };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isJsonData(value: unknown): boolean {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (Array.isArray(value)) return Array.from(value).every(isJsonData);
-  if (!isObject(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return (
-    (prototype === null || Object.getPrototypeOf(prototype) === null) &&
-    Object.values(value).every(isJsonData)
-  );
-}
-
-function validSettlement(value: unknown): boolean {
-  return (
-    isObject(value) &&
-    Object.keys(value).every((name) => settlementFields.includes(name)) &&
-    typeof value.suite === "string" &&
-    (value.note === undefined || typeof value.note === "string") &&
-    (value.sameDocument === undefined || typeof value.sameDocument === "string") &&
-    (value.from === undefined ||
-      (isObject(value.from) &&
-        Object.values(value.from).every((item) => typeof item === "string"))) &&
-    (value.objects === undefined ||
-      (Array.isArray(value.objects) &&
-        value.objects.every(
-          (item: unknown) =>
-            isObject(item) &&
-            Object.keys(item).every((name) => settlementObjectFields.includes(name)) &&
-            typeof item.name === "string" &&
-            (item.form === undefined || typeof item.form === "string"),
-        )))
-  );
-}
-
-function validDocument(value: unknown): boolean {
-  return (
-    isObject(value) &&
-    Object.keys(value).length === documentFields.length &&
-    documentFields.every((name) => Object.hasOwn(value, name)) &&
-    Array.isArray(value.attachments) &&
-    value.attachments.every(
-      (item: unknown) => isObject(item) && !Object.hasOwn(item, "__proto__"),
-    ) &&
-    packetDocumentSchema.safeParse(value).success
-  );
-}
-
 function readLimits({
   maxExpandedBytes = DEFAULT_MAX_EXPANDED_BYTES,
+  maxExpandedNodes = DEFAULT_MAX_EXPANDED_NODES,
   maxDepth = DEFAULT_MAX_DEPTH,
 }: TraceReadOptions) {
   if (!Number.isSafeInteger(maxExpandedBytes) || maxExpandedBytes < 1)
     throw new TraceRecordError("$", "Invalid expanded byte limit");
+  if (!Number.isSafeInteger(maxExpandedNodes) || maxExpandedNodes < 1)
+    throw new TraceRecordError("$", "Invalid expanded node limit");
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 1)
     throw new TraceRecordError("$", "Invalid JSON depth limit");
-  return { maxExpandedBytes, maxDepth };
-}
-
-function checkDepth(value: unknown, maxDepth: number) {
-  const stack: Iterator<unknown>[] = [];
-  function descend(item: unknown) {
-    if (item === null || typeof item !== "object") return;
-    if (stack.length >= maxDepth) throw new TraceRecordError("$", "Too many nested JSON levels");
-    stack.push((Array.isArray(item) ? item : Object.values(item)).values());
-  }
-  descend(value);
-  for (let parent = stack.at(-1); parent; parent = stack.at(-1)) {
-    const child = parent.next();
-    if (child.done) stack.pop();
-    else descend(child.value);
-  }
-}
-
-function measureTrace(value: unknown, maxExpandedBytes: number, fileBytes?: number): number {
-  const bytes = fileBytes ?? encoder.encode(JSON.stringify(value)).length;
-  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxExpandedBytes) {
-    const path = isObject(value) && value.schema === TRACE_SCHEMA_COMPACT ? "records" : "$";
-    throw new TraceRecordError(path, "Expanded trace exceeds the byte limit");
-  }
-  return bytes;
+  return { maxExpandedBytes, maxExpandedNodes, maxDepth };
 }
 
 export function expandTrace(
   trace: TraceFile | CompactTraceFile,
   options: TraceReadOptions = {},
 ): TraceFile {
-  const { maxExpandedBytes, maxDepth } = readLimits(options);
-  checkDepth(trace, maxDepth);
-  return expandChecked(
-    trace,
-    measureTrace(trace, maxExpandedBytes, options.fileBytes),
-    maxExpandedBytes,
-  );
+  return readTrace(trace, options);
 }
 
 function expandChecked(
   trace: TraceFile | CompactTraceFile,
-  fileBytes: number,
-  maxExpandedBytes: number,
+  budget: Parameters<typeof verifyCompactRecords>[1],
 ): TraceFile {
   if (trace.schema === TRACE_SCHEMA) {
     if (Object.hasOwn(trace, "records"))
@@ -249,84 +232,10 @@ function expandChecked(
     }
     return trace;
   }
-  if (trace.schema !== TRACE_SCHEMA_COMPACT)
-    throw new TraceRecordError("schema", "Unsupported trace version");
-
+  verifyCompactRecords(trace, budget);
   const { records, ...inline } = trace;
-  if (Object.hasOwn(trace, "records") && !isObject(records))
-    throw new TraceRecordError("records", "Expected an object");
-
-  const table: Readonly<Record<string, unknown>> =
-    Object.hasOwn(trace, "records") && records ? records : {};
-  const sizes = new Map<string, number>();
-  let expandedBytes = fileBytes;
-  for (const [key, value] of Object.entries(table)) {
-    const path = `records[${JSON.stringify(key)}]`;
-    if (!recordKeyPattern.test(key)) throw new TraceRecordError(path, "Invalid record key");
-    let digest: TraceRecordKey;
-    try {
-      if (!isJsonData(value)) throw new TypeError("Expected JSON data");
-      digest = digestOf(value);
-    } catch (error) {
-      throw new TraceRecordError(path, "Record is not canonicalisable JSON", { cause: error });
-    }
-    if (digest !== key) throw new TraceRecordError(path, "Record digest mismatch");
-    sizes.set(key, encoder.encode(JSON.stringify(value)).length);
-  }
-
-  const used = new Set<string>();
-  const documents = new Map<string, string>();
-  const settlements = new Map<string, string>();
-  function verify(owner: object, inlineFields: string[], key: unknown, path: string): string {
-    if (inlineFields.some((name) => Object.hasOwn(owner, name)))
-      throw new TraceRecordError(path, "Conflicts with an inline value");
-    if (typeof key !== "string" || !recordKeyPattern.test(key))
-      throw new TraceRecordError(path, "Invalid record key");
-    if (!Object.hasOwn(table, key)) throw new TraceRecordError(path, "Missing record");
-    used.add(key);
-    expandedBytes += sizes.get(key) ?? 0;
-    if (expandedBytes > maxExpandedBytes)
-      throw new TraceRecordError(path, "Expanded trace exceeds the byte limit");
-    const value = table[key];
-    if (isObject(value) && Object.hasOwn(value, "__proto__"))
-      throw new TraceRecordError(path, "Record must have no own __proto__ member");
-    return key;
-  }
-
-  for (const [index, event] of trace.events.entries()) {
-    const path = `events[${index}]`;
-    if (Object.hasOwn(event, "settlementRef")) {
-      const settlementPath = `${path}.settlementRef`;
-      const key = verify(event, ["settlement"], event.settlementRef, settlementPath);
-      if (!settlements.has(key)) settlements.set(key, settlementPath);
-    }
-    const { packet } = event;
-    if (!packet) continue;
-    if (Object.hasOwn(packet, "documentRef")) {
-      const documentPath = `${path}.packet.documentRef`;
-      const key = verify(packet, documentFields, packet.documentRef, documentPath);
-      if (!documents.has(key)) documents.set(key, documentPath);
-    }
-    for (const [name, layer] of Object.entries(packet.layers)) {
-      if (isObject(layer) && Object.hasOwn(layer, "rawRef"))
-        verify(layer, ["raw"], layer.rawRef, `${path}.packet.layers.${name}.rawRef`);
-    }
-  }
-  for (const key of Object.keys(table)) {
-    if (!used.has(key))
-      throw new TraceRecordError(`records[${JSON.stringify(key)}]`, "Unreferenced record");
-  }
-  for (const [key, path] of settlements) {
-    if (!validSettlement(table[key]))
-      throw new TraceRecordError(path, "Record must contain a settlement object");
-  }
-  for (const [key, path] of documents) {
-    if (!validDocument(table[key]))
-      throw new TraceRecordError(path, "Record must contain the packet document group");
-  }
-
   function copied(key: TraceRecordKey): unknown {
-    return copyData(table[key]);
+    return copyData(records?.[key]);
   }
   const events = trace.events.map((event): TraceEvent => {
     const expanded =
@@ -355,26 +264,41 @@ function expandChecked(
 }
 
 export function readTrace(value: unknown, options: TraceReadOptions = {}): TraceFile {
-  const { maxExpandedBytes, maxDepth } = readLimits(options);
-  checkDepth(value, maxDepth);
-  const fileBytes = measureTrace(value, maxExpandedBytes, options.fileBytes);
-  return readChecked(value, fileBytes, maxExpandedBytes);
+  const limits = readLimits(options);
+  return readChecked(value, limits, options);
 }
 
-function readChecked(value: unknown, fileBytes: number, maxExpandedBytes: number): TraceFile {
-  const result = anyTraceFileSchema.safeParse(value);
+function readChecked(
+  value: unknown,
+  { maxExpandedBytes, maxExpandedNodes, maxDepth }: ReturnType<typeof readLimits>,
+  options: TraceReadOptions,
+): TraceFile {
+  const path = isObject(value) && value.schema === TRACE_SCHEMA_COMPACT ? "records" : "$";
+  const { nodes } = measureTraceStructure(value, path, maxExpandedNodes, maxDepth);
+  const fileBytes = measureTrace(value, maxExpandedBytes, options.fileBytes);
+  const result = traceShapeSchemaWithLinkedTable(options.resolveLinkedTable).safeParse(value);
   if (!result.success) {
     const issue = result.error.issues[0];
     if (!issue) throw new TraceRecordError("$", "Invalid trace");
+    if (issue.code === "invalid_key" && issue.path[0] === "records")
+      throw new TraceRecordError(`records[${JSON.stringify(issue.path[1])}]`, "Invalid record key");
     const path = issue.path.reduce<string>(
       (path, key) =>
         typeof key === "number" ? `${path}[${key}]` : `${path}${path ? "." : ""}${String(key)}`,
       "",
     );
-    throw new TraceRecordError(path || "$", issue.message);
+    const field = issue.path.at(-1);
+    const invalidRef =
+      (issue.code === "invalid_format" || issue.code === "invalid_type") &&
+      (field === "settlementRef" || field === "documentRef" || field === "rawRef");
+    throw new TraceRecordError(path || "$", invalidRef ? "Invalid record key" : issue.message);
   }
   // The shape schema validates the wire form. Keep the original member order and extensions.
-  return expandChecked(value as TraceFile | CompactTraceFile, fileBytes, maxExpandedBytes);
+  return expandChecked(value as TraceFile | CompactTraceFile, {
+    bytes: maxExpandedBytes - fileBytes,
+    nodes: maxExpandedNodes - nodes,
+    maxDepth,
+  });
 }
 
 /** Read a UTF-8 trace file and reject ambiguous member names before verification. */
@@ -382,7 +306,8 @@ export function readTraceText(
   text: string | Uint8Array,
   options: Omit<TraceReadOptions, "fileBytes"> = {},
 ): TraceFile {
-  const { maxExpandedBytes, maxDepth } = readLimits(options);
+  const limits = readLimits(options);
+  const { maxExpandedBytes, maxExpandedNodes, maxDepth } = limits;
   if (text.length > maxExpandedBytes)
     throw new TraceRecordError("$", "Expanded trace exceeds the byte limit");
   const bytes = typeof text === "string" ? encoder.encode(text) : text;
@@ -390,11 +315,11 @@ export function readTraceText(
     throw new TraceRecordError("$", "Expanded trace exceeds the byte limit");
   let value: unknown;
   try {
-    value = strictJson(bytes, maxExpandedBytes, maxDepth);
+    value = strictJson(bytes, maxExpandedBytes, maxDepth, maxExpandedNodes);
   } catch (error) {
     throw new TraceRecordError("$", error instanceof Error ? error.message : "Invalid JSON", {
       cause: error,
     });
   }
-  return readChecked(value, bytes.length, maxExpandedBytes);
+  return readChecked(value, limits, { ...options, fileBytes: bytes.length });
 }

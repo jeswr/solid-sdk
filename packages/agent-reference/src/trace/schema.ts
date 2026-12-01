@@ -1,9 +1,30 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 /** Trace contract; legacy hostile-input inspector entries remain readable. */
 import { z } from "zod";
-import { LINKED_KINDS, PACKET_LAYERS, TRACE_SCHEMA, TRACE_SCHEMA_COMPACT } from "./types.js";
+import {
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_EXPANDED_BYTES,
+  DEFAULT_MAX_EXPANDED_NODES,
+  isObject,
+  measureTrace,
+  measureTraceStructure,
+  packetDocumentSchema,
+  recordKeyPattern,
+  TraceRecordError,
+  verifyCompactRecords,
+} from "./records.js";
+import {
+  type CompactTraceFile,
+  LINKED_KINDS,
+  PACKET_LAYERS,
+  TRACE_SCHEMA,
+  TRACE_SCHEMA_COMPACT,
+} from "./types.js";
 
-export const recordKeyPattern = /^sha-256:[a-f0-9]{64}$/;
+export { packetDocumentSchema, recordKeyPattern } from "./records.js";
+
 const linkedKey = z.string().regex(recordKeyPattern);
 
 const layer = z.object({
@@ -28,22 +49,6 @@ const fields = {
   carriage: z.object({ suite: z.string(), summary: z.string() }),
   layers: packetLayers(layer),
 };
-export const packetDocumentSchema = z
-  .object({
-    jsonld: z.string().min(1),
-    context: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-    rdf: z.string().min(1),
-    attachments: z.array(
-      z
-        .object({
-          digest: z.string().regex(/^sha-256:[a-f0-9]{64}$/),
-          mediaType: z.string().min(1),
-          byteLength: z.number().int().nonnegative(),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
 export const documentPacketSchema = z.strictObject({ ...fields, ...packetDocumentSchema.shape });
 export const packetViewSchema = z.union([documentPacketSchema, z.object(fields).strict()]);
 
@@ -175,8 +180,46 @@ function withLinkedTable<T extends typeof trace01 | typeof anyTraceFileSchema>(
   });
 }
 
+export function traceShapeSchemaWithLinkedTable(resolve?: (reference: string) => unknown) {
+  return resolve ? withLinkedTable(anyTraceFileSchema, resolve) : traceShapeWithInlineTable;
+}
+
+const traceShapeWithInlineTable = withLinkedTable(anyTraceFileSchema);
+
 export function traceFileSchemaWithLinkedTable(resolve?: (reference: string) => unknown) {
-  return withLinkedTable(anyTraceFileSchema, resolve);
+  const shape = traceShapeSchemaWithLinkedTable(resolve);
+  return z.unknown().transform((value, ctx) => {
+    try {
+      const compact = isObject(value) && value.schema === TRACE_SCHEMA_COMPACT;
+      const { nodes } = measureTraceStructure(
+        value,
+        compact ? "records" : "$",
+        DEFAULT_MAX_EXPANDED_NODES,
+      );
+      const bytes = measureTrace(value, DEFAULT_MAX_EXPANDED_BYTES);
+      const result = shape.safeParse(value);
+      if (!result.success) {
+        for (const { path, message } of result.error.issues) {
+          ctx.addIssue({ code: "custom", path, message });
+        }
+        return z.NEVER;
+      }
+      if (result.data.schema === TRACE_SCHEMA_COMPACT) {
+        // Verify and keep the original packet layers, including extensions.
+        verifyCompactRecords(value as CompactTraceFile, {
+          bytes: DEFAULT_MAX_EXPANDED_BYTES - bytes,
+          nodes: DEFAULT_MAX_EXPANDED_NODES - nodes,
+          maxDepth: DEFAULT_MAX_DEPTH,
+        });
+        return value as typeof result.data;
+      }
+      return result.data;
+    } catch (error) {
+      if (!(error instanceof TraceRecordError)) throw error;
+      ctx.addIssue({ code: "custom", message: error.message });
+      return z.NEVER;
+    }
+  });
 }
 
 export const traceFileSchema = withLinkedTable(trace01);

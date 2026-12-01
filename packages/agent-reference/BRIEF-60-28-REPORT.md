@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
 # Brief 60-28 report
 
 ## sst-ans.126
@@ -237,3 +238,182 @@ guard let both senders' outcomes be accepted. Both guards were restored.
 - F5. DA-8 describes a policy mapping from the question item to input kinds that the engine does not enforce.
 - F6. The per-attestation allowance has limited headroom for longer terms, IRIs or session identifiers.
 - F8. The signed question omits the required completeness kind, so holder and receiver policies can disagree.
+
+## Fable review fix (60-28c)
+
+Review: `reviews/729-joint-fable-review.md` (FAIL on M1; L1 to L4 low).
+
+M1. The completeness reference is now checked like every other input. The holder
+refers only to a statement that is fit now: `AgentRuntime.jointCompleteness` requires the
+question's subject, item and kind, a time at or after `notBefore`, no passed `validUntil`,
+and a passing fitness check under the holder's reliance profile for the kind. A kind with
+no reliance rule gives no reference (fail-closed). The reference now attests the
+statement's `method` (and its `validUntil` when it has one) beside `claimType` and `asOf`.
+The receiver, after the kind and source checks, refuses a reference observed before the
+question's floor with `stale-data`, then runs `fitnessOf` on its method, time and expiry
+and refuses with that check's reason. No reliance rule for the kind, or no clock, refuses
+with `completeness-not-established` (fail-closed). A 2025 `accounts.complete` under the
+31-day profile and a `notBefore` floor is refused with `stale-data`; a fresh one is admitted.
+
+DER-14c, old wording:
+
+> Where the receiver's joint policy requires a completeness claim for the rule and
+> purpose, each holder's attestation MUST refer to a statement of that kind. If any
+> required reference is missing or names another kind, the receiver MUST refuse with
+> `completeness-not-established`. Joint result records omit `partial`. The receiver MUST
+> recompute these values from the attestations and refuse a record whose stated inputs,
+> time, basis, currency or completeness differ from them.
+
+New wording:
+
+> Where the receiver's joint policy requires a completeness claim for the rule and
+> purpose, each holder's attestation MUST refer to a statement of that kind. If any
+> required reference is missing or names another kind, or the holder is not an accepted
+> source for that kind, the receiver MUST refuse with `completeness-not-established`. The
+> reference states its method and observation time, and is checked as any input is: the
+> receiver MUST refuse a reference observed before the question's `notBefore`, and MUST
+> run the fitness check for the reference's kind on its method, time and any expiry,
+> refusing with the check's reason (`stale-data` when it is too old or below the floor).
+> A reference the profile has no rule for is refused. Joint result records omit
+> `partial`. The output expires at the earliest expiry among the attested inputs and the
+> completeness references, and states none when none has one. The receiver MUST recompute
+> these values from the attestations and refuse a record whose stated inputs, time,
+> expiry, basis, currency or completeness differ from them.
+
+DA-9 and DA-10 say the same from the holder's side.
+
+L1. `checkInputAttestations` takes the senders: each token's sender for contribute
+messages (the holder's per-sender store) or the one sender of an outcome message. A token
+whose issuer is not its sender fails, and every failure names the sender as the party at
+fault. A missing attestation names the holder that sent none, or the outcome's sender.
+Without senders (the receiver's check of a total record) no party is named, never the
+token's issuer.
+
+L2. The suite has no normative default method ordering: `METHOD_RANK` in
+`src/trace/types.ts` is an unused memory-display precedence and omits methods such as
+`reported-by-subject`. So the fail-closed option was taken. The holder ranks by its own
+reliance order for the item, unlisted methods below listed ones, and refuses to attest
+when two different methods tie at the weakest rank. A single method is attested as is.
+The receiver's basis computation is unchanged.
+
+L3. The holder refuses an input whose `validUntil` has passed, at opening (failed test
+`validUntil`) and again at contribution; an expiry that is not an offset instant always
+fails. The attestation carries the earliest input `validUntil`. The recomputed quality
+gives each attested input its `validUntil` and the output the earliest expiry among
+attestations and completeness references; `jointResult` signs it and DER-14c compares it.
+An expired total fails the ordinary fitness check with `stale-data`.
+
+L4. New tests fail without their guards: the completeness source check (holder not an
+accepted source for `accounts.complete`) and the outbound DA-8 subject check (a real
+holder runtime releases a contribution with an input about another subject). The engine
+split-subject test now asserts only the opening refusal, and a new test runs a real split:
+holder 1 fixes and attests the same session under another subject, as an accepted source
+for both subjects. The control set makes a partial; the split set is refused at the
+partial with holder 1 at fault, and the total record carrying it is refused at intake.
+
+### Mutations (each run once, then reverted)
+
+| Guard removed | Result |
+|---|---|
+| Receiver floor on the reference | "a fit reference below the floor" failed |
+| Receiver fitness on the reference | "past the 31-day profile" and "method the profile does not accept" failed |
+| Holder fitness in `jointCompleteness` | holder completeness test failed |
+| Holder floor and expiry in `jointCompleteness` | holder completeness test failed |
+| Method in the attested reference | holder completeness test failed |
+| Sender equals issuer | "resends B's genuine token" failed |
+| Blame the token's issuer | both sender-blame tests failed |
+| Blame the missing holder on an outcome | outcome-sender test failed |
+| Strict weakest method | the empty-order case failed |
+| Holder expiry check | the expired-input test failed |
+| Attested `validUntil` | four expiry tests failed |
+| DER-14c `validUntil` comparison | "omits" and "extends" failed |
+| Completeness source loop | the completeness source test failed |
+| Outbound DA-8 subject check | the outbound subject test failed |
+| Subject and question binding in `attestationMatches` | the real split test failed |
+| Question digest alone, or subject checks alone | the split test passed: each guard backs the other |
+
+### Traces
+
+`check-no-trace-change.mjs` reproduced `mortgage-core` and `pay-an-invoice` before and
+after with 297 runs, 0 disagreements and 5 blocked. The joint recordings changed because
+every signed attestation with a completeness reference now states its method, and the
+derivation's completeness list carries it: the main and missing-completeness paths of
+`mortgage-deposit` and `mortgage-deposit-missing-attestation`. They were re-recorded with
+the installed adapter (`--record-outlines --rerecord-joint`). `wrong-subject` is
+re-recorded with them because the three paths share one linked table. Event counts,
+outlines, decisions and reasons are unchanged; the only event-level difference is the
+derived-terms policy id, a digest over the new session's commitments. The runner's re-recording
+stamp in `scripts/run-scenarios.mjs` now names this brief, so the four traces and the
+manifest carry the marker. Scenario files, outlines (stamp only) and the trace index were
+restored after the runner rewrote them with otherwise identical content. The
+Explorer import refreshed exactly those traces, linked tables and the manifest copy.
+
+### Verification
+
+- TypeScript compilation and generated asset copy, package typecheck, and Biome at error
+  level on changed source, test and conformance files passed.
+- Vitest, one file at a time with `--maxWorkers=1`: joint (54), joint-attestation (43),
+  after-refusal (7), mortgage-suite-scenarios (12), conformance-matrix (16),
+  recorded-joint (4), labels (5), minimum-contributors (5), sparq-aggregate (10),
+  scenario-runs (18 and 1 expected fail), trace-linked (7), oracle (2), oracle-snapshot (1)
+  and traces (16) passed.
+- Explorer tests passed (96); its ignored bundle data was removed afterwards.
+
+## GPT re-review fix (60-28d)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d) -->
+
+- The old digest stub came from the trace projection's `partial` field check. Brief
+  60-28b removed `partial` from signed joint result statements, so 60-28c exposed the
+  full statement when it re-recorded the branch. The packet projection now looks up
+  the fixed session and its completeness policy and emits the digest stub if the
+  required holder references are missing. The computation agent applies the same
+  projection to its joint derivation log entry. The test checks both packet
+  directions in the published trace and in the live run with the aggregate adapter.
+- Holders and receivers compare observation floors and earliest expiries at
+  nanosecond precision across UTC offsets. The holder chooses the newest locally
+  qualifying completeness reference by exact observation time.
+- Before core admission, the receiver passes the sender bound to the verified
+  message key to the attestation verifier and records its `partyAtFault` on failure.
+  The record identifies the authenticated party when the key binds one and otherwise
+  identifies the authenticated actor. DA-10 retains its sender attribution rule.
+
+### Recordings
+
+Re-recorded the three `mortgage-deposit` baseline paths and the
+`mortgage-deposit-missing-attestation` baseline with the installed aggregate adapter
+using `--record-outlines --rerecord-joint`. All four recordings preserve their
+event counts, outline entries, verdicts and reasons. Fresh sessions change protocol
+and packet bytes, linked views and trace hashes. Both packet directions in the
+missing-completeness trace carry the digest stub for the second evidence entry.
+Restored content-equivalent scenario, outline and trace-index rewrites from the
+runner. The runner's existing authorship stamp remains on the generated recordings.
+
+Explorer imported all 297 traces. The import refreshed the four named traces, their
+two linked tables and the manifest copy. The imported missing-completeness packet
+views carry the same digest stubs as the package trace. Removed the ignored bundle data.
+
+### Mutation checks
+
+Each mutation ran once against its targeted test and was reverted.
+
+| Mutation | Failure observed |
+| --- | --- |
+| Disable the completeness-based redaction | A live packet exposed the full statement where the test expected the digest stub. |
+| Round the expiry minimum to a millisecond clock tick | The holder attested the later of two expiries in the same tick. |
+| Compare the holder floor with `Date.parse` | The holder returned a reference observed just below the floor. |
+| Compare the receiver floor with `Date.parse` | The receiver admitted a reference observed just below the floor. |
+| Keep the first qualifying reference | The holder selected the older observation. |
+| Omit the authenticated sender from the outcome check | The intake audit record lacked attribution for the dropped attestation. |
+
+### Verification
+
+- TypeScript compilation and generated asset copy, package typecheck and lint,
+  and the agent layer guard passed. The RDF pipeline guard reported zero failures.
+- The unchanged trace guard reproduced `mortgage-core` and `pay-an-invoice` with
+  297 runs, zero disagreements and five blocked paths.
+- Vitest ran each file individually with `--maxWorkers=1` and a 2 GB heap.
+  Joint (56), joint-attestation (46), mortgage-suite-scenarios (12), recorded-joint
+  (4), trace-linked (7), traces (16), labels (5), conformance-matrix (16),
+  minimum-contributors (5) and sparq-aggregate (10) passed.
+- Explorer passed all 96 tests.

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { execFile } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -38,7 +39,8 @@ const requestedConfiguration = process.argv
 const selectedConfiguration = requestedConfiguration === "all" ? undefined : requestedConfiguration;
 if (selectedConfiguration && !selected)
   throw new Error("A configuration selection requires --scenario");
-const authorship = "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)";
+const authorship =
+  "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)";
 const status = { "x-authored-by": authorship, schema: "agent-scenario-runs/0.1", paths: [] };
 const recordedPaths = readScenarioRuns(root);
 const index = [];

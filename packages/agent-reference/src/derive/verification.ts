@@ -1,10 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
+import { instantAtOrBefore } from "../core/schema.js";
 import type { JsonObject } from "../core/types.js";
 import type { GateContext } from "../gates/common.js";
+import { fitnessOf } from "../gates/quality.js";
 import { jointOutcomePayloadSchema } from "../mechanisms/joint.js";
 import {
   attestedQuality,
@@ -12,6 +16,7 @@ import {
   jointPolicy,
   type VerifyAttestations,
 } from "../mechanisms/joint-attestation.js";
+import { StatementQualityNode } from "../model/quality.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
 import { queryPolicyOptions, SPARQ_ZK_QUERY } from "./adapters/sparq-zk-query.js";
 import {
@@ -49,8 +54,9 @@ export async function verifyJointMessageOutcome(
   verifyAttestations: VerifyAttestations,
   acceptsSource: (issuer: string, kind: string, subject: string) => boolean,
   purpose?: string,
+  at?: string,
   event?: (step: DerivationStep) => void,
-): Promise<{ ok: boolean; reason?: string; detail?: string }> {
+): Promise<{ ok: boolean; reason?: string; detail?: string; partyAtFault?: string }> {
   const value = jointOutcomePayloadSchema.safeParse(payload).data;
   if (!value) return { ok: false, reason: "derivation-not-verified" };
   const fixed = gate.fixedJointSessions?.[value.sessionId];
@@ -75,7 +81,12 @@ export async function verifyJointMessageOutcome(
       };
     const attestations = await verifyAttestations(fixed, value.contributions, value.attestations);
     if (!attestations.ok)
-      return { ok: false, reason: "derivation-not-verified", detail: attestations.detail };
+      return {
+        ok: false,
+        reason: "derivation-not-verified",
+        detail: attestations.detail,
+        partyAtFault: attestations.partyAtFault,
+      };
     if (!["below-minimum-group", "too-few-contributors"].includes(value.outcome.type)) {
       if (contributorUpperBound(fixed, checked.contributors) < accepted.minimumContributors)
         return {
@@ -90,6 +101,7 @@ export async function verifyJointMessageOutcome(
         attestations.attestations,
         accepted.completeness,
         (issuer, kind) => acceptsSource(issuer, kind, fixed.question.subject),
+        at,
         event,
       );
       if (!quality.ok) return quality;
@@ -120,6 +132,7 @@ function checkedJointQuality(
   attestations: Parameters<typeof attestedQuality>[0],
   completeness: string | undefined,
   acceptsSource: (issuer: string, kind: string) => boolean,
+  at: string | undefined,
   event?: (step: DerivationStep) => void,
 ) {
   const step = (clause: string, ok: boolean, reason: string, text: string) => {
@@ -179,6 +192,40 @@ function checkedJointQuality(
         completeSources = false;
     }
     if (!completeSources) return fail("completeness-not-established");
+    // The reference is checked like any input: the question's floor, then age, method and
+    // expiry under the receiver's profile for its kind. No time to judge by fails closed.
+    const floor = fixed.question.notBefore;
+    for (const { issuer, value } of attestations) {
+      const reference = value.completeness;
+      const fitness =
+        reference &&
+        at !== undefined &&
+        (floor === undefined || instantAtOrBefore(floor, reference.asOf))
+          ? fitnessOf(
+              StatementQualityNode.from({
+                claimType: reference.claimType,
+                method: reference.method,
+                asOf: reference.asOf,
+                ...(reference.validUntil ? { validUntil: reference.validUntil } : {}),
+              }),
+              gate.reliance,
+              at,
+            )
+          : { verdict: "fail" as const, reason: at === undefined ? undefined : "stale-data" };
+      if (fitness.verdict !== "pass") {
+        const reason =
+          fitness.verdict === "fail" && fitness.reason
+            ? fitness.reason
+            : "completeness-not-established";
+        step(
+          "DER-14c",
+          false,
+          reason,
+          `${issuer}'s ${completeness} reference must be at or after the question's floor and fit under the profile for its kind.`,
+        );
+        return fail(reason);
+      }
+    }
   }
   return { ok: true as const, quality };
 }
@@ -251,6 +298,8 @@ export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
   gate: GateContext;
   purpose: string;
+  /** The receiver's current time, for the completeness reference's fitness (DER-14c). */
+  at?: string;
   receiver?: string;
   acceptsSource: (issuer: string, kind: string) => boolean;
   verifyAttestations?: VerifyAttestations;
@@ -410,12 +459,14 @@ export async function verifyOpaqueDerivation(input: {
         attested.attestations,
         jointEntry.completeness,
         input.acceptsSource,
+        input.at,
         event,
       );
       if (!recomputed.ok) return fail(recomputed.reason);
       const { quality } = recomputed;
       const matches =
         s.asOf === quality.asOf &&
+        (s.validUntil ?? null) === (quality.validUntil ?? null) &&
         (s.currency ?? null) === quality.currency &&
         (s.partial === undefined || s.partial === false) &&
         d.inputs !== undefined &&
