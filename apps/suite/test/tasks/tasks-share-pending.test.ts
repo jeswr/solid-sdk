@@ -141,3 +141,123 @@ describe("Tasks sharing pending marker", () => {
     await f.adapter.setPerson(f.project.url, carol, "viewer");
   });
 });
+
+describe("Tasks sharing pending marker: narrowing and retries", () => {
+  const delays = (f: Awaited<ReturnType<typeof fixture>>) => {
+    const delayed: { commit?: () => Promise<Response> } = {};
+    f.intercept((url, init) => {
+      if (url === `${f.project.url}.acl` && init.method === "PUT") {
+        delayed.commit = () => f.pod.fetch(url, init);
+        throw new Error("Lost response while the write remains in flight");
+      }
+    });
+    return delayed;
+  };
+  const role = async (f: Awaited<ReturnType<typeof fixture>>, url: string, webId: string) =>
+    (await f.grants(url)).find((grant) => grant.agents.includes(webId));
+
+  it("allows only a downgrade, not a new viewer, while another grant is unconfirmed", async () => {
+    const f = await fixture();
+    await f.adapter.setPerson(f.project.url, bob, "editor");
+    loses(f);
+    await expect(f.adapter.setPerson(f.project.url, carol, "editor")).rejects.toBeDefined();
+    f.intercept(undefined);
+    const dave = "https://dave.example/profile#me";
+    // Adding anyone, even as a viewer, could widen access before the lost grant settles.
+    await expect(f.adapter.setPerson(f.project.url, dave, "viewer")).rejects.toMatchObject({
+      code: "network",
+    });
+    await f.adapter.setPerson(f.project.url, bob, "viewer");
+    expect((await role(f, f.project.url, bob))?.modes).toEqual([`${_ACL}Read`]);
+    expect((await role(f, f.folder, bob))?.modes).toEqual([`${_ACL}Read`]);
+    for (const other of [carol, dave])
+      for (const url of [f.project.url, f.folder])
+        expect(await role(f, url, other)).toBeUndefined();
+  });
+
+  it("keeps the original grant pending when its conditional retry gets a definite 4xx", async () => {
+    const f = await fixture();
+    await f.load();
+    const delayed = delays(f);
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toBeDefined();
+    f.intercept((url, init) =>
+      url === `${f.project.url}.acl` && init.method === "PUT"
+        ? new Response(null, { status: 413 })
+        : undefined,
+    );
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    f.intercept(undefined);
+    // Rejecting the retry says nothing about the original PUT, which may still commit.
+    expect((await f.load()).pendingAccess).toBe(true);
+    expect(await role(f, f.folder, bob)).toBeUndefined();
+    expect((await delayed.commit?.())?.ok).toBe(true);
+    expect((await f.load()).pendingAccess).toBe(false);
+    expect((await role(f, f.folder, bob))?.modes).toContain(`${_ACL}Write`);
+  });
+
+  it("refuses a retry settled against a tracker ACL that removed the owner's Control", async () => {
+    const f = await fixture();
+    await f.load();
+    const aclUrl = `${f.project.url}.acl`;
+    delays(f);
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toBeDefined();
+    let replaced = false;
+    f.intercept(async (url, init) => {
+      if (init.method !== "PUT" || url !== `${f.folder}.acl` || replaced) return;
+      // Another session rewrites the tracker ACL while this retry narrows the folder.
+      replaced = true;
+      const etag = (await f.pod.fetch(aclUrl)).headers.get("etag") as string;
+      const body = `@prefix acl: <${_ACL}>.
+<#owner> a acl:Authorization; acl:agent <${owner}>; acl:accessTo <${f.project.url}>; acl:mode acl:Read, acl:Write.`;
+      const put = await f.pod.fetch(aclUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "text/turtle", "If-Match": etag },
+        body,
+      });
+      expect(put.ok).toBe(true);
+    });
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(replaced).toBe(true);
+    expect(await role(f, aclUrl.slice(0, -4), bob)).toBeUndefined();
+    expect(await role(f, f.folder, bob)).toBeUndefined();
+  });
+
+  it("reports a network failure when the settle read still shows the pending base revision", async () => {
+    const f = await fixture();
+    await f.load();
+    const aclUrl = `${f.project.url}.acl`;
+    const base = (await f.pod.fetch(aclUrl)).headers.get("etag") as string;
+    const delayed = delays(f);
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toBeDefined();
+    let committed = false;
+    let reads = 0;
+    let trackerPuts = 0;
+    f.intercept(async (url, init) => {
+      if (init.method === "PUT" && url === aclUrl) trackerPuts++;
+      // The original grant lands while the retry narrows the folder.
+      if (init.method === "PUT" && url === `${f.folder}.acl` && !committed) {
+        committed = true;
+        expect((await delayed.commit?.())?.ok).toBe(true);
+        return;
+      }
+      // The retry sees the moved revision once; its settle read then reports the base
+      // validator again (an ABA validator), so the original PUT cannot be told settled.
+      if (committed && url === aclUrl && (init.method ?? "GET") === "GET" && ++reads === 2) {
+        const response = await f.pod.fetch(url, init);
+        return new Response(await response.text(), {
+          headers: { "Content-Type": "text/turtle", ETag: base },
+        });
+      }
+    });
+    await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toMatchObject({
+      code: "network",
+    });
+    expect(committed).toBe(true);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(trackerPuts).toBe(0);
+  });
+});
