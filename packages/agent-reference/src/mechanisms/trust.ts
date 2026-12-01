@@ -1,11 +1,12 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * The local trust store: PINNED verification material plus SCOPED source-authority rules.
  *
- * Every key the runtime will ever verify against is here, placed by a local, reviewed
- * setup step (an "introduction" whose thumbprints a human compares out of band). Nothing
- * received over a binding — a description, a message header, an evidence item — can add
- * or replace an entry. Each key has exactly ONE role (actor, party, issuer, service);
+ * Local keys come from reviewed setup. Each key has exactly ONE role (actor, party, issuer);
  * a party key cannot sign messages as an actor and an actor key cannot sign a mandate.
  *
  * Source authority (A7) is a separate question from key attribution: a rule accepts a
@@ -14,7 +15,7 @@
  */
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
-import { isIsoInstant } from "../core/schema.js";
+import { instantAtOrBefore, instantBefore, isIsoInstant } from "../core/schema.js";
 import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
 import { checkPinnedRecord, type KeyAlg, type PublicKeyRecord, verifyCompact } from "./jws.js";
 
@@ -28,6 +29,21 @@ export interface PinnedKey extends PublicKeyRecord {
   readonly party?: Iri;
   /** Communication endpoints associated with this actor (e.g. `mailto:`), with provenance. */
   readonly endpoints?: readonly string[];
+  readonly note?: string;
+  /**
+   * ID-4: the key's stated window, start inclusive and end exclusive. A rotation is a second
+   * entry whose `validFrom` is the old entry's `validUntil`. An entry with no `validUntil` has
+   * no stated lifetime; whether a profile must state one is not yet decided.
+   */
+  readonly validFrom?: string;
+  readonly validUntil?: string;
+}
+
+/** CORE-K-3: a key reported lost or stolen. A blocked key verifies nothing, whatever its window. */
+export interface BlockedKey {
+  readonly kid: string;
+  /** When the key was lost: the rotation's change instant. Recorded, not a window. */
+  readonly from: string;
   readonly note?: string;
 }
 
@@ -56,7 +72,10 @@ export interface TrustStoreData {
     readonly identity: Iri;
     readonly key: PublicKeyRecord;
     readonly delegation: string;
+    /** Local provisioning instant, independent of the signed delegation's dates. */
+    readonly provisionedAt?: string;
   }[];
+  readonly blockedKeys?: readonly BlockedKey[];
 }
 
 const jwk = z
@@ -68,6 +87,7 @@ const jwk = z
   })
   .strict();
 
+const instant = z.string().max(64).refine(isIsoInstant, "expected an ISO-8601 instant with offset");
 const pinnedKeySchema = z
   .object({
     role: z.enum(["actor", "party", "issuer"]),
@@ -78,10 +98,13 @@ const pinnedKeySchema = z
     kid: z.string().min(16).max(128),
     alg: z.enum(["EdDSA", "ES256"]),
     publicJwk: jwk,
+    validFrom: instant.optional(),
+    validUntil: instant.optional(),
   })
-  .strict();
-
-const instant = z.string().max(64).refine(isIsoInstant, "expected an ISO-8601 instant with offset");
+  .strict()
+  .refine((k) => !k.validFrom || !k.validUntil || instantBefore(k.validFrom, k.validUntil), {
+    message: "a pinned key's validFrom must be before its validUntil",
+  });
 const ruleSchema = z
   .object({
     id: z.string().min(3).max(512),
@@ -123,6 +146,17 @@ const storeSchema = z
           identity: z.string(),
           key: z.strictObject({ kid: z.string(), alg: z.enum(["EdDSA", "ES256"]), publicJwk: jwk }),
           delegation: z.string().max(16384),
+          provisionedAt: instant.optional(),
+        }),
+      )
+      .max(1024)
+      .optional(),
+    blockedKeys: z
+      .array(
+        z.strictObject({
+          kid: z.string().min(16).max(128),
+          from: instant,
+          note: z.string().max(512).optional(),
         }),
       )
       .max(1024)
@@ -130,20 +164,44 @@ const storeSchema = z
   })
   .strict();
 
+function insideKeyWindow(key: PinnedKey, at: string): boolean {
+  return (
+    (key.validFrom === undefined || instantAtOrBefore(key.validFrom, at)) &&
+    (key.validUntil === undefined || instantBefore(at, key.validUntil))
+  );
+}
+
+export function timestampRecordKeyDelegations(data: TrustStoreData, at: string): TrustStoreData {
+  if (!data.recordKeys?.some((record) => record.provisionedAt === undefined)) return data;
+  return {
+    ...data,
+    recordKeys: data.recordKeys.map((record) => ({
+      ...record,
+      provisionedAt: record.provisionedAt ?? at,
+    })),
+  };
+}
+
 export class TrustStore {
   private readonly byKid = new Map<string, PinnedKey>();
   private readonly recordScopes = new Map<string, z.infer<typeof recordDelegation>>();
+  private readonly blockedKids: ReadonlySet<string>;
+  private readonly windowed: boolean;
 
   private constructor(readonly data: TrustStoreData) {
     for (const key of data.keys) this.byKid.set(key.kid, key);
+    this.windowed = data.keys.some(
+      (key) => key.validFrom !== undefined || key.validUntil !== undefined,
+    );
+    this.blockedKids = new Set((data.blockedKeys ?? []).map((b) => b.kid));
   }
 
   /**
    * Validate and load. Refuses: a key whose thumbprint does not match its JWK, a private
    * key component, a kid pinned twice, or the same subject pinned in two roles.
    */
-  static async load(value: unknown): Promise<TrustStore> {
-    const data = storeSchema.parse(value) as TrustStoreData;
+  static async load(value: unknown, at = new Date().toISOString()): Promise<TrustStore> {
+    const data = timestampRecordKeyDelegations(storeSchema.parse(value), at);
     const seen = new Set<string>();
     const roleOf = new Map<string, KeyRole>();
     for (const key of data.keys) {
@@ -163,8 +221,11 @@ export class TrustStore {
       if (seen.has(record.key.kid)) throw new Error("record key collides with a pinned key");
       seen.add(record.key.kid);
       if (!(await checkPinnedRecord(record.key))) throw new Error("record key thumbprint mismatch");
+      const provisionedAt = record.provisionedAt;
       const checked = await verifyCompact(record.delegation, {
-        resolve: (kid) => trust.resolver("party")(kid) ?? trust.resolver("issuer")(kid),
+        resolve: (kid) =>
+          trust.resolver("party", undefined, provisionedAt)(kid) ??
+          trust.resolver("issuer", undefined, provisionedAt)(kid),
         typ: "awp-record-key+jws",
         allowedAlgs: ["EdDSA", "ES256"],
         limits: DEFAULT_LIMITS,
@@ -186,18 +247,82 @@ export class TrustStore {
     return trust;
   }
 
+  /** Associate a runtime's own receipt evidence with its private view of the trust store. */
+  withReceipts(receivedAt: (digest: string) => string | undefined): TrustStore {
+    const view = new TrustStore(this.data);
+    for (const [kid, key] of this.byKid) view.byKid.set(kid, key);
+    for (const [kid, scope] of this.recordScopes) view.recordScopes.set(kid, scope);
+    view.receivedAt = receivedAt;
+    return view;
+  }
+
+  private receivedAt?: (digest: string) => string | undefined;
+
+  receiptTime(digest: string, now: string): string {
+    return (this.windowed ? this.receivedAt?.(digest) : undefined) ?? now;
+  }
+
+  allowsKeyAt(kid: string, at: string): boolean {
+    return !this.keyBlocked(kid) && (!this.byKid.has(kid) || this.keyValidAt(kid, at));
+  }
+
+  /** A local pin is authoritative, including when it cannot currently resolve. */
+  actorResolver(at: string, fallback?: (kid: string) => PinnedKey | undefined) {
+    const pinned = this.resolver("actor", undefined, at);
+    return (kid: string) => {
+      if (this.byKid.has(kid) || this.keyBlocked(kid)) return pinned(kid);
+      const key = fallback?.(kid);
+      return key?.kid === kid && insideKeyWindow(key, at) ? key : undefined;
+    };
+  }
+
   static empty(owner: Iri): TrustStore {
     return new TrustStore({ version: 1, owner, keys: [], sourceAuthority: [] });
   }
 
-  /** A resolver restricted to one role — the only way verification obtains keys. */
-  resolver(role: KeyRole, algs?: readonly KeyAlg[]): (kid: string) => PinnedKey | undefined {
+  /**
+   * A resolver restricted to one role — the only way verification obtains keys. A blocked key
+   * never resolves. A key with a stated window resolves only when `at` falls inside it; without
+   * `at` such a key fails closed (ID-4).
+   */
+  resolver(
+    role: KeyRole,
+    algs?: readonly KeyAlg[],
+    at?: string,
+  ): (kid: string) => PinnedKey | undefined {
+    const any = this.resolverAnyTime(role, algs);
+    return (kid) => {
+      const key = any(kid);
+      if (!key || (key.validFrom === undefined && key.validUntil === undefined)) return key;
+      return at !== undefined && insideKeyWindow(key, at) ? key : undefined;
+    };
+  }
+
+  /**
+   * Resolve a pin before applying its validity window. A blocked key never resolves.
+   */
+  resolverAnyTime(role: KeyRole, algs?: readonly KeyAlg[]): (kid: string) => PinnedKey | undefined {
     return (kid) => {
       const key = this.byKid.get(kid);
-      if (!key || key.role !== role) return undefined;
+      if (!key || key.role !== role || this.blockedKids.has(kid)) return undefined;
       if (algs && !algs.includes(key.alg)) return undefined;
       return key;
     };
+  }
+
+  /** CORE-K-3: whether this key was reported lost or stolen. */
+  keyBlocked(kid: string): boolean {
+    return this.blockedKids.has(kid);
+  }
+
+  /**
+   * ID-4: whether a pinned key may verify at the local receipt time `at`: unblocked and inside
+   * its stated window (start inclusive, end exclusive). A key with no window has no stated
+   * lifetime and is valid at any instant.
+   */
+  keyValidAt(kid: string, at: string): boolean {
+    const key = this.byKid.get(kid);
+    return key !== undefined && !this.keyBlocked(kid) && insideKeyWindow(key, at);
   }
 
   recordKeyAllowed(kid: string, claimType: string | undefined, at: string): boolean {
@@ -213,12 +338,13 @@ export class TrustStore {
     );
   }
 
-  keysFor(subject: Iri, role: KeyRole): PinnedKey[] {
-    return this.data.keys.filter((k) => k.subject === subject && k.role === role);
+  keysFor(subject: Iri, role: KeyRole, at = new Date().toISOString()): PinnedKey[] {
+    const resolve = this.resolver(role, undefined, at);
+    return this.data.keys.filter((key) => key.subject === subject && resolve(key.kid));
   }
 
-  actorEndpoints(actor: Iri): readonly string[] {
-    return this.keysFor(actor, "actor").flatMap((k) => k.endpoints ?? []);
+  actorEndpoints(actor: Iri, at = new Date().toISOString()): readonly string[] {
+    return this.keysFor(actor, "actor", at).flatMap((k) => k.endpoints ?? []);
   }
 
   /** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */

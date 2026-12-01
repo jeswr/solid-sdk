@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
@@ -169,6 +170,10 @@ it.each([
     );
     const snapshot = f.store.load();
     snapshot.ledgerAuditHead = old.head();
+    snapshot.domain._principal = {
+      actor: f.receiver.identity.actor,
+      party: f.receiver.identity.party,
+    };
     f.store.save(snapshot);
     const ledger = new FileLedger(path);
     expect(verifyLedger(ledger.entries()).ok).toBe(true);
@@ -244,7 +249,12 @@ it.each(["memory", "file"])("upgrades a %s ledger with a legacy reading", async 
       .toMatchObject({
         chain: "intact",
       });
-    f.store.save({ ...f.store.load(), ledgerAuditHead: legacyHead });
+    const snapshot = f.store.load();
+    snapshot.domain._principal = {
+      actor: f.receiver.identity.actor,
+      party: f.receiver.identity.party,
+    };
+    f.store.save({ ...snapshot, ledgerAuditHead: legacyHead });
     const ledger = reopen(old);
     const runtime = await f.make({ ledger });
     expect((await runtime.receive(await f.signed(1))).disposition).toBe("accepted");
