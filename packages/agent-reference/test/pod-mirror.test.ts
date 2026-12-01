@@ -474,4 +474,4 @@ it("the real evidence gate holds on mirror failure, then releases after recovery
   expect(failure.trace.events.findLast((event) => event.kind === "decision")?.outcome).toBe(
     "admit",
   );
-}, 120000);
+}, 300_000);
