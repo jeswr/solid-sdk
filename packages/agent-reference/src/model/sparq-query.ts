@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+
 import { DataFactory, Writer } from "n3";
 import { z } from "zod";
 import { derivedUrn, digestOf, isIri } from "../core/canonical.js";
+import { Buffer } from "../platform/index.js";
 import { finishCredentialGraph, writeCredentialClaims } from "./sparq-result.js";
 
 const { blankNode, literal, namedNode } = DataFactory;

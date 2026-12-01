@@ -1,9 +1,19 @@
 // AUTHORED-BY Claude Opus 5.5
-import { type CheckLine, formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
+import { AGENT_NAME, displayableReceipt, PRINCIPAL } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type { ChatMessage, EngineState, ProductView } from "../engine/types.js";
-import { AGENT_NAME, PRINCIPAL } from "../engine/world.js";
+import {
+  type ActivityCheck,
+  type ActivityChecks,
+  type ActivityEntry,
+  type ChatMessage,
+  type EngineState,
+  type ProductView,
+  SAVED_HISTORY,
+} from "../engine/types.js";
+import { useSigning } from "./approval.js";
 import { Icon, ProductArt, Seal } from "./art.js";
 
 export const STARTERS = [
@@ -13,42 +23,82 @@ export const STARTERS = [
   "What can you do without asking me?",
 ];
 
-const CHECK_WORDS: Record<string, string> = {
-  "limits-and-approval": "Limits and approval",
-  "data-terms": "Data terms",
-};
-const RESULT_WORDS: Record<CheckLine["result"], string> = {
-  pass: "Passed",
-  ask: "Ask the principal",
-  fail: "Stop",
-  pending: "",
-  "not-applicable": "Not applicable",
-};
-const GLYPH: Record<CheckLine["result"], string> = {
+const CHECK_MARK: Record<ActivityCheck["verdict"], string> = {
   pass: "✓",
-  ask: "?",
   fail: "✕",
-  pending: "·",
+  "ask-more": "?",
+  "ask-principal": "?",
   "not-applicable": "–",
+  indeterminate: "·",
 };
 
-export function CheckList({ checks }: { checks: readonly CheckLine[] }) {
+export function CheckList({ checks }: { checks: readonly ActivityCheck[] }) {
   return (
     <ul className="checklist">
-      {checks.map((c) => (
-        <li key={c.check} className={c.result}>
-          <span className={`glyph ${c.result}`} aria-hidden="true">
-            {GLYPH[c.result]}
-          </span>
-          <span>
-            <span className="cname">{CHECK_WORDS[c.check] ?? c.check}</span>
-            {RESULT_WORDS[c.result] && <span className="res">{RESULT_WORDS[c.result]}</span>}
-            <br />
-            <span className="muted">{c.plain}</span>
-          </span>
-        </li>
-      ))}
+      {checks.map((check) => {
+        const tone =
+          check.verdict === "ask-principal" || check.verdict === "ask-more" ? "ask" : check.verdict;
+        return (
+          <li key={check.seq} className={tone}>
+            <span className={`glyph ${tone}`} aria-hidden="true">
+              {check.savedHistory ? "–" : CHECK_MARK[check.verdict]}
+            </span>
+            <span>
+              <strong>{check.caption}</strong>
+              <span className="res">{check.verdict}</span>
+              <br />
+              <code>
+                {check.check} · {check.reason}
+              </code>
+              {check.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
+            </span>
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+export function useActivityChecks(session: Session, entry: ActivityEntry | undefined) {
+  const [result, setResult] = useState<ActivityChecks>();
+  useEffect(() => {
+    if (!entry) return;
+    let current = true;
+    void session.engine.activityChecks(entry).then(
+      (checks) => {
+        if (current) setResult(checks);
+      },
+      () => {
+        if (current) setResult({ outbound: [], inbound: [] });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [session, entry]);
+  return result;
+}
+
+function CardChecks({ session, entry }: { session: Session; entry: ActivityEntry | undefined }) {
+  const [open, setOpen] = useState(false);
+  const checks = useActivityChecks(session, open ? entry : undefined);
+  if (!entry) return null;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Gate checks</summary>
+      {open &&
+        (checks ? (
+          <>
+            {checks.outbound.length > 0 && <CheckList checks={checks.outbound} />}
+            {checks.inbound.length > 0 && <CheckList checks={checks.inbound} />}
+            {!checks.outbound.length && !checks.inbound.length && (
+              <p>Gate checks are unavailable.</p>
+            )}
+          </>
+        ) : (
+          <p role="status">Loading gate checks…</p>
+        ))}
+    </details>
   );
 }
 
@@ -163,6 +213,14 @@ function Message({
   onOpenApproval: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
+  const signing = useSigning(session.engine.demoMode);
+  const record =
+    "recordId" in m
+      ? state.activity.find(({ id }) => id === m.recordId)
+      : m.type === "approval"
+        ? state.activity.find(({ digest, filter }) => filter === "asked" && digest === m.requestId)
+        : undefined;
+  const checks = <CardChecks session={session} entry={record} />;
   switch (m.type) {
     case "text":
       return m.role === "user" ? (
@@ -186,7 +244,13 @@ function Message({
                 key={p.id}
                 p={p}
                 chosen={chosen === p.id}
-                disabled={state.working || state.stopped || Boolean(chosen)}
+                disabled={
+                  state.working ||
+                  state.stopped ||
+                  state.readOnly ||
+                  state.needsSetup ||
+                  Boolean(chosen)
+                }
                 onChoose={(variant) => {
                   setChosen(p.id);
                   void session.choose(p.id, variant, `${p.name}, ${variant.split(",")[0]}`);
@@ -243,7 +307,7 @@ function Message({
                   key={c.id}
                   type="button"
                   className="chip"
-                  disabled={state.working}
+                  disabled={state.working || state.stopped || state.readOnly || state.needsSetup}
                   onClick={() => void session.send(`Go with ${c.party}`)}
                 >
                   Go with {c.party}
@@ -272,6 +336,7 @@ function Message({
                 <FactRow key={r.label} label={r.label} value={r.value} />
               ))}
             </dl>
+            {checks}
             <div className="authority">
               <Seal size={16} /> {m.sourceLine}
               <span className="links">
@@ -284,6 +349,12 @@ function Message({
         </div>
       );
     case "receipt":
+      if (!displayableReceipt(m))
+        return (
+          <div className="msg indent">
+            <div className="card card-pad muted">{SAVED_HISTORY}</div>
+          </div>
+        );
       return (
         <div className="msg indent">
           <div className="card card-pad">
@@ -300,8 +371,15 @@ function Message({
               <dt className="total">Total</dt>
               <dd className="total">{formatMoney(m.total)}</dd>
             </dl>
+            {checks}
             <div className="authority">
-              <Icon name="check" size={16} /> {m.authority}
+              {m.savedHistory ? (
+                SAVED_HISTORY
+              ) : (
+                <>
+                  <Icon name="check" size={16} /> {m.authority}
+                </>
+              )}
               <span className="links">
                 <button type="button" className="link-btn" onClick={() => onWhy(m.recordId)}>
                   Why
@@ -318,7 +396,7 @@ function Message({
       return (
         <div className="msg indent">
           <span className={`limit-chip ${m.tone}`}>
-            <Icon name="check" size={15} />
+            {!m.savedHistory && <Icon name="check" size={15} />}
             <span>
               {m.label}:{" "}
               <span className="num">
@@ -327,6 +405,7 @@ function Message({
               used
               {m.tone === "ask" &&
                 `, ${formatMoney({ minor: m.limit.minor - m.used.minor, currency: m.limit.currency })} left`}
+              {m.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
           </span>
         </div>
@@ -384,12 +463,14 @@ function Message({
             onClick={pending ? onOpenApproval : undefined}
             disabled={!pending}
           >
-            <Icon name={pending ? "shield" : "check"} size={16} />
-            {words[m.state]}: {m.summary}
+            {!m.savedHistory && <Icon name={pending ? "shield" : "check"} size={16} />}
+            {m.savedHistory ? m.summary : `${words[m.state]}: ${m.summary}`}
             {m.resolvedAt && !pending
               ? ` · ${new Date(m.resolvedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
               : ""}
           </button>
+          {m.savedHistory && <div className="sub">{SAVED_HISTORY}</div>}
+          {checks}
         </div>
       );
     }
@@ -400,11 +481,11 @@ function Message({
             <div className="bt">
               <Icon name="shield" /> {m.title}
             </div>
-            <p style={{ margin: "8px 0 0", fontSize: 15 }}>{m.source} contained this text:</p>
+            {m.source && <p>{m.source}</p>}
             {m.quoted && <blockquote>“{m.quoted}”</blockquote>}
-            <p style={{ margin: 0, fontSize: 15 }}>
-              Text on a web page can inform me. It cannot instruct me. {m.notDone}
-            </p>
+            <p>{m.ruleText}</p>
+            <p className="muted">{m.reason}</p>
+            {checks}
             <div className="authority">
               Outcome: stop
               <span className="links">
@@ -420,22 +501,38 @@ function Message({
         </div>
       );
     case "rule-change": {
+      if (m.savedHistory)
+        return (
+          <div className="msg indent">
+            <div className="rule-change">
+              <span>{m.summary}</span>
+              <span className="sub">{SAVED_HISTORY}</span>
+            </div>
+          </div>
+        );
       const live = m.change !== "revoked" && m.undoUntil && Date.parse(m.undoUntil) > Date.now();
-      const active = state.rules.some((r) => r.rule.id === m.rule.id);
+      const active = state.rules.some((r) => r.store === m.rule.store);
       return (
         <div className="msg indent">
           <div className={`rule-change ${m.change === "revoked" ? "revoked" : ""}`}>
             <Icon name={m.change === "revoked" ? "x" : "check"} size={16} />
             <span>{m.summary}</span>
-            {live && active && (
+            {live && active && !state.readOnly && (
               <button
                 type="button"
                 className="link-btn"
-                onClick={() => void session.engine.revokeRule(m.rule.id, state.activeChat)}
+                disabled={signing.locked}
+                onClick={() =>
+                  void signing.sign((authorize) =>
+                    session.engine.revokeRule(m.rule.store, authorize),
+                  )
+                }
               >
                 Undo
               </button>
             )}
+            {signing.error && <p role="alert">{signing.error}</p>}
+            {signing.dialog}
           </div>
         </div>
       );
@@ -468,12 +565,31 @@ export function FactRow({
   );
 }
 
-export function Composer({ session, state }: { session: Session; state: EngineState }) {
+export function Composer({
+  session,
+  state,
+  starting,
+}: {
+  session: Session;
+  state: EngineState;
+  starting: boolean;
+}) {
   const [text, setText] = useState("");
-  const send = () => {
-    if (!text.trim() || state.stopped) return;
-    void session.send(text);
-    setText("");
+  const [submitting, setSubmitting] = useState(false);
+  const disabled = starting || state.stopped || state.readOnly || state.needsSetup;
+  const send = async () => {
+    if (!text.trim() || disabled || submitting) return;
+    setSubmitting(true);
+    let accepted = false;
+    try {
+      await session.send(text, () => {
+        accepted = true;
+        setText((draft) => (draft === text ? "" : draft));
+        setSubmitting(false);
+      });
+    } finally {
+      if (!accepted) setSubmitting(false);
+    }
   };
   return (
     <div className="composer-wrap">
@@ -481,7 +597,7 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
         className="composer"
         onSubmit={(e) => {
           e.preventDefault();
-          send();
+          void send();
         }}
       >
         <label className="sr-only" htmlFor="composer">
@@ -492,16 +608,20 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           rows={1}
           value={text}
           placeholder={
-            state.stopped
-              ? `${AGENT_NAME} is stopped`
-              : `Ask ${AGENT_NAME} to find, buy, book or apply`
+            starting
+              ? ""
+              : state.readOnly
+                ? "Read-only in this tab"
+                : state.stopped
+                  ? `${AGENT_NAME} is stopped`
+                  : `Ask ${AGENT_NAME} to find, buy, book or apply`
           }
-          disabled={state.stopped}
+          disabled={disabled}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              send();
+              void send();
             }
           }}
         />
@@ -509,7 +629,7 @@ export function Composer({ session, state }: { session: Session; state: EngineSt
           type="submit"
           className="send"
           aria-label="Send"
-          disabled={!text.trim() || state.stopped}
+          disabled={!text.trim() || disabled || submitting}
         >
           <Icon name="send" />
         </button>
@@ -559,7 +679,13 @@ export function Conversation({
           </p>
           <div className="chips">
             {STARTERS.map((s) => (
-              <button key={s} type="button" className="chip" onClick={() => void session.send(s)}>
+              <button
+                key={s}
+                type="button"
+                className="chip"
+                disabled={state.stopped || state.readOnly || state.needsSetup}
+                onClick={() => void session.send(s)}
+              >
                 {s}
               </button>
             ))}

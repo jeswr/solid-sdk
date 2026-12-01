@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 /** A presenter supplies a bounded chain. No register or resolver is queried during verification. */
 import type { EvidenceItem } from "../core/types.js";
 import type { PublicKeyRecord } from "../mechanisms/jws.js";
@@ -145,22 +146,19 @@ export class PresentedFederationResolver extends TrustResolver {
       checkedAt: at,
     };
   }
+  // CORE-K-3: the principal's own-list block prevails over a verified presented chain.
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
-    return input.source === this.policy.subject
-      ? this.result(
-          "Is the presented lender authoritative for this statement?",
-          input.at,
-          this.policy.claimTypes.includes(input.claimType),
-        )
-      : super.resolveSource(input);
+    if (input.source !== this.policy.subject) return super.resolveSource(input);
+    const question = "Is the presented lender authoritative for this statement?";
+    return (
+      this.blockedBy(input.source, question, input.at) ??
+      this.result(question, input.at, this.policy.claimTypes.includes(input.claimType))
+    );
   }
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {
-    return input.party === this.policy.subject && !input.registeredRole
-      ? this.result(
-          "Does the presented lender’s federation policy cover this application?",
-          input.at,
-          true,
-        )
-      : super.resolveRecipient(input);
+    if (input.party !== this.policy.subject || input.registeredRole)
+      return super.resolveRecipient(input);
+    const question = "Does the presented lender’s federation policy cover this application?";
+    return this.blockedBy(input.party, question, input.at) ?? this.result(question, input.at, true);
   }
 }

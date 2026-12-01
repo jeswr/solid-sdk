@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-main",
   "title": "A mortgage in principle",
@@ -13931,7 +13931,9 @@
                 "termsDigest": {
                   "$ref": "steps.application-arrives.outbound.0.message.body.termsDigest"
                 },
-                "onward": ["https://underwriter.example/#org"],
+                "onward": [
+                  "https://underwriter.example/#org"
+                ],
                 "retentionDays": {
                   "$ref": "steps.application-arrives.outbound.0.message.body.terms.retentionDays"
                 },
@@ -19800,7 +19802,63 @@
       "agent": "sams-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "P7",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "P8",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "P6",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
       "verdict": "ask-principal",
       "reason": "approval-required"
     },
@@ -20713,6 +20771,46 @@
           }
         ],
         "branches": [
+          {
+            "id": "step-down-refused",
+            "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
+            "onlyUnder": "transport-email",
+            "change": {
+              "parties": {
+                "sam-agent": {
+                  "configurations": [
+                    "baseline",
+                    "entry-email",
+                    "public-read"
+                  ]
+                },
+                "north-agent": {
+                  "configurations": [
+                    "baseline",
+                    "entry-email"
+                  ]
+                }
+              },
+              "stopAfter": "terms-arrive",
+              "inject": [
+                {
+                  "step": "terms-arrive",
+                  "target": "message",
+                  "path": [
+                    "configuration"
+                  ],
+                  "value": "https://w3id.org/jeswr/awp#config/entry-email/0.1",
+                  "resign": true
+                }
+              ]
+            },
+            "expect": {
+              "outcome": "refuse",
+              "check": "integrity",
+              "reason": "configuration-mismatch"
+            },
+            "outline": []
+          },
           {
             "id": "email-readable-copy-differs",
             "what": "The readable email states a different loan amount.",
@@ -35624,7 +35722,10 @@
             "id": "file-claim",
             "agent": "sam-agent",
             "type": "forum-claim",
-            "proofOwners": ["sam-agent", "north-agent"],
+            "proofOwners": [
+              "sam-agent",
+              "north-agent"
+            ],
             "case": "urn:case:mortgage-fee",
             "conversation": {
               "$ref": "steps.fee-notice.conversation"
@@ -35658,7 +35759,9 @@
             "id": "answer",
             "agent": "north-agent",
             "type": "forum-answer",
-            "proofOwners": ["north-agent"],
+            "proofOwners": [
+              "north-agent"
+            ],
             "case": "urn:case:mortgage-fee",
             "segment": {
               "$ref": "steps.respondent-record.jws"
@@ -39664,7 +39767,7 @@
                     "method": "self-reported",
                     "allegation": "released-outside-mandate",
                     "action": {
-                      "$ref": "steps.audit-record.released.9.actionDigest"
+                      "$ref": "steps.audit-record.released.0.actionDigest"
                     },
                     "mandate": {
                       "$ref": "steps.audit-record.mandate"

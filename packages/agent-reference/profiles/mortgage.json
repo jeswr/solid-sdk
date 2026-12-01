@@ -100,6 +100,10 @@
   "decisionsForPerson": [],
   "modelReadings": [],
   "vocabulary": {
+    "needs.claim": {
+      "type": "code",
+      "values": ["deposit.balance"]
+    },
     "terms.model": {
       "type": "identifier"
     },
@@ -572,6 +576,12 @@
       "type": "number"
     }
   },
+  "actionClaims": [
+    {
+      "action": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
+      "claims": ["deposit.balance"]
+    }
+  ],
   "operations": [
     {
       "id": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",

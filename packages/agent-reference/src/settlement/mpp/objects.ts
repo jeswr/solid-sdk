@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 /** biome-ignore-all lint/suspicious/noControlCharactersInRegex: HTTP auth syntax must refuse control characters. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash, createHmac, timingSafeEqual } from "crypto";
+
 import { z } from "zod";
 import { canonicalJson } from "../../core/canonical.js";
+import { createHash, createHmac, timingSafeEqual } from "../../platform/index.js";
 import {
   authorizationSchema,
   type Eip712Domain,

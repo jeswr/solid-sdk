@@ -81,8 +81,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:66f606a1f0504bfc68a4608a8b7c9c4f41cb3d43c25931b46c42d209c2d7bb76"
   },
   "standIns": [
     {
@@ -362,7 +363,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5acf83950ab38d05b65d9adf22ddcaf3eb1890cc8e8a4b4c94ea138e16a5e7a1"
+        "sha-256:2accc30ea1aa526630a6986655e3c196921b6165c6296f02f852e09cdcf0163d"
       ]
     },
     {
@@ -782,7 +783,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2661ff1082ff76d3aba797747bfb583d2cda2d99bd3075b51e1956bfa89f521b"
+        "sha-256:fb8eaba7c6a691ec358b4e579aaf8a5c83a2a4bc9e363a909af4a7f38d672bc4"
       ]
     },
     {
@@ -946,7 +947,7 @@
       "caption": "The professional register's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c3872aeb90d6352e1d0a1adc0b3d3ec17c146dbd2a6e1493dc311df6ba880878"
+        "sha-256:d61700782464a73e647f99ca8a34baad7dcd2970107c6dc1f4bc79e9f2043d3b"
       ]
     },
     {
@@ -1193,7 +1194,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:776734bc6b911e9ef8b227ddc1ba890a0ea92b8dac3468e3cd29f28af6390981"
+        "sha-256:69dd80417419ed2db6e9f84b99123de128295eb39ae2a1dfcc257629a76a8d3e"
       ]
     },
     {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 /** A closed did:web resolver. Host control locates keys; signed commitments bind their lifetime. */
+
 import type { createGuardedFetch } from "@jeswr/guarded-fetch";
 import { decodeMultikey, encodeMultikey } from "@jeswr/solid-vc";
 import {
@@ -14,6 +15,7 @@ import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { type SigningKey, signCompact, verifyCompact } from "../mechanisms/jws.js";
 import type { PinnedKey } from "../mechanisms/trust.js";
+import { Buffer } from "../platform/index.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { readDidDocument } from "../wire/did.js";
 import type { WebIdParty } from "./webid.js";

@@ -56,6 +56,13 @@
       }
     },
     {
+      "targetClass": "https://w3id.org/jeswr/awp#ConfigurationMemoryEviction",
+      "name": "ConfigurationMemoryEviction",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
       "targetClass": "https://w3id.org/jeswr/awp#PaymentReservation",
       "name": "PaymentReservation",
       "subject": {

@@ -16,6 +16,56 @@ const manifest = {
   },
   "entities": [
     {
+      "name": "ConfigurationMemoryEviction",
+      "typeIris": [
+        "https://w3id.org/jeswr/awp#ConfigurationMemoryEviction"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "at",
+          "predicate": "https://w3id.org/jeswr/awp#at",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "lastSeenAt",
+          "predicate": "https://w3id.org/jeswr/awp#configurationLastSeenAt",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "configuration",
+          "predicate": "https://w3id.org/jeswr/awp#evictedConfiguration",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "party",
+          "predicate": "https://w3id.org/jeswr/awp#party",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
       "name": "GrantRecord",
       "typeIris": [
         "https://w3id.org/jeswr/awp#GrantRecord"

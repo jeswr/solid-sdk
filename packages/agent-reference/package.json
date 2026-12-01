@@ -5,10 +5,17 @@
   "description": "The reference agent runtime of the accountable agent architecture: the pilot's transport-neutral core, mechanisms, stores and the synthetic mortgage scenario, lifted out of @jeswr/personal-agent/pilot. Experimental; synthetic test use only.",
   "type": "module",
   "license": "MIT",
-  "x-authored-by": "Claude Opus 5.5; Codex GPT-6",
+  "x-authored-by": "Claude Opus 5.5; Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-09-c)",
   "securityCritical": true,
   "engines": {
     "node": ">=24"
+  },
+  "browser": {
+    "./dist/bindings/direct-http-guarded-fetch.js": "./dist/bindings/direct-http-guarded-fetch.browser.js",
+    "./dist/derive/adapters/load-sparq-zk-query.js": "./dist/derive/adapters/browser-loaders.js",
+    "./dist/derive/adapters/load-sparq-zk-result.js": "./dist/derive/adapters/browser-loaders.js",
+    "./dist/derive/adapters/sparq-aggregate.js": "./dist/derive/adapters/browser-loaders.js",
+    "./dist/platform/index.js": "./dist/platform/browser.js"
   },
   "exports": {
     ".": {
@@ -58,7 +65,8 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs && node scripts/export-schemas.mjs --check && node scripts/generate-traces.mjs && node scripts/run-scenarios.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check src test scripts eval/e0/run.mjs eval/e0/vitest.config.ts && pnpm run check:rdf-pipeline",
-    "test": "vitest run && vitest run --config eval/e0/vitest.config.ts",
+    "test": "vitest run --exclude test/platform/scenarios.browser.test.ts && vitest run --config eval/e0/vitest.config.ts && vitest run --config vitest.browser-platform.config.ts",
+    "embed": "node scripts/embed-package-files.mjs",
     "scenarios": "node scripts/run-scenarios.mjs",
     "schemas": "node scripts/export-schemas.mjs",
     "proofs": "node scripts/generate-proofs.mjs",
@@ -67,23 +75,24 @@
     "eval:e0": "pnpm --filter '@jeswr/agent-reference^...' build && tsc -p tsconfig.build.json && node eval/e0/run.mjs"
   },
   "dependencies": {
-    "@jeswr/solid-odrl": "workspace:*",
-    "@noble/curves": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
-    "canonicalize": "^1.0.8",
-    "jose": "^6.2.3",
-    "n3": "^2.1.0",
-    "zod": "^4.4.3",
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/ldp-container": "workspace:*",
-    "@jeswr/rdf-serialize": "workspace:*",
-    "@jeswr/solid-vc": "workspace:*",
     "@jeswr/model-runtime": "workspace:*",
+    "@jeswr/rdf-serialize": "workspace:*",
+    "@jeswr/solid-odrl": "workspace:*",
+    "@jeswr/solid-vc": "workspace:*",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@rdfjs/wrapper": "^0.34.0",
     "@solid/object": "^0.6.0",
+    "canonicalize": "^1.0.8",
+    "fflate": "0.8.3",
+    "jose": "^6.2.3",
+    "jsonld": "^9.0.0",
+    "n3": "^2.1.0",
     "rdf-validate-shacl": "^0.6.5",
-    "jsonld": "^9.0.0"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",

@@ -1,15 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { createPublicKey, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
-import {
-  type ApprovalRequest,
-  actionDigest,
-  type DeviceKey,
-  type PrincipalResponse,
-  verifyRecord,
-} from "@jeswr/agent-consent";
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { Engine } from "../src/engine/engine.js";
+import type { Authorize } from "../src/engine/engine.js";
+import { EngineHost } from "../src/engine/host/host.js";
+import { signingChallenge } from "../src/engine/host/persist.js";
+import { Session } from "../src/engine/session.js";
 import {
   browserEnv,
   checkResponse,
@@ -17,114 +14,34 @@ import {
   type PasskeyEnv,
   verifyUser as runVerification,
   STORE_KEY,
+  verifySigningChallenge,
 } from "../src/ui/passkey.js";
 import {
   importCoseKey,
   registrationKey,
   verifyAssertionSignature,
 } from "../src/ui/passkey-keys.js";
+import {
+  assertion,
+  authData,
+  b64url,
+  clientData,
+  coseKey,
+  ec,
+  env,
+  memoryStorage,
+  otherEc,
+  RAW,
+  RP,
+  registration,
+  rsaCoseKey,
+  subtle,
+} from "./helpers/passkey.js";
 
-const RP = "errand.example";
 const DIGEST = "sha-256:abc123";
-const subtle = globalThis.crypto.subtle;
-
-function b64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-async function rpHash(rp = RP): Promise<Uint8Array> {
-  return new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(rp)));
-}
-async function authData(flags: number, rp = RP): Promise<ArrayBuffer> {
-  const out = new Uint8Array(37);
-  out.set(await rpHash(rp), 0);
-  out[32] = flags;
-  return out.buffer;
-}
-function clientData(type: string, challenge: BufferSource, origin = `https://${RP}`): ArrayBuffer {
-  const c = new Uint8Array(ArrayBuffer.isView(challenge) ? challenge.buffer : challenge);
-  return new TextEncoder().encode(JSON.stringify({ type, challenge: b64url(c), origin }))
-    .buffer as ArrayBuffer;
-}
-function memoryStorage(initial: Record<string, string> = {}) {
-  const m = new Map(Object.entries(initial));
-  return {
-    getItem: (k: string) => m.get(k) ?? null,
-    setItem: (k: string, v: string) => void m.set(k, v),
-    removeItem: (k: string) => void m.delete(k),
-    map: m,
-  };
-}
-
-interface Fake {
-  create?: (o: CredentialCreationOptions) => Promise<unknown>;
-  get?: (o: CredentialRequestOptions) => Promise<unknown>;
-}
-function env(fake: Fake, over: Partial<PasskeyEnv> = {}): PasskeyEnv & { calls: string[] } {
-  const calls: string[] = [];
-  return {
-    credentials: {
-      create: async (o) => {
-        calls.push("create");
-        if (!fake.create) throw new Error("no create");
-        return (await fake.create(o as CredentialCreationOptions)) as Credential;
-      },
-      get: async (o) => {
-        calls.push("get");
-        if (!fake.get) throw new Error("no get");
-        return (await fake.get(o as CredentialRequestOptions)) as Credential;
-      },
-    },
-    platformAvailable: async () => true,
-    allows: () => true,
-    rpId: RP,
-    origin: `https://${RP}`,
-    storage: memoryStorage(),
-    subtle,
-    random: (b) => globalThis.crypto.getRandomValues(b),
-    calls,
-    ...over,
-  };
-}
-const RAW = new Uint8Array([1, 2, 3, 4]);
-const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const otherEc = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const otherRsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const shortRsa = generateKeyPairSync("rsa", { modulusLength: 1024 });
-
-function coseKey(publicKey: KeyObject): Buffer {
-  const jwk = publicKey.export({ format: "jwk" });
-  if (jwk.x && jwk.y) {
-    return Buffer.concat([
-      Buffer.from("a5010203262001215820", "hex"),
-      Buffer.from(jwk.x, "base64url"),
-      Buffer.from("225820", "hex"),
-      Buffer.from(jwk.y, "base64url"),
-    ]);
-  }
-  if (!jwk.n || !jwk.e) throw new Error("expected a test RSA key");
-  return rsaCoseKey(jwk.n, jwk.e);
-}
-
-function rsaCoseKey(modulus: string, exponent: string): Buffer {
-  const byteString = (value: string) => {
-    const bytes = Buffer.from(value, "base64url");
-    const length = bytes.length;
-    const header =
-      length < 24
-        ? [0x40 + length]
-        : length < 256
-          ? [0x58, length]
-          : [0x59, length >> 8, length & 0xff];
-    return Buffer.concat([Buffer.from(header), bytes]);
-  };
-  return Buffer.concat([
-    Buffer.from("a401030339010020", "hex"),
-    byteString(modulus),
-    Buffer.from([0x21]),
-    byteString(exponent),
-  ]);
-}
 
 function passkeyRecord(publicKey = ec.publicKey, pending = false) {
   return JSON.stringify({
@@ -140,103 +57,6 @@ function storedPasskey(publicKey = ec.publicKey) {
 
 const verifyUser = (digest: string, displayName: string, environment: PasskeyEnv) =>
   runVerification(digest, displayName, () => environment);
-
-function registration(
-  options: {
-    flags?: number;
-    tamper?: boolean;
-    legacy?: boolean;
-    coseOnly?: boolean;
-    noKey?: boolean;
-    publicKey?: KeyObject;
-    extensionsHex?: string;
-  } = {},
-) {
-  return async (o: CredentialCreationOptions) => {
-    const challenge = options.tamper
-      ? new Uint8Array(48)
-      : (o.publicKey?.challenge as BufferSource);
-    const key = options.publicKey ?? ec.publicKey;
-    const header = Buffer.from(await authData(options.flags ?? 0x45));
-    const cose = options.noKey ? Buffer.alloc(0) : coseKey(key);
-    const extensions = Buffer.from(options.extensionsHex ?? "", "hex");
-    const ad = Uint8Array.from(
-      Buffer.concat([
-        header,
-        Buffer.alloc(16),
-        Buffer.from([0, RAW.length]),
-        RAW,
-        cose,
-        extensions,
-      ]),
-    ).buffer;
-    const length =
-      ad.byteLength < 256
-        ? [0x58, ad.byteLength]
-        : [0x59, ad.byteLength >> 8, ad.byteLength & 0xff];
-    const attestationObject = Uint8Array.from(
-      Buffer.concat([
-        Buffer.from("a363666d74646e6f6e656761747453746d74a0686175746844617461", "hex"),
-        Buffer.from(length),
-        Buffer.from(ad),
-      ]),
-    ).buffer;
-    return {
-      rawId: RAW.buffer,
-      response: {
-        clientDataJSON: clientData("webauthn.create", challenge),
-        attestationObject,
-        ...(options.legacy ? {} : { getAuthenticatorData: () => ad }),
-        ...(options.legacy || options.coseOnly || options.noKey
-          ? {}
-          : {
-              getPublicKey: () =>
-                Uint8Array.from(key.export({ type: "spki", format: "der" })).buffer,
-              getPublicKeyAlgorithm: () => (key.asymmetricKeyType === "rsa" ? -257 : -7),
-            }),
-      },
-    };
-  };
-}
-
-function assertion(
-  flags = 0x05,
-  opts: {
-    type?: string;
-    rp?: string;
-    raw?: Uint8Array;
-    tamper?: boolean;
-    signature?: "missing" | "invalid" | "malformed" | "wrong-key";
-    privateKey?: KeyObject;
-  } = {},
-) {
-  return async (o: CredentialRequestOptions) => {
-    const pk = o.publicKey as PublicKeyCredentialRequestOptions;
-    expect(pk.userVerification).toBe("required");
-    const challenge = opts.tamper ? new Uint8Array(48) : (pk.challenge as Uint8Array);
-    const clientDataJSON = clientData(opts.type ?? "webauthn.get", challenge);
-    const authenticatorData = await authData(flags, opts.rp);
-    let signature: ArrayBuffer | undefined;
-    if (opts.signature !== "missing") {
-      const hash = await subtle.digest("SHA-256", clientDataJSON);
-      const signed = Buffer.concat([Buffer.from(authenticatorData), Buffer.from(hash)]);
-      if (opts.signature === "invalid") signed[36] = 1;
-      const key =
-        opts.signature === "wrong-key" ? otherEc.privateKey : (opts.privateKey ?? ec.privateKey);
-      const der = sign("sha256", signed, key);
-      if (opts.signature === "malformed") der[0] = 0x31;
-      signature = Uint8Array.from(der).buffer;
-    }
-    return {
-      rawId: (opts.raw ?? RAW).buffer,
-      response: {
-        clientDataJSON,
-        authenticatorData,
-        signature,
-      },
-    };
-  };
-}
 
 describe("browser WebAuthn policy", () => {
   it.each([
@@ -860,242 +680,222 @@ describe("checkResponse", () => {
 
 const NOW = new Date("2026-11-13T12:00:00.000Z");
 
-async function pendingRequest(engine: Engine): Promise<ApprovalRequest> {
-  await vi.waitFor(() => expect(engine.getState().pending).toBeDefined());
-  const pending = engine.getState().pending;
-  if (!pending) throw new Error("no pending approval");
-  return pending.request;
+const verified: Authorize = async (_bytes, _kind, challenge) => ({ status: "verified", challenge });
+
+async function askForSocks(now = () => NOW) {
+  const session = new Session({ now });
+  const { engine } = session;
+  await engine.ready;
+  await engine.setup(await engine.draftSetup(), verified);
+  await session.send("Buy socks");
+  const request = engine.getState().pending?.request;
+  if (!request) throw new Error("No question to answer");
+  return { request, engine, session };
 }
 
-function answer(r: ApprovalRequest, type: "approve-once" | "deny") {
-  return {
-    requestId: r.id,
-    digest: r.digest,
-    type,
-    offeredId: r.offered.find((o) => o.type === type)?.id ?? "?",
-  };
-}
+it.each([
+  ["cancelled", env({ create: async () => null })],
+  ["cancelled assertion", env({ create: registration(), get: async () => null })],
+  [
+    "invalid assertion",
+    env({ create: registration(), get: assertion(0x05, { signature: "wrong-key" }) }),
+  ],
+  ["invalid response", env({ create: registration({ flags: 0x41 }) })],
+  ["denied frame policy", env({ create: registration() }, { allows: () => false })],
+] as const)("does not sign or act after %s", async (_scenario, passkeyEnv) => {
+  const { engine, request } = await askForSocks();
+  const before = await engine.exportRecords();
+  await expect(
+    engine.respond(request.id, { kind: "approve" }, (_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => passkeyEnv),
+    ),
+  ).rejects.toMatchObject({ name: "AuthorizationError" });
+  expect(await engine.exportRecords()).toEqual(before);
+  expect(engine.getState().pending?.request).toEqual(request);
+});
 
-function expectUnsigned(engine: Engine) {
-  const state = engine.getState();
-  expect(
-    state.activity.some((a) => a.consentJws || a.filter === "purchases" || a.filter === "shared"),
-  ).toBe(false);
-  expect(state.rules).toHaveLength(0);
-  expect(state.chats.flatMap((c) => c.messages).some((m) => m.type === "receipt")).toBe(false);
-}
-
-describe("approval signing boundary", () => {
-  it.each([
-    ["cancelled", env({ create: async () => null })],
-    ["cancelled assertion", env({ create: registration(), get: async () => null })],
-    [
-      "invalid assertion",
-      env({ create: registration(), get: assertion(0x05, { signature: "wrong-key" }) }),
-    ],
-    ["invalid response", env({ create: registration({ flags: 0x41 }) })],
-    ["denied frame policy", env({ create: registration() }, { allows: () => false })],
-  ] as const)("does not sign or act after %s", async (scenario, passkeyEnv) => {
-    const engine = new Engine({ pace: 0, now: () => NOW, passkeyEnv: () => passkeyEnv });
-    await engine.ready;
-    const purchase = engine.buy(engine.getState().activeChat, "p:socks");
-    const request = await pendingRequest(engine);
-    const response = answer(request, "approve-once");
-    const signer = vi.spyOn(crypto.subtle, "sign");
-    try {
-      expect(await engine.respond(response)).toEqual({
-        ok: false,
-        reason: "verification-required",
-      });
-      expect(await engine.respond(response, { status: "simulated" })).toEqual({
-        ok: false,
-        reason: "verification-required",
-      });
-      const check = await engine.verifyApproval(response);
-      expect(check.status).toBe(scenario.startsWith("cancelled") ? "cancelled" : "failed");
-      expect(await engine.respond(response, check)).toEqual({
-        ok: false,
-        reason: "verification-required",
-      });
-      await engine.respond(answer(request, "deny"));
-      expect(await purchase).toBe("denied");
-      expect(signer).not.toHaveBeenCalled();
-      expectUnsigned(engine);
-    } finally {
-      signer.mockRestore();
-    }
+it("keeps the verified passkey credential and assertion out of the session trace", async () => {
+  const { engine, request } = await askForSocks();
+  const get = assertion();
+  const proof: ArrayBuffer[] = [];
+  const environment = env({
+    create: registration(),
+    get: async (options) => {
+      const response = await get(options);
+      const { clientDataJSON, authenticatorData, signature } = response.response;
+      if (!signature) throw new Error("Expected a signed assertion");
+      proof.push(clientDataJSON, authenticatorData, signature);
+      return response;
+    },
   });
-
-  it("ignores a registration response returned after the user cancels", async () => {
-    const controller = new AbortController();
-    const e = env({
-      create: async (options) => {
-        controller.abort();
-        return registration()(options);
-      },
-    });
-    const engine = new Engine({ pace: 0, now: () => NOW, passkeyEnv: () => e });
-    await engine.ready;
-    const purchase = engine.buy(engine.getState().activeChat, "p:socks");
-    const request = await pendingRequest(engine);
-    const response = answer(request, "approve-once");
-    const check = await engine.verifyApproval(response, controller.signal);
-    expect(check).toEqual({ status: "cancelled" });
-    expect(e.calls).toEqual(["create"]);
-    expect(e.storage?.getItem(STORE_KEY)).toBeNull();
-    expect(await engine.respond(response, check)).toEqual({
-      ok: false,
-      reason: "verification-required",
-    });
-    await engine.respond(answer(request, "deny"));
-    await expect(purchase).resolves.toBe("denied");
-    expectUnsigned(engine);
-  });
-
-  it("rejects a superseded check, a copied result, and a successful check replayed on a later request", async () => {
-    const e = env({ create: registration(), get: assertion() });
-    const engine = new Engine({ pace: 0, now: () => NOW, passkeyEnv: () => e });
-    await engine.ready;
-    const chat = engine.getState().activeChat;
-    const purchase = engine.buy(chat, "p:socks");
-    const first = await pendingRequest(engine);
-    const response = answer(first, "approve-once");
-    const stale = await engine.verifyApproval(response);
-    const current = await engine.verifyApproval(response);
-    expect(stale.status).toBe("verified");
-    expect(current.status).toBe("verified");
-    expect(await engine.respond(response, stale)).toEqual({
-      ok: false,
-      reason: "verification-required",
-    });
-    expect(await engine.respond(response, { ...current })).toEqual({
-      ok: false,
-      reason: "verification-required",
-    });
-    await engine.respond(answer(first, "deny"));
-    await purchase;
-    const next = engine.buy(chat, "p:socks");
-    const second = await pendingRequest(engine);
-    expect(second.id).not.toBe(first.id);
-    expect(second.digest).toBe(first.digest);
-    expect(await engine.respond(answer(second, "approve-once"), current)).toEqual({
-      ok: false,
-      reason: "verification-required",
-    });
-    await engine.respond(answer(second, "deny"));
-    await next;
-    expectUnsigned(engine);
-  });
-
-  it("refuses verification that resolves after expiry", async () => {
-    let now = NOW;
-    const e = env({
-      create: registration(),
-      get: async (o) => {
-        now = new Date(NOW.getTime() + 10 * 60_000);
-        return assertion()(o);
-      },
-    });
-    const engine = new Engine({ pace: 0, now: () => now, passkeyEnv: () => e });
-    await engine.ready;
-    const purchase = engine.buy(engine.getState().activeChat, "p:socks");
-    const request = await pendingRequest(engine);
-    const response = answer(request, "approve-once");
-    const result = await engine.verifyApproval(response);
-    expect(result).toEqual({ status: "cancelled" });
-    expect(await engine.respond(response, result)).toEqual({ ok: false, reason: "expired" });
-    await expect(purchase).resolves.toBe("expired");
-    expectUnsigned(engine);
-  });
-
-  it.each([
-    "edited rule",
-    "reduced share",
-  ] as const)("challenges and signs the exact %s, refusing a post-check edit", async (scenario) => {
-    let challenge: Uint8Array | undefined;
-    const e = env({
-      create: async (o) => {
-        challenge = o.publicKey?.challenge as Uint8Array;
-        return registration()(o);
-      },
-      get: async (o) => {
-        challenge = o.publicKey?.challenge as Uint8Array;
-        return assertion()(o);
-      },
-    });
-    const engine = new Engine({ pace: 0, now: () => NOW, passkeyEnv: () => e });
-    await engine.ready;
-    const chat = engine.getState().activeChat;
-    const buying = scenario === "edited rule";
-    const work = buying ? engine.buy(chat, "p:socks") : engine.mortgageApply(chat);
-    const request = await pendingRequest(engine);
-    const fields = request.action.type === "share" ? request.action.fields : [];
-    const keep = fields.filter((f) => f.required && f.state === "offered").map((f) => f.id);
-    const offered = request.offered.find((o) => o.type === "set-limit");
-    const base = { requestId: request.id, digest: request.digest };
-    const response: PrincipalResponse =
-      buying && offered?.draft
-        ? {
-            ...base,
-            type: "set-limit",
-            offeredId: offered.id,
-            draft: {
-              ...offered.draft,
-              limit: { minor: 4300, currency: "USD" },
-            },
-          }
-        : { ...base, type: "share-less", offeredId: "share-less", keep };
-    const altered: PrincipalResponse =
-      response.type === "set-limit"
-        ? { ...response, draft: { ...response.draft, limit: { minor: 4900, currency: "USD" } } }
-        : answer(request, "approve-once");
-    const discarded = await engine.verifyApproval(response);
-    expect(discarded.status).toBe("verified");
-    expect(await engine.respond(altered, discarded)).toEqual({
-      ok: false,
-      reason: "verification-mismatch",
-    });
-    expect(await engine.respond(response, discarded)).toEqual({
-      ok: false,
-      reason: "verification-required",
-    });
-    expectUnsigned(engine);
-
-    const confirmed = await engine.verifyApproval(response);
-    expect(confirmed.status).toBe("verified");
-    expect(await engine.respond(response, confirmed)).toEqual({ ok: true });
-    if (!buying) {
-      const stepUp = await pendingRequest(engine);
-      expect(stepUp.kind).toBe("step-up");
-      await engine.respond(answer(stepUp, "deny"));
-    }
-    await work;
-    const jws = engine.getState().activity.find((a) => a.consentJws)?.consentJws;
-    const key = (engine as unknown as { key: DeviceKey }).key;
-    const record = await verifyRecord(jws ?? "", key.publicJwk);
-    if (buying) {
-      expect(record).toMatchObject({ type: "spending-rule", rule: { limit: { minor: 4300 } } });
-    } else {
-      const expected = actionDigest({
-        ...request.action,
-        fields: fields.map((f) =>
-          f.state === "offered" && !keep.includes(f.id)
-            ? { ...f, state: "withheld-by-gate", withheldReason: "You chose not to share this." }
-            : f,
-        ),
-      });
-      expect(expected).not.toBe(request.digest);
-      expect(record).toMatchObject({ type: "approval", actionDigest: expected });
-      expect(
-        engine
-          .getState()
-          .activity.some((a) => a.summary === "Shared income, bank balance with North Bank"),
-      ).toBe(true);
-    }
-    const digest = actionDigest({ requestId: request.id, payloads: [record] });
-    const expectedChallengePrefix = new Uint8Array(
-      await subtle.digest("SHA-256", new TextEncoder().encode(`errand-approval:${digest}`)),
+  try {
+    await engine.respond(request.id, { kind: "deny" }, (_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
     );
-    expect(challenge?.slice(0, 32)).toEqual(expectedChallengePrefix);
+    expect(environment.calls).toEqual(["create", "get"]);
+    expect(proof).toHaveLength(3);
+    const trace = await engine.sessionTrace();
+    expect(trace?.events.some(({ approvalDecision }) => approvalDecision === "deny")).toBe(true);
+    expect(trace?.standIns).not.toContainEqual({
+      what: "Device verification",
+      replacedBy: "Simulated passkey",
+    });
+    const json = JSON.stringify(trace);
+    expect(json).not.toMatch(/"d"\s*:|"credentialId"|"authenticatorData"|"clientDataJSON"/);
+    expect(json).not.toContain(`"${b64url(RAW)}"`);
+    for (const bytes of proof) {
+      expect(json).not.toContain(Buffer.from(bytes).toString("base64url"));
+      expect(json).not.toContain(Buffer.from(bytes).toString("base64"));
+    }
+  } finally {
+    await engine.close();
+  }
+});
+
+it("changes the WebAuthn prefix when any draft byte changes", async () => {
+  const draft = new TextEncoder().encode('{"amount":20}');
+  const prefixes = new Set<string>();
+  const environment = env({
+    create: async ({ publicKey }) => {
+      const challenge = new Uint8Array(publicKey?.challenge as ArrayBuffer);
+      prefixes.add(Buffer.from(challenge.slice(0, 32)).toString("hex"));
+      return null;
+    },
   });
+  for (let idx = 0; idx <= draft.length; idx++) {
+    const bytes = draft.slice();
+    if (idx < bytes.length) bytes[idx] = (bytes[idx] ?? 0) ^ 1;
+    const digest = await signingChallenge(bytes);
+    expect(await verifySigningChallenge(digest, "Sam", () => environment)).toEqual({
+      status: "cancelled",
+    });
+    const expected = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`errand-approval:${digest}`),
+    );
+    expect(prefixes.has(Buffer.from(expected).toString("hex"))).toBe(true);
+  }
+  expect(prefixes.size).toBe(draft.length + 1);
+});
+
+it("uses a verified passkey result once and refuses it for any other payload", async () => {
+  const { engine, request, session } = await askForSocks();
+  const environment = env({ create: registration(), get: assertion() });
+  let cached: Awaited<ReturnType<typeof verifySigningChallenge>> | undefined;
+  await engine.respond(request.id, { kind: "approve" }, async (_bytes, _kind, challenge) => {
+    cached = await verifySigningChallenge(challenge, "Sam", () => environment);
+    return cached;
+  });
+  if (cached?.status !== "verified") throw new Error("Expected a verified ceremony");
+  const result = cached;
+  const before = await engine.exportRecords();
+  await expect(engine.respond(request.id, { kind: "approve" }, async () => result)).rejects.toThrow(
+    /no longer pending/,
+  );
+  await session.send("Buy socks");
+  const second = engine.getState().pending?.request;
+  if (!second) throw new Error("No second question");
+  await expect(
+    engine.respond(second.id, { kind: "deny" }, async () => ({ ...result })),
+  ).rejects.toMatchObject({ name: "AuthorizationError" });
+  expect(await engine.exportRecords()).toEqual(before);
+});
+
+it("refuses a reused verified passkey challenge for the same host approval draft", async () => {
+  const host = await EngineHost.open({ now: () => NOW, commit: "test", demoMode: true });
+  try {
+    await host.setMandate(host.mandateDraft());
+    await host.tools.buyProduct("p:socks");
+    const [ask] = host.pending();
+    if (!ask) throw new Error("Expected a pending approval");
+    const draft = host.approvalDraft(ask, "approve");
+    vi.spyOn(host, "approvalDraft").mockReturnValue(draft);
+    const environment = env({ create: registration(), get: assertion() });
+    const ceremony = vi.fn<Authorize>((_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment),
+    );
+    await expect(host.signApproval(ask, "approve", ceremony)).resolves.toEqual(expect.any(String));
+    const [signedDraft] = ceremony.mock.calls;
+    const result = await ceremony.mock.results[0]?.value;
+    if (!signedDraft || result?.status !== "verified")
+      throw new Error("Expected a verified ceremony");
+    const replay = vi.fn<Authorize>(async () => result);
+    await expect(host.signApproval(ask, "approve", replay)).rejects.toMatchObject({
+      name: "AuthorizationError",
+    });
+    expect(replay).toHaveBeenCalledExactlyOnceWith(...signedDraft);
+  } finally {
+    await host.close();
+  }
+});
+
+it.each([
+  "expiry",
+  "Stop",
+])("writes no approval if the sheet closes during verification due to %s", async (cause) => {
+  let now = NOW;
+  const { engine, request } = await askForSocks(() => now);
+  const sign = vi.spyOn(crypto.subtle, "sign");
+  try {
+    const work = engine.respond(request.id, { kind: "approve" }, async (_b, _k, challenge) => {
+      if (cause === "Stop") await engine.stop();
+      else now = new Date(NOW.getTime() + 6 * 60_000);
+      sign.mockClear();
+      return { status: "verified", challenge };
+    });
+    await expect(work).rejects.toThrow();
+    expect(sign).not.toHaveBeenCalled();
+  } finally {
+    sign.mockRestore();
+  }
+  expect((await engine.exportRecords())?.records).toHaveLength(cause === "Stop" ? 3 : 2);
+  expect(
+    engine
+      .getState()
+      .chats.flatMap((chat) => chat.messages)
+      .some(({ type }) => type === "receipt"),
+  ).toBe(false);
+});
+
+it("ignores a registration response returned after the user cancels", async () => {
+  const controller = new AbortController();
+  const environment = env({
+    create: async (options) => {
+      controller.abort();
+      return registration()(options);
+    },
+  });
+  const { engine, request } = await askForSocks();
+  const previous = await engine.exportRecords();
+  await expect(
+    engine.respond(request.id, { kind: "approve" }, (_bytes, _kind, challenge) =>
+      verifySigningChallenge(challenge, "Sam", () => environment, controller.signal),
+    ),
+  ).rejects.toMatchObject({ name: "AuthorizationError" });
+  expect(environment.calls).toEqual(["create"]);
+  expect(environment.storage?.getItem(STORE_KEY)).toBeNull();
+  expect(await engine.exportRecords()).toEqual(previous);
+  expect(engine.getState().pending?.request.id).toBe(request.id);
+});
+
+it("uses the verified edited limit bytes for the mandate, representation and original denial", async () => {
+  const { engine, request } = await askForSocks();
+  const environment = env({ create: registration(), get: assertion() });
+  const issued: string[] = [];
+  await engine.respond(
+    request.id,
+    {
+      kind: "limit",
+      limit: { kind: "monthly", store: "store:stride", limit: { minor: 4300, currency: "USD" } },
+    },
+    async (bytes, _kind, challenge) => {
+      expect(challenge).toEqual(await signingChallenge(bytes));
+      issued.push(...JSON.parse(new TextDecoder().decode(bytes)));
+      bytes.fill(0);
+      return verifySigningChallenge(challenge, "Sam", () => environment);
+    },
+  );
+  const records = (await engine.exportRecords())?.records.slice(-3);
+  expect(records?.map((jws) => jws.split(".")[1])).toEqual(issued);
+  expect(engine.getState().rules).toMatchObject([{ limit: { minor: 4300 } }]);
 });
