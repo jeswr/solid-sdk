@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Fable 5.2
 import { type Grant, ownerPolicy, type Subject, writeWac } from "@jeswr/pod-access";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -528,6 +529,227 @@ describe("Calendar creation privacy", () => {
       ),
     ).rejects.toBeInstanceOf(CalendarUnconfirmedError);
     expect((await io.loadCalendar(url))?.data.title).toBe("Edited");
+    // Both deletes were conditional on the ETags this call obtained. (The demo pod keeps a
+    // container's ETag across a repeated PUT, so the folder itself is not a changed resource.)
+    expect(recorded.log.map((entry) => entry.url)).toEqual([`${root}calendar/changing/`, url]);
+    expect(recorded.log.every((entry) => /^"/.test(entry.ifMatch ?? ""))).toBe(true);
+  });
+  it("keeps a calendar that could not be confirmed or removed out of the calendar list", async () => {
+    const { account, io } = await setup();
+    const url = `${root}calendar/held.ttl`;
+    const failing = altered(account, (_url, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+    );
+    await expect(
+      createCalendar(
+        {
+          ...failing,
+          privateDestination: { verify: async () => true, confirm: async () => false },
+        },
+        "Held",
+        PALETTE[0] as string,
+      ),
+    ).rejects.toBeInstanceOf(CalendarUnconfirmedError);
+    // It is in the pod, and discovery would list every calendar/*.ttl.
+    expect((await io.loadCalendar(url))?.data.title).toBe("Held");
+    const found = await discoverCalendars({ ...account });
+    expect(found.calendars.map((calendar) => calendar.url)).not.toContain(url);
+    expect(found.warnings).toEqual([
+      {
+        calendarUrl: url,
+        title: "A calendar that could not be confirmed private is not shown",
+        error: expect.any(CalendarUnconfirmedError),
+      },
+    ]);
+    // Another pod account's list is its own.
+    const other = await discoverCalendars({ ...account, webId: `${root}other#me` }).catch(
+      () => undefined,
+    );
+    expect(other?.warnings ?? []).toEqual([]);
+  });
+  it.each([
+    ['W/"weak"', "a weak validator"],
+    ["*", "a wildcard"],
+  ])("never sends %s as If-Match when cleaning up (%s)", async (validator) => {
+    const { account, io } = await setup();
+    const url = `${root}calendar/validator.ttl`;
+    const recorded = deletes({
+      ...account,
+      fetch: async (input, init) => {
+        const response = await account.fetch(input, init);
+        if (String(input) !== url || init?.method !== "PUT") return response;
+        const headers = new Headers(response.headers);
+        headers.set("etag", validator);
+        return new Response(null, { status: response.status, headers });
+      },
+    });
+    await expect(
+      createCalendar(
+        {
+          ...recorded.account,
+          privateDestination: { verify: async () => true, confirm: async () => false },
+        },
+        "Validator",
+        PALETTE[0] as string,
+      ),
+    ).rejects.toBeInstanceOf(CalendarUnconfirmedError);
+    expect(recorded.log).toEqual([]);
+    expect((await io.loadCalendar(url))?.data.title).toBe("Validator");
+  });
+  it("takes back an exclusive calendar whose later steps fail, since its slug is never retried", async () => {
+    const { account } = await setup();
+    const checks = { verify: async () => true, confirm: async () => true };
+    // The events folder cannot be created.
+    const noFolder = deletes(
+      altered(account, (url, init) =>
+        /family-[^/]+\/$/.test(url) && init?.method === "PUT"
+          ? new Response(null, { status: 500 })
+          : undefined,
+      ),
+    );
+    await expect(
+      createCalendar({ ...noFolder.account, privateDestination: checks }, "Family", "#111111", {
+        exclusive: true,
+      }),
+    ).rejects.toThrow("500");
+    expect(noFolder.log.map((entry) => entry.url)).toEqual([
+      expect.stringMatching(/calendar\/family-[0-9a-f-]{36}\.ttl$/),
+    ]);
+    expect(noFolder.log[0]?.ifMatch).toMatch(/^"/);
+    // Registration fails after the folder was made: both go.
+    const io = calendarIO(account.fetch, root);
+    const noRegistration = deletes(
+      altered(account, (url, init) =>
+        url.includes("privateTypeIndex") && init?.method === "PUT"
+          ? new Response(null, { status: 503 })
+          : undefined,
+      ),
+    );
+    await expect(
+      createCalendar(
+        { ...noRegistration.account, privateDestination: checks },
+        "Family",
+        "#111111",
+        { exclusive: true },
+      ),
+    ).rejects.toThrow();
+    expect(noRegistration.log.map((entry) => entry.url)).toEqual([
+      expect.stringMatching(/calendar\/family-[0-9a-f-]{36}\/$/),
+      expect.stringMatching(/calendar\/family-[0-9a-f-]{36}\.ttl$/),
+    ]);
+    expect(
+      (await io.listResources(`${root}calendar/`)).filter((url) => url.includes("family-")),
+    ).toEqual([]);
+  });
+  it("on resume, still removes the events folder an earlier call of the same attempt created", async () => {
+    const { account } = await setup();
+    let failRegistration = true;
+    let refuse = false;
+    const shared = deletes(
+      altered(account, (url, init) =>
+        failRegistration &&
+        url.includes("privateTypeIndex") &&
+        init?.method &&
+        init.method !== "GET"
+          ? new Response(null, { status: 503 })
+          : undefined,
+      ),
+    );
+    // One account object, as the app holds one per session: the attempt is resumed.
+    const session: CalendarAccount = {
+      ...shared.account,
+      privateDestination: {
+        verify: async (url) => !(refuse && url.endsWith("/events.ttl")),
+        confirm: async () => true,
+      },
+    };
+    await expect(createCalendar(session, "Resumed", "#111111")).rejects.toThrow();
+    expect(shared.log).toEqual([]);
+    expect((await account.fetch(`${root}calendar/resumed/`, { method: "HEAD" })).status).toBe(200);
+    failRegistration = false;
+    refuse = true;
+    await expect(createCalendar(session, "Resumed", "#111111")).rejects.toBeInstanceOf(
+      CalendarPrivacyError,
+    );
+    expect(shared.log.map((entry) => entry.url)).toEqual([
+      `${root}calendar/resumed/`,
+      `${root}calendar/resumed.ttl`,
+    ]);
+    expect((await account.fetch(`${root}calendar/resumed/`, { method: "HEAD" })).status).toBe(404);
+  });
+  /** Fails the Type Index write `registerCalendar` makes (once the index itself is set up). */
+  const failRegistration = (account: CalendarAccount) =>
+    altered(account, (url, init) =>
+      url.includes("privateTypeIndex") && init?.method === "PUT"
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
+  it("removes an exclusive calendar when its registration fails, and keeps a plain one to resume", async () => {
+    const { account, io } = await setup();
+    const checks = { verify: async () => true, confirm: async () => true };
+    // The first creation sets up the Type Index; afterwards only registration writes to it.
+    await createCalendar({ ...account, privateDestination: checks }, "Warm up", "#111111");
+    const exclusive = deletes(failRegistration(account));
+    await expect(
+      createCalendar({ ...exclusive.account, privateDestination: checks }, "Family", "#111111", {
+        exclusive: true,
+      }),
+    ).rejects.toThrow();
+    expect(exclusive.log).toHaveLength(2);
+    expect(
+      (await io.listResources(`${root}calendar/`)).filter((url) => url.includes("family-")),
+    ).toEqual([]);
+    const plain = deletes(failRegistration(account));
+    await expect(
+      createCalendar({ ...plain.account, privateDestination: checks }, "Plain", "#111111"),
+    ).rejects.toThrow();
+    expect(plain.log).toEqual([]);
+    expect((await io.loadCalendar(`${root}calendar/plain.ttl`))?.data.title).toBe("Plain");
+  });
+  it("creates a calendar whose write returned no ETag once it is confirmed private", async () => {
+    const { account, io } = await setup();
+    const url = `${root}calendar/unversioned.ttl`;
+    const confirm = vi.fn(async () => true);
+    await createCalendar(
+      {
+        ...account,
+        fetch: async (input, init) => {
+          const response = await account.fetch(input, init);
+          if (String(input) === url && init?.method === "PUT") response.headers.delete("etag");
+          return response;
+        },
+        privateDestination: { verify: async () => true, confirm },
+      },
+      "Unversioned",
+      PALETTE[0] as string,
+    );
+    expect(confirm).toHaveBeenCalledWith(url, {});
+    expect((await io.loadCalendar(url))?.data.title).toBe("Unversioned");
+  });
+  it("runs the checks for each of two identical calls made at once", async () => {
+    const { account, io } = await setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const verify = vi.fn(async () => true);
+    const confirm = vi.fn(async () => {
+      await gate;
+      return false;
+    });
+    const session: CalendarAccount = { ...account, privateDestination: { verify, confirm } };
+    const first = createCalendar(session, "Twice", "#111111");
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    // The first call is still confirming: the second must not skip verification and register.
+    const second = createCalendar(session, "Twice", "#111111");
+    await expect(second).rejects.toThrow("412");
+    expect(verify).toHaveBeenCalledTimes(2);
+    release();
+    await expect(first).rejects.toBeInstanceOf(CalendarPrivacyError);
+    await expect(io.loadCalendar(`${root}calendar/twice.ttl`)).rejects.toThrow();
+    expect((await discoverCalendars({ ...account })).calendars.map((c) => c.title)).not.toContain(
+      "Twice",
+    );
   });
   it("reports a calendar that could not be confirmed private and could not be removed", async () => {
     const { account, io } = await setup();

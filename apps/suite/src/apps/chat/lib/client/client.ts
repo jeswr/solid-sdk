@@ -63,6 +63,7 @@ import {
 import { aggregateReactions, type ReactionSummary } from "../timeline";
 import {
   deliverInvitations,
+  deliveryFetch,
   INBOX_SCAN_LIMIT,
   type InvitationDelivery,
   type InvitationRoomCache,
@@ -687,7 +688,9 @@ export class ChatClient {
     return {
       ...room,
       invitations: await deliverInvitations(
-        this.sessionFetch,
+        // Other people's profiles are read without credentials; only the inbox POST is sent
+        // through the session transport.
+        deliveryFetch(this.sessionFetch, this.publicFetch),
         this.webId,
         room,
         this.resolvedNames.get(this.webId) ?? this.webId,
