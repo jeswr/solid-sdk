@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -6,6 +8,10 @@ export const jointPaths = new Set([
   "cohort-count/main",
   "cohort-count/branch-1",
   "cohort-count/branch-2",
+  "mortgage-deposit/main",
+  "mortgage-deposit/wrong-subject",
+  "mortgage-deposit/missing-completeness",
+  "mortgage-deposit-missing-attestation/main",
   "platform-income/main",
   "salary-benchmark/main",
   "salary-benchmark/branch-1",
@@ -29,4 +35,15 @@ export function recordedJoint(root, previous, scenario, path) {
   if (traceHash(readFileSync(join(root, "traces", row.trace))) !== row.traceSha256)
     throw new Error(`Recorded joint trace SHA-256 mismatch: ${scenario}/${path}`);
   return structuredClone(row);
+}
+
+export function shouldRecordJoint({
+  record,
+  rerecord,
+  selected,
+  scenario,
+  hasTrace,
+  hasRecording,
+}) {
+  return record && selected === scenario && hasTrace && (rerecord === true || !hasRecording);
 }

@@ -11,6 +11,9 @@ import { Store } from 'n3';
 import type { z } from 'zod';
 
 // @public
+export const AUDITED_READ_HINTS: ToolHints;
+
+// @public
 export interface CliConfig {
     account?: string;
     // (undocumented)
@@ -105,6 +108,10 @@ export type PodEntry = Pick<PodChild, "url" | "isContainer"> & Partial<Omit<PodC
 // @public
 export interface PodHeadResult {
     acl?: string;
+    acr?: string[];
+    auxiliaryResources?: readonly string[];
+    describedby?: string[];
+    exists?: boolean;
 }
 
 // @public
@@ -146,6 +153,7 @@ export type PodSource = SolidMcpConfig | PodPort;
 // @public
 export interface PodTool {
     aliases: readonly string[];
+    annotations: ToolHints;
     description: string;
     handler(input: unknown): Promise<CallToolResult>;
     inputSchema: z.ZodObject;
@@ -155,11 +163,15 @@ export interface PodTool {
 }
 
 // @public
+export const READ_HINTS: ToolHints;
+
+// @public
 export function readRdf(source: PodSource, url: string): Promise<ReadRdfResult>;
 
 // @public
 export interface ReadRdfResult {
     dataset: Store;
+    etag?: string;
     turtle: string;
 }
 
@@ -252,7 +264,18 @@ export type SolidMcpServerConfig = ((SolidMcpConfig & {
 };
 
 // @public
-export function writeResource(source: PodSource, url: string, content: string, contentType: string): Promise<{
+export type ToolHints = {
+    readOnlyHint: true;
+    openWorldHint: boolean;
+} | {
+    readOnlyHint: false;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+};
+
+// @public
+export function writeResource(source: PodSource, url: string, content: string, contentType: string, ifMatch?: string): Promise<{
     url: string;
     etag?: string;
 }>;

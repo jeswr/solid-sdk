@@ -109,8 +109,8 @@
       "locations": [
         {
           "file": "apps/issues/src/lib/session-context.tsx",
-          "startLine": 123,
-          "endLine": 157,
+          "startLine": 124,
+          "endLine": 158,
           "tokens": 120
         },
         {
@@ -549,23 +549,6 @@
         }
       ]
     },
-    "0bd8c447bf378f183bb936e37ac3440d6740ed495356ed9bd45314e4b4872d6e": {
-      "tokens": 120,
-      "locations": [
-        {
-          "file": "apps/access-manager/src/lib/records.ts",
-          "startLine": 153,
-          "endLine": 174,
-          "tokens": 120
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 112,
-          "endLine": 130,
-          "tokens": 120
-        }
-      ]
-    },
     "0c05e649c46612a2ec42981076caf8c438c5f48a3a501ffaf5672f6e2d8301a1": {
       "tokens": 185,
       "locations": [
@@ -764,19 +747,19 @@
       ]
     },
     "130916df91d1a558f41968fa2281d16a5cb2d9adf45a0ad3217784c03f11ee9c": {
-      "tokens": 120,
+      "tokens": 126,
       "locations": [
         {
           "file": "apps/suite/src/apps/photos/lib/model/album.ts",
           "startLine": 29,
-          "endLine": 43,
-          "tokens": 120
+          "endLine": 45,
+          "tokens": 126
         },
         {
           "file": "packages/pod-connectors/src/core/vocab.ts",
           "startLine": 62,
-          "endLine": 77,
-          "tokens": 120
+          "endLine": 80,
+          "tokens": 126
         }
       ]
     },
@@ -1157,8 +1140,8 @@
         },
         {
           "file": "apps/issues/src/lib/session-context.tsx",
-          "startLine": 131,
-          "endLine": 166,
+          "startLine": 132,
+          "endLine": 167,
           "tokens": 127
         },
         {
@@ -1303,8 +1286,8 @@
         },
         {
           "file": "apps/suite/src/apps/money/components/money-app.tsx",
-          "startLine": 102,
-          "endLine": 127,
+          "startLine": 104,
+          "endLine": 129,
           "tokens": 132
         }
       ]
@@ -2337,29 +2320,6 @@
         }
       ]
     },
-    "3b33382f32cac8bfaa56282d856cb81acb20c931c9c4dfa2cae34a8912029dd5": {
-      "tokens": 125,
-      "locations": [
-        {
-          "file": "apps/suite/src/apps/photos/lib/model/album.ts",
-          "startLine": 29,
-          "endLine": 45,
-          "tokens": 125
-        },
-        {
-          "file": "packages/pod-connectors/src/core/vocab.ts",
-          "startLine": 62,
-          "endLine": 80,
-          "tokens": 125
-        },
-        {
-          "file": "packages/solid-chat-interop/src/chat-writer.ts",
-          "startLine": 73,
-          "endLine": 89,
-          "tokens": 125
-        }
-      ]
-    },
     "3ba9569e43bf62e055e3f7b558bb971815763240f8a4fa8e06be592c3e378acc": {
       "tokens": 127,
       "locations": [
@@ -2407,7 +2367,7 @@
       ]
     },
     "42e388525fb69f02719b53d923d51c06c0d34e86b85407b722660f71788a8b7a": {
-      "tokens": 454,
+      "tokens": 224,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
@@ -2470,12 +2430,6 @@
           "tokens": 178
         },
         {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 115,
-          "endLine": 173,
-          "tokens": 454
-        },
-        {
           "file": "packages/pod-connectors/src/core/file-vocab-map.ts",
           "startLine": 18,
           "endLine": 34,
@@ -2523,8 +2477,8 @@
         },
         {
           "file": "packages/pod-connectors/src/google-drive/vocab.ts",
-          "startLine": 17,
-          "endLine": 37,
+          "startLine": 18,
+          "endLine": 38,
           "tokens": 123
         }
       ]
@@ -2620,14 +2574,14 @@
       "locations": [
         {
           "file": "apps/coeliac/src/lib/pod/type-index.ts",
-          "startLine": 40,
-          "endLine": 54,
+          "startLine": 42,
+          "endLine": 56,
           "tokens": 122
         },
         {
           "file": "packages/pod-connectors/src/google-drive/vocab.ts",
-          "startLine": 16,
-          "endLine": 34,
+          "startLine": 17,
+          "endLine": 35,
           "tokens": 122
         }
       ]
@@ -2676,23 +2630,6 @@
           "startLine": 251,
           "endLine": 296,
           "tokens": 120
-        }
-      ]
-    },
-    "47636ce0e6ab87ad4f49cf03ae793768892a3fa7f213d5932ac59b6e7ff759b0": {
-      "tokens": 207,
-      "locations": [
-        {
-          "file": "apps/suite/src/apps/chat/components/chat-app.tsx",
-          "startLine": 249,
-          "endLine": 294,
-          "tokens": 207
-        },
-        {
-          "file": "apps/suite/src/apps/mail/components/mail-app.tsx",
-          "startLine": 23,
-          "endLine": 68,
-          "tokens": 207
         }
       ]
     },
@@ -2878,8 +2815,8 @@
         },
         {
           "file": "packages/pod-connectors/src/google-drive/vocab.ts",
-          "startLine": 35,
-          "endLine": 56,
+          "startLine": 36,
+          "endLine": 57,
           "tokens": 122
         }
       ]
@@ -3004,8 +2941,8 @@
         },
         {
           "file": "apps/issues/src/lib/session-context.tsx",
-          "startLine": 134,
-          "endLine": 182,
+          "startLine": 135,
+          "endLine": 183,
           "tokens": 121
         },
         {
@@ -3808,8 +3745,8 @@
       "locations": [
         {
           "file": "apps/issues/src/lib/session-context.tsx",
-          "startLine": 124,
-          "endLine": 158,
+          "startLine": 125,
+          "endLine": 159,
           "tokens": 120
         },
         {
@@ -4249,19 +4186,19 @@
       ]
     },
     "70266d47d03bc5c3cad33246de27ca8d7054df938901195037f960b90eb0cd47": {
-      "tokens": 120,
+      "tokens": 131,
       "locations": [
         {
           "file": "apps/suite/src/apps/contacts/lib/model/discovery.ts",
           "startLine": 33,
-          "endLine": 53,
-          "tokens": 120
+          "endLine": 56,
+          "tokens": 131
         },
         {
           "file": "packages/pod-connectors/src/google-drive/vocab.ts",
-          "startLine": 37,
-          "endLine": 57,
-          "tokens": 120
+          "startLine": 38,
+          "endLine": 67,
+          "tokens": 131
         }
       ]
     },
@@ -4898,7 +4835,7 @@
       ]
     },
     "7b40b0a705e89c81e006d4b47e2209f1a72348d797aa34c18e7aaae2514bce05": {
-      "tokens": 398,
+      "tokens": 168,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
@@ -4947,12 +4884,6 @@
           "startLine": 144,
           "endLine": 170,
           "tokens": 168
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 116,
-          "endLine": 169,
-          "tokens": 398
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",
@@ -5497,8 +5428,8 @@
         },
         {
           "file": "packages/pod-connectors/src/google-drive/vocab.ts",
-          "startLine": 27,
-          "endLine": 55,
+          "startLine": 28,
+          "endLine": 56,
           "tokens": 147
         }
       ]
@@ -6029,85 +5960,79 @@
       ]
     },
     "93fa6c707b6be7fa9945c9c5afd89ed8d1856c52fd797f87674e60943d7593ce": {
-      "tokens": 443,
+      "tokens": 217,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
           "startLine": 98,
-          "endLine": 115,
-          "tokens": 121
+          "endLine": 116,
+          "tokens": 125
         },
         {
           "file": "apps/access-manager/src/lib/records.ts",
           "startLine": 158,
-          "endLine": 189,
-          "tokens": 213
+          "endLine": 190,
+          "tokens": 217
         },
         {
           "file": "apps/pod-chat/src/message.ts",
           "startLine": 85,
-          "endLine": 100,
-          "tokens": 121
+          "endLine": 101,
+          "tokens": 125
         },
         {
           "file": "apps/pod-chat/src/message.ts",
           "startLine": 109,
-          "endLine": 132,
-          "tokens": 167
+          "endLine": 133,
+          "tokens": 171
         },
         {
           "file": "apps/pod-health/src/model.ts",
           "startLine": 153,
-          "endLine": 172,
-          "tokens": 121
+          "endLine": 173,
+          "tokens": 125
         },
         {
           "file": "apps/pod-mail/src/model/message.ts",
           "startLine": 40,
-          "endLine": 59,
-          "tokens": 121
+          "endLine": 60,
+          "tokens": 125
         },
         {
           "file": "apps/pod-money/src/model.ts",
           "startLine": 207,
-          "endLine": 226,
-          "tokens": 121
+          "endLine": 227,
+          "tokens": 125
         },
         {
           "file": "apps/pod-money/src/typeIndex.ts",
           "startLine": 37,
-          "endLine": 56,
-          "tokens": 121
+          "endLine": 57,
+          "tokens": 125
         },
         {
           "file": "apps/suite/src/apps/mail/lib/model/message.ts",
           "startLine": 42,
-          "endLine": 69,
-          "tokens": 167
+          "endLine": 70,
+          "tokens": 171
         },
         {
           "file": "apps/suite/src/apps/mail/lib/model/message.ts",
           "startLine": 144,
-          "endLine": 168,
-          "tokens": 167
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 116,
-          "endLine": 173,
-          "tokens": 443
+          "endLine": 169,
+          "tokens": 171
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",
           "startLine": 34,
-          "endLine": 56,
-          "tokens": 167
+          "endLine": 57,
+          "tokens": 171
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",
           "startLine": 87,
-          "endLine": 109,
-          "tokens": 167
+          "endLine": 110,
+          "tokens": 171
         }
       ]
     },
@@ -6403,8 +6328,8 @@
       "locations": [
         {
           "file": "apps/issues/src/lib/session-context.tsx",
-          "startLine": 120,
-          "endLine": 157,
+          "startLine": 121,
+          "endLine": 158,
           "tokens": 127
         },
         {
@@ -7770,14 +7695,14 @@
       "locations": [
         {
           "file": "apps/suite/src/apps/docs/components/document-list.tsx",
-          "startLine": 227,
-          "endLine": 249,
+          "startLine": 229,
+          "endLine": 251,
           "tokens": 121
         },
         {
           "file": "apps/suite/src/apps/sheets/components/sheets-list.tsx",
-          "startLine": 115,
-          "endLine": 137,
+          "startLine": 117,
+          "endLine": 139,
           "tokens": 121
         }
       ]
@@ -8473,24 +8398,24 @@
       ]
     },
     "ce287b8debef1eb49870ec334a714be468ffd2d496117d0bb6af94087658957d": {
-      "tokens": 176,
+      "tokens": 122,
       "locations": [
         {
           "file": "apps/suite/src/apps/money/components/money-app.tsx",
-          "startLine": 112,
-          "endLine": 146,
-          "tokens": 176
+          "startLine": 114,
+          "endLine": 137,
+          "tokens": 122
         },
         {
           "file": "apps/suite/src/apps/music/components/music-app.tsx",
-          "startLine": 136,
-          "endLine": 170,
-          "tokens": 176
+          "startLine": 141,
+          "endLine": 164,
+          "tokens": 122
         }
       ]
     },
     "cf76bee2f2502668d8a8516bcb8a51326feb0dd4697a2752bebb4003dec87851": {
-      "tokens": 399,
+      "tokens": 169,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
@@ -8521,12 +8446,6 @@
           "startLine": 147,
           "endLine": 167,
           "tokens": 123
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 119,
-          "endLine": 172,
-          "tokens": 399
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",
@@ -8820,7 +8739,7 @@
       ]
     },
     "d68947880ee1128ddb8789aa0fb56a23d32d6f48f7d92c62feb19f0f80ce3c07": {
-      "tokens": 399,
+      "tokens": 169,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
@@ -8851,12 +8770,6 @@
           "startLine": 146,
           "endLine": 164,
           "tokens": 123
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 118,
-          "endLine": 169,
-          "tokens": 399
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",
@@ -9022,89 +8935,6 @@
         }
       ]
     },
-    "de23d8332354578c07f899870ca0be99893e67984196deb8f775d8e8ea806b8b": {
-      "tokens": 399,
-      "locations": [
-        {
-          "file": "apps/access-manager/src/lib/records.ts",
-          "startLine": 98,
-          "endLine": 116,
-          "tokens": 123
-        },
-        {
-          "file": "apps/access-manager/src/lib/records.ts",
-          "startLine": 158,
-          "endLine": 190,
-          "tokens": 215
-        },
-        {
-          "file": "apps/pod-chat/src/message.ts",
-          "startLine": 85,
-          "endLine": 101,
-          "tokens": 123
-        },
-        {
-          "file": "apps/pod-chat/src/message.ts",
-          "startLine": 109,
-          "endLine": 133,
-          "tokens": 169
-        },
-        {
-          "file": "apps/pod-health/src/model.ts",
-          "startLine": 153,
-          "endLine": 173,
-          "tokens": 123
-        },
-        {
-          "file": "apps/pod-mail/src/model/message.ts",
-          "startLine": 40,
-          "endLine": 60,
-          "tokens": 123
-        },
-        {
-          "file": "apps/pod-money/src/model.ts",
-          "startLine": 207,
-          "endLine": 227,
-          "tokens": 123
-        },
-        {
-          "file": "apps/pod-money/src/typeIndex.ts",
-          "startLine": 37,
-          "endLine": 57,
-          "tokens": 123
-        },
-        {
-          "file": "apps/suite/src/apps/mail/lib/model/message.ts",
-          "startLine": 42,
-          "endLine": 70,
-          "tokens": 169
-        },
-        {
-          "file": "apps/suite/src/apps/mail/lib/model/message.ts",
-          "startLine": 144,
-          "endLine": 169,
-          "tokens": 169
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 116,
-          "endLine": 168,
-          "tokens": 399
-        },
-        {
-          "file": "packages/pod-connectors/src/mail/vocab.ts",
-          "startLine": 34,
-          "endLine": 57,
-          "tokens": 169
-        },
-        {
-          "file": "packages/pod-connectors/src/mail/vocab.ts",
-          "startLine": 87,
-          "endLine": 110,
-          "tokens": 169
-        }
-      ]
-    },
     "de44f29720c032e4126653f210291699708d5f196a1a97065f864d46c509016a": {
       "tokens": 120,
       "locations": [
@@ -9156,8 +8986,8 @@
         },
         {
           "file": "apps/issues/src/lib/session-context.tsx",
-          "startLine": 131,
-          "endLine": 171,
+          "startLine": 132,
+          "endLine": 172,
           "tokens": 145
         },
         {
@@ -9874,7 +9704,7 @@
       ]
     },
     "f134ff5c7df8152a057f5a0195ed732ee8f9a51aba720fdf13e3dfaeeed09cb4": {
-      "tokens": 409,
+      "tokens": 179,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
@@ -9899,12 +9729,6 @@
           "startLine": 146,
           "endLine": 165,
           "tokens": 133
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 118,
-          "endLine": 170,
-          "tokens": 409
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",
@@ -10426,7 +10250,7 @@
       ]
     },
     "fae3b4aec3c7b9ba68dec1f446eef7ed8c5964c31958ba42c0f59565701641d3": {
-      "tokens": 443,
+      "tokens": 213,
       "locations": [
         {
           "file": "apps/access-manager/src/lib/records.ts",
@@ -10481,12 +10305,6 @@
           "startLine": 139,
           "endLine": 167,
           "tokens": 167
-        },
-        {
-          "file": "apps/suite/src/apps/money/lib/model/rdf.ts",
-          "startLine": 113,
-          "endLine": 172,
-          "tokens": 443
         },
         {
           "file": "packages/pod-connectors/src/mail/vocab.ts",

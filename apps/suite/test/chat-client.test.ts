@@ -9,6 +9,7 @@ import {
   ChatNode,
   leaveRoom,
   loadChat,
+  memberContainer,
   NS,
   react,
   readDate,
@@ -40,7 +41,10 @@ afterEach(() => {
 it("creates, joins, lists and leaves rooms without touching their contents", async () => {
   expect(await client.joinedRooms()).toEqual([]);
   await client.leave(`${ROOT}chat/rooms/absent/`);
-  const room = await client.createRoom({ name: "Café & books", members: [BOB] });
+  const { invitations: _invitations, ...room } = await client.createRoom({
+    name: "Café & books",
+    members: [BOB],
+  });
   expect(room).toMatchObject({
     name: "Café & books",
     url: `${ROOT}chat/rooms/cafe-books/`,
@@ -72,7 +76,7 @@ it("uses stable IDs, UTC day shards, PATCH append, latest edits, task due dates 
   const fetch = vi.fn(pod.fetch);
   client = new ChatClient(fetch, ROOT, ME);
   const first = await client.send(room.url, "First", { id: "one", at: NOW });
-  expect(first.id).toBe(`${room.url}2026/11/01.ttl#one`);
+  expect(first.id).toBe(`${await memberContainer(room.url, ME)}2026/11/01.ttl#one`);
   const second = await client.send(room.url, "Second", {
     id: "two",
     at: new Date("2026-11-01T23:59:59Z"),
@@ -255,7 +259,7 @@ it("deduplicates direct rooms regardless of member order and respects broken row
   const dm = await client.createDirect(BOB);
   expect(dm.url).toMatch(/\/dm-[a-f\d]{16}\/$/);
   expect(dm).toMatchObject({ name: "", isDirect: true, members: [ME, BOB] });
-  expect(await client.createDirect(BOB)).toEqual(dm);
+  expect(await client.createDirect(BOB)).toEqual({ ...dm, invitations: [] });
   expect((await client.joinedRooms()).length).toBe(3);
   await expect(client.createDirect(ME)).rejects.toMatchObject({ code: "invalid-input" });
   const reserved = await client.createRoom({ name: "dm-0123456789abcdef", members: [BOB] });
@@ -286,7 +290,7 @@ it("resolves slug collisions, folds to ASCII, caps the slug and propagates nonco
   });
 });
 it("counts the live newest page, excludes tombstones, and advances read markers monotonically", async () => {
-  const room = await client.createRoom({ name: "Unread", members: [] });
+  const room = await client.createRoom({ name: "Unread", members: [BOB] });
   await client.send(room.url, "My own message");
   expect(await client.unreadCounts([room])).toEqual({ [room.url]: 0 });
   const other = new ChatClient(pod.fetch, ROOT, BOB);
@@ -359,10 +363,11 @@ it("encodes share links and caches parsed profile names, including vcard and hos
 });
 it("lists only safe room files for Drive without fetching link previews", async () => {
   const room = await client.createRoom({ name: "Files", members: [] });
-  await pod.fetch(`${room.url}picture.png`, { method: "PUT", body: "image" });
+  const container = await memberContainer(room.url, ME);
+  await pod.fetch(`${container}picture.png`, { method: "PUT", body: "image" });
   await pod.fetch(`${room.url}subdir/`, { method: "PUT" });
   await pod.fetch(`${room.url}data.ttl`, { method: "PUT" });
-  expect(await client.files(room.url)).toEqual([`${room.url}picture.png`]);
+  expect(await client.files(room.url)).toEqual([`${container}picture.png`]);
   const malicious = new Store();
   const members = new ChatNode(room.url, malicious, DataFactory).refs(`${NS.LDP}contains`);
   for (const url of [
@@ -379,8 +384,9 @@ it("lists only safe room files for Drive without fetching link previews", async 
     await loadRoomFiles(
       async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
       room.url,
+      { reader: ME },
     ),
-  ).toEqual([`${room.url}good.png`]);
+  ).toEqual({ files: [`${room.url}good.png`], dropped: 0 });
 });
 it("allows the empty DM name while preserving invalid-name and leave validation", async () => {
   const room = `${ROOT}chat/rooms/dm/`;
@@ -469,7 +475,8 @@ it("concurrent clients converge on one deterministic DM, even before the winning
   vi.useRealTimers();
   const second = new ChatClient(pod.fetch, ROOT, ME);
   const [a, b] = await Promise.all([client.createDirect(BOB), second.createDirect(BOB)]);
-  expect(a).toEqual(b);
+  expect({ ...a, invitations: [] }).toEqual({ ...b, invitations: [] });
+  expect([a, b].filter((room) => room.invitations.length)).toHaveLength(1);
   expect(pod.snapshot().containers.filter(([url]) => /\/dm-[a-f\d]+\/$/.test(url))).toHaveLength(1);
   expect((await client.joinedRooms()).map((room) => room.url)).toEqual([a.url]);
 });

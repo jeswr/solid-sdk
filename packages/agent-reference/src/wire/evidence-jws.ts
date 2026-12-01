@@ -1,8 +1,13 @@
 // AUTHORED-BY Codex GPT-6
 /** Decode only at the wire boundary. Projection is NOT signature verification. */
+
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
 import type { JsonObject } from "../core/types.js";
+import { Buffer } from "../platform/index.js";
 import { assertUniqueKeys } from "./document.js";
+
+export class InvalidEvidenceJws extends TypeError {}
+
 export function inspectEvidenceJws(
   jws: string,
   format?: string,
@@ -12,19 +17,26 @@ export function inspectEvidenceJws(
       ? { ...DEFAULT_LIMITS, maxEnvelopeBytes: 2 * 1024 * 1024, maxStringLength: 1024 * 1024 }
       : DEFAULT_LIMITS;
   if (Buffer.byteLength(jws) > limits.maxEnvelopeBytes)
-    throw new TypeError("Evidence JWS too large");
+    throw new InvalidEvidenceJws("Evidence JWS too large");
   const parts = jws.split(".");
   if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part)))
-    throw new TypeError("Expected compact JWS evidence");
+    throw new InvalidEvidenceJws("Expected compact JWS evidence");
   const read = (part: string): JsonObject => {
     const bytes = Buffer.from(part, "base64url");
     if (bytes.toString("base64url") !== part)
-      throw new TypeError("Noncanonical base64url evidence");
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      throw new InvalidEvidenceJws("Noncanonical base64url evidence");
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text: string;
+    try {
+      text = decoder.decode(bytes);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      throw new InvalidEvidenceJws(error.message, { cause: error });
+    }
     assertUniqueKeys(text);
     const value = parseBoundedJson(text, limits);
     if (!value || typeof value !== "object" || Array.isArray(value))
-      throw new TypeError("Expected JWS object");
+      throw new InvalidEvidenceJws("Expected JWS object");
     return value as JsonObject;
   };
   return { header: read(parts[0]!), payload: read(parts[1]!) };

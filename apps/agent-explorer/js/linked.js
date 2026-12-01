@@ -1,5 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 ((root) => {
+  const maxJsonDepth = 100;
   const contextFiles = new Map([
     ["https://w3id.org/jeswr/awp/context/v1", ["v1.jsonld", "Message context"]],
     ["https://w3id.org/jeswr/awp/context/store/v1", ["store-v1.jsonld", "Store context"]],
@@ -83,6 +87,14 @@
     }
   }
 
+  function validateInline(trace) {
+    try {
+      checkKeys(trace, trace.linked === undefined ? {} : validateTable(trace.linked));
+    } catch {
+      throw new Error("This trace has an invalid inline RDF table.");
+    }
+  }
+
   const tableLoads = new Map();
   async function load(trace, traceUrl) {
     if (trace.linkedTable === undefined) return;
@@ -112,16 +124,45 @@
     }
   }
 
+  function tooDeep(value, depth = 1) {
+    if (value === null || typeof value !== "object") return false;
+    return depth > maxJsonDepth || Object.values(value).some((child) => tooDeep(child, depth + 1));
+  }
+
+  function textTooDeep(text) {
+    let depth = 0;
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (quoted) {
+        if (char === "\\") i++;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') {
+        quoted = true;
+      } else if (char === "{" || char === "[") {
+        depth++;
+        if (depth > maxJsonDepth) return true;
+      } else if (char === "}" || char === "]") {
+        depth--;
+      }
+    }
+    return false;
+  }
+
   function jsonDocument(value, fallback, expanded) {
     if (value == null) return {};
     let doc = value;
     if (typeof value === "string") {
+      if (textTooDeep(value)) return { tooDeep: true };
       try {
         doc = JSON.parse(value);
       } catch {
         return { json: value };
       }
+    } else if (tooDeep(doc)) {
+      return { tooDeep: true };
     }
+    if (expanded && tooDeep(fallback, 2)) return { tooDeep: true };
     if (typeof doc !== "object" || !doc || Array.isArray(doc))
       return { json: JSON.stringify(doc, null, 2) };
     const { "@context": context = fallback, ...fields } = doc;
@@ -152,7 +193,7 @@
   }
 
   function panes(input, id, expanded) {
-    const { json, context } = jsonDocument(input.jsonld, input.context, expanded);
+    const { json, context, tooDeep } = jsonDocument(input.jsonld, input.context, expanded);
     const text = input.text ?? input.turtle;
     const label = input.textName === "TriG" ? "TriG" : "Turtle";
     const jsonId = id + "-jsonld";
@@ -162,7 +203,12 @@
         <button type="button" class="linkish" data-rdf-context aria-controls="${jsonId}" aria-expanded="${expanded}">${expanded ? "Hide context" : "Show context"}</button>
         ${expanded ? contextLinks(context) : ""}</div>`;
     }
-    const jsonPane = `<div class="rdf-pane"><h4>JSON-LD</h4>${json === undefined ? '<p class="rdf-note">JSON-LD was not recorded.</p>' : code(json, "jsonld", "JSON-LD", jsonId) + note}</div>`;
+    const jsonContent = tooDeep
+      ? '<p class="rdf-note">JSON-LD is too deeply nested to display.</p>'
+      : json === undefined
+        ? '<p class="rdf-note">JSON-LD was not recorded.</p>'
+        : code(json, "jsonld", "JSON-LD", jsonId) + note;
+    const jsonPane = `<div class="rdf-pane"><h4>JSON-LD</h4>${jsonContent}</div>`;
     const rdfPane = `<div class="rdf-pane"><h4>${label}</h4>${text ? code(text, label, label) : '<p class="rdf-note">Turtle was not recorded.</p>'}</div>`;
     return `<div class="rdf-panes">${jsonPane}${rdfPane}</div>`;
   }
@@ -259,7 +305,17 @@
     dialog.addEventListener("keydown", (e) => e.stopPropagation());
   }
 
-  const api = { bind, checkKeys, entries, html, load, packet, tablePath, validateTable };
+  const api = {
+    bind,
+    checkKeys,
+    entries,
+    html,
+    load,
+    packet,
+    tablePath,
+    validateInline,
+    validateTable,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.AX.linked = api;
 })(typeof window !== "undefined" ? window : globalThis);

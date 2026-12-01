@@ -1,0 +1,252 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "40-conformance.md",
+  "requirements": [
+    {
+      "id": "CF-1",
+      "status": "met",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/gates/common.ts",
+        "src/trace/recorder.ts"
+      ],
+      "tests": ["test/traces.test.ts", "test/confinement.test.ts", "test/engine.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
+      "reasons": [],
+      "note": "The gate emits the checks and decisions at their execution points."
+    },
+    {
+      "id": "CF-2",
+      "status": "partly",
+      "code": ["src/gates/common.ts", "src/trace/recorder.ts"],
+      "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "Every published check, including each not-applicable one, carries a reason code, but layer references cite a core clause or no clause instead of the layer clause they applied."
+    },
+    {
+      "id": "CF-3",
+      "status": "met",
+      "code": [
+        "src/trace/recorder.ts",
+        "src/gates/common.ts",
+        "src/gates/outbound.ts",
+        "src/model/labels.ts"
+      ],
+      "tests": ["test/labels.test.ts", "test/settlement/payment-journeys.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The recorder and gates build explanations and principal questions from rule labels and actual action facts."
+    },
+    {
+      "id": "CF-4",
+      "status": "met",
+      "code": ["src/engine/run.ts", "src/reference/keys.ts", "src/trace/recorder.ts"],
+      "tests": [
+        "test/engine.test.ts",
+        "test/traces.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-income-answer--baseline.json",
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json",
+        "mortgage-claim--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The income and claim paths are repeatable. The randomized joint paths replay SHA-256-verified recordings. Warm conversion caches can still change RDF quad order elsewhere (sst-ans.74)."
+    },
+    {
+      "id": "CF-5",
+      "status": "partly",
+      "code": ["src/trace/types.ts", "src/engine/publication.ts", "src/engine/run.ts"],
+      "tests": ["test/seam-scenarios.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reference runner marks real scripted runs and refuses test-double publication, but the fixture-display behavior is implemented in the explorer and has no package evidence."
+    },
+    {
+      "id": "CF-6",
+      "status": "partly",
+      "code": ["src/trace/packet.ts", "src/trace/recorder.ts", "src/engine/run.ts"],
+      "tests": ["test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The trace projects public proof references and fictional scenario values, but the existing suite lacks a corpus-wide private-key and personal-data assertion."
+    },
+    {
+      "id": "CF-7",
+      "status": "met",
+      "code": ["src/engine/compare.ts", "src/engine/run.ts"],
+      "tests": [
+        "test/engine.test.ts",
+        "test/traces.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-over-ask--baseline.json",
+        "mortgage-stale-evidence--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-stopped--baseline.json",
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-deposit--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json",
+        "mortgage-claim--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The runner compares the ordered projected events against the expected outline and fails on drift."
+    },
+    {
+      "id": "CF-8",
+      "status": "partly",
+      "code": ["src/engine/run.ts", "src/engine/compare.ts", "src/engine/refused-values.ts"],
+      "tests": [
+        "test/after-refusal.test.ts",
+        "test/branch-comparison.test.ts",
+        "test/engine.test.ts",
+        "test/mortgage-suite-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-injected-fee--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "cohort-count--branch-1--baseline.json",
+        "probing-counterparty--round-limit--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-stopped--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-deposit-missing-attestation--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The runner and corpus use a fail-closed rule for keyless decisions. A minimum-group stop permits the joint protocol's suppression outcome in an invoke bound to the same session and requester. The runner also checks withheld statements for later stores. Whole-digest correlation cannot catch a stored field or a re-wrapped forward."
+    },
+    {
+      "id": "CF-9",
+      "status": "partly",
+      "code": ["src/engine/load.ts", "src/engine/run.ts", "src/engine/compare.ts"],
+      "tests": ["test/engine.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The runner can compare a declared expectation, but the repository still supports deriving committed outlines from the implementation's own traces."
+    },
+    {
+      "id": "CF-10",
+      "status": "partly",
+      "code": ["src/profile/description.ts", "src/runtime/agent.ts"],
+      "tests": ["test/conformance-claim.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The claim schema requires a versioned configuration, unique scenarios, a level from zero to three and a commit, and tests pin each field, but no committed trace carries a claim because every published description lists none."
+    },
+    {
+      "id": "CF-11",
+      "status": "partly",
+      "code": [
+        "src/profile/description.ts",
+        "src/runtime/agent.ts",
+        "src/bindings/email-footer.ts"
+      ],
+      "tests": [
+        "test/conformance-claim.test.ts",
+        "test/implementation-statement.test.ts",
+        "test/email-footer.test.ts",
+        "test/transport-bindings.test.ts"
+      ],
+      "traces": [],
+      "reasons": [],
+      "note": "Startup signs each validated claim into the implementation statement and the description, and a receiver uses a claim for named footer wording only when it parses and matches the message configuration, but no committed trace carries a claim."
+    },
+    {
+      "id": "CF-13",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader recognises settlementRef, documentRef and rawRef only in their three places and treats the same names elsewhere as data; every reference must name a key of records."
+    },
+    {
+      "id": "CF-14",
+      "status": "met",
+      "code": [
+        "src/trace/compact.ts",
+        "src/trace/records.ts",
+        "src/trace/schema.ts",
+        "src/wire/strict-json.ts"
+      ],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The reader checks every key against its record's digest, refuses missing, unused and mixed references and invalid record shapes before using any event, and readTraceText rejects duplicate member names. The linked-table schema also verifies compact records."
+    },
+    {
+      "id": "CF-15",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts", "src/trace/schema.ts"],
+      "tests": ["test/trace-compact.test.ts", "test/traces.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The readers check linked view references and the materialised size before expansion. Every committed trace round-trips byte for byte."
+    },
+    {
+      "id": "CF-16",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The writer replaces eligible values of 256 bytes or more in the three places, within the default reader budgets. It writes records in key order and keeps byte-different occurrences, separated document groups and values outside the settlement record shape inline. Node and record sizing follow the JSON representation of undefined."
+    },
+    {
+      "id": "CF-17",
+      "status": "met",
+      "code": ["src/trace/compact.ts", "src/trace/records.ts", "src/wire/strict-json.ts"],
+      "tests": ["test/trace-compact.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The text reader counts encoded values before parsing the full document. Before copying any record, the reader charges all resolved values against the byte and node budgets and checks each record's nesting at its destination."
+    },
+    {
+      "id": "CF-12",
+      "status": "partly",
+      "code": [
+        "src/profile/description.ts",
+        "src/runtime/agent.ts",
+        "src/engine/run.ts",
+        "src/engine/publication.ts"
+      ],
+      "tests": [
+        "test/conformance-claim.test.ts",
+        "test/engine.test.ts",
+        "test/configuration-matrix.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/mandate-status.test.ts",
+        "test/scenario-runs.test.ts"
+      ],
+      "traces": [
+        "mortgage-core--baseline.json",
+        "mortgage-main--baseline.json",
+        "mortgage-over-ask--baseline.json",
+        "mortgage-out-of-limit--baseline.json",
+        "mortgage-injected-fee--baseline.json",
+        "mortgage-stale-evidence--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json"
+      ],
+      "reasons": [],
+      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest supports the baseline claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is.",
+      "bead": "sst-ans.96"
+    }
+  ]
+}

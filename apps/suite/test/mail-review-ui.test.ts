@@ -12,7 +12,9 @@ import type {
 import { MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
+import { AccountsContext } from "../src/shell/session/accounts-context";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
+import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
   router: { push: vi.fn() },
@@ -140,6 +142,40 @@ beforeEach(() => {
   ];
 });
 afterEach(() => vi.restoreAllMocks());
+it("renders a message-backed row, links to its message and selects it for bulk actions", async () => {
+  const iri = `${client.root("imported")}messages/orphan.ttl#it`;
+  const message = await client.store.load(iri.split("#")[0]!, true);
+  const m = message.mailbox.createMessage(iri);
+  m.partOfThread = `${client.root("imported")}threads/missing.ttl#it`;
+  m.subjectLine = "Recovered mail";
+  m.body = "Still here";
+  m.sender = "mailto:noel@example.org";
+  await client.store.save(message);
+  const folder = await client.store.load(folders[0]!.iri.split("#")[0]!, true);
+  folder.mailbox.createFolder(folders[0]!.iri).addMessage(iri);
+  await client.store.save(folder);
+  rows = (await client.threads("imported", folders[0]!.iri)).items;
+  const view = await mount(h(ThreadList, { rows, title: "Inbox", refresh: vi.fn() }));
+  const row = view.host.querySelector(`tr[data-thread="${iri}"]`)!;
+  expect(row.textContent).toContain("Recovered mail");
+  expect(row.textContent).toContain("Still here");
+  expect(row.textContent).toContain("noel@example.org");
+  expect(row.getAttribute("data-unread")).toBe("true");
+  expect(row.querySelector("a")?.getAttribute("href")).toBe(
+    `/mail/t/${encodeRef(iri)}?back=${encodeURIComponent("/mail/inbox")}`,
+  );
+  await click(row.querySelector("input")!);
+  await click(view.host.querySelector('[aria-label="Mark read"]')!);
+  expect(mocks.actions.forRows).toHaveBeenCalledWith(rows, "read", true);
+  await view.unmount();
+  conversation = await client.thread(iri);
+  const threadView = await mount(h(ThreadView, { iri }));
+  expect(threadView.host.querySelector("h1")?.textContent).toBe("Recovered mail");
+  expect(threadView.host.querySelectorAll("article.mail-message")).toHaveLength(1);
+  expect(threadView.host.textContent).toContain("Still here");
+  expect(mocks.actions.markRead).toHaveBeenCalledWith([iri], true, iri);
+  await threadView.unmount();
+});
 async function startWizard() {
   mocks.pathname = "/mail/import";
   history.replaceState({}, "", "/mail/import");
@@ -363,12 +399,22 @@ it.each([
   expect(mocks.actions.markRead).toHaveBeenCalledOnce();
   await view.unmount();
 });
-it("uses h1 on full threads, medium dates, compact labels and a bounded body's original download", async () => {
+it.each([
+  false,
+  true,
+])("uses the frame heading level on full threads, medium dates, compact labels and a bounded body's original download (shell: %s)", async (inShell) => {
   conversation.messages[0]!.labels = [folders[0]!.iri];
   conversation.messages[0]!.truncated = true;
   conversation.messages[0]!.originalUrl = "https://mail.example/original.eml";
-  const view = await mount(h(ThreadView, { iri: conversation.iri }));
-  expect(view.host.querySelector("h1")?.textContent).toBe(conversation.subject);
+  const view = await mount(
+    h(
+      AccountsContext,
+      { value: inShell ? shellTestAccounts() : null },
+      h(ThreadView, { iri: conversation.iri }),
+    ),
+  );
+  expect(view.host.querySelector(inShell ? "h2" : "h1")?.textContent).toBe(conversation.subject);
+  if (inShell) expect(view.host.querySelector("h1")).toBeNull();
   expect(view.host.querySelector("time")?.textContent).toBe(
     new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
       conversation.messages[0]!.date,
@@ -434,6 +480,22 @@ it("uses envelope empty states with equal Button sizes and no skipped heading le
   ).toEqual(["default", "default"]);
   await view.unmount();
 });
+
+it("keeps split-view thread and empty headings below the shell page heading", async () => {
+  mocks.params.set("t", encodeRef(conversation.iri));
+  const view = await mount(
+    h(AccountsContext, { value: shellTestAccounts() }, h(FolderPage, { folderKey: "inbox" })),
+  );
+  expect(view.host.querySelector("h2")?.textContent).toBe("Inbox");
+  expect(view.host.querySelector(".mail-thread h3")?.textContent).toBe(conversation.subject);
+  mocks.params.delete("t");
+  await view.render(
+    h(AccountsContext, { value: shellTestAccounts() }, h(FolderPage, { folderKey: "inbox" })),
+  );
+  expect(view.host.querySelector(".mail-empty h3")?.textContent).toBe("Choose a conversation");
+  await view.unmount();
+});
+
 it.each([
   "demo",
   "solid",

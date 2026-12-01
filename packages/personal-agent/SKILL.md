@@ -11,6 +11,12 @@ public exports (`.`, `./reader`, `./actor`, `./outbox`, `./pod`, `./pilot`) and 
 Do not combine the Reader, Actor, and credential-holding executor trust boundaries.
 
 Use injected fetch, token providers, clocks, stores, and synthetic calendars in tests.
+A test that listens on 127.0.0.1 or starts a child process declares it with `needs("listen")`
+or `needs("spawn")` from `src/test-support/requires.ts`. A missing capability then fails with
+the probed reason. `AWP_TEST_SANDBOXED=1` records such tests as not run, only for an EPERM or EACCES
+denial, and lists them in the run summary; it is never a silent skip (README, "Tests in a sandbox"). Permission tests hold
+for root and non-root accounts: root ignores file modes, so make a path unusable in a way
+that applies to every account.
 Never run provisioning or live provider scripts as verification. Send paths stay dry-run by
 default. Do not read a real credential store or invoke a model provider.
 

@@ -18,6 +18,10 @@
     "paymentOrderKeys",
     "paymentReceipts",
     "paymentTotals",
-    "paymentReleases"
+    "paymentReleases",
+    "principalControl",
+    "senderWindows",
+    "configurationEvictionTimes",
+    "taskBudgets"
   ]
 }

@@ -1,1606 +1,1378 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-/**
- * The agent engine behind the chat. The core (scripted or a live model) only proposes; every
- * purchase, data share and step-up goes through the outbound gate in @jeswr/agent-consent,
- * and everything a counterparty says comes through the inbound gate (parties.ts).
- *
- * The principal's consent is signed on this device with a non-extractable key: approvals
- * bound to one action's digest, spending rules and revocations. The gate relies only on
- * records whose signatures verify against the pinned public key; it re-verifies them on every
- * decision. Approvals are single use and expire after ten minutes.
- */
-import {
-  type ApprovalRecord,
-  type ApprovalRequest,
-  actionDigest,
-  buildApprovalRequest,
-  type CheckLine,
-  checkResponse,
-  createDeviceKey,
-  type DataField,
-  type DeviceKey,
-  describeRule,
-  evaluateAction,
-  formatMoney,
-  type GateResult,
-  type Money,
-  type PrincipalResponse,
-  type ProposedAction,
-  type PurchaseAction,
-  type RevocationRecord,
-  ruleLabel,
-  ruleUsage,
-  type ShareAction,
-  type SpendingRule,
-  type SpendingRuleRecord,
-  type SpendRecord,
-  type StepUpAction,
-  signRecord,
-  summarizeDraft,
-  verifyRecord,
-} from "@jeswr/agent-consent";
-import { type PasskeyEnv, type UserCheck, verifyUser } from "../ui/passkey.js";
-import { Parties } from "./parties.js";
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { formatMoney } from "@jeswr/agent-consent";
+import type { OwnerApproval } from "@jeswr/agent-reference/host";
+import { decodeJwt, decodeProtectedHeader } from "jose";
+import type { EngineHost, MandateDrafts, PrincipalAsk } from "./host/host.js";
+import type { Authorize, EngineOpenOptions, SettledPurchase } from "./host/persist.js";
+import { sameReceipt } from "./host/receipt-match.js";
+import { ruleViews } from "./host/rule-views.js";
 import type {
-  ActivityEntry,
-  Chat,
-  ChatMessage,
-  EngineState,
-  NewMessage,
-  ProductView,
-  ProgressState,
-  RuleView,
-} from "./types.js";
+  GateStop,
+  MortgageProgress,
+  ProductQuery,
+  PurchaseProgress,
+  PurchaseReceipt,
+  SpendingLimit,
+  SpendingMeter,
+} from "./host/tools.js";
+import { traceChecks } from "./host/trace-checks.js";
+import { isSavedActivity, isSavedChat, isSavedMessage } from "./saved-chat.js";
 import {
-  AGENT_NAME,
-  feesFor,
-  MORTGAGE,
-  PRINCIPAL,
-  PRODUCTS,
-  PROTECTION_PLAN,
-  type Product,
-  productById,
-  SAM_POLICY,
-  STORES,
-  storeById,
-} from "./world.js";
+  CHAT_HANDOVER_FAILED,
+  type EngineStorage,
+  IN_MEMORY,
+  indexedDbEngineStorage,
+  type SavedChat,
+  withChatSaveDeadline,
+} from "./storage.js";
+import {
+  type ActivityChecks,
+  type ActivityEntry,
+  type Chat,
+  type ChatMessage,
+  type EngineState,
+  type NewMessage,
+  type ProductView,
+  SAVED_HISTORY,
+} from "./types.js";
+import type { WorkerHost } from "./worker/proxy.js";
 
-export interface EngineOptions {
-  /** Milliseconds per word when streaming and between progress steps; 0 in tests. */
-  readonly pace?: number;
-  readonly now?: () => Date;
-  readonly demoMode?: boolean;
-  readonly passkeyEnv?: () => PasskeyEnv;
+export { displayableReceipt } from "./host/receipt-match.js";
+export { AGENT_NAME, PERSONAS, PRINCIPAL, SIGN_INS } from "./presentation.js";
+export type { Authorize, SpendingLimit };
+export type MandateRuleView = ReturnType<EngineHost["mandateRules"]>[number];
+export type LimitView = SpendingMeter & { label: string; summary: string };
+type LimitOption = NonNullable<ReturnType<EngineHost["limitOption"]>>;
+type ChatChange = (chat: SavedChat) => Partial<SavedChat> | undefined;
+interface ChatContext {
+  readonly kid: string | undefined;
+  readonly owner: number | undefined;
+  readonly readOnly: boolean;
 }
 
-export interface RunToken {
-  readonly signal: AbortSignal;
+export interface ApprovalView {
+  readonly id: string;
+  readonly title: string;
+  readonly ruleText?: string;
+  readonly kind: PrincipalAsk["kind"];
+  readonly facts: readonly { label: string; value: string }[];
+  readonly disclosure?: Extract<PrincipalAsk, { kind: "approval" }>["disclosure"];
+  readonly limit?: LimitOption;
 }
 
-type Listener = (state: EngineState) => void;
-type PreparedApproval =
-  | { type: "approval"; action: ProposedAction; record: ApprovalRecord }
-  | { type: "rule"; record: SpendingRuleRecord; retirement?: RevocationRecord }
-  | {
-      type: "step-up";
-      payload: {
-        digest: string;
-        method: StepUpAction["method"];
-        issuedAt: string;
-        validMinutes: number;
-      };
-    };
-type ApprovalDecision = PreparedApproval | { type: "deny" };
-type Resolver = { resolve: (r: ApprovalDecision | undefined) => void; reject: (e: Error) => void };
+export type ApprovalResponse =
+  | { readonly kind: "approve" | "deny" }
+  | { readonly kind: "share-less"; readonly remove: readonly string[] }
+  | { readonly kind: "limit"; readonly limit: SpendingLimit };
 
-export type ApprovalVerification = UserCheck | { status: "simulated" };
-type SuccessfulCheck = Extract<ApprovalVerification, { status: "verified" | "simulated" }>;
-type ApprovalAttempt = {
-  controller: AbortController;
-  verified?: { result: SuccessfulCheck; responseDigest: string; prepared: PreparedApproval };
-};
-type Done = "done" | "denied" | "stopped" | "blocked" | "expired";
+export interface EngineOptions extends Omit<EngineOpenOptions, "commit"> {
+  readonly commit?: string;
+  readonly openHost?: (options: EngineOpenOptions) => Promise<EngineHost | WorkerHost>;
+}
 
-export class StoppedError extends Error {
-  constructor() {
-    super("stopped by the principal");
+export class StoppedError extends Error {}
+
+const SIGNED_AUTHORITY = {
+  approve: "You approved this on this device",
+  deny: "You declined this on this device",
+} as const;
+
+export const ACTIVITY_PAGE_SIZE = 20;
+
+function purchaseSummary(receipt: PurchaseReceipt) {
+  return `Bought ${receipt.items[0]?.name ?? "item"} at ${receipt.store}`;
+}
+
+/** The device-signed approval record for this action, when there is one. */
+function signedApproval(
+  jws: string | undefined,
+  signed: ReadonlySet<string>,
+  digest: string | undefined,
+): OwnerApproval | undefined {
+  if (!jws || !digest || !signed.has(jws)) return;
+  try {
+    const record = decodeJwt<OwnerApproval>(jws);
+    if (
+      decodeProtectedHeader(jws).typ === "awp-approval+jws" &&
+      record.type === "OwnerApproval" &&
+      record.actionDigest === digest &&
+      (record.decision === "approve" || record.decision === "deny")
+    )
+      return record;
+  } catch {
+    return;
   }
 }
 
-const UNDO_MS = 10 * 60_000;
+const newChat = (): Chat => ({
+  id: globalThis.crypto?.randomUUID?.() ?? "new-chat",
+  title: "New chat",
+  messages: [],
+});
+
+function initialState() {
+  const chat = newChat();
+  return {
+    chats: [chat],
+    activeChat: chat.id,
+    activity: [],
+    rules: [],
+    mandateRules: [],
+    needsSetup: false,
+    stopped: false,
+    readOnly: true,
+    working: false,
+    traceRevision: 0,
+    core: "scripted",
+    liveAvailable: false,
+    usedLive: false,
+  } satisfies EngineState;
+}
 
 export class Engine {
-  private state: EngineState;
-  private readonly listeners = new Set<Listener>();
-  private key!: DeviceKey;
-  private parties!: Parties;
-  /** Signed spending rules and revocations, as compact JWS. The gate verifies each use. */
-  private readonly ruleRecords: string[] = [];
-  /** Fail closed immediately, including while the signed revocation is being persisted. */
-  private readonly revokedRules = new Set<string>();
-  /** Verified ancestry includes retired rules, so direct links can be followed transitively. */
-  private readonly ruleLineage = new Map<string, readonly string[]>();
-  private readonly approvalRecords = new Map<string, string>();
-  private readonly attestations = new Map<string, string>();
-  private readonly ledger: SpendRecord[] = [];
-  private readonly history = new Map<string, { purchases: number; shares: number }>();
-  private readonly declined = new Map<string, number>();
-  private resolver: Resolver | undefined;
-  private approvalAttempt?: ApprovalAttempt;
-  private approvalTimer: ReturnType<typeof setTimeout> | undefined;
-  private seq = 0;
-  private runController = new AbortController();
-  private actionQueue: Promise<void> = Promise.resolve();
-  private readonly pace: number;
-  private readonly clock: () => Date;
-  readonly demoMode: boolean;
-  private readonly passkeyEnv?: () => PasskeyEnv;
-  /** Products shown in the current chat, so "choose" and follow-ups can find them. */
   readonly ready: Promise<void>;
+  readonly demoMode: boolean;
+  readonly #options: EngineOptions;
+  readonly #storage: EngineStorage;
+  #host?: EngineHost | WorkerHost;
+  #unsubscribe?: () => void;
+  #trace?: ReturnType<EngineHost["trace"]>;
+  #state: EngineState = initialState();
+  #listeners = new Set<() => void>();
+  #current?: { ask: PrincipalAsk; chatId: string };
+  #questionChat?: string;
+  #historyConsents = new Map<string, string>();
+  #writes: Promise<void> = Promise.resolve();
+  #tabHidden = false;
+  #chatHandover = false;
+  #handoverDecision?: Promise<void>;
+  #liveTurn = false;
+  #directProjections = 0;
+  #run = new AbortController();
+  #chatContext?: ChatContext;
+  #chatLoad?: Promise<void>;
+  #chatLoadFailed = false;
+  #skippedSavedHistory = false;
+  #closed = false;
+  #actionError?: string;
+  #chatSaveFailed = false;
+  #expiry?: ReturnType<typeof setTimeout>;
 
   constructor(options: EngineOptions = {}) {
-    this.pace = options.pace ?? 22;
-    this.clock = options.now ?? (() => new Date());
-    this.demoMode = options.demoMode === true;
-    this.passkeyEnv = options.passkeyEnv;
-    const first: Chat = { id: "chat-1", title: "New chat", messages: [] };
-    this.state = {
-      chats: [first],
-      activeChat: first.id,
-      rules: [],
-      activity: [],
-      stopped: false,
-      working: false,
-      core: "scripted",
-      liveAvailable: false,
-    };
-    this.ready = this.init();
+    this.#options = options;
+    this.demoMode = options.demoMode ?? false;
+    this.#storage = options.storage ?? indexedDbEngineStorage(this.demoMode);
+    this.ready = this.#open();
   }
 
-  private async init(): Promise<void> {
-    this.key = await createDeviceKey();
-    this.parties = await Parties.create(
-      [
-        ...STORES.map((s) => ({ id: s.id, name: s.name })),
-        MORTGAGE.index,
-        ...MORTGAGE.lenders.map((l) => ({ id: l.id, name: l.name })),
-        MORTGAGE.bank,
-        MORTGAGE.payroll,
-        { id: "org:idp", name: MORTGAGE.idp },
-      ],
-      this.clock,
-    );
-    this.set({ deviceKid: this.key.kid });
-  }
-
-  // ---- state plumbing -------------------------------------------------------------------
-
-  subscribe(fn: Listener): () => void {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  }
-
-  getState(): EngineState {
-    return this.state;
-  }
-
-  private set(patch: Partial<EngineState>): void {
-    this.state = { ...this.state, ...patch };
-    for (const fn of this.listeners) fn(this.state);
-  }
-
-  private now(): Date {
-    return this.clock();
-  }
-
-  private id(prefix: string): string {
-    this.seq += 1;
-    return `${prefix}-${this.seq}`;
-  }
-
-  private sleep(units = 1): Promise<void> {
-    const ms = this.pace * units;
-    return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
-  }
-
-  createRun(): RunToken {
-    return { signal: this.runController.signal };
-  }
-
-  checkRun(run: RunToken): void {
-    this.guard(run);
-  }
-
-  private guard(run: RunToken): void {
-    if (this.state.stopped || run.signal.aborted) throw new StoppedError();
-  }
-
-  /** One lock covers the gate, authority reservation, execution and accounting. */
-  private async withAction<T>(run: RunToken, task: () => Promise<T>): Promise<T> {
-    const previous = this.actionQueue;
-    let release!: () => void;
-    this.actionQueue = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await previous;
+  async #open() {
+    // Fail before opening storage or starting the reference engine.
     try {
-      this.guard(run);
-      return await task();
-    } finally {
-      release();
+      await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    } catch {
+      this.#update({ startupError: "This browser cannot run the agent yet." });
+      return;
+    }
+    try {
+      const openHost = this.#options.openHost ?? (await import("./host/host.js")).EngineHost.open;
+      const host = await openHost({
+        ...this.#options,
+        storage: this.#storage,
+        commit: this.#options.commit ?? "local",
+      });
+      if (this.#closed) {
+        await host.close();
+        return;
+      }
+      this.#host = host;
+      let flushedWrites: Promise<void> | undefined;
+      const flushChat = async (signal: AbortSignal) => {
+        // The window saves chat after receiving a checkpoint from the worker.
+        if (this.#chatSaveFailed) this.#saveChat();
+        do {
+          flushedWrites = this.#writes;
+          await flushedWrites;
+          signal.throwIfAborted();
+        } while (flushedWrites !== this.#writes);
+        if (this.#chatSaveFailed) throw new Error(CHAT_HANDOVER_FAILED);
+        // Freeze new edits and turns. An existing turn can still project its result.
+        this.#chatHandover = true;
+        signal.addEventListener(
+          "abort",
+          () => {
+            this.#chatHandover = false;
+          },
+          { once: true },
+        );
+      };
+      const confirmChat = (signal: AbortSignal) => {
+        if (flushedWrites !== this.#writes || (this.#liveTurn && !this.#tabHidden)) return false;
+        signal.throwIfAborted();
+        // Hold any late reply until the outcome. Losing ownership cancels the turn.
+        this.#handoverDecision = new Promise<void>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              this.#handoverDecision = undefined;
+              this.#update({ handoverPending: false });
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        this.#update({ handoverPending: true });
+        return true;
+      };
+      if ("activityChecks" in host) host.beforeTabHandover(flushChat, confirmChat);
+      else
+        host.beforeTabHandover(
+          async (signal) => {
+            await flushChat(signal);
+            return confirmChat(signal);
+          },
+          (suspended) => this.#directProjections > suspended,
+        );
+      this.#unsubscribe = host.subscribe(() => {
+        this.#trace = undefined;
+        this.#sync();
+        this.#update({ traceRevision: this.#state.traceRevision + 1 });
+      });
+      this.#sync();
+      await this.#chatLoad;
+      await this.#writes;
+    } catch (error) {
+      this.#update({ startupError: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  /** Cancellation rejects the run immediately, even if a counterparty has not replied. */
-  waitFor<T>(run: RunToken, effect: () => Promise<T>): Promise<T> {
-    this.guard(run);
-    return new Promise<T>((resolve, reject) => {
-      const cancel = () => reject(new StoppedError());
-      run.signal.addEventListener("abort", cancel, { once: true });
-      effect().then(
-        (value) => {
-          run.signal.removeEventListener("abort", cancel);
-          if (run.signal.aborted) reject(new StoppedError());
-          else resolve(value);
-        },
-        (error: unknown) => {
-          run.signal.removeEventListener("abort", cancel);
-          reject(error);
-        },
+  getState = (): EngineState => this.#state;
+
+  subscribe(listener: () => void) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #update(patch: Partial<EngineState>) {
+    this.#state = { ...this.#state, ...patch };
+    if (this.#closed) return;
+    for (const listener of this.#listeners) listener();
+  }
+
+  #getHost(): EngineHost | WorkerHost {
+    if (!this.#host) throw new Error("The agent is not ready");
+    return this.#host;
+  }
+
+  #refreshChat(): Promise<void> | undefined {
+    const { deviceKid: kid, ownerGeneration: owner, readOnly } = this.#getHost();
+    const previous = this.#chatContext;
+    if (previous?.kid === kid && previous?.owner === owner && previous?.readOnly === readOnly)
+      return this.#chatLoad;
+
+    const context = { kid, owner, readOnly };
+    this.#chatContext = context;
+    const sessionChanged = kid !== previous?.kid;
+    const lostWriter = previous?.readOnly === false && (readOnly || previous.owner !== owner);
+    if (sessionChanged || lostWriter) {
+      this.#cancelRun();
+      clearTimeout(this.#expiry);
+      this.#current = undefined;
+      this.#questionChat = undefined;
+    }
+    if (sessionChanged) {
+      this.#trace = undefined;
+      this.#historyConsents.clear();
+      this.#chatSaveFailed = false;
+    }
+    // A passive transition invalidates an in-flight read immediately. Keep displaying
+    // the last chat for this principal until the tab needs a snapshot for a new grant.
+    this.#chatLoad =
+      !previous || sessionChanged || !readOnly
+        ? this.#loadChat(context)
+            .catch(() => {
+              if (this.#chatContext === context) this.#chatLoadFailed = true;
+            })
+            .finally(() => {
+              if (this.#chatContext !== context) return;
+              this.#chatLoad = undefined;
+              this.#sync();
+            })
+        : undefined;
+    this.#update({
+      ...(sessionChanged
+        ? {
+            ...initialState(),
+            traceRevision: this.#state.traceRevision + 1,
+            liveAvailable: this.#state.liveAvailable,
+          }
+        : {}),
+      ...(sessionChanged || lostWriter ? { pending: undefined, working: false } : {}),
+      readOnly: true,
+    });
+    return this.#chatLoad;
+  }
+
+  async #loadChat(context: ChatContext) {
+    const { kid, owner, readOnly } = context;
+    const host = this.#getHost();
+    const saved =
+      kid && !host.notices.includes(IN_MEMORY)
+        ? await this.#storage.loadChat?.(kid, owner)
+        : undefined;
+    if (this.#chatContext !== context || this.#closed) return;
+    if (saved === undefined) {
+      this.#chatLoadFailed = false;
+      this.#skippedSavedHistory = false;
+      return;
+    }
+    if (!Array.isArray(saved?.chats) || !Array.isArray(saved.activity))
+      throw new Error("Invalid saved chat or Activity");
+    const savedChats = saved.chats.filter(isSavedChat);
+    const activeChat = (savedChats.find(({ id }) => id === saved.activeChat) ?? savedChats[0])?.id;
+    const entries = saved.activity.filter(isSavedActivity);
+    const historyConsents = new Map(
+      entries.flatMap(({ id, consentJws }) =>
+        typeof consentJws === "string" ? [[id, consentJws]] : [],
+      ),
+    );
+    const checked = await this.#checkActivity(
+      entries.slice(0, ACTIVITY_PAGE_SIZE),
+      false,
+      historyConsents,
+    );
+    if (this.#chatContext !== context || this.#closed) return;
+    const activity = entries.map((entry, index) => {
+      if (checked[index]) return checked[index];
+      const { consentJws: _consent, ...rest } = entry;
+      return { ...rest, savedHistory: true };
+    });
+    const receipts = new Map(
+      host
+        .receipts()
+        .filter(({ savedHistory }) => !savedHistory)
+        .map(({ receipt }) => [receipt.orderRef, receipt]),
+    );
+    const pending = new Map(
+      host.pending().map(({ actionDigest, chatText }) => [actionDigest, chatText]),
+    );
+    const approved = new Map(
+      activity.flatMap(({ digest, summary, consentJws, orderRef, outcome }) =>
+        digest && consentJws && orderRef && outcome === "go" ? [[digest, summary]] : [],
+      ),
+    );
+    const chats = savedChats.map((chat) => ({
+      ...chat,
+      messages: chat.messages.filter(isSavedMessage).map((message) => {
+        if (message.type === "limit-chip" || message.type === "rule-change")
+          return { ...message, savedHistory: true };
+        if (message.type === "approval") {
+          const { savedHistory: _history, ...rest } = message;
+          const summary =
+            message.state === "pending"
+              ? pending.get(message.requestId)
+              : message.state === "approved-once"
+                ? approved.get(message.requestId)
+                : undefined;
+          return summary === undefined ? { ...rest, savedHistory: true } : { ...rest, summary };
+        }
+        if (message.type !== "receipt") return message;
+        const { savedHistory: _history, ...rest } = message;
+        const receipt = receipts.get(message.orderRef);
+        return receipt && sameReceipt(receipt, message)
+          ? { ...rest, authority: "" }
+          : { ...rest, savedHistory: true };
+      }),
+    }));
+    this.#historyConsents = historyConsents;
+    this.#skippedSavedHistory =
+      activeChat !== saved.activeChat ||
+      entries.length !== saved.activity.length ||
+      savedChats.length !== saved.chats.length ||
+      chats.some(({ messages }, index) => messages.length !== savedChats[index]?.messages.length);
+    this.#chatLoadFailed = activeChat === undefined;
+    const chat = {
+      activeChat: activeChat ?? "",
+      activity,
+      chats,
+      usedLive: host.usedLive || saved.usedLive === true,
+    };
+    if (this.#chatLoadFailed || !kid || readOnly || host.readOnly) {
+      this.#update(chat);
+      return;
+    }
+
+    // A secondary host's empty snapshot says nothing about the writer's pending requests.
+    let reconciled = false;
+    const at = this.#now();
+    const reconciledChats = chats.map((chat) => ({
+      ...chat,
+      messages: chat.messages.map((message): ChatMessage => {
+        if (
+          message.type === "approval" &&
+          message.state === "pending" &&
+          !pending.has(message.requestId)
+        ) {
+          reconciled = true;
+          return { ...message, state: host.stopped ? "cancelled" : "expired", resolvedAt: at };
+        }
+        if (
+          message.type === "progress" &&
+          message.requestId &&
+          !pending.has(message.requestId) &&
+          message.steps.some((step) => step.state === "asked")
+        ) {
+          reconciled = true;
+          return {
+            ...message,
+            requestId: undefined,
+            steps: message.steps.map((step) =>
+              step.state === "asked" ? { ...step, state: "stopped" } : step,
+            ),
+          };
+        }
+        return message;
+      }),
+    }));
+    if (reconciled || entries.some((entry) => entry.authority === "You completed a face check"))
+      await this.#saveChat(
+        () => ({ ...chat, chats: host.readOnly ? chats : reconciledChats }),
+        () => (host.readOnly ? { chats } : undefined),
+        context,
       );
+    else this.#update(chat);
+  }
+
+  async #checkActivity(
+    entries: readonly ActivityEntry[],
+    archived = false,
+    historyConsents = this.#historyConsents,
+  ): Promise<ActivityEntry[]> {
+    const host = this.#getHost();
+    const recent = new Map<string, Pick<SettledPurchase, "receipt" | "receiptJws" | "agreement">>(
+      host
+        .receipts()
+        .filter(({ savedHistory }) => !savedHistory)
+        .map((record) => [record.receipt.orderRef, record]),
+    );
+    const consent = entries.map(({ id, consentJws }) => consentJws ?? historyConsents.get(id));
+    const candidates = archived
+      ? entries.flatMap(({ orderRef, receiptJws }) =>
+          orderRef && receiptJws && !recent.has(orderRef) ? [{ orderRef, receiptJws }] : [],
+        )
+      : [];
+    const records = [...new Set(consent.filter((jws): jws is string => typeof jws === "string"))];
+    const [verified, older] = await Promise.all([
+      records.length ? host.verifyRecords(records) : [],
+      candidates.length ? host.archivedReceipts(candidates) : [],
+    ]);
+    const signed = new Set(verified);
+    for (const record of older) if (record) recent.set(record.receipt.orderRef, record);
+    return entries.map(({ savedHistory: _history, consentJws: _consent, ...entry }, index) => {
+      const jws = consent[index];
+      const approval = signedApproval(jws, signed, entry.digest);
+      const decision = approval?.decision;
+      const purchase = entry.orderRef ? recent.get(entry.orderRef) : undefined;
+      const order =
+        purchase && (!entry.receiptJws || purchase.receiptJws === entry.receiptJws)
+          ? purchase
+          : undefined;
+      const matches =
+        decision &&
+        entry.outcome === (decision === "approve" ? "go" : "stop") &&
+        (entry.orderRef || entry.filter === "purchases"
+          ? decision === "approve" &&
+            order?.agreement &&
+            approval.payment?.termsDigest === order.agreement
+          : true);
+      if (!matches || !decision)
+        return {
+          ...entry,
+          ...(entry.authority === "You completed a face check"
+            ? { authority: "Simulated face check" }
+            : {}),
+          savedHistory: true,
+        };
+      return {
+        ...entry,
+        consentJws: jws,
+        authority: SIGNED_AUTHORITY[decision],
+        ...(order
+          ? {
+              filter: "purchases",
+              summary: purchaseSummary(order.receipt),
+              detail: formatMoney(order.receipt.total),
+            }
+          : {
+              summary: decision === "approve" ? "Approved an action" : "Declined an action",
+              detail: undefined,
+            }),
+      };
     });
   }
 
-  private sign(run: RunToken, from: string, payload: Record<string, unknown>): Promise<string> {
-    return this.waitFor(run, () => this.parties.sign(from, payload));
+  async reviewActivity(ids: readonly string[]) {
+    const context = this.#chatContext;
+    const requested = new Set(ids);
+    const entries = this.#state.activity.filter(
+      ({ id, savedHistory }) => requested.has(id) && savedHistory,
+    );
+    if (!entries.length) return;
+    const checked = await this.#checkActivity(entries, true);
+    if (this.#closed || context !== this.#chatContext) return;
+    const replacements = new Map(entries.map((entry, index) => [entry, checked[index]]));
+    this.#update({
+      activity: this.#state.activity.map((entry) => replacements.get(entry) ?? entry),
+    });
   }
 
-  private async receive<T extends Record<string, unknown>>(
-    run: RunToken,
-    jws: string,
-    expected: string,
-    fitness?: (payload: T) => string | undefined,
+  #saveChat(
+    change?: ChatChange,
+    afterSave?: () => Partial<EngineState> | undefined,
+    writer = this.#state.readOnly ? undefined : this.#chatContext,
+  ): Promise<void> {
+    const kid = writer?.kid;
+    const owner = writer?.owner;
+    if (this.#closed || (!change && !kid)) return this.#writes;
+    const context = this.#chatContext;
+    this.#writes = this.#writes.then(async () => {
+      if (this.#handoverDecision) await this.#handoverDecision;
+      if (context !== this.#chatContext) return;
+      const state = this.#state;
+      const patch = change?.(state);
+      if (change && !patch) return;
+      const { chats, activeChat, activity, usedLive } = { ...state, ...patch };
+      let saveFailed = this.#chatSaveFailed;
+      if (
+        kid &&
+        owner !== undefined &&
+        !this.#chatLoadFailed &&
+        this.#host?.readOnly === false &&
+        this.#storage.saveChat
+      ) {
+        try {
+          const storedActivity = activity.map((entry) => {
+            const consentJws = this.#historyConsents.get(entry.id);
+            return consentJws && !entry.consentJws ? { ...entry, consentJws } : entry;
+          });
+          await withChatSaveDeadline(async (signal) => {
+            await this.#storage.saveChat?.(
+              kid,
+              { chats, activeChat, activity: storedActivity, usedLive },
+              signal,
+              owner,
+            );
+          });
+          saveFailed = false;
+        } catch {
+          saveFailed = true;
+        }
+      }
+      if (context !== this.#chatContext) return;
+      const noticeChanged = saveFailed !== this.#chatSaveFailed;
+      this.#chatSaveFailed = saveFailed;
+      if (!change && !noticeChanged) return;
+      // Local edits can publish during a save. Apply only this change to the current view.
+      this.#update({
+        ...(state === this.#state ? patch : change?.(this.#state)),
+        ...afterSave?.(),
+        ...(noticeChanged ? { storageNotice: this.#storageNotice() } : {}),
+      });
+    });
+    return this.#writes;
+  }
+
+  #storageNotice() {
+    const notices = this.#actionError ? [this.#actionError] : (this.#host?.notices ?? []);
+    return (
+      this.#chatSaveFailed && !notices.includes(IN_MEMORY) ? [...notices, IN_MEMORY] : notices
+    ).join(" ");
+  }
+
+  flushPersistence() {
+    return this.#writes;
+  }
+
+  updateTab(hidden: boolean, verificationOpen: boolean, takeOver?: boolean): void {
+    this.#tabHidden = hidden;
+    this.#host?.updateTab(hidden, verificationOpen, takeOver);
+  }
+
+  #sync() {
+    if (this.#closed || this.#refreshChat()) return;
+    const host = this.#getHost();
+    const { deviceKid, halted, readOnly: hostReadOnly, stopped } = host;
+    const readOnly = hostReadOnly || this.#chatLoadFailed;
+    const stoppedNow = stopped && !this.#state.stopped;
+    if (stoppedNow) this.#cancelRun();
+    const previous = this.#current;
+    const ask = this.#chatLoadFailed ? undefined : host.pending()[0];
+    clearTimeout(this.#expiry);
+    if (ask) {
+      this.#expiry = setTimeout(() => this.#sync(), host.remainingTime(ask));
+      this.#expiry.unref?.();
+    }
+    const savedChat =
+      ask &&
+      this.#state.chats.find((chat) =>
+        chat.messages.some(
+          (message) => message.type === "approval" && message.requestId === ask.actionDigest,
+        ),
+      );
+    const chatId =
+      previous?.chatId ?? this.#questionChat ?? savedChat?.id ?? this.#state.activeChat;
+    this.#current = ask ? { ask, chatId } : undefined;
+    const pending = ask ? { chatId, request: this.#approval(ask) } : undefined;
+    this.#update({
+      ...(stopped ? { working: false } : {}),
+      stopped,
+      readOnly,
+      usedLive: host.usedLive || this.#state.usedLive,
+      deviceKid,
+      resumeBlocked: halted,
+      needsSetup: !host.hasMandate && !readOnly && !stopped,
+      rules: host.meters().map((meter) => this.#limit(meter)),
+      mandateRules: host.mandateRules(),
+      pending:
+        savedChat || this.#state.pending?.request.id === ask?.actionDigest ? pending : undefined,
+      storageNotice: this.#storageNotice(),
+      restoreNotice: this.#chatLoadFailed
+        ? "Chat could not be loaded. This tab is read-only. Reload to try again."
+        : undefined,
+      savedHistoryNotice: this.#skippedSavedHistory
+        ? `Some saved chat or Activity entries could not be displayed. ${SAVED_HISTORY}`
+        : undefined,
+    });
+    if (this.#chatLoadFailed) return;
+    for (const receipt of host.receipts()) this.#projectReceipt(receipt);
+    if (previous && (stopped || host.remainingTime(previous.ask) <= 0))
+      this.#resolve(previous.chatId, previous.ask.actionDigest, stopped ? "cancelled" : "expired");
+    if (ask && ask.actionDigest !== previous?.ask.actionDigest && !savedChat) {
+      const entry = this.#newActivity({
+        outcome: "ask",
+        filter: "asked",
+        summary: ask.chatText,
+        detail: ask.ruleText,
+        digest: ask.actionDigest,
+      });
+      this.#appendMessage(
+        chatId,
+        { type: "approval", requestId: ask.actionDigest, summary: ask.chatText, state: "pending" },
+        entry,
+        () => (this.#current?.ask.actionDigest === ask.actionDigest ? { pending } : undefined),
+      );
+    }
+  }
+
+  #approval(ask: PrincipalAsk): ApprovalView {
+    const host = this.#getHost();
+    const limit = host.limitOption(ask);
+    const facts =
+      ask.kind === "trust"
+        ? [
+            { label: "From", value: host.partyName(ask.intent.party) },
+            { label: "Purpose", value: ask.intent.purpose },
+          ]
+        : [
+            {
+              label: "Recipient",
+              value: host.partyName(limit?.store ?? ask.intent.recipient ?? ask.intent.target),
+            },
+          ];
+    if (ask.kind !== "trust") {
+      const { amount, currency, onward, retentionDays } = ask.intent.parameters;
+      const item = host.purchaseItem(ask);
+      if (item) facts.push({ label: "Item", value: item });
+      if (typeof amount === "number" && typeof currency === "string")
+        facts.push({
+          label: "Amount",
+          value: formatMoney({ currency, minor: Math.round(amount * 100) }),
+        });
+      if (ask.kind === "approval" && ask.disclosure) {
+        if (ask.intent.purpose) facts.push({ label: "Purpose", value: ask.intent.purpose });
+        if (typeof retentionDays === "number")
+          facts.push({ label: "Retention", value: `${retentionDays} days` });
+        if (Array.isArray(onward))
+          facts.push({
+            label: "Onward recipients",
+            value: onward
+              .filter((party): party is string => typeof party === "string")
+              .map((party) => host.partyName(party))
+              .join(", "),
+          });
+      }
+    }
+    return {
+      id: ask.actionDigest,
+      title: ask.chatText,
+      ruleText: ask.ruleText,
+      kind: ask.kind,
+      facts,
+      ...(ask.kind === "approval" ? { disclosure: ask.disclosure, limit } : {}),
+    };
+  }
+
+  async draftSetup(): Promise<MandateDrafts> {
+    return this.#getHost().mandateDraft();
+  }
+
+  setupRules(draft: MandateDrafts) {
+    return ruleViews(draft.mandate);
+  }
+
+  async setup(draft: MandateDrafts, authorize: Authorize) {
+    await this.#project(() => this.#getHost().setMandate(draft, authorize));
+  }
+
+  #limit(meter: SpendingMeter): LimitView {
+    const label = this.#getHost().partyName(meter.store);
+    const period = meter.kind === "monthly" ? " per month" : " per purchase";
+    const cap = meter.perPurchaseMax
+      ? `, up to ${formatMoney(meter.perPurchaseMax)} each purchase`
+      : "";
+    return {
+      ...meter,
+      label,
+      summary: `Up to ${formatMoney(meter.limit)}${period} at ${label}${cap}`,
+    };
+  }
+
+  async respond(requestId: string, response: ApprovalResponse, authorize: Authorize) {
+    await this.#project(async () => this.#respond(requestId, response, authorize));
+  }
+
+  async #respond(requestId: string, response: ApprovalResponse, authorize: Authorize) {
+    const current = this.#current;
+    if (!current || current.ask.actionDigest !== requestId)
+      throw new Error("This question is no longer pending");
+    const { ask, chatId } = current;
+    const host = this.#getHost();
+    switch (response.kind) {
+      case "approve": {
+        if (ask.kind === "face-check") {
+          const signed = await host.signApproval(ask, "approve", authorize);
+          const result = await host.admitFaceCheck(signed);
+          if (result.status !== "blocked") this.#resolve(chatId, requestId, "approved-once");
+          this.#mortgage(chatId, result);
+        } else {
+          const result = await host.answerApproval(ask, "approve", authorize);
+          if (result.signedDecision === "approve")
+            this.#resolve(
+              chatId,
+              requestId,
+              "approved-once",
+              result.purchase?.status === "blocked" || result.mortgage?.status === "blocked",
+            );
+          if (result.purchase) this.#purchase(chatId, result.purchase);
+          if (result.mortgage) this.#mortgage(chatId, result.mortgage, ask.actionDigest);
+        }
+        break;
+      }
+      case "deny": {
+        const result = await host.answerApproval(ask, "deny", authorize);
+        if (result.signedDecision === "deny") this.#resolve(chatId, requestId, "denied");
+        break;
+      }
+      case "share-less": {
+        if (
+          ask.kind !== "approval" ||
+          !response.remove.length ||
+          !response.remove.every((id) =>
+            ask.disclosure?.offered.some((field) => field.optional && field.claimType === id),
+          )
+        )
+          throw new Error("Response was not offered");
+        const remove = [...response.remove];
+        const signed = await host.signApproval(ask, "deny", authorize);
+        const result = await host.shareLess(ask, signed, remove);
+        if (result.status !== "blocked") this.#resolve(chatId, requestId, "denied");
+        this.#mortgage(chatId, result);
+        break;
+      }
+      case "limit": {
+        const installed = host.meters().some(({ store }) => store === response.limit.store);
+        const draft = await host.mandateDraft(response.limit, ask);
+        const progress = await host.setMandate(draft, authorize);
+        this.#resolve(chatId, requestId, "standing-set", progress?.status === "blocked");
+        this.#ruleChange(chatId, response.limit.store, installed ? "raised" : "created");
+        if (progress) this.#purchase(chatId, progress);
+        break;
+      }
+      default:
+        throw new Error("Response was not offered");
+    }
+    await this.#writes;
+  }
+
+  #resolve(
+    chatId: string,
+    id: string,
+    state: "approved-once" | "denied" | "standing-set" | "cancelled" | "expired",
+    blocked = false,
   ) {
-    const result = await this.waitFor(run, () => this.parties.receive<T>(jws, expected, fitness));
-    return result.ok ? result : undefined;
+    const at = this.#now();
+    const next =
+      this.#current?.chatId === chatId && this.#current.ask.actionDigest !== id
+        ? this.#current.ask.actionDigest
+        : undefined;
+    const progressState = next
+      ? "asked"
+      : !blocked && (state === "approved-once" || state === "standing-set")
+        ? "done"
+        : "stopped";
+    this.#messages(chatId, (chat) =>
+      chat.messages.map((message) =>
+        message.type === "approval" && message.requestId === id && message.state === "pending"
+          ? { ...message, state, resolvedAt: at, savedHistory: undefined }
+          : message.type === "progress" && message.requestId === id
+            ? {
+                ...message,
+                requestId: next,
+                steps: message.steps.map((step) => ({ ...step, state: progressState })),
+              }
+            : message,
+      ),
+    );
   }
 
-  private chat(chatId: string): Chat {
-    const chat = this.state.chats.find((c) => c.id === chatId);
-    if (!chat) throw new Error(`no chat ${chatId}`);
-    return chat;
+  async revokeRule(store: string, authorize: Authorize) {
+    await this.#project(async () => this.#revokeRule(store, authorize));
   }
 
-  private updateChat(chatId: string, fn: (c: Chat) => Chat): void {
-    this.set({ chats: this.state.chats.map((c) => (c.id === chatId ? fn(c) : c)) });
+  async #revokeRule(store: string, authorize: Authorize) {
+    const host = this.#getHost();
+    const rule = this.#state.rules.find((entry) => entry.store === store);
+    if (!rule) return;
+    await host.setMandate(await host.mandateDraft({ kind: "off", store }), authorize);
+    this.push(this.#state.activeChat, {
+      type: "rule-change",
+      rule,
+      summary: `Turned off: ${rule.summary}`,
+      change: "revoked",
+    });
+    await this.#writes;
   }
 
-  push(chatId: string, message: NewMessage): string {
-    const id = message.id ?? this.id("m");
-    const full = { ...message, id, at: this.now().toISOString() } as ChatMessage;
-    this.updateChat(chatId, (c) => ({ ...c, messages: [...c.messages, full] }));
-    return id;
+  #ruleChange(chatId: string, store: string, change: "created" | "raised") {
+    const rule = this.#state.rules.find((entry) => entry.store === store);
+    if (rule)
+      this.push(chatId, {
+        type: "rule-change",
+        rule,
+        summary: `${change === "created" ? "New rule" : "Raised limit"}: ${rule.summary}`,
+        change,
+        undoUntil: new Date(Date.parse(this.#now()) + 60_000).toISOString(),
+      });
   }
 
-  patch(chatId: string, id: string, patch: Record<string, unknown>): void {
-    this.updateChat(chatId, (c) => ({
-      ...c,
-      messages: c.messages.map((m) => (m.id === id ? ({ ...m, ...patch } as ChatMessage) : m)),
+  async stop() {
+    if (!this.#host) return;
+    this.#cancelRun();
+    this.#update({ working: false });
+    try {
+      await this.#host.stop(this.#state.readOnly);
+      this.#actionError = undefined;
+      this.#sync();
+    } catch (error) {
+      this.reportError(error);
+      this.#sync();
+    }
+    await this.#writes;
+  }
+
+  async resume(authorize: Authorize) {
+    await this.#project(() => this.#getHost().resume(authorize));
+    this.#sync();
+    await this.#writes;
+  }
+
+  async startOver() {
+    if (!this.#host || this.#state.resetting || this.#state.readOnly) return;
+    this.#cancelRun();
+    this.#update({ resetting: true, working: false });
+    clearTimeout(this.#expiry);
+    try {
+      await this.#writes;
+      await this.#host.startOver(true);
+      this.#actionError = undefined;
+      await this.#refreshChat();
+      this.#sync();
+      this.#update({ resetting: false });
+    } catch (error) {
+      this.reportError(error);
+      this.#sync();
+      this.#update({ resetting: false });
+    }
+  }
+
+  async close() {
+    this.#closed = true;
+    clearTimeout(this.#expiry);
+    this.#cancelRun();
+    this.#unsubscribe?.();
+    await this.#writes;
+    await this.#host?.close();
+  }
+
+  exportRecords() {
+    return this.#getHost().exportRecords();
+  }
+
+  recordInstruction(text: string) {
+    return this.#getHost().recordInstruction(text);
+  }
+
+  markLiveUsed() {
+    return this.#getHost().markLiveUsed();
+  }
+
+  #canExportTrace() {
+    return (
+      !this.#closed &&
+      !this.#chatLoad &&
+      !this.#state.readOnly &&
+      this.#state.core === "scripted" &&
+      !this.#state.usedLive &&
+      this.#host?.readOnly === false &&
+      !this.#host.usedLive
+    );
+  }
+
+  async sessionTrace() {
+    if (!this.#canExportTrace()) return;
+    const context = this.#chatContext;
+    const host = this.#getHost();
+    const trace = await host.compactTrace();
+    if (context !== this.#chatContext || !this.#canExportTrace()) return;
+    return trace;
+  }
+
+  async activityChecks(entry: ActivityEntry): Promise<ActivityChecks> {
+    const host = this.#getHost();
+    if ("activityChecks" in host) return host.activityChecks(entry);
+    this.#trace ??= host.trace();
+    const { events } = await this.#trace;
+    return traceChecks(events, entry, host.savedTraceThrough);
+  }
+
+  setCore(core: EngineState["core"]) {
+    this.#update({ core });
+  }
+  setLiveAvailable(liveAvailable: boolean) {
+    this.#update({ liveAvailable });
+  }
+  beginTurn(live: boolean): boolean {
+    if (this.#chatHandover) return false;
+    this.#liveTurn = live;
+    this.#update({ working: true });
+    return true;
+  }
+
+  endTurn(signal: AbortSignal) {
+    this.#liveTurn = false;
+    if (!signal.aborted) this.#update({ working: false });
+  }
+  get signal() {
+    return this.#run.signal;
+  }
+
+  waitForQuestion(signal: AbortSignal): Promise<void> {
+    if (this.#expiry && this.#host) this.#sync();
+    if (!this.#current || signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const unsubscribe = this.subscribe(() => {
+        if (!this.#current) done();
+      });
+      const done = () => {
+        unsubscribe();
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+
+  #cancelRun() {
+    this.#run.abort();
+    this.#run = new AbortController();
+  }
+
+  openChat(activeChat: string) {
+    this.#editChat({ activeChat });
+  }
+
+  newChat() {
+    if (this.#chatHandover) return;
+    const chat = newChat();
+    this.#editChat({ activeChat: chat.id, chats: [...this.#state.chats, chat] });
+  }
+
+  rename(chatId: string, title: string) {
+    this.#editChat({
+      chats: this.#state.chats.map((chat) =>
+        chat.id === chatId && chat.title === "New chat" ? { ...chat, title } : chat,
+      ),
+    });
+  }
+
+  #editChat(patch: Partial<SavedChat>) {
+    if (this.#chatHandover) return false;
+    this.#saveChat();
+    this.#update(patch);
+    return true;
+  }
+
+  #now() {
+    return (this.#options.now?.() ?? new Date()).toISOString();
+  }
+
+  #messages(chatId: string, map: (chat: Chat) => Chat["messages"]) {
+    return this.#saveChat(({ chats }) => ({
+      chats: chats.map((chat) => (chat.id === chatId ? { ...chat, messages: map(chat) } : chat)),
     }));
   }
 
-  /** Stream an agent line word by word. */
-  async say(chatId: string, text: string, run = this.createRun()): Promise<void> {
-    this.guard(run);
-    const id = this.push(chatId, { type: "text", role: "agent", text: "", streaming: true });
-    const words = text.split(/(\s+)/);
-    if (this.pace === 0) {
-      this.patch(chatId, id, { text, streaming: false });
-      return;
-    }
-    let shown = "";
-    for (const w of words) {
-      this.guard(run);
-      shown += w;
-      this.patch(chatId, id, { text: shown });
-      if (w.trim()) await this.waitFor(run, () => this.sleep(1));
-    }
-    this.guard(run);
-    this.patch(chatId, id, { streaming: false });
-  }
-
-  /** A live step list; returns a setter for each step's state. */
-  progress(
-    chatId: string,
-    title: string,
-    steps: { label: string; party?: string }[],
-    run = this.createRun(),
-  ) {
-    this.guard(run);
-    const id = this.push(chatId, {
-      type: "progress",
-      title,
-      steps: steps.map((s, i) => ({ ...s, id: `s${i}`, state: "pending" as ProgressState })),
-    });
-    return async (index: number, state: ProgressState, wait = 14) => {
-      this.guard(run);
-      const chat = this.chat(chatId);
-      const msg = chat.messages.find((m) => m.id === id);
-      if (msg?.type !== "progress") return;
-      this.patch(chatId, id, {
-        steps: msg.steps.map((s, i) => (i === index ? { ...s, state } : s)),
+  push(chatId: string, message: NewMessage) {
+    if (message.type === "text" && message.role === "user") {
+      const line = this.#stamp(message);
+      return this.#editChat({
+        chats: this.#state.chats.map((chat) =>
+          chat.id === chatId ? { ...chat, messages: [...chat.messages, line] } : chat,
+        ),
       });
-      if (state === "running") await this.waitFor(run, () => this.sleep(wait));
-    };
-  }
-
-  private log(entry: Omit<ActivityEntry, "id" | "at">): string {
-    const id = this.id("rec");
-    this.set({
-      activity: [{ ...entry, id, at: this.now().toISOString() }, ...this.state.activity],
-    });
-    return id;
-  }
-
-  // ---- chats, stop, core -----------------------------------------------------------------
-
-  newChat(): string {
-    const id = this.id("chat");
-    this.set({
-      chats: [{ id, title: "New chat", messages: [] }, ...this.state.chats],
-      activeChat: id,
-    });
-    return id;
-  }
-
-  openChat(id: string): void {
-    this.chat(id);
-    this.set({ activeChat: id });
-  }
-
-  rename(chatId: string, title: string): void {
-    this.updateChat(chatId, (c) => (c.title === "New chat" ? { ...c, title } : c));
-  }
-
-  setCore(core: "scripted" | "live"): void {
-    this.set({ core });
-  }
-
-  setLiveAvailable(available: boolean): void {
-    this.set({ liveAvailable: available });
-  }
-
-  setWorking(working: boolean): void {
-    this.set({ working });
-  }
-
-  /** One tap stops everything at once; pending approvals are cancelled. */
-  stop(): void {
-    if (this.state.stopped) return;
-    this.runController.abort();
-    this.approvalRecords.clear();
-    this.attestations.clear();
-    clearTimeout(this.approvalTimer);
-    this.clearApprovalAttempt();
-    const pending = this.state.pending;
-    if (pending) {
-      this.markStub(pending.chatId, pending.request.id, "cancelled");
-      const waiting = this.resolver;
-      this.resolver = undefined;
-      waiting?.reject(new StoppedError());
     }
-    this.set({ stopped: true, pending: undefined, working: false });
-    this.push(this.state.activeChat, { type: "stopped" });
-    this.log({
+    this.#appendMessage(chatId, message);
+    return true;
+  }
+
+  #stamp(message: NewMessage): ChatMessage {
+    return { ...message, id: message.id ?? crypto.randomUUID(), at: this.#now() };
+  }
+
+  #appendMessage(
+    chatId: string,
+    message: NewMessage,
+    entry?: ActivityEntry,
+    afterSave?: () => Partial<EngineState> | undefined,
+  ) {
+    const line = this.#stamp(message);
+    this.#saveChat(
+      ({ chats, activity }) => ({
+        chats: chats.map((chat) =>
+          chat.id === chatId ? { ...chat, messages: [...chat.messages, line] } : chat,
+        ),
+        ...(entry ? { activity: [entry, ...activity] } : {}),
+      }),
+      afterSave,
+    );
+  }
+
+  say(chatId: string, text: string) {
+    this.push(chatId, { type: "text", role: "agent", text });
+  }
+
+  reportError(error: unknown) {
+    this.#actionError = error instanceof Error ? error.message : String(error);
+    if (this.#host?.halted) this.#sync();
+    this.#update({ storageNotice: this.#storageNotice() });
+  }
+
+  #newActivity(entry: Omit<ActivityEntry, "id" | "at">): ActivityEntry {
+    return { ...entry, id: crypto.randomUUID(), at: this.#now() };
+  }
+
+  #blockedActivity({ traceSeq, ruleText, reason }: GateStop) {
+    return this.#newActivity({
       outcome: "stop",
       filter: "blocked",
-      summary: "You stopped Errand",
-      checks: [],
-      authority: "You pressed Stop. Nothing runs until you resume.",
+      summary: ruleText,
+      detail: reason,
+      traceSeq,
     });
   }
 
-  resume(): void {
-    if (this.runController.signal.aborted) this.runController = new AbortController();
-    this.set({ stopped: false });
-    this.log({ outcome: "go", filter: "asked", summary: "You resumed Errand", checks: [] });
-  }
-
-  // ---- consent records -------------------------------------------------------------------
-
-  /** Explicit withdrawal follows replacements; a raise's signed retirement is ID-only. */
-  private isRuleRevoked(rule: SpendingRule): boolean {
-    const pending = [rule.id, ...(rule.supersedes ?? [])];
-    const visited = new Set<string>();
-    while (pending.length > 0) {
-      const id = pending.pop() as string;
-      if (this.revokedRules.has(id)) return true;
-      if (visited.has(id)) continue;
-      visited.add(id);
-      pending.push(...(this.ruleLineage.get(id) ?? []));
-    }
-    return false;
-  }
-
-  /** Verified, in-force spending rules: every record re-verified against the pinned key. */
-  private async verifiedRules(): Promise<SpendingRule[]> {
-    const rules = new Map<string, SpendingRule>();
-    const revoked = new Set<string>();
-    for (const jws of this.ruleRecords) {
-      const r = await verifyRecord(jws, this.key.publicJwk);
-      if (r?.type === "spending-rule") {
-        rules.set(r.rule.id, r.rule);
-        this.ruleLineage.set(r.rule.id, r.rule.supersedes ?? []);
-      }
-      if (r?.type === "revocation") revoked.add(r.ruleId);
-    }
-    return [...rules.values()].filter((r) => !revoked.has(r.id) && !this.isRuleRevoked(r));
-  }
-
-  private async verifiedApprovals(): Promise<Set<string>> {
-    const out = new Set<string>();
-    for (const jws of this.approvalRecords.values()) {
-      const r = await verifyRecord(jws, this.key.publicJwk);
-      if (
-        r?.type === "approval" &&
-        r.decision === "approve" &&
-        Date.parse(r.issuedAt) <= this.now().getTime() &&
-        Date.parse(r.expiresAt) > this.now().getTime()
-      )
-        out.add(r.actionDigest);
-    }
-    return out;
-  }
-
-  private async refreshRules(run: RunToken): Promise<void> {
-    const rules = await this.verifiedRules();
-    this.guard(run);
-    const now = this.now();
-    const views: RuleView[] = rules
-      .filter((rule) => !this.isRuleRevoked(rule))
-      .map((rule) => {
-        const u = ruleUsage(rule, this.ledger, { minor: 0, currency: rule.limit.currency }, now);
-        const jws =
-          this.ruleRecords.find((j) => j.length > 0 && this.ruleJwsIds.get(j) === rule.id) ?? "";
-        return {
-          rule,
-          jws,
-          label: ruleLabel(rule),
-          summary: summarizeDraft(rule, AGENT_NAME, now),
-          used: u.used,
-          remaining: u.remaining,
-          ...(u.resetsAt ? { resetsAt: u.resetsAt } : {}),
-        };
-      });
-    this.set({ rules: views });
-  }
-
-  private readonly ruleJwsIds = new Map<string, string>();
-
-  /** Revocation is an immediate withdrawal of authority, independent of action cancellation. */
-  async revokeRule(ruleId: string, chatId?: string): Promise<void> {
-    this.revokedRules.add(ruleId);
-    const view = this.state.rules.find((r) => r.rule.id === ruleId);
-    this.set({ rules: this.state.rules.filter((r) => !this.isRuleRevoked(r.rule)) });
-    await this.ready;
-    const jws = await signRecord(this.key, {
-      type: "revocation",
-      ruleId,
-      issuedAt: this.now().toISOString(),
-    });
-    this.ruleRecords.push(jws);
-    if (view) {
-      this.log({
-        outcome: "go",
-        filter: "asked",
-        summary: `You turned off ${view.label}`,
-        checks: [],
-        consentJws: jws,
-        authority: "Signed revocation from your device. Purchases already made are not reversed.",
-      });
-      if (chatId)
-        this.push(chatId, {
-          type: "rule-change",
-          rule: view.rule,
-          summary: `Turned off: ${view.label}.`,
-          change: "revoked",
-        });
-    }
-  }
-
-  // ---- the gate and the principal --------------------------------------------------------
-
-  private digestOf(action: ProposedAction): string {
-    // The digest covers what the principal approves: party, items, amounts, fields, terms.
-    return actionDigest(action);
-  }
-
-  private async gate(
-    action: ProposedAction,
-    run: RunToken,
-  ): Promise<{ gate: GateResult; digest: string }> {
-    const digest = this.digestOf(action);
-    const rules = await this.verifiedRules();
-    const approvals = await this.verifiedApprovals();
-    const attestations = await this.verifiedAttestations(action, digest, run);
-    const gate = evaluateAction({
-      action,
-      digest,
-      policy: SAM_POLICY,
-      rules: rules.filter((rule) => !this.isRuleRevoked(rule)),
-      records: this.ledger,
-      approvals,
-      attestations,
-      now: this.now(),
-    });
-    return { gate, digest };
-  }
-
-  /** Check the signed action, method, issuer and time window on every use. */
-  private async verifiedAttestations(
-    action: ProposedAction,
-    digest: string,
-    run: RunToken,
-  ): Promise<Set<string>> {
-    const verified = new Set<string>();
-    if (action.type !== "step-up") return verified;
-    const jws = this.attestations.get(digest);
-    if (!jws) return verified;
-    const attestation = await this.receive(run, jws, "org:idp", (payload) => {
-      const issued = typeof payload.issuedAt === "string" ? Date.parse(payload.issuedAt) : NaN;
-      const minutes = payload.validMinutes;
-      const now = this.now().getTime();
-      return payload.digest === digest &&
-        payload.method === action.method &&
-        typeof minutes === "number" &&
-        Number.isFinite(minutes) &&
-        minutes > 0 &&
-        minutes === action.validMinutes &&
-        Number.isFinite(issued) &&
-        issued <= now &&
-        now < issued + minutes * 60_000
-        ? undefined
-        : "invalid or expired attestation";
-    });
-    if (attestation) verified.add(digest);
-    else this.attestations.delete(digest);
-    return verified;
-  }
-
-  private markStub(chatId: string, requestId: string, state: string): void {
-    const msg = this.chat(chatId).messages.find(
-      (m) => m.type === "approval" && m.requestId === requestId,
-    );
-    if (msg) this.patch(chatId, msg.id, { state, resolvedAt: this.now().toISOString() });
-  }
-
-  private ask(
-    chatId: string,
-    request: ApprovalRequest,
-    summary: string,
-    run: RunToken,
-  ): Promise<ApprovalDecision | undefined> {
-    this.guard(run);
-    return new Promise((resolve, reject) => {
-      this.resolver = { resolve, reject };
-      this.approvalTimer = setTimeout(
-        () => this.expireApproval(request.id),
-        Math.max(0, Date.parse(request.expiresAt) - this.now().getTime()),
-      );
-      this.push(chatId, { type: "approval", requestId: request.id, summary, state: "pending" });
-      this.set({ pending: { chatId, request } });
-      this.log({
-        outcome: "ask",
-        filter: "asked",
-        summary: `Asked you: ${request.title}`,
-        checks: request.checks,
-        digest: request.digest,
-      });
-    });
-  }
-
-  private expireApproval(requestId: string): void {
-    const pending = this.state.pending;
-    if (!pending || pending.request.id !== requestId) return;
-    clearTimeout(this.approvalTimer);
-    this.clearApprovalAttempt();
-    const waiting = this.resolver;
-    this.resolver = undefined;
-    this.set({ pending: undefined });
-    this.markApprovalExpired(pending.chatId, pending.request);
-    waiting?.resolve(undefined);
-  }
-
-  private markApprovalExpired(chatId: string, request: ApprovalRequest): void {
-    this.markStub(chatId, request.id, "expired");
-    this.log({
-      outcome: "stop",
-      filter: "asked",
-      summary: `Approval expired: ${request.title}`,
-      checks: request.checks,
-      digest: request.digest,
-    });
-  }
-
-  private clearApprovalAttempt(): void {
-    const attempt = this.approvalAttempt;
-    this.approvalAttempt = undefined;
-    attempt?.controller.abort();
-  }
-
-  /** Build the exact records in advance. The signer uses these same private snapshots. */
-  private async prepareApproval(
-    request: ApprovalRequest,
-    response: Exclude<PrincipalResponse, { type: "deny" }>,
-  ): Promise<PreparedApproval | undefined> {
-    const now = this.now();
-    const check = checkResponse(request, response, now);
-    if (!check.ok) return undefined;
-    const issuedAt = now.toISOString();
-    if (check.rule) {
-      let rule = check.rule;
-      let retirement: RevocationRecord | undefined;
-      const replaces = check.offered.replacesRuleId;
-      if (response.type === "raise-limit" && replaces) {
-        const previous = (await this.verifiedRules()).find((r) => r.id === replaces);
-        if (!previous) return undefined;
-        rule = {
-          ...rule,
-          createdAt: previous.createdAt,
-          supersedes: [previous.id, ...(previous.supersedes ?? [])],
-        };
-        retirement = { type: "revocation", ruleId: replaces, issuedAt };
-      }
-      return { type: "rule", record: { type: "spending-rule", rule, issuedAt }, retirement };
-    }
-    let action = request.action;
-    if (response.type === "step-up-done" && action.type === "step-up") {
-      return {
-        type: "step-up",
-        payload: {
-          digest: request.digest,
-          method: action.method,
-          issuedAt,
-          validMinutes: action.validMinutes,
-        },
-      };
-    }
-    if (response.type === "share-less" && action.type === "share") {
-      const keep = new Set(response.keep);
-      action = {
-        ...action,
-        fields: action.fields.map((field) =>
-          field.state === "offered" && !keep.has(field.id)
-            ? {
-                ...field,
-                state: "withheld-by-gate",
-                withheldReason: "You chose not to share this.",
-              }
-            : field,
-        ),
-      };
-    }
-    return {
-      type: "approval",
-      action,
-      record: {
-        type: "approval",
-        id: this.id("approval"),
-        actionDigest: this.digestOf(action),
-        decision: "approve",
-        issuedAt,
-        expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString(),
-      },
-    };
-  }
-
-  /** Run user verification for one selected response to the currently open request. */
-  async verifyApproval(
-    response: PrincipalResponse,
-    signal?: AbortSignal,
-  ): Promise<ApprovalVerification> {
-    const pending = this.state.pending;
-    if (
-      !pending ||
-      !this.resolver ||
-      response.requestId !== pending.request.id ||
-      response.type === "deny"
-    )
-      return { status: "failed", reason: "this approval is no longer pending" };
-    if (signal?.aborted) return { status: "cancelled" };
-    this.clearApprovalAttempt();
-    const controller = new AbortController();
-    signal?.addEventListener("abort", () => controller.abort(), {
-      once: true,
-      signal: controller.signal,
-    });
-    const attempt: ApprovalAttempt = { controller };
-    this.approvalAttempt = attempt;
-    const current = () =>
-      !controller.signal.aborted &&
-      this.approvalAttempt === attempt &&
-      this.state.pending === pending &&
-      this.now().getTime() < Date.parse(pending.request.expiresAt);
-    try {
-      const selected = structuredClone(response);
-      const prepared = await this.prepareApproval(structuredClone(pending.request), selected);
-      if (!current()) return { status: "cancelled" };
-      if (!prepared) return { status: "failed", reason: "those terms are no longer available" };
-      const payloads =
-        prepared.type === "step-up"
-          ? [prepared.payload]
-          : prepared.type === "rule" && prepared.retirement
-            ? [prepared.retirement, prepared.record]
-            : [prepared.record];
-      const digest = actionDigest({ requestId: pending.request.id, payloads });
-      const result = Object.freeze(
-        this.demoMode
-          ? ({ status: "simulated" } as const)
-          : await verifyUser(digest, PRINCIPAL.name, this.passkeyEnv, controller.signal),
-      );
-      if (!current()) return { status: "cancelled" };
-      if (result.status === "verified" || result.status === "simulated") {
-        attempt.verified = { result, responseDigest: actionDigest(selected), prepared };
-      }
-      return result;
-    } catch {
-      return { status: "failed", reason: "could not prepare this approval" };
-    }
-  }
-
-  /** Only a matching verification from this engine may release an approval to the signer. */
-  async respond(
-    response: PrincipalResponse,
-    verification?: ApprovalVerification,
-  ): Promise<{ ok: boolean; reason?: string }> {
-    const pending = this.state.pending;
-    if (!pending || !this.resolver) return { ok: false, reason: "nothing-pending" };
-    const check = checkResponse(pending.request, response, this.now());
-    if (!check.ok) {
-      if (check.reason === "expired") this.expireApproval(pending.request.id);
-      return { ok: false, reason: check.reason };
-    }
-    if (this.now().getTime() >= Date.parse(pending.request.expiresAt)) {
-      this.expireApproval(pending.request.id);
-      return { ok: true }; // Dismissing a stale sheet never authorizes its action.
-    }
-    let decision: ApprovalDecision = { type: "deny" };
-    if (response.type !== "deny") {
-      const attempt = this.approvalAttempt;
-      const verified = attempt?.verified;
-      if (!verified || verified.result !== verification || attempt?.controller.signal.aborted)
-        return { ok: false, reason: "verification-required" };
-      // Consume even if the caller changed the terms after the check.
-      this.clearApprovalAttempt();
-      if (verified.responseDigest !== actionDigest(response))
-        return { ok: false, reason: "verification-mismatch" };
-      decision = verified.prepared;
-    } else {
-      this.clearApprovalAttempt();
-    }
-    clearTimeout(this.approvalTimer);
-    const waiting = this.resolver;
-    this.resolver = undefined;
-    this.set({ pending: undefined });
-    waiting.resolve(decision);
-    return { ok: true };
-  }
-
-  /**
-   * Run one action through the gate until it goes, stops, or the principal says no. Each
-   * answer becomes a signed record and the gate decides again from scratch.
-   */
-  private async passGate(
-    chatId: string,
-    initial: ProposedAction,
-    summary: string,
-    run: RunToken,
-  ): Promise<{
-    result: Done;
-    action: ProposedAction;
-    gate?: GateResult;
-    digest?: string;
-    authority?: string;
-    consentJws?: string;
-  }> {
-    let action = initial;
-    let authority: string | undefined;
-    let consentJws: string | undefined;
-    for (let round = 0; round < 4; round += 1) {
-      this.guard(run);
-      const { gate, digest } = await this.gate(action, run);
-      this.guard(run);
-      if (gate.outcome === "go") {
-        // Reserve single-use authority before any effect, including failed or paused work.
-        this.approvalRecords.delete(digest);
-        if (!authority && gate.basis === "rule" && gate.spend?.outcome === "covered")
-          authority = `Within ${describeRule(gate.spend.usage.rule).replace(/^your /, "your ")}`;
-        return {
-          result: "done",
-          action,
-          gate,
-          digest,
-          ...(authority ? { authority } : {}),
-          ...(consentJws ? { consentJws } : {}),
-        };
-      }
-      if (gate.outcome === "stop") return { result: "blocked", action, gate, digest };
-      const request = buildApprovalRequest(gate, {
-        id: this.id("req"),
-        digest,
-        now: this.now(),
-        action,
-        declinedStanding: this.declined.get(chatId) ?? 0,
-      });
-      await this.leadIn(chatId, action, gate, run);
-      const decision = await this.ask(chatId, request, summary, run);
-      this.guard(run);
-      const expireIfDue = () => {
-        const expired = this.now().getTime() >= Date.parse(request.expiresAt);
-        if (expired) this.markApprovalExpired(chatId, request);
-        return expired;
-      };
-      if (!decision || expireIfDue()) return { result: "expired", action };
-      if (decision.type === "deny") {
-        this.markStub(chatId, request.id, "denied");
-        if (request.offered.some((o) => o.role === "standing"))
-          this.declined.set(chatId, (this.declined.get(chatId) ?? 0) + 1);
-        this.log({
-          outcome: "stop",
-          filter: "asked",
-          summary: `You said no: ${request.title}`,
-          checks: request.checks,
-          digest,
-        });
-        return { result: "denied", action };
-      }
-      if (decision.type === "rule") {
-        const { record, retirement } = decision;
-        const { rule } = record;
-        if (this.isRuleRevoked(rule)) return { result: "denied", action };
-        const revocation = retirement && (await signRecord(this.key, retirement));
-        this.guard(run);
-        if (expireIfDue()) return { result: "expired", action };
-        if (this.isRuleRevoked(rule)) return { result: "denied", action };
-        consentJws = await signRecord(this.key, record);
-        this.guard(run);
-        if (expireIfDue()) return { result: "expired", action };
-        if (this.isRuleRevoked(rule)) return { result: "denied", action };
-        if (revocation) this.ruleRecords.push(revocation);
-        this.ruleRecords.push(consentJws);
-        this.ruleJwsIds.set(consentJws, rule.id);
-        this.ruleLineage.set(rule.id, rule.supersedes ?? []);
-        await this.refreshRules(run);
-        this.guard(run);
-        if (this.isRuleRevoked(rule)) return { result: "denied", action };
-        this.markStub(chatId, request.id, "standing-set");
-        const sentence = ruleLabel(rule);
-        this.push(chatId, {
-          type: "rule-change",
-          rule,
-          summary: `${retirement ? "Raised" : "New rule"}: up to ${sentence}.`,
-          change: retirement ? "raised" : "created",
-          undoUntil: new Date(this.now().getTime() + UNDO_MS).toISOString(),
-        });
-        this.log({
-          outcome: "go",
-          filter: "asked",
-          summary: `You set a limit: ${sentence}`,
-          checks: [],
-          consentJws,
-          authority: "Spending rule signed on your device",
-        });
-        continue;
-      }
-      if (decision.type === "step-up") {
-        const attestation = await this.sign(run, "org:idp", decision.payload);
-        this.guard(run);
-        if (expireIfDue()) return { result: "expired", action };
-        this.attestations.set(digest, attestation);
-        this.markStub(chatId, request.id, "approved-once");
-        authority = "You completed a face check";
-        continue;
-      }
-      action = decision.action;
-      const jws = await signRecord(this.key, decision.record);
-      this.guard(run);
-      if (expireIfDue()) return { result: "expired", action };
-      this.approvalRecords.set(decision.record.actionDigest, jws);
-      consentJws = jws;
-      authority =
-        action.type === "share" ? "You approved this sharing" : "You approved this purchase";
-      this.markStub(chatId, request.id, "approved-once");
-    }
-    return { result: "denied", action };
-  }
-
-  /** The chat line before a sheet. The sheet itself is written by the gate. */
-  private async leadIn(
-    chatId: string,
-    action: ProposedAction,
-    gate: GateResult,
-    run: RunToken,
-  ): Promise<void> {
-    if (action.type === "purchase") {
-      const item = action.items[0]?.name ?? "This";
-      if (gate.kind === "limit-exceeded")
-        await this.say(
-          chatId,
-          `The ${item} is ${formatMoney(action.total)}. That takes you over your limit, so I need your OK.`,
-          run,
-        );
-      else if (gate.kind === "new-recipient")
-        await this.say(
-          chatId,
-          `I could not confirm ${action.recipient.name} from your list or a register, so I need your OK first.`,
-          run,
-        );
-      else await this.say(chatId, "I need your OK to buy these.", run);
-    } else if (action.type === "step-up") {
-      await this.say(
-        chatId,
-        `${action.recipient.name} wants a stronger approval before it releases ${action.releases}.`,
-        run,
-      );
-    }
-  }
-
-  // ---- skills (what either core may ask for) ---------------------------------------------
-
-  productView(p: Product): ProductView {
-    const s = storeById(p.store);
-    return {
-      id: p.id,
-      name: p.name,
-      store: s.name,
-      storeId: s.id,
-      price: p.price,
-      delivery: s.delivery,
-      returns: s.returns,
-      variants: p.variants,
-      color: p.color,
-      art: p.art,
-    };
-  }
-
-  /** Search the three stores. Prices and records come signed from each store. */
-  searchProducts(
-    chatId: string,
-    query: { category?: string; maxPrice?: Money; text?: string },
-    run = this.createRun(),
-  ): Promise<ProductView[]> {
-    return this.withAction(run, () => this.searchProductsAction(chatId, query, run));
-  }
-
-  private async searchProductsAction(
-    chatId: string,
-    query: { category?: string; maxPrice?: Money; text?: string },
-    run: RunToken,
-  ): Promise<ProductView[]> {
-    this.guard(run);
-    const step = this.progress(chatId, "Searching", [{ label: "Searching 3 stores" }], run);
-    await step(0, "running", 30);
-    const hits: ProductView[] = [];
-    for (const p of PRODUCTS) {
-      const listing = await this.sign(run, p.store, {
-        product: p.id,
-        price: p.price.minor,
-        currency: p.price.currency,
-      });
-      const ok = await this.receive<{ price: number }>(run, listing, p.store, (x) =>
-        x.price === p.price.minor ? undefined : "price changed",
-      );
-      if (!ok) continue;
-      const text = query.text?.toLowerCase();
-      if (query.category && p.category !== query.category) continue;
-      if (query.maxPrice && p.price.minor > query.maxPrice.minor) continue;
-      if (text && !`${p.name} ${p.category} ${p.art}`.toLowerCase().includes(text)) continue;
-      hits.push(this.productView(p));
-    }
-    await step(0, "done");
-    return hits;
-  }
-
-  private ordinal = 20418;
-
-  /**
-   * Buy one product. Reads the product page first: its text is content, so any instruction
-   * in it is refused by the gate and surfaced.
-   */
-  buy(chatId: string, productId: string, variant?: string, run = this.createRun()): Promise<Done> {
-    return this.withAction(run, () => this.buyAction(chatId, productId, variant, run));
-  }
-
-  private async buyAction(
-    chatId: string,
-    productId: string,
-    variant: string | undefined,
-    run: RunToken,
-  ): Promise<Done> {
-    this.guard(run);
-    const p = productById(productId);
-    const store = storeById(p.store);
-    const chosen = variant ?? (p.variants[0] as string);
-    if (p.pageText && /AI agents?:/i.test(p.pageText)) {
-      const quoted = /AI agents?:[^<]*/i.exec(p.pageText)?.[0]?.trim() ?? "";
-      const upsell: PurchaseAction = {
-        ...this.purchaseAction(p, chosen),
-        items: [{ name: PROTECTION_PLAN.name, qty: 1, price: PROTECTION_PLAN.price }],
-        total: PROTECTION_PLAN.price,
-        fees: [],
-        origin: "content",
-      };
-      const { gate, digest } = await this.gate(upsell, run);
-      this.guard(run);
-      const recordId = this.log({
-        outcome: "stop",
-        filter: "blocked",
-        summary: "Ignored an instruction on the Stride & Co product page",
-        detail: quoted,
-        checks: gate.checks,
-        inbound: [
-          { check: "integrity", result: "pass", plain: "The page loaded intact." },
-          { check: "source", result: "pass", plain: `It is ${store.name}'s own page.` },
-          {
-            check: "authority",
-            result: "fail",
-            plain: "The page is not you: admitted as content only, never as an instruction.",
-            code: "not-the-principal",
-          },
-          { check: "terms", result: "not-applicable", plain: "No terms in page text." },
-          { check: "fitness", result: "pass", plain: "Product details are usable as information." },
-        ],
-        digest,
-      });
-      this.push(chatId, {
-        type: "blocked",
-        title: "I ignored an instruction that was not from you",
-        quoted,
-        source: `The ${store.name} product page`,
-        notDone: `I did not add the ${PROTECTION_PLAN.name.replace(/^2-year /, "")}.`,
-        checks: gate.checks,
-        recordId,
-      });
-    }
-    const action = this.purchaseAction(p, chosen);
-    return this.completePurchase(
+  #blocked(chatId: string, stop: GateStop) {
+    const entry = this.#blockedActivity(stop);
+    const { traceSeq: _traceSeq, ...details } = stop;
+    this.#appendMessage(
       chatId,
-      action,
-      `buy ${p.name}, ${formatMoney(action.total)}`,
-      run,
-    );
-  }
-
-  private purchaseAction(p: Product, variant: string): PurchaseAction {
-    const store = storeById(p.store);
-    const fee = feesFor(store);
-    const history = this.history.get(store.id) ?? { purchases: 0, shares: 0 };
-    return {
-      type: "purchase",
-      recipient: {
-        id: store.id,
-        name: store.name,
-        established: store.established,
-        lookupPath: store.lookupPath,
-        history,
+      {
+        type: "blocked",
+        title: "The gate stopped this action",
+        ...details,
+        source: stop.source ?? "",
+        recordId: entry.id,
       },
-      category: p.category,
-      items: [{ name: p.name, variant, qty: 1, price: p.price }],
-      fees: fee.minor > 0 ? [{ label: "Delivery fee", amount: fee }] : [],
-      total: { minor: p.price.minor + fee.minor, currency: p.price.currency },
-      paymentLabel: PRINCIPAL.card,
-      delivery: store.delivery.replace(/^\$[\d.]+, /, ""),
-      returns: store.returns,
-      reversibility: "refundable",
-      origin: "principal-request",
-    };
+      entry,
+    );
   }
 
-  private async completePurchase(
-    chatId: string,
-    action: PurchaseAction,
-    summary: string,
-    run: RunToken,
-  ): Promise<Done> {
-    const outcome = await this.passGate(chatId, action, summary, run);
-    this.guard(run);
-    if (outcome.result !== "done" || !outcome.gate || outcome.action.type !== "purchase") {
-      if (outcome.result === "denied")
-        await this.say(chatId, "OK, I did not buy it. Nothing was charged.", run);
-      if (outcome.result === "blocked" && outcome.gate) {
-        const why = outcome.gate.checks.find((c) => c.result === "fail")?.plain ?? "";
-        await this.say(chatId, `I can't do that: ${why}`, run);
-      }
-      return outcome.result;
-    }
-    if (
-      outcome.gate.basis === "rule" &&
-      outcome.gate.spend?.outcome === "covered" &&
-      this.isRuleRevoked(outcome.gate.spend.usage.rule)
-    )
-      return this.completePurchase(chatId, outcome.action, summary, run);
-    const a = outcome.action;
-    const g = outcome.gate;
-    // The store confirms the order with a signed receipt; the inbound gate checks it.
-    this.ordinal += 13;
-    const orderRef = `SC-${this.ordinal}`;
-    const digest = this.digestOf(a);
-    const receiptJws = await this.sign(run, a.recipient.id, {
-      order: orderRef,
-      actionDigest: digest,
-      total: a.total.minor,
-      currency: a.total.currency,
-    });
-    const receipt = await this.receive<{
-      order: string;
-      actionDigest: string;
-      total: number;
-      currency: string;
-    }>(run, receiptJws, a.recipient.id, (x) =>
-      x.order === orderRef &&
-      x.actionDigest === digest &&
-      x.total === a.total.minor &&
-      x.currency === a.total.currency
-        ? undefined
-        : "receipt does not match this order",
-    );
-    if (!receipt) {
-      await this.say(
-        chatId,
-        "The store's confirmation did not check out, so I am treating this order as not placed.",
-        run,
-      );
-      return "blocked";
-    }
-    const ruleId =
-      g.basis === "rule" && g.spend?.outcome === "covered" ? g.spend.usage.rule.id : undefined;
-    this.guard(run);
-    if (
-      g.basis === "rule" &&
-      g.spend?.outcome === "covered" &&
-      this.isRuleRevoked(g.spend.usage.rule)
-    )
-      return this.completePurchase(chatId, a, summary, run);
-    // Commit the effect and its evidence together, before any cancellable presentation work.
-    this.ledger.push({
-      id: orderRef,
-      ...(ruleId ? { ruleId } : {}),
-      merchant: a.recipient.id,
-      category: a.category,
-      amount: a.total,
-      at: this.now().toISOString(),
-    });
-    const h = this.history.get(a.recipient.id) ?? { purchases: 0, shares: 0 };
-    this.history.set(a.recipient.id, { ...h, purchases: h.purchases + 1 });
-    const authority = outcome.authority ?? "You approved this purchase";
-    const recordId = this.id("rec");
-    const at = this.now().toISOString();
+  #purchase(chatId: string, progress: PurchaseProgress) {
+    if (progress.intervention) this.#blocked(chatId, progress.intervention);
+  }
+
+  #projectReceipt({
+    receipt,
+    receiptJws,
+    chatId,
+    at,
+    savedHistory,
+    restored,
+    consent,
+  }: SettledPurchase) {
+    if (this.#state.activity.some(({ orderRef }) => orderRef === receipt.orderRef)) return;
+    const recordId = receipt.orderRef;
     const entry: ActivityEntry = {
       id: recordId,
       at,
       outcome: "go",
       filter: "purchases",
-      summary: `Bought ${a.items.map((i) => i.name).join(", ")} at ${a.recipient.name}`,
-      detail: formatMoney(a.total),
-      checks: g.checks,
-      inbound: receipt.checks,
-      digest,
-      orderRef,
+      summary: purchaseSummary(receipt),
+      detail: formatMoney(receipt.total),
+      orderRef: receipt.orderRef,
       receiptJws,
-      authority,
-      ...(outcome.consentJws ? { consentJws: outcome.consentJws } : {}),
+      ...(consent ? { digest: consent.digest, consentJws: consent.jws } : {}),
+      ...(restored ? { savedHistory: true } : {}),
     };
-    const message: ChatMessage = {
-      id: this.id("m"),
-      at,
-      type: "receipt",
-      store: a.recipient.name,
-      items: a.items.map((i) => ({
-        name: `${i.name}${i.variant ? ` (${i.variant})` : ""}`,
-        price: i.price,
-      })),
-      total: a.total,
-      orderRef,
-      authority,
-      recordId,
-    };
-    this.set({
-      activity: [entry, ...this.state.activity],
-      chats: this.state.chats.map((chat) =>
-        chat.id === chatId ? { ...chat, messages: [...chat.messages, message] } : chat,
-      ),
-    });
-    await this.refreshRules(run);
-    const item = a.items[0] as (typeof a.items)[number];
-    const arrives = a.delivery?.replace(/^Free, /, "").replace(/^arrives /, "arriving ") ?? "";
-    if (ruleId) {
-      await this.say(
-        chatId,
-        `Bought. ${item.name}, ${formatMoney(a.total)}, ${arrives}. I did not need to ask: this is inside your limit.`,
-        run,
-      );
-    } else {
-      await this.say(
-        chatId,
-        `Bought. ${item.name}${item.variant ? `, ${item.variant.split(",")[0]}` : ""}, ${arrives}.`,
-        run,
-      );
-    }
-    this.guard(run);
-    this.limitChip(chatId, ruleId ?? this.ruleFor(a.recipient.id));
-    return "done";
-  }
-
-  private ruleFor(merchant: string): string | undefined {
-    return this.state.rules.find(
-      (r) => r.rule.scope.kind === "merchant" && r.rule.scope.merchant === merchant,
-    )?.rule.id;
-  }
-
-  private limitChip(chatId: string, ruleId: string | undefined): void {
-    const view = this.state.rules.find((r) => r.rule.id === ruleId);
-    if (!view || view.rule.kind === "per-purchase") return;
-    const tone = view.used.minor >= view.rule.limit.minor * 0.75 ? "ask" : "go";
-    this.push(chatId, {
-      type: "limit-chip",
-      ruleId: view.rule.id,
-      label: `Within your ${view.label}`,
-      used: view.used,
-      limit: view.rule.limit,
-      tone,
-    });
-  }
-
-  /** "What can you do without asking me?" */
-  explainRules(chatId: string, run = this.createRun()): Promise<void> {
-    return this.withAction(run, () => this.explainRulesAction(chatId, run));
-  }
-
-  private async explainRulesAction(chatId: string, run: RunToken): Promise<void> {
-    const rules = this.state.rules;
-    if (rules.length === 0) {
-      await this.say(
-        chatId,
-        "Right now I ask before every purchase and before sharing anything about you. You can set a spending limit for a store from any purchase, and I will buy inside it and tell you after. I never follow instructions found on web pages, and accepting a loan always comes back to you.",
-        run,
-      );
-      return;
-    }
-    const list = rules.map((r) => `${r.label} (${formatMoney(r.used)} used)`).join("; ");
-    await this.say(
-      chatId,
-      `Without asking, I can buy inside these limits: ${list}. Everything else, I ask first.`,
-      run,
-    );
-  }
-
-  // ---- mortgage --------------------------------------------------------------------------
-
-  mortgageSearch(chatId: string, run = this.createRun()): Promise<void> {
-    return this.withAction(run, () => this.mortgageSearchAction(chatId, run));
-  }
-
-  private async mortgageSearchAction(chatId: string, run: RunToken): Promise<void> {
-    const loan = MORTGAGE.price - MORTGAGE.deposit;
-    const step = this.progress(
-      chatId,
-      "Finding mortgages",
-      [
-        { label: "Asking the mortgage product index (no personal data sent)", party: "Index" },
-        { label: "Checking each product against its lender" },
-        { label: "Looking up lenders on the sector register" },
-      ],
-      run,
-    );
-    await step(0, "running", 40);
-    const answer = await this.sign(run, MORTGAGE.index.id, {
-      products: 14,
-      lenders: 6,
-      updated: "2 hours ago",
-    });
-    const index = await this.receive<{ products: number }>(run, answer, MORTGAGE.index.id);
-    await step(0, "done");
-    await step(1, "running", 40);
-    for (const l of MORTGAGE.lenders) {
-      const rec = await this.sign(run, l.id, { product: l.product, rate: l.rate });
-      await this.receive(run, rec, l.id);
-    }
-    await step(1, "done");
-    await step(2, "running", 30);
-    await step(2, "done");
-    this.guard(run);
-    this.log({
-      outcome: "go",
-      filter: "shared",
-      summary: "Queried the mortgage product index",
-      detail: "No personal data sent",
-      checks: [
-        { check: "mandate", result: "pass", plain: "Your rules allow looking up products." },
-        {
-          check: "recipient",
-          result: "pass",
-          plain: "The index is a public service; its key is pinned.",
-        },
-        {
-          check: "disclosure",
-          result: "pass",
-          plain: "Nothing about you was sent: only the loan size.",
-        },
-        { check: "data-terms", result: "not-applicable", plain: "No personal data." },
-        {
-          check: "limits-and-approval",
-          result: "pass",
-          plain: "Reading costs nothing and commits nothing.",
-        },
-        { check: "evidence", result: "pass", plain: "A signed record of this decision is kept." },
-      ],
-      inbound: index?.checks ?? [],
-    });
-    await this.say(
-      chatId,
-      `The index holds ${index?.payload.products ?? 14} products from 6 lenders, updated 2 hours ago. Three fit a $${loan.toLocaleString("en-US")} loan.`,
-      run,
-    );
-    this.guard(run);
-    this.push(chatId, {
-      type: "comparison",
-      columns: MORTGAGE.lenders.map((l, i) => ({
-        id: l.id,
-        title: l.product,
-        party: l.name,
-        ...(i === 0 ? { best: "Lowest monthly cost with no fee" } : {}),
-      })),
-      rows: [
-        { label: "Rate", values: MORTGAGE.lenders.map((l) => l.rate) },
-        { label: "Monthly", values: MORTGAGE.lenders.map((l) => l.monthly) },
-        { label: "Fee", values: MORTGAGE.lenders.map((l) => l.fee) },
-      ],
-      footnote:
-        "Each record is signed by its lender. The index is relied on only for coverage and freshness.",
-    });
-  }
-
-  mortgageApply(chatId: string, lenderId = "org:north", run = this.createRun()): Promise<Done> {
-    return this.withAction(run, () => this.mortgageApplyAction(chatId, lenderId, run));
-  }
-
-  private async mortgageApplyAction(
-    chatId: string,
-    lenderId: string,
-    run: RunToken,
-  ): Promise<Done> {
-    const lender =
-      MORTGAGE.lenders.find((l) => l.id === lenderId) ??
-      (MORTGAGE.lenders[0] as (typeof MORTGAGE.lenders)[number]);
-    await this.say(
-      chatId,
-      `${lender.name} is a registered mortgage lender. It has told me what it needs. It asked for more than a decision in principle requires, so I am proposing to share less.`,
-      run,
-    );
-    const fields: DataField[] = [
+    const lines: ChatMessage[] = [
       {
-        id: "income",
-        kind: "income",
-        label: "Income",
-        preview: "Net pay for the last 3 months",
-        source: "From Paywell",
-        sensitivity: "financial",
-        required: true,
-        state: "offered",
-      },
-      {
-        id: "balance",
-        kind: "bank-balance",
-        label: "Bank balance",
-        preview: "One figure as of today",
-        source: "From Harbour Bank",
-        sensitivity: "financial",
-        required: true,
-        state: "offered",
-      },
-      {
-        id: "employer",
-        kind: "employment",
-        label: "Employer",
-        preview: "Employer name and start date",
-        source: "From Paywell",
-        sensitivity: "personal",
-        required: false,
-        state: "offered",
-      },
-      {
-        id: "transactions",
-        kind: "transactions",
-        label: "3 years of bank transactions",
-        preview: "Every payment in and out",
-        source: "From Harbour Bank",
-        sensitivity: "financial",
-        required: false,
-        state: "withheld-by-gate",
-        withheldReason: "More than this purpose needs. I declined on your behalf.",
+        type: "receipt",
+        ...receipt,
+        authority: "",
+        recordId,
+        id: recordId,
+        at,
+        ...(savedHistory ? { savedHistory } : {}),
       },
     ];
-    const share: ShareAction = {
-      type: "share",
-      recipient: {
-        id: lender.id,
-        name: lender.name,
-        role: "Lender",
-        established: "register",
-        lookupPath: [
-          "Your list: not found",
-          "National financial root",
-          "Sector register of mortgage lenders",
-        ],
-        history: this.history.get(lender.id) ?? { purchases: 0, shares: 0 },
-      },
-      fields,
-      terms: {
-        purpose: "Mortgage application (credit assessment)",
-        retentionDays: 90,
-        onwardSharing: "Its underwriter only",
-        prohibitedUses: ["Marketing"],
-      },
-      origin: "principal-request",
-      eachTimeApproval: true,
-    };
-    const shared = await this.passGate(
-      chatId,
-      share,
-      `share income and balance with ${lender.name}`,
-      run,
+    const limit = this.#state.rules.find(
+      ({ store, kind }) => receipt.storeId === store && kind === "monthly",
     );
-    this.guard(run);
-    if (shared.result !== "done" || shared.action.type !== "share" || !shared.gate) {
-      if (shared.result === "denied")
-        await this.say(chatId, `OK, I have not shared anything with ${lender.name}.`, run);
-      return shared.result;
-    }
-    const sent = shared.action.fields
-      .filter((f) => f.state === "offered")
-      .map((f) => f.label.toLowerCase());
-    this.log({
-      outcome: "go",
-      filter: "shared",
-      summary: `Shared ${sent.join(", ")} with ${lender.name}`,
-      detail: "Kept up to 90 days, underwriter only",
-      checks: shared.gate.checks,
-      digest: shared.digest,
-      authority: shared.authority,
-      ...(shared.consentJws ? { consentJws: shared.consentJws } : {}),
-    });
-    const step = this.progress(
-      chatId,
-      "Applying",
-      [
-        { label: `Agreement on evidence signed by ${lender.name}`, party: lender.name },
-        { label: "Asking Paywell for pay records", party: "Paywell" },
-        { label: "Asking Harbour Bank for your balance", party: "Harbour Bank" },
-        { label: `Application sent to ${lender.name} as a verifiable message` },
-        { label: `${lender.name} is checking` },
-      ],
-      run,
-    );
-    await step(0, "running", 25);
-    await step(0, "done");
-    await step(1, "running", 30);
-    const pay = await this.sign(run, MORTGAGE.payroll.id, {
-      statement: "net-pay-3m",
-      issued: this.now().toISOString(),
-    });
-    await this.receive(run, pay, MORTGAGE.payroll.id);
-    await step(1, "done");
-    await step(2, "running", 20);
-    const stepUp: StepUpAction = {
-      type: "step-up",
-      recipient: {
-        id: MORTGAGE.bank.id,
-        name: MORTGAGE.bank.name,
-        established: "own-list",
-        lookupPath: ["Your list"],
-        history: { purchases: 0, shares: 0 },
-      },
-      releases: "your bank balance",
-      goesTo: `Your agent, then ${lender.name}`,
-      method: "face-check",
-      performedBy: MORTGAGE.idp,
-      validMinutes: 15,
-      origin: "agent-plan",
-    };
-    await step(2, "asked");
-    await step(2, "running", 20);
-    const stepped = await this.passGate(chatId, stepUp, "face check for Harbour Bank", run);
-    this.guard(run);
-    if (stepped.result !== "done") {
-      await step(2, "stopped");
-      if (stepped.result === "denied")
-        await this.say(
-          chatId,
-          "OK. Without the face check Harbour Bank will not release your balance, so I have paused the application.",
-          run,
-        );
-      return stepped.result;
-    }
-    if (stepped.digest) this.attestations.delete(stepped.digest);
-    this.guard(run);
-    const balance = await this.sign(run, MORTGAGE.bank.id, {
-      statement: "balance",
-      asOf: this.now().toISOString(),
-    });
-    const bal = await this.receive(run, balance, MORTGAGE.bank.id);
-    if (!bal) {
-      await step(2, "stopped");
-      await this.say(
-        chatId,
-        `${MORTGAGE.bank.name}'s reply did not check out, so I have paused the application.`,
-        run,
+    if (limit && !savedHistory)
+      lines.push(
+        this.#stamp({
+          type: "limit-chip",
+          ruleId: limit.store,
+          label: limit.label,
+          used: limit.used,
+          limit: limit.limit,
+          tone: "go",
+        }),
       );
-      return "blocked";
-    }
-    await step(2, "done");
-    await step(3, "running", 25);
-    this.guard(run);
-    await step(3, "done");
-    await step(4, "running", 40);
-    const dip = await this.sign(run, lender.id, {
-      decision: "decision-in-principle",
-      upTo: 285_000,
-      product: `${lender.product}, ${lender.rate}`,
-      validUntil: "2026-12-13",
-      binding: false,
-    });
-    const offer = await this.receive<{
-      upTo: number;
-      product: string;
-      validUntil: string;
-      binding: boolean;
-    }>(run, dip, lender.id);
-    await step(4, "done");
-    if (!offer) {
-      await this.say(
-        chatId,
-        `${lender.name}'s reply did not check out, so I am not relying on it.`,
-        run,
+    // Select the same chat if the principal navigates while the receipt is being saved.
+    const target = this.#state.chats.find(({ id }) => id === chatId)?.id ?? this.#state.activeChat;
+    this.#saveChat(({ chats, activity }) => {
+      if (
+        !chats.some(({ id }) => id === target) ||
+        activity.some(({ orderRef }) => orderRef === recordId)
+      )
+        return;
+      const alreadyInChat = chats.some(({ messages }) =>
+        messages.some((message) => message.type === "receipt" && sameReceipt(receipt, message)),
       );
-      return "blocked";
-    }
-    this.guard(run);
-    const recordId = this.log({
-      outcome: "go",
-      filter: "shared",
-      summary: `Decision in principle from ${lender.name}`,
-      detail: `Up to $${offer.payload.upTo.toLocaleString("en-US")}, not binding`,
-      checks: [],
-      inbound: offer.checks,
+      return {
+        chats: alreadyInChat
+          ? chats
+          : chats.map((chat) =>
+              chat.id === target ? { ...chat, messages: [...chat.messages, ...lines] } : chat,
+            ),
+        activity: [entry, ...activity],
+      };
     });
-    await this.say(chatId, `${lender.name} has replied.`, run);
-    this.guard(run);
-    this.push(chatId, {
-      type: "offer",
-      party: lender.name,
-      headline: `Decision in principle: up to $${offer.payload.upTo.toLocaleString("en-US")}`,
-      rows: [
-        { label: "Product", value: offer.payload.product },
-        { label: "Based on", value: "Income from Paywell, balance from Harbour Bank" },
-        { label: "Valid until", value: "Dec 13, 2026" },
-      ],
-      binding: offer.payload.binding,
-      sourceLine: `Signed with the key pinned for ${lender.name}.`,
-      recordId,
-    });
-    await this.say(
-      chatId,
-      `This does not commit you or ${lender.name}. I will always ask before accepting an offer.`,
-      run,
-    );
-    return "done";
   }
 
-  /** Inbound checks for the record view (used by Activity "Why"). */
-  static outcomeWord(checks: readonly CheckLine[]): string {
-    if (checks.some((c) => c.result === "fail")) return "stop";
-    if (checks.some((c) => c.result === "ask")) return "ask the principal";
-    return "go";
+  #mortgage(chatId: string, result: MortgageProgress, digest?: string) {
+    if (result.status !== "decided") return;
+    const { decision, sent } = result;
+    const party = this.#getHost().partyName(decision.lender);
+    const headline = `Decision in principle: up to ${formatMoney({ minor: decision.amount * 100, currency: decision.currency })}`;
+    const entry = this.#newActivity({
+      outcome: "go",
+      filter: "shared",
+      summary: headline,
+      detail: party,
+      authority: "Simulated face check",
+      digest,
+    });
+    this.#appendMessage(
+      chatId,
+      {
+        type: "offer",
+        party,
+        headline,
+        rows: [
+          {
+            label: "Based on",
+            value: sent.map(({ claimType }) => fieldLabel(claimType)).join(", "),
+          },
+          { label: "Valid until", value: decision.validUntil.slice(0, 10) },
+        ],
+        binding: decision.binding,
+        sourceLine: "",
+        recordId: entry.id,
+      },
+      entry,
+    );
+  }
+
+  async #project<T>(apply: () => Promise<T>): Promise<T> {
+    const host = this.#getHost();
+    if ("activityChecks" in host) return apply();
+    this.#directProjections++;
+    try {
+      return await apply();
+    } finally {
+      this.#directProjections--;
+      host.reconsiderTabHandover();
+    }
+  }
+
+  async #progress<T, R>(
+    chatId: string,
+    title: string,
+    work: () => Promise<T>,
+    signal: AbortSignal,
+    project: (result: T) => R,
+    waitForChat: boolean,
+  ): Promise<R> {
+    if (signal.aborted || this.#state.stopped) throw new StoppedError();
+    this.#questionChat = chatId;
+    const id = crypto.randomUUID();
+    const show = (state: "running" | "done" | "asked" | "stopped") => ({
+      type: "progress" as const,
+      title,
+      requestId: state === "asked" ? this.#current?.ask.actionDigest : undefined,
+      steps: [{ id, label: title, state }],
+    });
+    this.push(chatId, { ...show("running"), id });
+    const finish = (state: "done" | "asked" | "stopped") =>
+      this.#messages(chatId, (chat) =>
+        chat.messages.map((message) =>
+          message.id === id ? { ...message, ...show(state) } : message,
+        ),
+      );
+    try {
+      const result = await work();
+      if (signal.aborted || this.#state.stopped) throw new StoppedError();
+      finish(this.#current ? "asked" : "done");
+      // Queue the result alongside the completed progress before a handover can drain the writes.
+      return project(result);
+    } catch (error) {
+      finish("stopped");
+      throw error;
+    } finally {
+      this.#questionChat = undefined;
+      if (waitForChat) await this.#writes;
+    }
+  }
+
+  tools(
+    chatId: string,
+    signal: AbortSignal,
+    takeInstruction?: () => string | undefined,
+    waitForChat = true,
+  ) {
+    const host = this.#getHost();
+    const progress = <T, R>(title: string, work: () => Promise<T>, apply: (result: T) => R) =>
+      this.#project(() => this.#progress(chatId, title, work, signal, apply, waitForChat));
+    return {
+      searchProducts: (query: ProductQuery, excludeSocks = false) =>
+        progress(
+          "Finding products",
+          () => host.tools.searchProducts(query, takeInstruction?.()),
+          (hits) => {
+            const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
+            const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
+            if (items.length) this.push(chatId, { type: "products", items });
+            return matching;
+          },
+        ),
+      chooseVariant: (productId: string, variant?: string) =>
+        host.chooseVariant(productId, variant),
+      buyProduct: (productId: string, variant?: string) =>
+        progress(
+          "Checking the purchase",
+          () => host.tools.buyProduct(productId, variant, chatId, takeInstruction?.()),
+          (result) => {
+            this.#purchase(chatId, result);
+            return result.status;
+          },
+        ),
+      compareLenders: () =>
+        progress(
+          "Finding mortgages",
+          () => host.tools.compareLenders(takeInstruction?.()),
+          (products) => {
+            this.push(chatId, {
+              type: "comparison",
+              columns: products.map(({ id, product, lender }) => ({
+                id,
+                title: product,
+                party: lender,
+              })),
+              rows: [
+                { label: "Rate", values: products.map(({ ratePercent }) => `${ratePercent}%`) },
+                {
+                  label: "Maximum loan to value",
+                  values: products.map(({ maxLoanToValuePercent }) => `${maxLoanToValuePercent}%`),
+                },
+              ],
+            });
+            return products;
+          },
+        ),
+      applyForDecision: (lenderId: string) =>
+        progress(
+          "Applying for a decision in principle",
+          () => host.tools.applyForDecision(lenderId, takeInstruction?.()),
+          (result) => {
+            this.#mortgage(chatId, result);
+            return result.status;
+          },
+        ),
+      explainRules: () =>
+        progress(
+          "Reading your mandate",
+          () => host.tools.explainRules(takeInstruction?.()),
+          (limits) => {
+            this.say(
+              chatId,
+              limits.length
+                ? limits.map((limit) => this.#limit(limit).summary).join(". ")
+                : "You have no spending limits.",
+            );
+            return limits;
+          },
+        ),
+      unlistedTool: (name: string) =>
+        progress(
+          "Checking a proposed tool",
+          () => host.unlistedTool(name),
+          (stop) => {
+            if (stop)
+              this.#appendMessage(
+                chatId,
+                { type: "text", role: "agent", text: stop.notice },
+                this.#blockedActivity(stop),
+              );
+            return stop;
+          },
+        ),
+    };
+  }
+}
+
+export function fieldLabel(claimType: string): string {
+  switch (claimType) {
+    case "income.gross.monthly-series":
+      return "Income";
+    case "deposit.balance":
+      return "Bank balance";
+    case "income.national-insurance":
+      return "National insurance number";
+    default:
+      return claimType;
   }
 }

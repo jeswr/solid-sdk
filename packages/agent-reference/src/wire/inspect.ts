@@ -3,6 +3,7 @@
 
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { AnyMessage, JsonObject } from "../core/types.js";
+import { Buffer } from "../platform/index.js";
 import { cachedMessage } from "./message-packet.js";
 
 export function decodeJws(jws: string): { header?: JsonObject; payload?: JsonObject } {

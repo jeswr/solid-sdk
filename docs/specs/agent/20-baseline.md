@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
 # Baseline configuration
 
 Draft 0.5, 13 November 2026.
@@ -154,8 +156,55 @@ run the reference agent.
   `unsupported-configuration`.
 - **BL-9.** Once two parties have exchanged messages under a configuration, an agent MUST
   NOT accept a message under a weaker one in the same conversation, and MUST ask its
-  principal before accepting one in a new conversation with the same party. Otherwise an
-  attacker would simply ask for the weakest.
+  principal before accepting one in a new conversation with a party whose stronger
+  configuration it remembers. An offer unordered with a remembered configuration also
+  requires approval in a new conversation. An approval applies to the offered message
+  and does not lower the party's remembered floor. The per-party memory survives restarts
+  and uses the configured replay-set capacity as its size limit. The reference engine
+  requires this capacity to be a positive safe integer. Time alone never expires
+  an entry. When the memory is full and a new verified
+  party needs an entry, the agent evicts only the least recently seen entry older than the
+  replay window (the maximum message lifetime plus two clock-skew allowances). If no entry
+  qualifies, the agent refuses with `capacity` before asking for configuration approval.
+  The agent records each eviction with the party, its configuration floor, its last-seen
+  time and the eviction time. It separately retains the most recent evicted parties and
+  their floors across restarts, up to the replay-set capacity. A party with neither an active
+  entry nor a retained eviction has no remembered floor. A retained eviction supplies the
+  same floor as an active entry. An eviction without a configuration supplies an unknown floor.
+  An offer from a key bound to that party requires approval in a new conversation while the floor
+  is unknown. The first approved offer eligible to update the memory establishes the party's floor.
+  When a party returns to the active memory, the agent carries its known floor forward and removes
+  the eviction from the list. The agent leaves the configuration field absent when recording an
+  eviction of an unknown floor.
+  It records when an eviction supplied the floor for an approval request. On upgrade, the reference
+  engine seeds a missing list from retained eviction records. If ledger verification fails, it
+  warns before saving the migration. A record with no trusted head of its own restores floors
+  and seeds any missing eviction budget from the self-consistent rows before the first failing
+  row. Under a trusted head no row counts as verified, because the head authenticates only the
+  whole chain. The remaining rows may supply unknown floors for identifiable parties only in
+  spare slots.
+  These floors leave active floors, verified evictions and the eviction budget intact. The
+  agent discards them first when later evictions need room.
+
+  The agent caps evictions in a rolling replay window and records an alert when the
+  configured burst threshold is reached. The configured cap MUST be a positive integer below
+  the replay-set capacity. The reference engine defaults to one quarter of that capacity,
+  rounded down and bounded between 1 and 32, with evictions disabled when the capacity is at
+  most 1. If the cap prevents an eviction known to be required, the agent refuses with
+  `capacity` before requesting configuration approval. For an unbound signer whose
+  representation would update configuration memory, the agent checks the capacity that
+  would apply to the represented party before requesting approval. If a held offer hits
+  this capacity check on replay, the hold and unused approval remain available for retry
+  while valid.
+
+  When a new conversation starts through a verified key without a party binding, the agent
+  requires approval if the host accepts a configuration declared stronger than the offer.
+  The agent applies this rule even if the key claims to act for a party with a remembered
+  floor. A key binding or a verified representation can identify the party for memory
+  updates, which preserve its floor.
+  A refusal based on a remembered floor advertises only accepted configurations that meet
+  that floor, excluding the refused offer. An explicitly empty list closes the conversation
+  without advertising alternatives.
 - **BL-10.** Moving up changes suites, never the checks. A record made under the entry
   configuration and one made under the baseline are read the same way.
 - **BL-11.** The footer supplies no evidence of identity, authority or capability. Readable-copy

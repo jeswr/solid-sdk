@@ -1,9 +1,188 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { expect, it } from "vitest";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
+import { expect, it, vi } from "vitest";
 import type { Message } from "../src/core/types.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
+import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
+
+it.each([
+  { cite: "unknown", kind: "refuse" },
+  { cite: "another conversation", kind: "unsupported" },
+  { cite: "its own describe", kind: "indeterminate" },
+] as const)("rejects a closing $kind citing $cite", async ({ cite, kind }) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  try {
+    const { body: _input, ...envelope } = f.message(1);
+    const opening: Message<"describe"> = { ...envelope, kind: "describe", body: {} };
+    const response = await runtime.receive(await craftSigned(f.peer, opening));
+    expect(response).toMatchObject({ disposition: "accepted", phase: "described" });
+    expect(required(response.outbound[0]).message.kind).toBe("description");
+    const otherEnvelope = f.message(2);
+    const other: Message<"describe"> = { ...otherEnvelope, kind: "describe", body: {} };
+    const otherResponse = await runtime.receive(await craftSigned(f.peer, other));
+    expect(otherResponse).toMatchObject({
+      disposition: "accepted",
+      phase: "described",
+    });
+    const before = structuredClone(required(runtime.conversation(opening.conversation)));
+    const refs = {
+      unknown: "urn:msg:unknown",
+      "another conversation": required(otherResponse.outbound[0]).id,
+      "its own describe": opening.id,
+    };
+    const ref = refs[cite];
+    const notice: Message<typeof kind> = {
+      ...opening,
+      id: "urn:msg:closing",
+      kind,
+      inReplyTo: ref,
+      body: { ref, reason: "not-authorised" },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, notice));
+    expect(result).toMatchObject({ disposition: "rejected", reason: "protocol-violation" });
+    expect(runtime.conversation(opening.conversation)).toEqual(before);
+  } finally {
+    runtime.close();
+  }
+});
+
+it("accepts a signed unsupported notice citing our description", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  try {
+    const opening: Message<"describe"> = { ...f.message(1), kind: "describe", body: {} };
+    const response = await runtime.receive(await craftSigned(f.peer, opening));
+    expect(response).toMatchObject({ disposition: "accepted", phase: "described" });
+    const description = required(response.outbound[0]);
+    expect(description.message.kind).toBe("description");
+    const notice: Message<"unsupported"> = {
+      ...opening,
+      id: "urn:msg:unsupported",
+      kind: "unsupported",
+      inReplyTo: description.id,
+      body: { ref: description.id, reason: "unsupported-term" },
+    };
+    expect(await runtime.receive(await craftSigned(f.peer, notice))).toMatchObject({
+      disposition: "accepted",
+      admitted: true,
+      phase: "unsupported",
+    });
+    expect(runtime.conversation(opening.conversation)?.phase).toBe("unsupported");
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  "accept",
+  "deliver",
+  "receipt",
+] as const)("accepts a signed refusal citing our %s and clears the conversation's approval", async (kind) => {
+  const f = await controlsFixture(true, false);
+  const onClosed = vi.fn();
+  const intent = (ctx: HandlerContext) => required(f.handler.intentForInvoke?.(ctx, {}));
+  const handler: OperationHandler = {
+    ...f.handler,
+    description: { ...f.handler.description, pattern: "negotiate" },
+    agreementDelivery: "acceptor",
+    intentForProposal: intent,
+    onProposal: (ctx) => ({
+      type: "accept",
+      intent: intent(ctx),
+    }),
+    onClosed,
+  };
+  const runtime = await f.make({ handlers: [handler] });
+  const { runtime: peer } = await f.cast.runtime(sender.name, [handler]);
+  try {
+    const started = await peer.startNegotiation({
+      peer: principal,
+      operation,
+      terms: {},
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+    });
+    const offer = required(started.outbound[0]);
+    const heldAccept = await runtime.receive(offer.wire);
+    expect(heldAccept.disposition).toBe("pending-approval");
+    const conversation = offer.conversation;
+    const accepted = await runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(heldAccept.pendingApproval).actionDigest,
+        conversation,
+      ),
+    );
+    const accept = required(accepted.outbound[0]);
+    expect(accept.message.kind).toBe("accept");
+    const agreement = required(runtime.conversation(conversation)?.agreement);
+    const receipt = { activity: agreement, outcome: "completed" as const, final: false };
+    let cited = accept;
+    if (kind === "deliver") {
+      const delivery = await runtime.sendMessage(conversation, {
+        kind: "deliver",
+        body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+      });
+      cited = required(delivery.outbound[0]);
+    } else if (kind === "receipt") {
+      const report = await runtime.sendMessage(conversation, {
+        kind: "receipt",
+        body: { ...receipt, ref: agreement },
+      });
+      cited = required(report.outbound[0]);
+    }
+    expect(cited.message.kind).toBe(kind);
+    expect(runtime.conversation(conversation)?.phase).toBe("agreed");
+    const held = await runtime.sendMessage(conversation, {
+      kind: "receipt",
+      body: { ...receipt, ref: agreement },
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        recipient: sender.party,
+        conversation,
+        parameters: { followUp: true },
+      },
+    });
+    expect(held.disposition).toBe("pending-approval");
+    expect(runtime.pendingApprovals()).toHaveLength(1);
+
+    const notice: Message<"refuse"> = {
+      ...f.message(1),
+      conversation,
+      kind: "refuse",
+      inReplyTo: cited.id,
+      body: { ref: cited.id, reason: "not-authorised" },
+    };
+    expect(await runtime.receive(await craftSigned(f.peer, notice))).toMatchObject({
+      disposition: "accepted",
+      admitted: true,
+      phase: "refused",
+    });
+    expect(runtime.conversation(conversation)?.phase).toBe("refused");
+    expect(runtime.pendingApprovals()).toHaveLength(0);
+    expect(onClosed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: expect.objectContaining({ id: notice.id }) }),
+      "refuse",
+      "not-authorised",
+    );
+  } finally {
+    runtime.close();
+    peer.close();
+  }
+});
 
 it("refuses a signed closing notice without changing the conversation", async () => {
   const now = () => new Date("2026-10-19T08:00:00Z");
@@ -43,13 +222,14 @@ it("refuses a signed closing notice without changing the conversation", async ()
     const opened = await runtime.receive(signedOpening);
     await clean.receive(signedOpening);
     expect(opened).toMatchObject({ disposition: "accepted", admitted: true });
+    const description = required(opened.outbound[0]);
     const before = structuredClone(runtime.conversation(opening.conversation));
 
     const notice: Message<"refuse"> = {
       ...opening,
       id: "urn:test:closing",
       kind: "refuse",
-      body: { ref: opening.id, reason: "not-authorised" },
+      body: { ref: description.id, reason: "not-authorised" },
       evidence: [
         {
           role: "credential",

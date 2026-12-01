@@ -107,8 +107,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:69778475fc7e7132848a8e3f4ec6a2035b7c4a1a73df0c9c564dbe77c71a1961"
   },
   "standIns": [
     {
@@ -286,7 +287,7 @@
       "caption": "The person’s bank's income total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5ebcd4bc274ba4a8bd73ea176abf83ed82cb2480c74a7d035922022a45831ff1"
+        "sha-256:2dc4332d3e1c23c7aee9bfa691e08c0c872a84eed0fb3d7b59322c4c973f12b2"
       ]
     },
     {
@@ -582,7 +583,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d80c24c6b73154256428c50d74e1a2cf4f6c1b5099ab4c22ce28417e5895a5c6"
+        "sha-256:2328d50e850f0b3ad8702fdb3a764bfdbd57f5b02f13b4ad2d45bcf9100a4a3e"
       ]
     },
     {
@@ -1004,7 +1005,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:61b6290a46a95eb32ec993da7ec4d6902f56bd8beed00188d03910b39c3f7489"
+        "sha-256:383639c556ee56690e93dbc6e541d04f2580fb27eb86c12e008aaefe9b12721b"
       ]
     },
     {
@@ -1271,7 +1272,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ba1efcf769b3eb292c11473385870ed8766ce4858864d454f91e4ec377c11127"
+        "sha-256:ba4002092d70ea5b2e70248a80977b927999e851e67993cdc423fae96dc1cd72"
       ]
     }
   ],

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useState } from "react";
+import { isShortcutLayerTarget } from "../lib/shortcuts";
 import {
   CommandPalette,
   type PaletteCreateAction,
@@ -33,6 +34,7 @@ function GoToShortcut({ letter, name, href }: { letter: string; name: string; hr
   return null;
 }
 export function GlobalShortcuts({
+  hasSidebar = true,
   onOpenPalette,
   onOpenApps,
   onOpenHelp,
@@ -40,6 +42,7 @@ export function GlobalShortcuts({
   recent,
   onSearch,
 }: {
+  hasSidebar?: boolean;
   onOpenPalette?: () => void;
   onOpenApps?: () => void;
   onOpenHelp?: () => void;
@@ -59,6 +62,7 @@ export function GlobalShortcuts({
   };
   useShortcut({
     id: "global.search",
+    when: () => !isShortcutLayerTarget(document.activeElement),
     keys: "/",
     label: "Focus global search",
     group: "Global",
@@ -95,7 +99,12 @@ export function GlobalShortcuts({
         <GoToShortcut key={letter} letter={letter} name={name} href={href} />
       ))}
       {!onOpenHelp && (
-        <ShortcutHelpSheet open={helpOpen} onOpenChange={setHelpOpen} returnFocusTo={helpReturn} />
+        <ShortcutHelpSheet
+          open={helpOpen}
+          onOpenChange={setHelpOpen}
+          returnFocusTo={helpReturn}
+          hasSidebar={hasSidebar}
+        />
       )}
       {!onOpenPalette && (
         <CommandPalette
