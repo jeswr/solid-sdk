@@ -8,6 +8,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -2535,6 +2536,12 @@ async function runPath(
       ...verifiers,
       acceptedProofs: profile.acceptedProofs,
       acceptedJoint: profile.acceptedJoint,
+      ...(jointParams
+        ? {
+            jointOpeningFailure: (sender, opening) =>
+              required(jointParties.get(agent.id)).openingFailure(sender, opening),
+          }
+        : {}),
       proofIssuerKeys,
       proofCredentials: proofCredentials.filter(
         ({ holder }) => !holder || holder === cast.get(agent.id).identity.party,
@@ -3215,6 +3222,15 @@ async function runPath(
       ruleDigest: made.ruleDigest,
       purpose: spec.purpose,
       assurances: ["joint"],
+      question: {
+        rule: spec.rule,
+        receiver: required(cast.get(spec.requester).identity.party),
+        purpose: spec.purpose,
+        subject: spec.subject,
+        item: spec.item,
+        ...(spec.notBefore ? { notBefore: spec.notBefore } : {}),
+      },
+      ...(spec.completeness ? { completeness: spec.completeness } : {}),
     };
     for (const agent of agents) {
       if (!(await required(runtimes.get(agent.id)).acceptJointSession(jointFixed)))
@@ -3235,7 +3251,6 @@ async function runPath(
           ),
           purpose: spec.purpose,
           recipient: cast.get(spec.requester).identity.party ?? "",
-          requireQuestion: scenario.suites["data-access"] === "aggregate-mpc",
         }),
       );
     }
@@ -3618,6 +3633,7 @@ async function runPath(
               session: jointFixed.session,
               outcome: finished.outcome,
               contributions: finished.contributions,
+              attestations: finished.attestations,
               parties: (jointFixed.session.roster as JsonObject[]).map((p) => p.party),
               assumption: party.options.protocol.assumption,
             } as unknown as JsonObject;
@@ -3649,7 +3665,11 @@ async function runPath(
         const input: JsonObject = {
           sessionId: required(jointFixed).session.sessionId as string,
           ...(step.operation === "open"
-            ? { session: required(jointFixed).session, ruleDigest: required(jointFixed).ruleDigest }
+            ? {
+                session: required(jointFixed).session,
+                ruleDigest: required(jointFixed).ruleDigest,
+                question: required(jointFixed).question,
+              }
             : {}),
           ...payload,
         };
