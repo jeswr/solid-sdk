@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
@@ -384,14 +385,18 @@ const claimRoot = { id: "urn:test:root", name: "Assessment root", delegates: [cl
 
 it.each(
   (["inbound", "outbound"] as const).flatMap((direction) =>
-    [ISSUER, claimRoot.id, claimRegister.id, undefined].map((party) => ({ direction, party })),
+    [ISSUER, claimRoot.id, claimRegister.id, "legacy", undefined].map((party) => ({
+      direction,
+      party,
+    })),
   ),
 )("rechecks retained $direction coverage when authority $party is blocked or the policy is missing", async ({
   direction,
   party,
 }) => {
   const blocks: OwnListEntry[] = [];
-  const throughRegister = party === claimRoot.id || party === claimRegister.id;
+  const throughRegister =
+    party === claimRoot.id || party === claimRegister.id || party === "legacy";
   const f = await fixture(["assessment"], false, blocks, throughRegister ? claimRoot : undefined);
   expect(
     await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
@@ -435,9 +440,22 @@ it.each(
         expect.arrayContaining([ISSUER, claimRoot.id, claimRegister.id]),
       );
   }
-  if (party) blocks.push({ party, tasks: [], block: true });
+  if (party === "legacy") {
+    const task = "urn:test:task";
+    f.memory.contexts[task] = f.memory
+      .context(task)
+      .map(({ authorities: _authorities, ...item }) => item);
+    const old = new SnapshotMemo(false).write({ ...emptyState(), contextItems: f.memory.contexts });
+    Object.assign(f.memory.contexts, readStateSnapshot(old).contextItems);
+    f.memory.facts.clear();
+    f.memory.restoreFacts();
+    blocks.push({ party: claimRegister.id, tasks: [], block: true });
+  } else if (party) blocks.push({ party, tasks: [], block: true });
   else Object.assign(f.gate, { resolver: undefined });
-  const detail = party ?? "own-list policy is unavailable";
+  const detail =
+    party === "legacy"
+      ? "Retained evidence authority provenance is missing."
+      : (party ?? "own-list policy is unavailable");
 
   if (direction === "inbound") {
     expect(await messageAdmission(f, [])).toMatchObject({
@@ -457,7 +475,7 @@ it.each(
       part: `${direction}-gate`,
       verdict: "fail",
       reason: "source-not-authoritative",
-      ...(party
+      ...(party && party !== "legacy"
         ? {
             resolution: expect.objectContaining({
               path: [{ at: "Receiver's own list", kind: "own-list", says: `${party} is blocked.` }],
@@ -467,6 +485,56 @@ it.each(
     }),
   );
   expect(f.memory.facts.has(String(f.claim.id))).toBe(true);
+});
+
+it("rechecks the issuer of the completeness statement used to admit a retained assessment", async () => {
+  const issuer = "urn:test:completeness-issuer";
+  const key = await testKey(issuer);
+  const kind = "assessment.completeness";
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], false, ownList, undefined, {
+    id: issuer,
+    key,
+    claim: kind,
+  });
+  const reliance = f.gate.reliance!;
+  const rule = reliance.rules[0]!;
+  Object.assign(f.gate, {
+    reliance: {
+      ...reliance,
+      rules: [
+        { ...rule, completeness: kind },
+        { ...rule, claimType: kind },
+      ],
+    },
+  });
+  const period = { start: "2026-11-01", end: "2026-11-12" };
+  const assessment = await signClaim(f.key, { ...f.claim, period });
+  const completeness = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:completeness",
+    claimType: kind,
+    issuer,
+    period,
+    complete: true,
+    forClaim: f.claim.claimType,
+  });
+  expect(await messageAdmission(f, [completeness, assessment])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  ownList.push({ party: issuer, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(`${issuer} is blocked.`),
+  });
 });
 
 it.each([

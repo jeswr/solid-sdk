@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -8,6 +9,7 @@ import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import * as quality from "../src/gates/quality.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { qualityCertificatePolicySchema } from "../src/suites/reliance-certificate.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 
@@ -317,7 +319,8 @@ it("withholds a queued negotiated acceptance after its platform is blocked acros
   const { platform } = saved.gates.negotiatedMeaning;
   const control = await create(saved);
   const queued = control.undeliveredOutbound().find(({ message }) => message.kind === "accept");
-  expect(queued?.message.to?.party).toBe("https://northbank.example/#org");
+  if (!queued) throw new Error("Missing the queued acceptance");
+  expect(queued.message.to?.party).toBe("https://northbank.example/#org");
   const events: unknown[] = [];
   const restarted = await create({
     ...saved,
@@ -333,7 +336,20 @@ it("withholds a queued negotiated acceptance after its platform is blocked acros
       sink: { agent: sam!, emit: (event) => events.push(event) },
     },
   });
-  expect(restarted.undeliveredOutbound().map(({ id }) => id)).not.toContain(queued?.id);
+  expect(restarted.undeliveredOutbound().map(({ id }) => id)).not.toContain(queued.id);
+  expect(events).toEqual([]);
+  expect(
+    await restarted.checkTransmission({
+      messageId: queued.id,
+      binding: "test",
+      externalId: "test-acceptance",
+      wireDigest: wireDigest(queued.wire),
+    }),
+  ).toMatchObject({
+    status: "refused",
+    reason: "not-authorised",
+    detail: `${platform} is blocked.`,
+  });
   expect(events).toContainEqual(
     expect.objectContaining({
       verdict: "fail",

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
@@ -2591,18 +2592,23 @@ export class InboundGate {
     const completeness = this.deps.gate.reliance?.rules.find(
       (r) => r.claimType === receivedClaim.claimType,
     )?.completeness;
-    if (
-      completeness &&
-      !this.corroborationPool.some(
-        (candidate) =>
-          candidate.claimType === completeness &&
-          candidate.subject === receivedClaim.subject &&
-          candidate.complete === true &&
-          candidate.forClaim === receivedClaim.claimType &&
-          this.deps.memory.facts.get(candidate.id ?? "")?.digest === digestOf(candidate) &&
-          digestOf(candidate.period ?? null) === digestOf(receivedClaim.period ?? null),
-      )
-    ) {
+    const completenessAuthorities = completeness
+      ? this.corroborationPool
+          .filter(
+            (candidate) =>
+              candidate.claimType === completeness &&
+              candidate.subject === receivedClaim.subject &&
+              candidate.complete === true &&
+              candidate.forClaim === receivedClaim.claimType &&
+              digestOf(candidate.period ?? null) === digestOf(receivedClaim.period ?? null),
+          )
+          .map((candidate) => {
+            const fact = this.deps.memory.facts.get(candidate.id ?? "");
+            return fact && fact.digest === digestOf(candidate) ? factAuthorities(fact) : undefined;
+          })
+          .find((authorities) => authorities !== undefined)
+      : undefined;
+    if (completeness && !completenessAuthorities) {
       this.verdictEvent(
         "fitness",
         "ask-more",
@@ -2717,7 +2723,11 @@ export class InboundGate {
         { reason: "fit-for-use" },
       );
     }
-    const authorities = new Set([...(r.resolution?.authorities ?? []), ...(r.authorities ?? [])]);
+    const authorities = new Set([
+      ...(r.resolution?.authorities ?? []),
+      ...(r.authorities ?? []),
+      ...(completenessAuthorities ?? []),
+    ]);
     if (receivedClaim.issuer !== c.issuer) authorities.add(receivedClaim.issuer);
     if (certifier) authorities.add(certifier);
     authorities.delete(c.issuer);

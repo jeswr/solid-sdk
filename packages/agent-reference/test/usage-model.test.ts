@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
@@ -5,17 +6,26 @@ import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import type { UsageModel } from "../src/mechanisms/usage-model.js";
 import { ActionIntentNode } from "../src/model/message-nodes.js";
 import { alternativeWireId } from "../src/profile/configurations.js";
 import { FixedUsageModel } from "../src/standins/usage-model.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import type { TraceEventInput } from "../src/trace/types.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const item = "urn:test:balance",
   purpose = "urn:test:valuation",
   recipient = "urn:test:valuer";
+const owner = "urn:test:principal";
+const resolver = new TrustResolver({
+  principal: owner,
+  trust: await TrustStore.load({ version: 1, owner, keys: [], sourceAuthority: [] }),
+  name: String,
+  ownList: [{ party: recipient, tasks: ["urn:test:share"] }],
+});
 const permitted: ItemTerms = {
   policy: {
     id: "urn:test:terms",
@@ -30,6 +40,7 @@ function fixture(model?: UsageModel, terms = permitted) {
     label: "The bank balance",
     claimType: "deposit.balance",
     source: "urn:test:bank",
+    authorities: [],
     terms,
   });
   const intent = ActionIntentNode.toNode({
@@ -42,13 +53,14 @@ function fixture(model?: UsageModel, terms = permitted) {
     parameters: { evidence: [item], termsDigest: "sha-256:request" },
   }).live;
   const gate = new OutboundGate({
-    identity: { actor: "urn:test:agent", party: "urn:test:principal" },
+    identity: { actor: "urn:test:agent", party: owner },
     now: () => at,
     mandate: () => undefined,
     memory,
     isReplyTo: () => true,
     offerTerms: () => ({ evidenceRequest: [{ claimType: "deposit.balance" }], purpose }),
     gate: {
+      resolver,
       configuration: {
         ...BASELINE,
         id: "usage-control-odrl-model-tighten",

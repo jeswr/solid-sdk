@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -50,6 +51,54 @@ it("rechecks the retained account registry at P4 independently of the bank", asy
     }),
   });
   expect(firstAuthorities).toContain(registry);
+});
+
+it("releases the payment reservation if a block lands during the final effect flush", async () => {
+  const registry = "urn:account-registry";
+  let afterReservation: (() => void) | undefined;
+  const f = await paymentFixture(
+    "pay",
+    false,
+    {
+      recordMirror: {
+        flush: async () => {
+          afterReservation?.();
+          return true;
+        },
+      },
+    },
+    false,
+    [],
+    undefined,
+    registry,
+  );
+  afterReservation = () => {
+    if (f.ledger.entries().some(({ record }) => record.type === "payment-reserved")) {
+      f.ownList.push({ party: registry, tasks: [], block: true });
+      afterReservation = undefined;
+    }
+  };
+  const refused = await f.pay(f.rt, "blocked-at-flush");
+  expect(refused.effect?.conclusion).toBe("not-executed");
+  expect(f.effects()).toBe(0);
+  expect(f.store.load()).toMatchObject({
+    paymentTotals: {},
+    paymentOrders: {},
+    paymentOrderKeys: {},
+    paymentReleases: {},
+    paymentReservations: {},
+  });
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "payment-reservation-released",
+      releaseId: "urn:effect:blocked-at-flush",
+      reason: "source-not-authoritative",
+    }),
+  );
+  expect(f.ownList.pop()).toMatchObject({ party: registry, block: true });
+  const retried = await f.pay(f.rt, "retry-after-block", 500, "blocked-at-flush");
+  expect(retried.effect?.conclusion).toBe("completed");
+  expect(f.effects()).toBe(1);
 });
 
 it("runs the generic outbound checks and preserves the held payment and its exact-order ask", async () => {

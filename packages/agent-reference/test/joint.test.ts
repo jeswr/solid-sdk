@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
@@ -758,7 +759,7 @@ async function jointSender(options: { legacy?: boolean; requireCompleteness?: bo
     store,
     ledger: new MemoryLedger(),
     now: clock,
-    gates: f.gate,
+    gates: { resolver: cast.ownListResolver("computer", trust), ...f.gate },
   });
   if (!options.legacy) runtime.fixJointSession(f.fixed);
   const send = async (party: string) => {

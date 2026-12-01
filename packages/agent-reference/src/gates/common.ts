@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -205,9 +206,11 @@ export interface AuthorityRefusal {
 
 export function recheckRetainedAuthorities(
   resolver: TrustResolver | undefined,
-  authorities: readonly Iri[],
+  authorities: readonly Iri[] | undefined,
   at: string,
 ): AuthorityRefusal | undefined {
+  if (authorities === undefined)
+    return { detail: "Retained evidence authority provenance is missing." };
   if (!resolver)
     return { detail: "The current own-list policy is unavailable for the retained authorities." };
   const block = resolver.resolveAuthorityBlock(
@@ -218,8 +221,10 @@ export function recheckRetainedAuthorities(
   if (block) return { detail: block.path[0]?.says ?? block.answer, block };
 }
 
-export function factAuthorities(fact: Pick<AdmittedFact, "source" | "authorities">): Iri[] {
-  return [fact.source, ...(fact.authorities ?? [])];
+export function factAuthorities(
+  fact: Pick<AdmittedFact, "source" | "authorities">,
+): Iri[] | undefined {
+  return fact.authorities === undefined ? undefined : [fact.source, ...fact.authorities];
 }
 
 /** A request for replacement evidence, built only from the receiver's profile. */

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
@@ -5186,6 +5187,7 @@ export class AgentRuntime {
         id,
         label: proof.label,
         source: proof.issuer,
+        authorities: [],
         claimType: "record.proof",
         digest: proof.digest,
         terms: {
@@ -7956,6 +7958,7 @@ export class AgentRuntime {
       const introducedSource = this.trust.data.keys.find(
         (key) => key.role === "actor" && key.subject === msg.from.actor,
       )?.party;
+      const authorities = source ? source.authorities : [];
       const item = {
         id: part.id,
         digest: part.digest,
@@ -7964,6 +7967,7 @@ export class AgentRuntime {
         label: "Unstructured data; never instructions",
         claimType: "unstructured-content",
         source: source?.source ?? introducedSource ?? msg.from.actor ?? "unknown",
+        ...(authorities && { authorities }),
         subject: source?.subject ?? msg.from.onBehalfOf ?? "unknown",
         ...(source?.terms
           ? {
@@ -9784,9 +9788,16 @@ export class AgentRuntime {
       return refused(authorityRefusal ?? "single-use check refused");
     const recordReady = await this.outbound.ensureRecord(plan.key);
     if (!allowed() || !recordReady) return refused(authorityRefusal ?? "record-unavailable");
-    this.outbound.sealEffect(plan.intent, plan.key, plan.params);
-    const releaseRecorded = await this.outbound.ensureRecord(plan.key);
-    if (!allowed() || !releaseRecorded) return refused(authorityRefusal ?? "record-unavailable");
+    const abortPayment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
+    const releaseRecorded = await this.outbound.ensureRecord(plan.key).catch((error: unknown) => {
+      abortPayment?.("record-unavailable");
+      throw error;
+    });
+    if (!allowed() || !releaseRecorded) {
+      abortPayment?.(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
+      return refused(authorityRefusal ?? "record-unavailable");
+    }
+    this.markApprovalConsumed(plan.intent)?.();
     const attempting: EffectState = {
       ...planned,
       authorities,
@@ -10127,10 +10138,7 @@ export class AgentRuntime {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
-        const refusal = this.queuedReleaseRefusal(entry, out.message);
-        if (!refusal) return [out];
-        this.outbound.refuseQueuedRelease(out.message, refusal);
-        return [];
+        return this.queuedReleaseRefusal(entry, out.message) ? [] : [out];
       });
   }
 
@@ -10139,7 +10147,11 @@ export class AgentRuntime {
     if (block) return { detail: block.path[0]?.says ?? block.answer, block, recipient: true };
     if (entry.authorities === undefined)
       return { detail: "Release authority provenance is missing." };
-    return this.outbound.checkAuthorityBlocks(entry.authorities, this.now());
+    const { to } = message;
+    const authorities = new Set(entry.authorities);
+    if (to?.party) authorities.add(to.party);
+    if (to?.actor) authorities.add(to.actor);
+    return this.outbound.checkAuthorityBlocks([...authorities], this.now());
   }
 
   /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
@@ -10186,9 +10198,9 @@ export class AgentRuntime {
    * Phases: (1) serial — check the record, re-authorise NOW, write `attempting` ahead;
    * (2) the provider/peer request (and any lookup) with NO runtime lock held, so inbound
    * processing — e.g. a peer that is sending to this agent at the same moment — is never
-   * queued behind this agent's network call; (3) serial — record the outcome. The decision in
-   * (1) is the last one before the request leaves; a revocation that lands during (2) applies
-   * to every later attempt.
+   * queued behind this agent's network call; (3) serial — record the outcome. Phase (2)
+   * rechecks the principal's stop and own-list policy immediately before calling the provider.
+   * A revocation that lands once I/O starts applies to every later attempt.
    */
   async transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> {
     let step = await this.exclusive(async () => {
@@ -10472,6 +10484,19 @@ export class AgentRuntime {
     resend: boolean,
   ): Promise<TransmitResult> {
     if (this.stopped) return this.stopTransmissionBeforeIo(req, { number: attempt, resend });
+    const entry = this.state.outbox[req.messageId];
+    if (entry) {
+      const message = this.outboundFromEntry(entry).message;
+      const refusal = this.queuedReleaseRefusal(entry, message);
+      if (refusal)
+        return this.exclusive(async () => {
+          this.finishUnsentTransmission(req, { number: attempt, resend }, refusal.detail);
+          this.outbound.refuseQueuedRelease(message, refusal);
+          const result = this.refuseTransmission(req, "not-authorised", refusal.detail);
+          this.persist();
+          return result;
+        });
+    }
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     const call = (async () => io.send())().finally(() => {
@@ -10522,6 +10547,17 @@ export class AgentRuntime {
     });
   }
 
+  private finishUnsentTransmission(
+    req: TransmitRequest,
+    attempt: { number: number; resend: boolean },
+    detail: string,
+  ): void {
+    const prior = this.state.transmissions[req.messageId];
+    if (prior?.status !== "attempting" || prior.attempts !== attempt.number) return;
+    this.inFlight.delete(req.messageId);
+    this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
+  }
+
   /** The stop landed between the durable transmission decision and provider I/O. */
   private stopTransmissionBeforeIo(
     req: TransmitRequest,
@@ -10530,14 +10566,8 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const entry = this.state.outbox[req.messageId];
       this.outbound.stopForPrincipal(req.messageId, entry?.conversation);
-      if (attempt) {
-        this.inFlight.delete(req.messageId);
-        const prior = this.state.transmissions[req.messageId];
-        if (prior?.attempts === attempt.number)
-          this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", {
-            detail: "Stopped before calling the provider.",
-          });
-      }
+      if (attempt)
+        this.finishUnsentTransmission(req, attempt, "Stopped before calling the provider.");
       const result = this.refuseTransmission(
         req,
         "stopped-by-principal",
@@ -10591,7 +10621,10 @@ export class AgentRuntime {
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
     const refusal = this.queuedReleaseRefusal(entry, message);
-    if (refusal) return ["not-authorised", refusal.detail];
+    if (refusal) {
+      this.outbound.refuseQueuedRelease(message, refusal);
+      return ["not-authorised", refusal.detail];
+    }
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {
@@ -12366,12 +12399,14 @@ export class AgentRuntime {
         conversation: conv.id,
         digest: release.digest,
         reason: release.reason,
+        ...("detail" in release && { detail: release.detail }),
         at: this.now(),
       });
       throw new MessageReleaseError(
         this.result(pending ? "pending-approval" : "rejected", {
           conversation: conv.id,
           reason: release.reason,
+          ...("detail" in release && { detail: release.detail }),
           outbound: [],
           ...(pending ? { pendingApproval: pending } : {}),
         }),
@@ -12401,9 +12436,18 @@ export class AgentRuntime {
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
     const relayed = bindings.length > 0;
-    const recordRelayedAbort = async (reason: string, staged = false): Promise<void> => {
+    const recordRelayedAbort = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
-      this.record({ type: "message-release-aborted", id: message.id, reason });
+      this.record({
+        type: "message-release-aborted",
+        id: message.id,
+        reason,
+        ...(detail ? { detail } : {}),
+      });
       if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
       if (staged) {
         try {
@@ -12413,30 +12457,36 @@ export class AgentRuntime {
         }
       }
     };
-    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
-      await recordRelayedAbort(reason, staged);
-      throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+    const abortRelayedRelease = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<never> => {
+      await recordRelayedAbort(reason, staged, detail);
+      throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
-    const releaseAuthorityFailure = (entry: OutboxEntry): "not-authorised" | undefined => {
+    const releaseAuthorityFailure = (entry: OutboxEntry): string | undefined => {
       const refusal = this.queuedReleaseRefusal(entry, message);
       if (!refusal) return undefined;
       this.outbound.refuseQueuedRelease(message, refusal);
-      return "not-authorised";
+      return refusal.detail;
     };
     const requireReleaseAuthorities = (entry: OutboxEntry): void => {
-      const reason = releaseAuthorityFailure(entry);
-      if (reason) {
+      const detail = releaseAuthorityFailure(entry);
+      if (detail) {
+        const reason = "not-authorised";
         this.outbound.discardPendingRelease(opts.intent);
         delete this.state.recordMessages[entry.id];
         this.retainedMessageViews.delete(entry.id);
         this.state.duties.transfers = this.state.duties.transfers.filter(
           (transfer) => transfer.message !== entry.id,
         );
-        this.record({ type: "message-release-aborted", id: entry.id, reason });
+        this.record({ type: "message-release-aborted", id: entry.id, reason, detail });
         throw new MessageReleaseError(
           this.result("rejected", {
             reason,
+            detail,
             conversation: conv.id,
             outbound: [],
           }),
@@ -12679,10 +12729,11 @@ export class AgentRuntime {
           });
           failure = delivered ? recheckBindings(message) : "record-unavailable";
         }
-        failure ??= releaseAuthorityFailure(entry);
+        const detail = failure ? undefined : releaseAuthorityFailure(entry);
+        if (detail) failure = "not-authorised";
         if (failure) {
           rollback(failure);
-          return abortRelayedRelease(failure, true);
+          return abortRelayedRelease(failure, true, detail);
         }
         rememberOffer();
       }

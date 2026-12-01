@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
@@ -104,17 +105,19 @@ async function fixture(allowDecision = true) {
     extra: Partial<Pick<AgentRuntimeOptions, "limits" | "ledger">> = {},
     gates: AgentRuntimeOptions["gates"] = {},
     unboundKid?: string,
-  ) =>
-    AgentRuntime.create({
+  ) => {
+    const storedTrust = required(cast.trust.get(principal.name));
+    const trust = await TrustStore.load({
+      ...storedTrust,
+      keys: storedTrust.keys.map((key) =>
+        key.kid === unboundKid ? { ...key, party: undefined } : key,
+      ),
+    });
+    return AgentRuntime.create({
       identity: principal,
       actorKeys: [receiver.actorKey],
       mandateJws: receiver.mandateJws,
-      trust: await TrustStore.load({
-        ...required(cast.trust.get(principal.name)),
-        keys: required(cast.trust.get(principal.name)).keys.map((key) =>
-          key.kid === unboundKid ? { ...key, party: undefined } : key,
-        ),
-      }),
+      trust,
       accepted,
       handlers: [
         {
@@ -127,9 +130,14 @@ async function fixture(allowDecision = true) {
       store,
       ledger: f.ledger,
       now: f.now,
-      gates: { ...gates, sink: f.trace.sink("receiver") },
+      gates: {
+        resolver: cast.ownListResolver(principal.name, trust),
+        ...gates,
+        sink: f.trace.sink("receiver"),
+      },
       ...extra,
     });
+  };
   const invoke = (i: number, configuration = CONFIG_ED25519): Message<"invoke"> => ({
     ...f.message(i),
     kind: "invoke",

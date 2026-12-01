@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80h)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
@@ -9,6 +10,7 @@ import { expect, it, onTestFinished } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519, CONFIG_EMAIL, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
@@ -16,6 +18,7 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { reissue } from "../src/setup.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore, type RuntimeState } from "../src/store/state.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import {
   controlsFixture,
   operation,
@@ -104,6 +107,17 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
     claimTypes: ["assessment"],
     subjects: "any",
   });
+  const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+  const resolver = new TrustResolver({
+    principal: principal.name,
+    trust,
+    name: String,
+    ownList: [
+      { party: sender.party, tasks: [operation.id, erasure.id] },
+      { party: sender.actor, tasks: [operation.id, erasure.id] },
+      { party: mailbox, tasks: ["urn:op:email"] },
+    ],
+  });
   const open = async () => {
     const ledger = new FileLedger(join(directory, "ledger"));
     const runtime = await f.make({
@@ -112,6 +126,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
       accepted: [CONFIG_ED25519, CONFIG_PUBLIC, CONFIG_EMAIL],
       store: new FileStateStore(join(directory, "state")),
       ledger,
+      trust,
       handlers: [
         {
           ...f.handler,
@@ -133,6 +148,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
         },
       ],
       gates: {
+        resolver,
         taskId: task,
         sink: f.trace.sink(principal.name),
         email: {

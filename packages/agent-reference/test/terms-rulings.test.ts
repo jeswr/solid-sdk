@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
@@ -8,7 +9,9 @@ import { runScenario } from "../src/engine/run.js";
 import { GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { acceptsOfferedTerms, evaluateItemTerms } from "../src/gates/quality.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const need = {
@@ -144,14 +147,25 @@ it("does not let issuer-authored terms text hide an unknown prohibition on a rel
     label: "article",
     claimType: "article",
     source: "urn:test:publisher",
+    authorities: [],
     terms,
   };
   memory.facts.set(fact.id, fact);
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: fact.source,
+    keys: [],
+    sourceAuthority: [],
+  });
   const gate = new OutboundGate({
     identity: { actor: need.agent, party: "urn:test:publisher" },
     now: () => at,
     mandate: () => undefined,
-    gate: { configuration: BASELINE, purposes: { [need.purpose]: ["article"] } },
+    gate: {
+      configuration: BASELINE,
+      purposes: { [need.purpose]: ["article"] },
+      resolver: new TrustResolver({ principal: fact.source, trust, name: String, ownList: [] }),
+    },
     memory,
     isReplyTo: () => true,
     offerTerms: () => ({ evidenceRequest: [{ claimType: "article" }] }),

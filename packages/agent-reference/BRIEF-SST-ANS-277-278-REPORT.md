@@ -1,3 +1,4 @@
+<!-- // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278) -->
 
 # CORE-K-3 own-list authority blocks
@@ -62,3 +63,27 @@ The pre-release compatibility policy now refuses queued releases and effect retr
 The regressions for items 1–7 reproduced 15 failures on the original branch source in a temporary copy. Removing only the first-attempt authority write from the fixed source broke both current-format recovery controls. The independent legacy refusal still passed.
 
 Node 24 compilation and generated-file copying, typecheck, and lint passed. The single-worker Vitest run passed all 327 tests across 27 files, including the oracle. The selection excluded `test/state-file-format.test.ts`. Twenty focused cases passed with RDF-backed state enabled. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
+
+## Fix round 2
+
+| Review item | Change and regression |
+| --- | --- |
+| 1 | Legacy retained evidence without saved authority provenance is refused in both inbound coverage and outbound reliance. The tests admit an assessment through a register, confirm reuse, then restore a legacy RDF snapshot and block that register. |
+| 2 | An assessment retains the issuer and supporting authorities of the accepted completeness statement that satisfied its fitness rule. A signed two-issuer admission and snapshot round trip show that blocking the completeness issuer prevents reuse and names the issuer. |
+| 3 | Releases with a named recipient require a current own-list resolver. The runtime also checks the signed address of older queued entries that saved an empty authority set. The regression covers fresh release, outbox hand-off, and provider authorization after restart. |
+| 4 | RL-8 presents the gate-held self-report for the principal's exact-action decision. The existing question, signed approval, replay, and changed-statement tests exercise the original behavior. A new case checks the own-list veto when the author is blocked after the question. |
+| 5 | Outbox polling filters blocked entries without recording gate checks. Three polls leave the ledger head unchanged, and a later release records its own decision. |
+| 6 | The provider boundary rechecks the own list after the transmission write-ahead record is saved. The regression blocks the recipient on that save, verifies zero new provider calls, and checks both a first send and a resend of an unresolved earlier attempt. |
+| 7 | Payment reservations are staged across the final effect flush. A refusal releases the reserved budget and instalment, and approval consumption occurs when the effect attempt is committed. The regression blocks the registry during the flush and then pays the same instalment once the block is lifted. |
+| 8 | A final-flush veto returns the refusal detail and preserves it in the durable release-abort entry. The regression runs without a presentation trace sink. |
+
+The pre-release compatibility rule now also refuses retained facts that lack recorded supporting authority provenance. Fresh admission can establish that provenance. A recorded empty supporting-authority set still permits a source-only check. The round 1 refusal rules for queued releases and effect retries with missing provenance continue to apply.
+
+### Verification
+
+- Node 24 compilation, generated-file copying, typecheck, and lint passed.
+- Twelve regression cases failed on the pre-round-2 implementation in a temporary copy, covering all eight findings. Twelve focused cases passed with RDF-backed state enabled.
+- The 27-file focused run passed 449 tests, including the oracle, and found one fixture that needed current authority metadata. That file and three related gate suites passed all 57 tests on rerun. The separate body-instant and personal-reliance run passed all 31 tests.
+- The whole package run used the requested browser and state-file-format exclusions. It reported 2,374 passes, 13 failures, one expected failure, and 50 skips across 195 files. It began before the final record-provenance update. The twelve affected confinement, model and ledger round-trip, configuration-matrix, regulator-claim, reputation-post, and native-state cases passed on rerun against the final code.
+- The remaining failure detected generated JSON drift from the branch's supporting-authority SHACL property. Round 2 regenerated `codegen-manifest.json`, `codegen.lock.json`, and `full-admission.json`. These files use the generator's exact JSON output, with this report recording their provenance. The byte-for-byte codegen test passed after regeneration.
+- Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.

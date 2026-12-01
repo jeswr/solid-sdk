@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
@@ -421,6 +422,7 @@ it.each([
     id: item,
     claimType,
     source: "urn:test:bank",
+    authorities: [],
     label: "The account balance",
     statement: { value: "1234" },
     terms: {

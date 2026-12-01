@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
@@ -332,9 +333,9 @@ export class OutboundGate {
       for (const authority of resolution.authorities ?? []) this.authorities?.add(authority);
   }
 
-  private relyOnRetainedAuthorities(authorities: readonly Iri[], at: string) {
+  private relyOnRetainedAuthorities(authorities: readonly Iri[] | undefined, at: string) {
     const refusal = recheckRetainedAuthorities(this.deps.gate.resolver, authorities, at);
-    if (!refusal) for (const party of authorities) this.authorities?.add(party);
+    if (!refusal) for (const party of authorities ?? []) this.authorities?.add(party);
     return refusal;
   }
 
@@ -395,6 +396,15 @@ export class OutboundGate {
       ...checkRefs(gate, check),
       reason: "not-authorised",
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
+    });
+    gate.sink?.emit({
+      part: "outbound-gate",
+      kind: "decision",
+      verdict: OUTCOME_VERDICT.stop,
+      outcome: "stop",
+      messageId: message.id,
+      caption: refusal.detail,
+      reason: "not-authorised",
     });
   }
   private activePayment: PaymentFacts | undefined;
@@ -1849,11 +1859,13 @@ export class OutboundGate {
       return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
     };
     const at = this.deps.now();
-    for (const held of reliance) {
-      const source = String(held.statement.issuer);
-      const block = this.relyOnRetainedAuthorities([source], at);
-      if (block) return denyRetainedSource(block);
-    }
+    // A held self-report may be put to the principal without admitting it as a fact.
+    // Apply the own-list veto to its issuer wherever an own-list policy is installed.
+    if (ctx.resolver)
+      for (const held of reliance) {
+        const block = this.relyOnRetainedAuthorities([String(held.statement.issuer)], at);
+        if (block) return denyRetainedSource(block);
+      }
     for (const claimType of requiredClaims) {
       let blocked: AuthorityRefusal | undefined;
       const admitted = [...this.deps.memory.facts.values()].find((fact) => {
@@ -3271,8 +3283,12 @@ export class OutboundGate {
         const refusal = this.checkAuthorityBlocks([...authorities], this.deps.now());
         if (refusal) {
           this.refuseQueuedRelease(message, refusal);
-          this.decide("stop", refusal.detail, "not-authorised");
-          return { ...checked, outcome: "stop" as const, reason: "not-authorised" };
+          return {
+            ...checked,
+            outcome: "stop" as const,
+            reason: "not-authorised",
+            detail: refusal.detail,
+          };
         }
       }
       return { ...checked, authorities: [...authorities] };
@@ -3550,10 +3566,8 @@ export class OutboundGate {
       );
       return finish("stop", "not-authorised");
     }
-    if (this.deps.gate.resolver) {
-      if (envelope.to?.party) this.authorities?.add(envelope.to.party);
-      if (envelope.to?.actor) this.authorities?.add(envelope.to.actor);
-    }
+    if (envelope.to?.party) this.authorities?.add(envelope.to.party);
+    if (envelope.to?.actor) this.authorities?.add(envelope.to.actor);
     if (
       this.deps.recipientPinned &&
       envelope.to &&
@@ -4459,9 +4473,9 @@ export class OutboundGate {
   }
 
   /** Evidence, then go, for an effect (no message): the activity is recorded first. */
-  sealEffect(intent: ActionIntent, releaseId: string, params: unknown): void {
+  sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
-    this.deps.reservePayment?.(intent, releaseId);
+    const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
     this.verdict(
@@ -4484,7 +4498,7 @@ export class OutboundGate {
       { effectRelease: true },
       this.releaseObservation(intent, [intent.parameters, params]),
     );
-    this.deps.consumeApproval?.(intent);
+    return abortPayment;
   }
 
   /** The principal starts something in chat. */
