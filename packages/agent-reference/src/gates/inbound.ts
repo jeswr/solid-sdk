@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -267,6 +268,14 @@ interface CorroborationCandidate {
   readonly claim: Claim;
   readonly authorities?: readonly Iri[];
   readonly resolution?: Resolution;
+}
+
+function corroborationAuthorities(candidate: CorroborationCandidate): Iri[] {
+  return [
+    candidate.claim.issuer,
+    ...(candidate.resolution?.authorities ?? []),
+    ...(candidate.authorities ?? []),
+  ];
 }
 
 const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
@@ -1241,18 +1250,23 @@ export class InboundGate {
     purpose: string | undefined,
     task = this.deps.gate.taskId ?? "*",
   ): string | undefined {
-    for (const rule of this.deps.gate.reliance?.rules ?? []) {
+    const { reliance, resolver } = this.deps.gate;
+    const at = this.deps.now();
+    for (const rule of reliance?.rules ?? []) {
       if (!rule.precedence) continue;
+      // Compare only unblocked facts. Coverage uses retained blocked facts to explain refusals.
       const facts = [...this.deps.memory.facts.values()].filter(
         (f) =>
           f.claimType === rule.claimType &&
           f.admittedPurpose === purpose &&
           f.statement &&
-          fitnessOf(
-            StatementQualityNode.from(f.statement as Claim),
-            this.deps.gate.reliance,
-            this.deps.now(),
-          ).verdict === "pass",
+          fitnessOf(StatementQualityNode.from(f.statement as Claim), reliance, at).verdict ===
+            "pass" &&
+          !resolver?.resolveAuthorityBlock(
+            [f.source, ...(f.authorities ?? [])],
+            at,
+            (party) => `May the agent still rely on ${party} when comparing statements?`,
+          ),
       );
       const groups = new Map<string, AdmittedFact[]>();
       for (const fact of facts) {
@@ -2569,13 +2583,15 @@ export class InboundGate {
         this.failedClaim(c, f.reason ?? "missing-context", need.taskId ?? need.task);
       return false;
     }
+    const authorities = new Set([...(r.resolution?.authorities ?? []), ...(r.authorities ?? [])]);
     if (
       this.deps.gate.incomeCorroboration &&
       StatementQualityNode.from(c).claimType === "income.gross.monthly-series"
     ) {
+      const candidates = this.corroborationPool;
       const corroborated = corroborateIncome(
         c,
-        this.corroborationPool.map(({ claim }) => claim),
+        candidates.map(({ claim }) => claim),
         {
           settings: this.deps.gate.incomeCorroboration,
           trust: this.deps.trust,
@@ -2599,6 +2615,8 @@ export class InboundGate {
         this.claimFailure = { outcome: "ask-more", reason: corroborated.reason };
         return false;
       }
+      for (const party of corroborationAuthorities(candidates[corroborated.candidateIndex]!))
+        authorities.add(party);
     }
     const completeness = this.deps.gate.reliance?.rules.find(
       (r) => r.claimType === receivedClaim.claimType,
@@ -2630,11 +2648,7 @@ export class InboundGate {
       this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
       return false;
     }
-    const authorities = new Set([
-      ...(r.resolution?.authorities ?? []),
-      ...(r.authorities ?? []),
-      ...(completenessAuthorities ?? []),
-    ]);
+    for (const party of completenessAuthorities ?? []) authorities.add(party);
     const corroboration = this.deps.gate.reliance?.rules.find(
       (r) => r.claimType === receivedClaim.claimType,
     )?.corroboration;
@@ -2673,11 +2687,8 @@ export class InboundGate {
         this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
         return false;
       }
-      for (const match of matches) {
-        authorities.add(match.claim.issuer);
-        for (const party of match.resolution?.authorities ?? []) authorities.add(party);
-        for (const party of match.authorities ?? []) authorities.add(party);
-      }
+      for (const match of matches)
+        for (const party of corroborationAuthorities(match)) authorities.add(party);
     }
 
     let mapped = false;

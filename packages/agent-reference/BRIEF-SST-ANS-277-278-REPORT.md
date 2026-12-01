@@ -105,3 +105,23 @@ Assessments saved before this round gain corroborator provenance through fresh a
 - Node 24 compilation, generated-file copying, typecheck, and lint passed. The RDF pipeline reported 0 failures, with one obsolete allowlist entry removed.
 - All 80 tests passed across the five targeted Vitest files, including the oracle.
 - The embedded package files and exported schemas were verified. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
+
+## Fix round 4
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4) -->
+
+| Review item | Change and regression |
+| --- | --- |
+| 1 | Payroll admission saves the bank that supplied the matching salary credits and the authorities that supported that bank statement. The test requires corroboration for admission, restores an RDF snapshot, and verifies that inbound coverage and outbound reliance refuse reuse with `source-not-authoritative` and name the blocked bank, root, or register. |
+| 2 | Precedence compares facts whose issuers and supporting authorities pass the current own-list block check. The old fact remains available for a named refusal. The replacement is admitted, covers subsequent requests, and supplies the authority for outbound reliance. Existing precedence winners and holds still follow the configured ordering among eligible facts. |
+| 3 | An installed resolver with an omitted `ownList` uses an empty list. Source acceptance still uses the trust store and configured routes. The test verifies fresh admission and retained inbound and outbound coverage with that resolver. The round 1 regressions still require a resolver for retained evidence. |
+
+Payroll facts admitted before this round gain bank provenance through fresh admission with the corroborating statement.
+
+### Verification
+
+- Before the fix, all three payroll block cases and the precedence replacement case failed. The omitted-list consistency test passed.
+- Node 24 compilation, generated-file copying, and typecheck passed. Lint reported 0 RDF-pipeline failures with the allowlist unchanged.
+- All 97 tests passed across the seven targeted Vitest files, including the oracle.
+- All seven focused cases passed with `AWP_STORE_RDF=1`.
+- Embedded package files and exported schemas passed verification. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.

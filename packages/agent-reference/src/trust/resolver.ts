@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -178,6 +179,7 @@ export interface TrustResolverOptions {
   /** Display name of the principal whose list this is ("Sam"). */
   readonly principal: string;
   readonly trust: TrustStore;
+  /** Principal entries for recipient acceptance and authority blocks. Defaults to an empty list. */
   readonly ownList?: readonly OwnListEntry[];
   readonly root?: TrustRoot;
   readonly name: (iri: string | undefined) => string;

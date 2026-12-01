@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -654,6 +655,209 @@ it.each([
   expect(f.memory.facts.get(String(f.claim.id))?.authorities).toEqual(
     expect.arrayContaining([corroboratingIssuer, claimRoot.id, claimRegister.id]),
   );
+});
+
+function releaseWithRetainedClaims(f: Awaited<ReturnType<typeof fixture>>) {
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  return f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+}
+
+const payrollBank = "urn:test:bank";
+
+it.each([
+  payrollBank,
+  claimRoot.id,
+  claimRegister.id,
+])("retained payroll data carries the bank authority (%s)", async (party) => {
+  const income = "income.gross.monthly-series";
+  const key = await testKey(payrollBank);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture([income], false, ownList, undefined, { id: payrollBank, key });
+  const trust = await TrustStore.load({
+    ...f.trust.data,
+    controllers: {
+      [ISSUER]: "urn:test:payroll-controller",
+      [payrollBank]: "urn:test:bank-controller",
+    },
+    sourceAuthority: [
+      ...f.trust.data.sourceAuthority,
+      {
+        id: "urn:test:credits",
+        version: "1",
+        source: payrollBank,
+        claimTypes: ["income.salary-credits"],
+        subjects: "any",
+      },
+    ],
+  });
+  const root = {
+    ...claimRoot,
+    delegates: [
+      {
+        ...claimRegister,
+        entries: [
+          {
+            ...claimRegister.entries[0]!,
+            party: payrollBank,
+            claimTypes: ["deposit.balance"],
+          },
+        ],
+      },
+    ],
+  };
+  const reliance = f.gate.reliance!;
+  Object.assign(f.gate, {
+    resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList, root }),
+    incomeCorroboration: { receivers: [], payroll: ISSUER, bank: payrollBank, tolerance: 1 },
+    reliance: {
+      ...reliance,
+      rules: [
+        ...reliance.rules,
+        {
+          id: "urn:test:deposits",
+          claimType: "deposit.balance",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 30,
+          text: "Current bank record.",
+        },
+      ],
+    },
+  });
+  const inbound = new InboundGate({
+    identity: { actor: "urn:test:receiver-agent" },
+    trust,
+    limits: DEFAULT_LIMITS,
+    gate: f.gate,
+    memory: f.memory,
+    now: () => AT,
+    record: () => {},
+    agreementTerms: () => undefined,
+  });
+  const period = { start: "2026-10", end: "2026-10" };
+  const payroll = await signClaim(f.key, {
+    ...f.claim,
+    currency: "USD",
+    period,
+    monthly: [{ month: "2026-10", gross: 7500 }],
+    incomeProvenance: { rootRecords: ["urn:test:payroll-record"] },
+  });
+  const deposit = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:bank-statement",
+    issuer: payrollBank,
+    claimType: "deposit.balance",
+    salaryCredits: {
+      currency: "USD",
+      period,
+      monthly: [{ month: "2026-10", amount: 7500 }],
+      method: "recorded-by-authority",
+      rootRecords: ["urn:test:bank-record"],
+    },
+  });
+  expect(await messageAdmission({ ...f, inbound }, [payroll])).toMatchObject({
+    ok: false,
+    reason: "evidence-missing",
+  });
+  expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({ ok: true });
+  expect(f.recorder.events().some(({ caption }) => caption.includes("salary credits agree"))).toBe(
+    true,
+  );
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({ ok: true });
+  expect(releaseWithRetainedClaims(f).outcome).toBe("go");
+  ownList.push({ party, tasks: [], block: true });
+  const detail = `${party} is blocked.`;
+  expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(detail),
+  });
+  expect(releaseWithRetainedClaims(f)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "source-not-authoritative" },
+  });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      part: "outbound-gate",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      caption: expect.stringContaining(detail),
+    }),
+  );
+  expect(f.memory.facts.get(String(f.claim.id))?.authorities).toEqual(
+    expect.arrayContaining([payrollBank, claimRoot.id, claimRegister.id]),
+  );
+});
+
+it("a newly excluded issuer cannot supersede an unblocked assessment", async () => {
+  const other = "urn:test:other-assessor";
+  const key = await testKey(other);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], true, ownList, undefined, {
+    id: other,
+    key,
+    claim: "assessment",
+  });
+  f.sources.assessment.push(other);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, { sources: [ISSUER, other] });
+  const preferred = await signClaim(f.key, { ...f.claim, value: "preferred" });
+  expect(await messageAdmission(f, [preferred])).toMatchObject({ ok: true });
+  ownList.push({ party: ISSUER, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(`${ISSUER} is blocked.`),
+  });
+  const replacement = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:replacement",
+    issuer: other,
+    asOf: "2026-11-12T09:00:00Z",
+    value: "replacement",
+  });
+  expect(await messageAdmission(f, [replacement])).toMatchObject({ ok: true });
+  expect(f.memory.facts.has("urn:test:replacement")).toBe(true);
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  const release = releaseWithRetainedClaims(f);
+  expect(release.outcome).toBe("go");
+  expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([other]);
+});
+
+it("a resolver with no own list admits fresh claims and accepts retained coverage", async () => {
+  const f = await fixture();
+  expect(await messageAdmission(f, [await signClaim(f.key, f.claim)])).toMatchObject({ ok: true });
+  Object.assign(f.gate, {
+    resolver: new TrustResolver({ principal: "Receiver", name: String, trust: f.trust }),
+  });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect(releaseWithRetainedClaims(f).outcome).toBe("go");
+  const fresh = await signClaim(f.key, { ...f.claim, id: "urn:test:fresh-assessment" });
+  expect(await messageAdmission(f, [fresh])).toMatchObject({ ok: true });
+  expect(f.memory.facts.has("urn:test:fresh-assessment")).toBe(true);
 });
 
 it.each([
