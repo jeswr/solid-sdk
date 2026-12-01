@@ -149,6 +149,11 @@
   object-fit: contain;
   min-height: 0;
 }
+.sld-canvas img.sld-drawing {
+  flex: 1 1 0;
+  width: 100%;
+  max-height: 100%;
+}
 .sld-columns {
   display: flex;
   gap: 6%;

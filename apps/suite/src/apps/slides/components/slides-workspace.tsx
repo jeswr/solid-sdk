@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
@@ -13,6 +14,7 @@ import {
   LAYOUTS,
   newDeck,
   newSlide,
+  readSlideImage,
   type Slide,
   THEMES,
 } from "@jeswr/solid-slides";
@@ -41,18 +43,28 @@ import {
   ArrowLeft,
   Copy,
   Download,
+  FileDown,
   ImagePlus,
   Play,
   Plus,
   Presentation,
   Printer,
+  Redo2,
+  Share2,
   Trash2,
+  Undo2,
 } from "lucide-react";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { slideImageFetch } from "../lib/data/image-transport";
+import { collectPptxImages, deckToPptx, PPTX_TYPE } from "../lib/pptx";
+import { deckFromSearch } from "../lib/sharing";
+import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
 import { Presenter } from "./presenter";
+import { ShareDeck } from "./share-deck";
 import { SlideCanvas } from "./slide-canvas";
 import { SlideSorter } from "./slide-sorter";
 
@@ -100,21 +112,41 @@ function Choice<T extends string>({
     </div>
   );
 }
+function saveFile(blob: Blob, deck: Deck, extension: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${deck.name.replace(/[^a-zA-Z0-9 -]/g, "_") || "Presentation"}.${extension}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function downloadMarkdown(deck: Deck) {
   try {
-    const url = URL.createObjectURL(
-      new Blob([deckToMarkdown(deck)], { type: "text/markdown;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${deck.name.replace(/[^a-zA-Z0-9 -]/g, "_") || "Presentation"}.md`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile(new Blob([deckToMarkdown(deck)], { type: "text/markdown;charset=utf-8" }), deck, "md");
   } catch {
     toast.error("Add a slide before exporting Markdown.");
   }
 }
-function ImageInsert({ slide, update }: { slide: Slide; update: (patch: Partial<Slide>) => void }) {
+async function downloadPptx(deck: Deck, session: PodSession) {
+  try {
+    const { images, skipped } = await collectPptxImages(deck, (url) =>
+      readSlideImage(slideImageFetch(session, url), url),
+    );
+    saveFile(new Blob([deckToPptx(deck, images).slice()], { type: PPTX_TYPE }), deck, "pptx");
+    if (skipped)
+      toast.warning(
+        skipped === 1
+          ? "1 image couldn't be included. PowerPoint export supports PNG, JPEG and GIF images."
+          : `${skipped} images couldn't be included. PowerPoint export supports PNG, JPEG and GIF images.`,
+      );
+  } catch {
+    toast.error("Couldn't export this presentation to PowerPoint. Try again.");
+  }
+}
+/** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
+const deckField = { [DECK_FIELD]: "" };
+type UpdateSlide = (patch: Partial<Slide>, field?: keyof Slide) => void;
+function ImageInsert({ slide, update }: { slide: Slide; update: UpdateSlide }) {
   const { repository } = useSlides();
   const [url, setUrl] = useState(slide.image ?? "");
   const [uploading, setUploading] = useState(false);
@@ -146,8 +178,9 @@ function ImageInsert({ slide, update }: { slide: Slide; update: (patch: Partial<
       <Label htmlFor="sld-image-alt">Image description</Label>
       <Input
         id="sld-image-alt"
+        {...deckField}
         value={slide.imageAlt ?? ""}
-        onChange={(event) => update({ imageAlt: event.target.value })}
+        onChange={(event) => update({ imageAlt: event.target.value }, "imageAlt")}
       />
       <Label htmlFor="sld-image-file">Upload image to this presentation's folder</Label>
       <Input
@@ -191,11 +224,30 @@ function ImageInsert({ slide, update }: { slide: Slide; update: (patch: Partial<
   );
 }
 function Editor({ url, onBack }: { url: string; onBack: () => void }) {
-  const { decks, store } = useSlides();
+  const { decks, store, session } = useSlides();
   const item = decks.find((entry) => entry.url === store.resolveUrl(url));
   const [selected, setSelected] = useState<string>();
   const [images, setImages] = useState(false);
   const [presenting, setPresenting] = useState<string>();
+  const [sharing, setSharing] = useState(false);
+  const step = (direction: "undo" | "redo") => {
+    const change = direction === "undo" ? store.undoEdit(url) : store.redoEdit(url);
+    const shown = change && changedSlide(change.before, change.after);
+    if (shown) setSelected(shown);
+  };
+  // The listener is attached once; the ref lets it reach the latest deck and selection.
+  const shortcut = useRef({ step, idle: true });
+  shortcut.current = { step, idle: !presenting && !sharing };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const action = shortcut.current.idle && !event.defaultPrevented && historyShortcut(event);
+      if (!action) return;
+      event.preventDefault();
+      shortcut.current.step(action);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   const stop = useCallback(() => {
     setPresenting(undefined);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -210,11 +262,18 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
     );
   const { deck } = item;
   const slide = deck.slides.find((entry) => entry.id === selected) ?? deck.slides[0];
-  const edit = (patch: Partial<Deck>) => store.edit(item.url, { ...deck, ...patch });
-  const update = (patch: Partial<Slide>) =>
-    edit({
-      slides: deck.slides.map((entry) => (entry.id === slide?.id ? { ...entry, ...patch } : entry)),
-    });
+  // `typing` names the text field being typed in, so a burst of keystrokes is one undo step.
+  const edit = (patch: Partial<Deck>, typing?: string) =>
+    store.edit(item.url, { ...deck, ...patch }, typing);
+  const update: UpdateSlide = (patch, field) =>
+    edit(
+      {
+        slides: deck.slides.map((entry) =>
+          entry.id === slide?.id ? { ...entry, ...patch } : entry,
+        ),
+      },
+      field && `${slide?.id}:${field}`,
+    );
   const index = deck.slides.findIndex((entry) => entry.id === slide?.id);
   const addSlide = () => {
     const added = newSlide();
@@ -233,8 +292,9 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
         </Label>
         <Input
           id="sld-deck-name"
+          {...deckField}
           value={deck.name}
-          onChange={(event) => edit({ name: event.target.value })}
+          onChange={(event) => edit({ name: event.target.value }, "name")}
         />
         <div className="sld-toolbar">
           <Button
@@ -270,8 +330,25 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
           >
             Presenter view
           </Button>
+          <Button
+            variant="outline"
+            disabled={!store.isSaved(item.url)}
+            title={store.isSaved(item.url) ? undefined : "Available once this presentation saves"}
+            onClick={() => setSharing(true)}
+          >
+            <Share2 size={16} />
+            Share
+          </Button>
           <IconButton label="Export Markdown" onClick={() => downloadMarkdown(deck)}>
             <Download size={17} />
+          </IconButton>
+          <IconButton
+            label="Export PowerPoint"
+            onClick={() => {
+              void downloadPptx(deck, session);
+            }}
+          >
+            <FileDown size={17} />
           </IconButton>
           <IconButton label="Print or export PDF" onClick={() => window.print()}>
             <Printer size={17} />
@@ -279,6 +356,20 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
         </div>
       </div>
       <div className="sld-editor-toolbar">
+        <IconButton
+          label="Undo"
+          disabled={!store.canUndoEdit(item.url)}
+          onClick={() => step("undo")}
+        >
+          <Undo2 size={16} />
+        </IconButton>
+        <IconButton
+          label="Redo"
+          disabled={!store.canRedoEdit(item.url)}
+          onClick={() => step("redo")}
+        >
+          <Redo2 size={16} />
+        </IconButton>
         <Button variant="outline" onClick={addSlide}>
           <Plus size={16} />
           Add slide
@@ -364,14 +455,16 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
                 <Input
                   id="sld-slide-title"
                   value={slide.title ?? ""}
-                  onChange={(event) => update({ title: event.target.value })}
+                  {...deckField}
+                  onChange={(event) => update({ title: event.target.value }, "title")}
                 />
                 <Label htmlFor="sld-slide-body">Slide body · Markdown</Label>
                 <Textarea
                   id="sld-slide-body"
                   rows={5}
                   value={slide.body ?? ""}
-                  onChange={(event) => update({ body: event.target.value })}
+                  {...deckField}
+                  onChange={(event) => update({ body: event.target.value }, "body")}
                 />
                 {slide.layout === "two-column" && (
                   <>
@@ -380,7 +473,8 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
                       id="sld-second-body"
                       rows={4}
                       value={slide.secondBody ?? ""}
-                      onChange={(event) => update({ secondBody: event.target.value })}
+                      {...deckField}
+                      onChange={(event) => update({ secondBody: event.target.value }, "secondBody")}
                     />
                   </>
                 )}
@@ -389,7 +483,8 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
                   id="sld-speaker-notes"
                   rows={3}
                   value={slide.notes ?? ""}
-                  onChange={(event) => update({ notes: event.target.value })}
+                  {...deckField}
+                  onChange={(event) => update({ notes: event.target.value }, "notes")}
                 />
                 <p className="sld-muted">Notes appear only in the editor and presenter view.</p>
               </div>
@@ -413,6 +508,13 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
           ))}
       </div>
       {presenting && <Presenter deck={deck} channelId={presenting} onClose={stop} />}
+      {sharing && (
+        <ShareDeck
+          url={item.url}
+          title={deck.name || "Untitled presentation"}
+          onClose={() => setSharing(false)}
+        />
+      )}
     </>
   );
 }
@@ -423,6 +525,14 @@ export function SlidesWorkspace() {
   const [query, setQuery] = useState("");
   const [importing, setImporting] = useState(false);
   const [markdown, setMarkdown] = useState("");
+  // A shared link names one presentation. Read after mount: there is no query on the server.
+  const [missingLink, setMissingLink] = useState(false);
+  useEffect(() => {
+    const linked = deckFromSearch(window.location.search);
+    if (!linked) return;
+    if (store.getSnapshot().decks.some((entry) => entry.url === linked)) setSelected(linked);
+    else setMissingLink(true);
+  }, [store]);
   const create = () => setSelected(store.add(newDeck()));
   const remove = (url: string) => {
     store.remove(url);
@@ -499,6 +609,12 @@ export function SlidesWorkspace() {
                 </Button>
               </div>
             </div>
+            {missingLink && (
+              <p className="sld-broken" role="status">
+                The linked presentation isn't in your pod. Slides can't open presentations shared
+                from another person's pod yet.
+              </p>
+            )}
             {broken.length > 0 && (
               <p className="sld-broken" role="status">
                 {broken.length === 1

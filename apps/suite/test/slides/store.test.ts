@@ -684,3 +684,146 @@ describe("unsaved creations", () => {
     last.store.dispose();
   });
 });
+describe("edit history", () => {
+  const url = item().url;
+  const named = (store: SlidesStore) => store.getSnapshot().decks[0]?.deck.name;
+  it("undoes and redoes edits as ordinary autosaved changes", async () => {
+    const { store, repo } = setup();
+    const changed = vi.fn();
+    store.subscribe(changed);
+    expect([store.canUndoEdit(url), store.canRedoEdit(url)]).toEqual([false, false]);
+    expect(store.undoEdit(url)).toBeUndefined();
+    expect(store.redoEdit(url)).toBeUndefined();
+    expect(store.undoEdit(`${container}missing.ttl`)).toBeUndefined();
+    store.edit(url, newDeck("First"));
+    store.edit(url, newDeck("Second"));
+    await store.flush();
+    expect(store.getSnapshot().pending).toBe(0);
+    changed.mockClear();
+    const step = store.undoEdit(url);
+    expect(step?.before.name).toBe("Second");
+    expect(step?.after.name).toBe("First");
+    expect(named(store)).toBe("First");
+    expect(changed).toHaveBeenCalled();
+    expect(store.getSnapshot().pending).toBe(1);
+    expect([store.canUndoEdit(url), store.canRedoEdit(url)]).toEqual([true, true]);
+    await vi.advanceTimersByTimeAsync(650);
+    expect(repo.save).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ name: "First" }),
+      false,
+    );
+    expect(store.undoEdit(url)?.after.name).toBe("Original");
+    expect(store.canUndoEdit(url)).toBe(false);
+    expect(store.redoEdit(url)?.after.name).toBe("First");
+    expect(store.redoEdit(url)?.after.name).toBe("Second");
+    expect(store.canRedoEdit(url)).toBe(false);
+    store.undoEdit(url);
+    store.edit(url, newDeck("Branch"));
+    expect(store.canRedoEdit(url)).toBe(false);
+    expect(store.undoEdit(url)?.after.name).toBe("First");
+    store.dispose();
+  });
+  it("joins rapid typing in one field into one step and separates pauses and other fields", () => {
+    const { store } = setup();
+    for (const name of ["T", "Ty", "Typ"]) {
+      store.edit(url, newDeck(name), "name");
+      vi.advanceTimersByTime(200);
+    }
+    vi.advanceTimersByTime(1000);
+    store.edit(url, newDeck("Typed"), "name");
+    store.edit(url, newDeck("Typed!"), "s1:title");
+    expect(store.undoEdit(url)?.after.name).toBe("Typed");
+    expect(store.undoEdit(url)?.after.name).toBe("Typ");
+    expect(store.undoEdit(url)?.after.name).toBe("Original");
+    expect(store.canUndoEdit(url)).toBe(false);
+    store.dispose();
+  });
+  it("keeps one presentation's history apart from another's and never persists it", () => {
+    const other: StoredDeck = { ...item("Other"), url: `${container}two.ttl` };
+    const { store, persist } = setup([item(), other]);
+    store.edit(url, newDeck("Changed"));
+    expect(store.canUndoEdit(other.url)).toBe(false);
+    expect(store.undoEdit(other.url)).toBeUndefined();
+    expect(named(store)).toBe("Changed");
+    expect(Object.keys(JSON.parse(persist.mock.calls.at(-1)?.[0] as string)).sort()).toEqual([
+      "conflicts",
+      "drafts",
+      "trash",
+    ]);
+    store.dispose();
+  });
+  it("follows a new presentation from its temporary address to the saved one", async () => {
+    const { store } = setup([]);
+    const draft = store.add(newDeck("Before"));
+    expect(store.isSaved(draft)).toBe(false);
+    store.edit(draft, newDeck("After"));
+    await store.flush();
+    expect(store.isSaved(draft)).toBe(true);
+    expect(store.isSaved(`${container}created.ttl`)).toBe(true);
+    expect(store.canUndoEdit(draft)).toBe(true);
+    expect(store.canUndoEdit(`${container}created.ttl`)).toBe(true);
+    expect(store.undoEdit(draft)?.after.name).toBe("Before");
+    expect(store.getSnapshot().decks[0]?.url).toBe(`${container}created.ttl`);
+    expect(store.redoEdit(`${container}created.ttl`)?.after.name).toBe("After");
+    store.dispose();
+  });
+  it("clears the history when the pod's version replaces the deck after a conflict", async () => {
+    const { store, repo } = setup();
+    const remote = { ...item("Remote"), etag: '"9"' };
+    store.edit(url, newDeck("Mine"));
+    vi.mocked(repo.save).mockRejectedValueOnce(new DeckConflictError(newDeck("Mine"), remote));
+    await store.flush();
+    expect(named(store)).toBe("Remote");
+    expect([store.canUndoEdit(url), store.canRedoEdit(url)]).toEqual([false, false]);
+    expect(store.undoEdit(url)).toBeUndefined();
+    expect(named(store)).toBe("Remote");
+    // The kept copy is a new presentation with a history of its own.
+    const copy = store.resolveConflict(true) as string;
+    expect(store.canUndoEdit(copy)).toBe(false);
+    store.edit(url, newDeck("Onward"));
+    expect(store.undoEdit(url)?.after.name).toBe("Remote");
+    store.dispose();
+  });
+  it("keeps the history through a reconciled duplicate save and an undo made mid-save", async () => {
+    const { store, repo } = setup();
+    let finish!: (value: StoredDeck) => void;
+    vi.mocked(repo.save).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    store.edit(url, newDeck("Mine"));
+    const saving = store.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.undoEdit(url)?.after.name).toBe("Original");
+    finish({ ...item("Mine"), etag: '"2"' });
+    await saving;
+    // The undo landed after the save started, so it is still pending and saves next.
+    expect(named(store)).toBe("Original");
+    expect(store.getSnapshot().pending).toBe(1);
+    await store.flush();
+    expect(repo.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ etag: '"2"' }),
+      expect.objectContaining({ name: "Original" }),
+      false,
+    );
+    expect(store.canRedoEdit(url)).toBe(true);
+    store.dispose();
+  });
+  it("keeps the history while a deletion can be undone and drops it once deleted", async () => {
+    const { store } = setup();
+    store.edit(url, newDeck("Changed"));
+    await store.flush();
+    store.remove(url);
+    store.undo(url);
+    expect(store.undoEdit(url)?.after.name).toBe("Original");
+    await store.flush();
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(store.canUndoEdit(url)).toBe(false);
+    expect(store.canRedoEdit(url)).toBe(false);
+    store.dispose();
+  });
+});
