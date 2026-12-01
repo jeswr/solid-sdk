@@ -36,11 +36,20 @@ function isChatMessageUrl(archive: string, target: string): boolean {
   );
 }
 
-/** Adapt chat persistence with owner-only WAC provisioning through the current guarded port. */
-export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPodPort {
-  const currentPod = pod ?? createFetchPodPort(config);
+/** Chat storage settings. A PodPort-only server (such as storage-client) has no raw fetch. */
+export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & { fetch?: typeof fetch };
+
+/**
+ * Adapt chat persistence with owner-only WAC provisioning through the current guarded port.
+ * `config.fetch` is optional when a PodPort is supplied. A PodPort without a fetch must
+ * implement `head`: ACL discovery always goes through the port's guarded HEAD metadata.
+ */
+export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPodPort {
+  const direct = config.fetch;
+  const currentPod = pod ?? (direct ? createFetchPodPort({ ...config, fetch: direct }) : undefined);
+  if (!currentPod) throw new TypeError("Chat storage requires a fetch or a PodPort");
+  if (!direct && !currentPod.head) throw new TypeError("Chat ACL discovery requires PodPort.head");
   const aclAccess = chatAclAccess(currentPod);
-  const fetch = scopedFetch(config);
   async function portOperation<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
@@ -65,7 +74,9 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
   }
   // Container parsing must not let a foreign JSON-LD context bypass pod scope.
   const rdfFetch: typeof globalThis.fetch = async (input, init) => {
-    const response = await fetch(input, init);
+    // Only reached without an injected PodPort, where the direct fetch is required above.
+    if (!direct) throw new TypeError("Chat storage requires a fetch or a PodPort");
+    const response = await scopedFetch({ ...config, fetch: direct })(input, init);
     if (!response.ok) return response;
     requireChatRdf(response.headers.get("content-type") ?? "text/turtle");
     return response;
@@ -151,11 +162,10 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
   };
 }
 
-export function registerChatTools(
-  server: McpServer,
-  config: SolidMcpConfig,
-  pod: PodPort = createFetchPodPort(config),
-): void {
+export function registerChatTools(server: McpServer, config: ChatPodConfig, port?: PodPort): void {
+  const fetch = config.fetch;
+  const pod = port ?? (fetch ? createFetchPodPort({ ...config, fetch }) : undefined);
+  if (!pod) throw new TypeError("Chat tools require a fetch or a PodPort");
   const writer = () => new ChatWriter(createChatPodPort(config, pod));
   const result = async (value: unknown) => ({
     content: [

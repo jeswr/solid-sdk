@@ -593,9 +593,14 @@ Listing skips containers whose conversation metadata returns 404,
 while preserving permission, transport and message-read errors.
 
 Chat tools are registered alongside the canonical pod tools and compatibility
-aliases when using the fetch-based server configuration. The chat adapter retains
-its ACL discovery and write safeguards and also accepts an injected `PodPort` with
-complete WAC HEAD metadata. The portable server configuration registers pod and memory tools.
+aliases. The chat adapter retains its ACL discovery and write safeguards on every
+configuration: ACLs are discovered through the current guarded `PodPort.head`, which must
+return complete WAC HEAD metadata (a unique ACL listed in `auxiliaryResources`), and the ACL
+must lie inside `private/chats/`. A portable `{ pod, readOnly }` configuration (for example
+storage-client's PodPort) registers the chat tools when the port implements `head` and has
+an owner WebID; without either they are not registered. `createChatPodPort` and
+`registerChatTools` accept a `ChatPodConfig`, whose `fetch` is optional when a `PodPort` is
+supplied. Writes still require `readOnly:false`.
 
 ## Streamable HTTP
 
