@@ -75,12 +75,10 @@ test("lists the four fixed tools and rejects an uninstalled operation and approv
   }
 });
 
-test("the record mirror check reads the real runtime's gate options", async () => {
+test("the record mirror check reads the public flag on a real runtime", async () => {
   const fixture = await mortgageFixture();
   try {
-    // The check depends on the engine keeping its creation options as `options`.
-    const options = (fixture.runtime as unknown as { options?: { gates?: object } }).options;
-    expect(options?.gates).toMatchObject({ taskId: "urn:fixture:mortgage-core" });
+    expect(fixture.runtime.hasRecordMirror).toBe(false);
     expect(recordMirror(fixture.runtime)).toBe(false);
   } finally {
     await fixture.close();
