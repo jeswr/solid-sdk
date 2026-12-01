@@ -6,6 +6,7 @@ import {
   CachingAuthorizationServerProvider,
   CachingClientProvider,
   CachingIssuerProvider,
+  type ChallengeContext,
   type Identity as Claims,
   ClientCredentialsTokenProvider,
   ClientIdClientProvider,
@@ -18,6 +19,7 @@ import {
   DPoPTokenProvider,
   DynamicRegistrationClientProvider,
   type HttpOptions,
+  interactionRequired,
   nonReactiveFetch,
   OidcIdTokenSource,
   oidcSessionKey,
@@ -240,8 +242,9 @@ export function createAgentProviders(
       hooks.challenge(request.url);
       return true;
     },
-    upgrade: async (request, challenge) => {
-      const upgraded = await provider.upgrade(request, challenge);
+    // Agents never interact; a non-interactive option is forwarded unchanged.
+    upgrade: async (request, challenge, upgradeOptions) => {
+      const upgraded = await provider.upgrade(request, challenge, upgradeOptions);
       hooks.session(upgraded.signal);
       return upgraded;
     },
@@ -392,13 +395,27 @@ export function createProviders(
       return loginContext.context;
     return JSON.stringify([key, selected.webId ?? null, selected.issuer ?? null]);
   };
-  const sessionContext: ContextKey = async (request) =>
-    await contextFor(request, await selectionFor(request));
+  /**
+   * The selection a non-interactive upgrade passed its picker check with, keyed by the challenge
+   * object. The engine re-wraps the request before resolving the account, but passes the challenge
+   * through unchanged, so the account lookup for that upgrade never reads a later (possibly empty)
+   * login hint and never opens or joins a WebID picker.
+   */
+  const pinnedSelections = new WeakMap<ChallengeContext, LoginHint>();
+  const upgradeSelection = (request: Request, challenge?: ChallengeContext) =>
+    selectionFor(request, (challenge && pinnedSelections.get(challenge)) ?? hint);
+  const sessionContext: ContextKey = async (request, challenge) =>
+    await contextFor(request, await upgradeSelection(request, challenge));
   // RPTs remain storage-scoped even when restore aliases every request to one OIDC session.
   // Retain the captured account selection so the shared-session read cannot adopt a later hint.
-  const umaContext: ContextKey = async (request) =>
-    JSON.stringify([await boundary.contextKey(request), await selectionFor(request)]);
+  const umaContext: ContextKey = async (request, challenge) =>
+    JSON.stringify([
+      await boundary.contextKey(request),
+      await upgradeSelection(request, challenge),
+    ]);
   const authorizationServers = new Map<string, CachingAuthorizationServerProvider>();
+  // Each selection's issuer cache, keyed by credential context; read by non-interactive upgrades.
+  const issuerCaches = new Map<string, KvStore<string>>();
   const asFor = (selected: LoginHint) => {
     const key = JSON.stringify(selected);
     let provider = authorizationServers.get(key);
@@ -420,12 +437,14 @@ export function createProviders(
         },
       );
       const context: ContextKey = async (request) => await contextFor(request, selected);
+      const issuers = metadata("issuer", browser?.issuer) ?? memoryStore<string>();
+      issuerCaches.set(key, issuers);
       const issuerProvider = new CachingIssuerProvider(
         // Explicit issuer selections must remain reusable when another storage context misses cache.
         selected.webId === undefined && selected.issuer !== undefined
           ? { getIssuer: async () => new URL(selected.issuer!) }
           : webIdProvider,
-        metadata("issuer", browser?.issuer),
+        issuers,
         context,
       );
       provider = new CachingAuthorizationServerProvider(
@@ -436,6 +455,20 @@ export function createProviders(
       authorizationServers.set(key, provider);
     }
     return provider;
+  };
+  /**
+   * Refuses a non-interactive upgrade before any picker could open. Without a selected account,
+   * `ui.getWebId` would run; a WebID selection without an issuer may need `ui.chooseIssuer` unless
+   * this context's issuer is already cached. The engine itself refuses token interaction.
+   */
+  const assertNoPicker = async (request: Request, selected: LoginHint) => {
+    if (selected.webId === undefined && selected.issuer === undefined)
+      throw interactionRequired("pod-auth account selection");
+    if (selected.issuer !== undefined) return;
+    asFor(selected);
+    const issuers = issuerCaches.get(JSON.stringify(selected))!;
+    if ((await issuers.getItem(await contextFor(request, selected))) === null)
+      throw interactionRequired("pod-auth issuer selection");
   };
   const es256 = (as: RefreshSessionRecord["authorizationServer"]) => {
     if (
@@ -448,8 +481,11 @@ export function createProviders(
   const asProvider = {
     getAuthorizationServer: async (
       request: Request,
+      challenge?: ChallengeContext,
     ): Promise<RefreshSessionRecord["authorizationServer"]> =>
-      es256(await asFor(await selectionFor(request)).getAuthorizationServer(request)),
+      es256(
+        await asFor(await upgradeSelection(request, challenge)).getAuthorizationServer(request),
+      ),
   };
   // Client registrations can contain secrets and always stay in memory.
   const clientProvider = new CachingClientProvider(
@@ -523,6 +559,9 @@ export function createProviders(
       const [url, selected] = JSON.parse(args[1]) as [string, LoginHint];
       args[1] = await contextFor(new Request(url), selected);
       const entry = await solidProvider.session.get(...args);
+      // A non-interactive read without a session: the UMA provider reports InteractionRequiredError.
+      // An interactive read always yields a session, so a missing one there stays a refusal.
+      if (entry === undefined && args[4] === "never") return entry;
       if (entry?.identity === undefined)
         throw new Error("Authentication did not establish an identity");
       await hooks.session(
@@ -561,8 +600,9 @@ export function createProviders(
     let binding = lwsContexts.get(key);
     if (binding === undefined) {
       let credentialContext: { oidc: OidcIdTokenSource; selected: LoginHint } | undefined;
-      const getOidc = async (signal: AbortSignal) => {
+      const getOidc = async (signal: AbortSignal, interactive = true) => {
         if (credentialContext === undefined) {
+          if (!interactive) await assertNoPicker(target, selectedHint);
           // Defer the picker until LWS has verified its challenge and authorization server.
           const selected = await selectionFor(target, selectedHint);
           const context = await contextFor(target, selected);
@@ -589,7 +629,7 @@ export function createProviders(
         id: key,
         fence,
         getCredential: async (request: CredentialRequest) => {
-          const { oidc } = await getOidc(request.signal);
+          const { oidc } = await getOidc(request.signal, request.interactive !== false);
           const credential = await oidc.getCredential(request);
           // Validate the identity of this exact credential context before it leaves the source.
           await validate(request.signal);
@@ -608,9 +648,9 @@ export function createProviders(
     fence,
     matches: async (request, challenge) =>
       await (await lwsFor(request)).provider.matches(request, challenge),
-    upgrade: async (request, challenge) => {
+    upgrade: async (request, challenge, upgradeOptions) => {
       const { provider, validate } = await lwsFor(request);
-      const upgraded = await provider.upgrade(request, challenge);
+      const upgraded = await provider.upgrade(request, challenge, upgradeOptions);
       // Cached tokens also use their original credential context, never the latest sessionRequest.
       await validate(request.signal);
       lwsRequests.set(upgraded, provider);
@@ -644,16 +684,32 @@ export function createProviders(
       hooks.challenge(request.url);
       return true;
     },
-    upgrade: async (request, challenge) => {
+    upgrade: async (request, challenge, upgradeOptions) => {
       // UMA performs its trust check before resolving the selected account or requesting credentials.
       const attemptHint = hint;
-      const selected = solid ? await selectionFor(request) : undefined;
-      const upgraded = await provider.upgrade(request, challenge);
+      const interactive = upgradeOptions?.interactive !== false;
+      let attemptChallenge = challenge;
+      if (!interactive) {
+        // Reads caches only: no network, picker or credential use before UMA's trust check.
+        await assertNoPicker(request, attemptHint);
+        // Pin the checked selection for the rest of this upgrade: a concurrent login may reset the
+        // hint to {} at any await below. A pre-emptive upgrade has no challenge, so it gets an empty
+        // one (no challenges, no DPoP-Nonce: what the engine reads from an absent challenge).
+        attemptChallenge ??= { response: new Response(null), challenges: [] };
+        pinnedSelections.set(attemptChallenge, attemptHint);
+      }
+      const selected = solid ? await selectionFor(request, attemptHint) : undefined;
+      const upgraded = await provider.upgrade(request, attemptChallenge, upgradeOptions);
       if (solid && hint !== attemptHint)
         throw new Error("Login selection changed during authentication");
       const claims = await solidProvider.identity(request);
       if (claims === undefined) throw new Error("Authentication did not establish an identity");
-      await hooks.session(request, claims, protocol, selected ?? (await selectionFor(request)));
+      await hooks.session(
+        request,
+        claims,
+        protocol,
+        selected ?? (await selectionFor(request, interactive ? hint : attemptHint)),
+      );
       sessionRequest = request;
       return upgraded;
     },
@@ -904,6 +960,7 @@ export function createProviders(
     sessionRequest = undefined;
     selections.clear();
     authorizationServers.clear();
+    issuerCaches.clear();
     if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
   }
   async function loginAttempt(

@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 import { type Identity as Claims, sameIssuer } from "@jeswr/reactive-authentication";
 import { createAgentAuth } from "./agent.js";
+import { storageDiscoveryOf } from "./boundary.js";
 import {
   InjectedFetchError,
   InvalidInjectedResponseError,
@@ -26,7 +27,11 @@ import type {
   PodAuthOptions,
 } from "./types.js";
 
-export { IssuerNotAuthorizedError } from "@jeswr/reactive-authentication";
+export {
+  InteractionRequiredError,
+  IssuerNotAuthorizedError,
+  ReplayBodyTooLargeError,
+} from "@jeswr/reactive-authentication";
 export type {
   AuthEvent,
   AuthEventType,
@@ -41,6 +46,7 @@ export type {
   LoginOptions,
   PodAuth,
   PodAuthOptions,
+  StorageDiscovery,
 } from "./types.js";
 export {
   AmbiguousIssuerError,
@@ -171,6 +177,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       clientId: claims.clientId ?? null,
       protocol,
       storages: providers.boundary.storages(),
+      ...storageDiscoveryOf(providers.boundary),
     };
     expired = false;
     if (first) emit(mode);
@@ -265,6 +272,10 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     };
   const api: PodAuth = {
     fetch: fetchWithExpiry(providers.manager.fetch),
+    // Same expiry checks as fetch; providers use cached and refreshed credentials only.
+    nonInteractiveFetch: fetchWithExpiry((input, init) =>
+      providers.manager.client.fetch(input, init, { interactive: false }),
+    ),
     fetchFor: (account, fetchOptions) => {
       const origins = extraResourceOrigins(fetchOptions);
       if (!accountMatches(account, current)) throw new Error("Account session is unavailable");

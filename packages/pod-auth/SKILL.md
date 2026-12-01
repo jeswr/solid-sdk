@@ -136,9 +136,17 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   origin, for server APIs outside the pod folder; they share that storage's grant and stay out of
   `Identity.storages`. Use it only for endpoints of the server that hosts the storage.
 - `auth.fetch` and `auth.fetchFor` buffer bodies for replay after a 401; bodies over `maxReplayBodyBytes` (default
-  16 MiB) reject after being read. A `Blob`/`File` body is replayed as it is and never buffered,
-  so upload files as a `File` instead of raising the limit. Node agents
+  16 MiB) reject with `ReplayBodyTooLargeError` (`maxBytes`) before sending. Streams are cancelled
+  once past the limit, never buffered whole. A `Blob`/`File` body is replayed as it is and never
+  buffered, so upload files as a `File` instead of raising the limit. Node agents
   (`forClientCredentials`, `forCid`) keep the default.
+- Give background readers (thumbnails, prefetch, sync) `auth.nonInteractiveFetch` (manager:
+  `nonInteractiveFetch`, `fetchFor(webId, { interactive: false })`). It never calls `ui.getWebId`,
+  `ui.chooseIssuer` or `ui.getCode`, including `prompt=none`; it returns the challenged 401 instead.
+  Cached tokens, refresh grants and UMA/LWS exchanges still run. The engine carries the choice as
+  `TokenProvider.upgrade(request, challenge, { interactive: false })` and `OidcSession.get(...,
+  "never")`; pod-auth refuses pickers before upgrading when no account or (WebID hints) no cached
+  issuer exists. Never emulate it with a global "authorizing" flag in `ui.getCode`.
   Do not trust an origin merely because it hosts the issuer/WebID or returned a 401. Excluded or
   public resources must not prompt; unverified 401s remain 401s.
 - Automatic roots load on login/restore from `pim:storage` assertions naming the exact authenticated
@@ -148,7 +156,32 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   non-redirected HEAD confirming a Solid `pim:Storage` type Link or exactly one LWS storage Link back to
   that identifier. Even an ancestor containing the identifier needs confirmation. Drop invalid,
   foreign-origin, non-container and unconfirmed claims silently. Reuse the engine's `head`, `describes`,
-  `selfIdentifiedSolidRoot` and `parseLinks` helpers; never trust the description alone.
+  `selfIdentifiedSolidRoot` and `parseLinks` helpers; never trust a profile-linked description alone.
+- Only when the profile has no `pim:storage` about the WebID (CSS 7 default profiles), learn at most
+  one root from the server that served the WebID document, failing closed (nothing learned) on any
+  doubt: evidence may narrow, never widen. Skip it after any profile redirect, same-origin included,
+  or a browser-hidden one (`profile-redirected`), and when the profile response does not describe the
+  document or has several or a cross-origin `solid:storageDescription` link (`storage-unconfirmed`).
+  Read the single same-origin description first; a failed description (transient:
+  `discovery-failed`) or one claiming no container holding the document learns nothing and never
+  falls back to the walk. Then HEAD the document's ancestors that hold the WebID document (at most
+  ten), nearest first. Before any container is passed: a self-identified `pim:Storage` (2xx/401/403)
+  wins; a claimed container answering 401/403 is the private storage; a readable claimed untyped
+  container contradicts the whole description; readable unclaimed untyped containers are passed; an
+  unclaimed 401/403 container is passed only when it is the document's own container and not the
+  origin root; any 404, redirect, 5xx, 429 or network failure stops with nothing. After any container
+  is passed, accept only a nested pod: self-identified on a 2xx, not itself claimed, not the origin
+  root, strictly inside a claimed container (CSS `default.json` claims `/`; Alice must get `/alice/`,
+  and `/solid/alice/` behind `-b .../solid/`). Any claimed container, typed `/`, typed 401, or typed
+  container without a description past a passed one learns nothing (a claimed `/solid/` above a
+  private `/solid/alice/card` pod root must never be learned; pod-location configs like `file.json`
+  with a `/profile/` sub-container therefore learn nothing). Never widen to another origin, a
+  sibling, a descendant, or a readable
+  container that does not self-identify. Report the outcome in `Identity.storageDiscovery`
+  (`profile`, `storage-description`, `storage-type`, or `none` with `no-storage-declared`,
+  `profile-redirected`, `storage-unconfirmed`, `discovery-failed` or `storage-ineligible` plus
+  `declaredBy`) so apps can explain anonymous pod access; `none` means no automatic root (configured
+  `boundary.roots` still apply).
   Never use `AutomaticCredentialBoundary` to authorize response-asserted roots: a target's type Link,
   storage Link/description, ancestor HEADs, challenge realm/AS or redirect destination is not a grant.
 - Require UMA `as_uri` to use the requested storage's origin or an explicitly configured root's

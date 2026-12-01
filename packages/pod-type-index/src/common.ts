@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { type StorageClient, StorageError, type StorageErrorCode } from "@jeswr/storage-client";
 import { canonicalize, LEGACY_NAMESPACES } from "@jeswr/suite-vocab";
@@ -22,9 +23,12 @@ export function selectSources(options?: FindOptions): Set<TypeSource> {
     typeof options !== "object" ||
     (Object.getPrototypeOf(options) !== Object.prototype &&
       Object.getPrototypeOf(options) !== null) ||
-    Reflect.ownKeys(options).some((key) => key !== "sources")
+    Reflect.ownKeys(options).some((key) => key !== "sources" && key !== "signal")
   ) {
     throw new TypeError("Invalid type index options");
+  }
+  if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) {
+    throw new TypeError("Invalid type index signal");
   }
   const requested = options.sources;
   if (requested === undefined) return new Set(ALL_SOURCES);
@@ -51,6 +55,32 @@ const UNSAFE_URL_CHARS_PATTERN = /[\s\p{Cc}\\]/u;
 
 export function error(code: StorageErrorCode, url: string, method = "GET"): StorageError {
   return new StorageError(code, { url, method, feature: "typeIndex" });
+}
+
+/**
+ * The caller's signal combined with the package's 30 s ceiling, so a caller can cancel any
+ * request chain early but never extend it.
+ */
+export function deadline(signal?: AbortSignal): AbortSignal {
+  const ceiling = AbortSignal.timeout(30_000);
+  return signal ? AbortSignal.any([signal, ceiling]) : ceiling;
+}
+
+/**
+ * Throw the package's non-retryable `network` error, with the abort reason as `cause`, when the
+ * caller's signal has fired. Only the caller's signal counts: the 30 s ceiling keeps its own path.
+ */
+export function throwIfAborted(signal: AbortSignal | undefined, url: string, method = "GET") {
+  if (signal?.aborted) {
+    throw new StorageError("network", {
+      url,
+      method,
+      feature: "typeIndex",
+      retryable: false,
+      cause: signal.reason,
+      message: `${method} ${url} aborted`,
+    });
+  }
 }
 
 export function classIri(value: string): string {
