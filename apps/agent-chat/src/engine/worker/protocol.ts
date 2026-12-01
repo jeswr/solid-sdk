@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
-import type { EngineHost } from "../host/host.js";
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import type { AuthorizationResult, Authorize, EngineOpenOptions } from "../host/persist.js";
+import type { ProductDetails } from "../host/product-view.js";
 import type { HostCommands, readHostView } from "./serve.js";
 
-export type Catalogue = Readonly<Record<string, ReturnType<EngineHost["describeProduct"]>>>;
+export type Catalogue = Readonly<Record<string, ProductDetails>>;
 export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode">;
 export type HostView = ReturnType<typeof readHostView>;
 export type Command = keyof HostCommands;

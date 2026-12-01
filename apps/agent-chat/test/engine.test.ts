@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import { compactVerify, decodeJwt, importJWK } from "jose";
 import { expect, it, vi } from "vitest";
 import type { SampleTool } from "../src/engine/core.js";
@@ -27,6 +28,45 @@ async function session(options: EngineOptions = {}) {
   const messages = () => engine.getState().chats.flatMap((chat) => chat.messages);
   return { session, engine, sheet, messages };
 }
+
+it.each([
+  "in-thread",
+  "worker",
+])("dates all sneaker delivery estimates at search time (%s)", async (mode) => {
+  let now = new Date("2026-11-30T23:59:00Z");
+  const {
+    session: app,
+    engine,
+    messages,
+  } = await session({
+    now: () => now,
+    ...(mode === "worker" && {
+      openHost: (options) => WorkerHost.open(channelWorker(), options),
+    }),
+  });
+  const search = async () => {
+    await app.send("Find me running sneakers under $25");
+    return messages()
+      .findLast((message) => message.type === "products")
+      ?.items.map(({ id, delivery }) => [id, delivery]);
+  };
+  try {
+    expect(await search()).toEqual([
+      ["p:roadrunner", "Free, arrives Thu Dec 3"],
+      ["p:dash2", "$3.99, arrives Mon Dec 7"],
+      ["p:tempo", "$5.00, arrives Wed Dec 9"],
+    ]);
+    expect(now.toISOString()).toBe("2026-11-30T23:59:00.000Z");
+    now = new Date("2026-12-28T23:59:00Z");
+    expect(await search()).toEqual([
+      ["p:roadrunner", "Free, arrives Thu Dec 31"],
+      ["p:dash2", "$3.99, arrives Mon Jan 4"],
+      ["p:tempo", "$5.00, arrives Wed Jan 6"],
+    ]);
+  } finally {
+    await engine.close();
+  }
+});
 
 it("runs the four shopping flows through Session", async () => {
   const { session: app, engine, sheet, messages } = await session();

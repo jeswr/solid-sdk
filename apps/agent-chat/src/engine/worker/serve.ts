@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import { EngineHost } from "../host/host.js";
 import type { AuthorizationResult, Authorize } from "../host/persist.js";
 import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
-import { lenders, PRODUCTS } from "../host/world.js";
+import { lenders, PRODUCTS, productDetails } from "../host/world.js";
 import type { Catalogue, Command, CommandArgs, HostEndpoint, ToHost } from "./protocol.js";
 
 export function readHostView(host: EngineHost) {
@@ -127,7 +128,7 @@ export function serveEngineHost(endpoint: HostEndpoint, open = EngineHost.open):
         unsubscribe = host.subscribe(publish);
         publish();
         const catalogue: Catalogue = Object.fromEntries(
-          PRODUCTS.map(({ id }) => [id, host.describeProduct(id)]),
+          PRODUCTS.map(({ id }) => [id, productDetails(id)]),
         );
         endpoint.postMessage({ type: "result", id, value: catalogue });
         return;

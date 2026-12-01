@@ -61,7 +61,7 @@ import {
   TRACE_LIMIT,
   type TraceCheckpoint,
 } from "./persist.js";
-import { selectVariant } from "./product-view.js";
+import { productView, selectVariant } from "./product-view.js";
 import { ruleViews } from "./rule-views.js";
 import type {
   DisclosureField,
@@ -93,6 +93,7 @@ import {
   PROVIDER,
   type PrincipalSigner,
   productById,
+  productDetails,
   SAM,
   sourceClaim,
   storeById,
@@ -1773,17 +1774,9 @@ export class EngineHost {
     return selectVariant(productById(id).variants, variant);
   }
 
+  // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
   describeProduct(id: string) {
-    const product = productById(id);
-    const store = storeById(product.store);
-    const { pageText: _page, ...view } = product;
-    return {
-      ...view,
-      store: store.name,
-      storeId: store.id,
-      returns: store.returns,
-      delivery: store.delivery,
-    };
+    return productView(productDetails(id), this.#now());
   }
 
   purchaseItem(ask: PrincipalAsk): string | undefined {
