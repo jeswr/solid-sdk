@@ -10138,6 +10138,197 @@
     "events": 162
   },
   {
+    "file": "mortgage-offer-withdrawn--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn",
+      "title": "North Bank withdraws its evidence request before Sam accepts it",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 105
+  },
+  {
+    "file": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--accept-after-withdrawal",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: Sam approves and the acceptance crosses the withdrawal; North Bank receives it after the offer was withdrawn.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 123
+  },
+  {
+    "file": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--withdrawal-names-wrong-message",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: North Bank signs a withdrawal that names its description instead of its offer.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 99
+  },
+  {
+    "file": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--withdrawal-by-stranger",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: A third party signs a withdrawal that names North Bank’s offer and the matching terms digest.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 99
+  },
+  {
+    "file": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--withdrawal-after-accept",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: Sam’s acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 130
+  },
+  {
+    "file": "mortgage-selection-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 60
+  },
+  {
+    "file": "mortgage-selection-refusals--blocked-though-registered--baseline.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--blocked-though-registered",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 3
+  },
+  {
+    "file": "mortgage-selection-refusals--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 63
+  },
+  {
+    "file": "mortgage-selection-refusals--blocked-though-registered--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--blocked-though-registered",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 3
+  },
+  {
+    "file": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--bad-signature-altered-footer",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: In transit, the signed application is changed and the readable email's footer is edited; the signature check refuses it before any readable-copy check.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 46
+  },
+  {
+    "file": "mortgage-selection-refusals--altered-footer-only--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--altered-footer-only",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: The signed application is intact, but the link in its readable email footer was changed.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 46
+  },
+  {
     "file": "mortgage-authority-refusals--baseline.json",
     "scenario": {
       "id": "mortgage-authority-refusals",

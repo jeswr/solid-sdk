@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -423,5 +424,42 @@ it("being a party does not grant a use reserved to a named licensee", async () =
   expect(await f.verify(credential)).toMatchObject({ ok: true });
   expect(await f.verify(credential, { presenter: "urn:b" })).toMatchObject({
     reason: "terms-not-acceptable",
+  });
+});
+it.each([
+  "end",
+  "replace",
+] as const)("a two-party agreement can %s only once it is complete, and only by a party (CM-7)", async (operation) => {
+  const f = await fixture();
+  f.definition.parties = ["urn:a", "urn:coordinator"];
+  f.definition.required = ["urn:a", "urn:coordinator"];
+  f.definition.reservations = [];
+  delete f.definition.budget;
+  const service = new LocalAgreementCoordinator({ ...f.options, store: new MemoryStateStore() });
+  // Nothing to change before the agreement exists.
+  expect(await service.request(await f.request(0, operation))).toMatchObject({
+    reason: "no-agreement",
+  });
+  await service.request(await f.request(0, "accept"));
+  await service.request(await f.request(2, "accept"));
+  expect(await service.request(await f.request(2, "complete"))).toMatchObject({
+    ok: true,
+    status: "complete",
+  });
+  // A principal outside the agreement cannot end or replace it.
+  expect(await service.request(await f.request(1, operation))).toMatchObject({
+    reason: "not-authorised",
+  });
+  expect(service.state().status).toBe("complete");
+  // Either party can; afterwards the agreement can no longer be collected or changed again.
+  expect(await service.request(await f.request(0, operation))).toMatchObject({
+    ok: true,
+    status: operation === "end" ? "ended" : "replaced",
+  });
+  expect(await service.request(await f.request(2, "collect"))).toMatchObject({
+    reason: "no-agreement",
+  });
+  expect(await service.request(await f.request(2, operation))).toMatchObject({
+    reason: "no-agreement",
   });
 });

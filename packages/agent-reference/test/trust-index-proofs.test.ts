@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 import { expect, it } from "vitest";
-import { signStatement } from "../src/mechanisms/statements.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { GateMemory } from "../src/gates/common.js";
+import { InboundGate } from "../src/gates/inbound.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { buildIndexLog } from "../src/standins/trusted-index.js";
 import { checkIndexReceipt } from "../src/suites/trust-index.js";
+import type { TraceEventInput } from "../src/trace/types.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 
 it("refuses missing, forged, stale, uncovered, substituted and inconsistent log evidence", async () => {
@@ -72,4 +78,125 @@ it("refuses missing, forged, stale, uncovered, substituted and inconsistent log 
   }
   const fork = await buildIndexLog({ ...input, fork: true });
   expect(await verify([...fork.receipts.values()])).toBe(false);
+});
+
+it("attributes receipt and index authority failures to the index after verifying the lender", async () => {
+  const owner = "urn:sam";
+  const lender = "urn:lender";
+  const index = "urn:index";
+  const at = "2026-11-13T09:00:00.000Z";
+  const [lenderKey, indexKey] = await Promise.all([
+    testKey("trust-index/lender"),
+    testKey("trust-index/publisher"),
+  ]);
+  const pin = (key: typeof lenderKey, subject: string) => ({
+    kid: key.kid,
+    alg: key.alg,
+    publicJwk: key.publicJwk,
+    role: "issuer" as const,
+    subject,
+  });
+  const trust = await TrustStore.load({
+    version: 1,
+    owner,
+    keys: [pin(lenderKey, lender), pin(indexKey, index)],
+    sourceAuthority: [
+      {
+        id: "urn:lender-policy",
+        version: "1",
+        source: lender,
+        claimTypes: ["mortgage.product"],
+        subjects: [lender],
+      },
+      {
+        id: "urn:index-policy",
+        version: "1",
+        source: index,
+        claimTypes: ["index.transparency"],
+        subjects: [index],
+      },
+    ],
+  });
+  const product = {
+    role: "credential" as const,
+    format: "jws-compact",
+    value: await signStatement(lenderKey, TYP.statement, {
+      id: "urn:product",
+      issuer: lender,
+      subject: lender,
+      claimType: "mortgage.product",
+      method: "recorded-by-authority",
+      asOf: at,
+      value: "Mortgage product",
+    }),
+  };
+  const log = await buildIndexLog({
+    key: indexKey,
+    source: index,
+    records: [product.value],
+    sources: [lender],
+    register: "urn:register",
+    at,
+  });
+  const receipts = [...log.receipts.values()];
+  const check = async (withReceipt: boolean, blocked: boolean) => {
+    const events: TraceEventInput[] = [];
+    const gate = new InboundGate({
+      identity: { actor: owner },
+      trust,
+      limits: DEFAULT_LIMITS,
+      now: () => at,
+      record: () => {},
+      memory: new GateMemory(),
+      agreementTerms: () => undefined,
+      gate: {
+        resolver: new TrustResolver({
+          principal: "Sam",
+          trust,
+          name: String,
+          ownList: blocked ? [{ party: index, tasks: [], block: true }] : [],
+        }),
+        trustedIndex: log.policy,
+        sink: { agent: owner, emit: (event) => events.push(event) },
+      },
+    });
+    const accepted = await gate.claimChecks(
+      product,
+      lender,
+      { task: "urn:task", carriedBy: index, messageEvidence: withReceipt ? receipts : [] },
+      "source",
+      new Map(),
+    );
+    return { accepted, events };
+  };
+  expect((await check(true, false)).accepted).toBe(true);
+  const missing = await check(false, false);
+  expect(missing.accepted).toBe(false);
+  expect(missing.events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "evidence-invalid",
+      caption: expect.stringContaining("The index receipt"),
+    }),
+  );
+  const blocked = await check(true, true);
+  expect(blocked.accepted).toBe(false);
+  expect(blocked.events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      caption: expect.stringContaining("blocked index"),
+      resolution: {
+        question: expect.stringContaining(index),
+        answer: "Blocked.",
+        path: [{ at: "Sam's own list", kind: "own-list", says: `${index} is blocked.` }],
+      },
+    }),
+  );
+  for (const { events } of [missing, blocked])
+    expect(events.some((event) => event.caption.includes("against its issuer's pinned key"))).toBe(
+      false,
+    );
 });

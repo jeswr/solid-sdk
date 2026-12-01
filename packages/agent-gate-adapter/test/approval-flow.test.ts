@@ -130,6 +130,7 @@ async function harness(existing?: { root: string; engine: Engine }) {
   const runtime = {
     hasRecordMirror: false,
     identity: { actor: "https://gate.example/#actor", party: "https://gate.example/#principal" },
+    recoverRecord() {},
     pendingApprovals: () =>
       [...pending].map(([actionDigest, conversation]) => ({
         actionDigest,

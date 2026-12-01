@@ -375,6 +375,20 @@ describe("phase-4 review — long-running pin, consistent inspection, described 
     });
   });
 
+  it("preserves the policy re-pin audit row when status opens the runtime", async () => {
+    const root = temp("awp-pm-");
+    const agent = ["--name", "alice", "--dir", root, "--now", "2026-10-19T08:00:00Z"];
+    expect((await run([...initArgs(root), "--policy-engine=solid-odrl"])).code).toBe(0);
+    expect((await run(["status", ...agent])).code).toBe(0);
+    expect((await run(["policy-engine", ...agent, "--policy-engine=solid-odrl"])).code).toBe(0);
+    const path = join(root, "alice", "ledger.jsonl");
+    const afterRepin = readFileSync(path);
+    expect(readLedgerSegment(path).at(-1)?.record.type).toBe("policy-module-recorded");
+    expect((await run(["status", ...agent])).code).toBe(0);
+    expect(readLedgerSegment(path).at(-1)?.record.type).toBe("policy-module-recorded");
+    expect(readFileSync(path)).toEqual(afterRepin);
+  });
+
   it("finding 3: configurations name the policy profile, not an evaluator; RDF keeps them apart", () => {
     for (const c of Object.values(CONFIGURATIONS))
       expect(JSON.stringify(c)).not.toMatch(/solid-odrl|sparq/i);

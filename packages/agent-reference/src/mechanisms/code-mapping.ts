@@ -1,11 +1,19 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 /** Vocabulary translation is an explicit derivation; it never changes the clinical source. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { id, iso } from "../core/schema.js";
-import type { JsonObject, ReasonCode, VerificationResult } from "../core/types.js";
+import type {
+  JsonObject,
+  ReasonCode,
+  SourceAuthorityAssessment,
+  VerificationResult,
+} from "../core/types.js";
 import { copyData } from "../model/copy.js";
+import type { SourceLookup } from "../trust/resolver.js";
 import { currentStatus } from "./current-status.js";
 import type { DocumentResolver } from "./organizations.js";
 import { verifyStatement } from "./statements.js";
@@ -39,11 +47,14 @@ export const mappingPolicySchema = z.strictObject({
   ),
 });
 export type MappingPolicy = z.infer<typeof mappingPolicySchema>;
+export type PublisherBlockCheck = (input: SourceLookup) => SourceAuthorityAssessment | undefined;
+
 export async function mapCodeClaim(
   original: JsonObject,
   options: {
     policy: MappingPolicy;
     trust: TrustStore;
+    publisherBlock?: PublisherBlockCheck;
     resolver: DocumentResolver;
     at: string;
     verifier: string;
@@ -53,7 +64,13 @@ export async function mapCodeClaim(
   },
 ): Promise<
   | { ok: true; statement: JsonObject }
-  | { ok: false; reason: ReasonCode; outcome: "ask-more" | "refuse"; code?: string }
+  | {
+      ok: false;
+      reason: ReasonCode;
+      outcome: "ask-more" | "refuse";
+      code?: string;
+      publisherBlocked?: true;
+    }
 > {
   const fail = (reason: ReasonCode, outcome: "ask-more" | "refuse" = "refuse") => ({
     ok: false as const,
@@ -65,10 +82,27 @@ export async function mapCodeClaim(
     (r) => r.fromList === original.codeList && options.policy.acceptedLists.includes(r.toList),
   );
   if (!route) return fail("unsupported-term", "ask-more");
+  const lookup = {
+    evaluator: options.verifier,
+    source: route.registry,
+    claimType: "code-mapping",
+    subject: route.fromList,
+    at: options.at,
+  };
+  const publisherBlock = () => {
+    const blocked = options.publisherBlock?.(lookup);
+    if (!blocked) return;
+    options.record(blocked);
+    return { ...fail("source-not-authoritative"), publisherBlocked: true as const };
+  };
+  const beforeLookup = publisherBlock();
+  if (beforeLookup) return beforeLookup;
   let jws: string | undefined;
   try {
     jws = await options.resolver.resolve(route.table);
   } catch {}
+  const afterLookup = publisherBlock();
+  if (afterLookup) return afterLookup;
   if (!jws) return fail("lookup-failed", "ask-more");
   const args = {
     trust: options.trust,
@@ -97,13 +131,9 @@ export async function mapCodeClaim(
     Date.parse(table.validUntil) <= Date.parse(options.at)
   )
     return fail("expired");
-  const authority = options.trust.assessSource({
-    evaluator: options.verifier,
-    source: route.registry,
-    claimType: "code-mapping",
-    subject: route.fromList,
-    at: options.at,
-  });
+  const beforeUse = publisherBlock();
+  if (beforeUse) return beforeUse;
+  const authority = options.trust.assessSource(lookup);
   options.record(authority);
   if (authority.outcome !== "accepted") return fail("source-not-authoritative");
   const current = await currentStatus({
@@ -116,6 +146,8 @@ export async function mapCodeClaim(
     maxAgeSeconds: options.policy.maxStatusAgeSeconds,
     record: (r: VerificationResult) => options.record(r),
   });
+  const afterStatus = publisherBlock();
+  if (afterStatus) return afterStatus;
   if (!current.ok)
     return fail(current.reason, current.reason === "lookup-failed" ? "ask-more" : "refuse");
   const entries = table.entries.filter((e) => e.from === original.code);
@@ -214,6 +246,8 @@ export async function mapCodeClaim(
       policy: { id: `urn:mapped-terms:${digestOf(statement.id).slice(8)}` },
       inherited: [{ target: String(original.id ?? digestOf(original)), terms: original.terms }],
     };
+  const beforeReturn = publisherBlock();
+  if (beforeReturn) return beforeReturn;
   options.record({
     type: "code-mapping-derivation",
     statement,
