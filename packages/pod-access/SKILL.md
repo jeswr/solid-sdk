@@ -59,11 +59,11 @@ Use the public StorageClient interface. Never fetch directly or reach into backe
 comes from available `features.accessControl`; Solid methods use HEAD's advertised ACL/ACR
 link, readRdf, then writeRdf with the access document's non-wildcard ETag. No automatic retries,
 suffix guesses, ancestor resolution or creation of missing access documents. Preserve unrelated
-RDF. Do not refuse on `head.allow`/WAC-Allow: with reactive (anonymous-first)
-auth it describes the anonymous caller on any publicly readable resource, so it would block the
-owner from revoking exactly when a resource is public. The server authorises the ACL read and
-the If-Match write; propagate its 401/403 as `forbidden`. Do not trust `allow` as the signed-in
-user's permissions (`effective()` and the move guard still do; see the README known limitation).
+RDF. share/revoke refuse early (`forbidden`, no ACL read) only on a non-null `head.allow`
+without Control: storage-client reports the anonymous view of a publicly readable resource
+under reactive (anonymous-first) auth as `allow: null`, so non-null is the identified requester's
+own modes. Never refuse on `null` or on the `public` group; the server authorises the ACL read and
+the If-Match write, and its 401/403 propagates as `forbidden` (see the README known limitation).
 
 Read and author access graphs using `@solid/object` AclResource/Authorization and
 AccessControlResource/AccessControl/Policy/Matcher, with typed `@rdfjs/wrapper` accessors for
