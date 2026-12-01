@@ -41,6 +41,11 @@ disclosure, data terms, limits and approval, evidence. The checks are ordinary c
 not depend on a model behaving well. Each check writes its verdict, and the rule that decided
 it, to a **record**.
 
+An agent built this way is a **neurosymbolic agent**: a neural core, usually a language model,
+proposes, and symbolic parts (the checks' rules, the mandate and other policies, the trust
+store and the record) decide. The same design holds a conventional agent whose core is a fixed
+program. The checks are the same either way.
+
 No single standard supplies all of this, and different communities will make different
 choices. So the family is split into eleven **layers**. Each layer answers one question. For each
 layer there are interchangeable **suites**. One suite per layer is a **configuration**. Two

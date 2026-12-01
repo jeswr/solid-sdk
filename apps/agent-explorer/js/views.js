@@ -59,7 +59,7 @@
     }
     var h = '<div class="page arch">';
     h += '<header><p class="eyebrow">Reference architecture</p><h1>Two gates around a black box</h1>';
-    h += '<p class="lede">Every agent in the walkthrough is built the same way. The core, usually a model, proposes. Ordinary code in two gates decides what comes in and what goes out, and writes every decision to a record. Select any part or check to read about it.</p></header>';
+    h += '<p class="lede">Every agent in the walkthrough is built the same way, as a neurosymbolic agent. The core, usually a model, proposes. Ordinary code in two gates decides what comes in and what goes out, and writes every decision to a record. Select any part or check to read about it.</p></header>';
     h += '<div class="arch-grid">' + qlist(M.inboundChecks, 'Inbound checks, in order') + figure(svg, 'The core sees only admitted, labelled data and holds no keys. Messages enter on the left and leave on the right. The trust store keeps a short list of its own and looks the rest up outside the agent.') + qlist(M.outboundChecks, 'Outbound checks, in order') + '</div>';
     h += selPanel(sel);
     // Outcomes.

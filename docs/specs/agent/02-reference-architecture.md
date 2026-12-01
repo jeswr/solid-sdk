@@ -52,6 +52,11 @@ being right. That is what lets the same design hold a small scripted program tod
 more capable model later, and lets two vendors compete on the core while sharing everything
 around it.
 
+We call an agent with this shape a **neurosymbolic agent**: a neural core proposes, and
+symbolic parts (the gates' rules, the policies, the trust store and the record) decide. When
+the core is a fixed program, as in the scripted runs, it is a conventional agent with the same
+gates around it.
+
 ## 2. One message in, one action out
 
 **In.** A message arrives over some transport. The gate takes the signed parts and ignores
