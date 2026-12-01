@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
@@ -184,7 +185,7 @@ export interface OutboundDeps {
   readonly recipientPinned?: (
     party: string,
     purpose: string | undefined,
-    actor?: string,
+    recipient?: { actor?: Iri; party?: Iri },
   ) => boolean;
   readonly paymentApprovalMatches?: (facts: PaymentFacts, intent: ActionIntent) => boolean;
   readonly paymentRecord?: (facts: PaymentFacts, intent: ActionIntent) => HeldPayment;
@@ -3332,9 +3333,17 @@ export class OutboundGate {
     const anonymous =
       !envelope.participant.actor &&
       configurationById(envelope.configurationId)?.requesterAuthentication === "not-applicable";
+    const recipientPinned =
+      envelope.to &&
+      this.deps.recipientPinned?.(
+        envelope.to.party ?? envelope.to.actor ?? "",
+        purpose,
+        envelope.to,
+      );
     if (
       (envelope.to?.actor &&
         this.deps.recipientBound &&
+        !recipientPinned &&
         !this.deps.recipientBound(envelope.to.actor, envelope.to.party)) ||
       (["pay", "distribute"].includes(opts.intent?.action ?? "") &&
         opts.intent?.recipient &&
@@ -3395,11 +3404,7 @@ export class OutboundGate {
     if (
       this.deps.recipientPinned &&
       envelope.to &&
-      !this.deps.recipientPinned(
-        envelope.to.party ?? envelope.to.actor ?? "",
-        purpose,
-        envelope.to.actor,
-      ) &&
+      !recipientPinned &&
       !this.registeredRecipient(
         envelope.to.actor,
         envelope.to.party,

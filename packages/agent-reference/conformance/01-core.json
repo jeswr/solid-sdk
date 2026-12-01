@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -237,12 +237,21 @@
     },
     {
       "id": "CORE-M-12",
-      "status": "partly",
+      "status": "met",
       "code": ["src/core/conversation.ts", "src/runtime/agent.ts"],
-      "tests": ["test/inbound-closing.test.ts", "test/refusal-scenarios.test.ts"],
-      "traces": ["mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"],
+      "tests": [
+        "test/inbound-closing.test.ts",
+        "test/offer-withdrawal.test.ts",
+        "test/behaviour-scenarios.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+        "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"
+      ],
       "reasons": ["protocol-violation"],
-      "note": "The published run refuses a closing notice for an unsent message at the inbound decision without a separate check event, and the scenario asserts that the conversation is unchanged."
+      "note": "A refuse, unsupported or indeterminate notice must reference a message the recipient sent in that conversation. CM-7 also allows the offeror to name its own offer with a signed refuse carrying the matching terms digest. The stranger and wrong-message branches, and the published refusal of a closing notice for an unsent message, trace the protocol-violation refusal, which leaves the conversation unchanged."
     },
     {
       "id": "CORE-C-1",
@@ -1051,6 +1060,8 @@
         "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
         "test/trust-index-proofs.test.ts",
+        "test/key-rotation.test.ts",
+        "test/behaviour-scenarios.test.ts",
         "test/trust-source-block.test.ts",
         "test/trust-source-block-opaque.test.ts",
         "test/code-mapping.test.ts",
@@ -1058,18 +1069,26 @@
         "test/single-use.test.ts",
         "test/solid-by-reference.test.ts"
       ],
-      "traces": [],
-      "reasons": [],
-      "note": "Unit and runtime tests cover exact block expiry, source and recipient resolution, signed inbound senders and duplicates, federation and reputation, queued and outbound releases, ambiguous actor-only addresses, and scoped handler source assessments. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and deliberation. Settlement ingress remains outside this coverage. This entry has no committed trace."
+      "traces": [
+        "mortgage-selection-refusals--blocked-though-registered--baseline.json",
+        "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
+      ],
+      "reasons": ["not-authorised"],
+      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests cover exact block expiry, source rules, registers, signed answers, retained registrations, the federation subject, reputation, signed inbound senders and duplicates, inbound federation admission, the outbound release boundary, queued transmissions, ambiguous actor-only addresses, and scoped handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and deliberation. Settlement ingress remains outside this coverage."
     },
     {
       "id": "CORE-K-4",
-      "status": "partly",
-      "code": ["src/runtime/agent.ts", "src/domains/purpose-store.ts", "src/store/ledger.ts"],
-      "tests": [],
+      "status": "met",
+      "code": [
+        "src/runtime/agent.ts",
+        "src/store/state.ts",
+        "src/store/ledger.ts",
+        "src/domains/purpose-store.ts"
+      ],
+      "tests": ["test/principal-isolation.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Each runtime serves one principal, but there is no cross-principal isolation test or trace for a single deployment."
+      "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and the runtime refuses actor and party mismatches in saved state and signed ledger descriptions, and refuses legacy state without ownership evidence. An actor-only ledger description proves only the actor as party. A different party needs independent proof in the signed outbox."
     },
     {
       "id": "CORE-K-5",
