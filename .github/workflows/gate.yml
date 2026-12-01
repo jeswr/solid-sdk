@@ -8,7 +8,7 @@ on:
     branches: [main]
   pull_request:
 
-# A new push to a PR supersedes its queued or running gate; main pushes always run in full.
+# A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -60,7 +60,8 @@ jobs:
       # PR checkout has no local `main` ref (only origin/main + the merge ref), so base
       # resolution fails and turbo falls back to running EVERY task. Pin the documented
       # TURBO_SCM_BASE override to the PR's base SHA — always resolvable under
-      # fetch-depth: 0. Push builds on main intentionally keep the full run.
+      # fetch-depth: 0. On a push to main, turbo takes the base from the push event's
+      # `before` commit, so the run covers what that push changed.
       - name: Resolve --affected base (pull requests)
         if: github.event_name == 'pull_request'
         run: echo "TURBO_SCM_BASE=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_ENV"
@@ -95,6 +96,13 @@ jobs:
         run: >-
           pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
           --affected ${{ matrix.filter }} --concurrency=2
+      # Turbo never evicts, so drop entries older than a week before saving; a still-valid
+      # one is rebuilt and saved again by the next run that needs it.
+      - name: Prune Turbo cache
+        if: always() && github.event_name == 'push'
+        run: |
+          mkdir -p .turbo/cache
+          find .turbo/cache -type f -mtime +7 -delete
       - name: Save Turbo cache
         if: always() && github.event_name == 'push'
         uses: actions/cache/save@v4
