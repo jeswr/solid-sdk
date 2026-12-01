@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
   "schema": "agent-conformance/0.1",
   "document": "18-commitments.md",
   "requirements": [
@@ -69,14 +69,28 @@
       "id": "CM-7",
       "status": "partly",
       "code": [
-        "src/mechanisms/agreements.ts",
         "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/model/store/state.ts",
+        "src/mechanisms/agreements.ts",
         "src/wire/agreement-credential.ts"
       ],
-      "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
-      "traces": ["home-purchase--baseline.json"],
-      "reasons": [],
-      "note": "The multi-party mechanism has withdrawal, end and replacement operations, but ordinary bilateral offer withdrawal and cooling-off terms lack demonstrated support."
+      "tests": [
+        "test/offer-withdrawal.test.ts",
+        "test/behaviour-scenarios.test.ts",
+        "test/agreements.test.ts",
+        "test/agreement-credential.test.ts"
+      ],
+      "traces": [
+        "mortgage-offer-withdrawn--baseline.json",
+        "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+        "home-purchase--baseline.json"
+      ],
+      "reasons": ["conversation-closed", "protocol-violation"],
+      "note": "A valid crossing withdrawal voids the offeree's agreement. After the offer deadline it requires the saved crossingEligible marker and no acknowledgement. Legacy agreements keep the deadline even when a previously verified acknowledgement cannot be restored. The offeree records any effects already attempted. End and replace have two-party tests. Replacing an agreement by propose and a term specifying cooling-off rights remain open."
     },
     {
       "id": "CM-8",
