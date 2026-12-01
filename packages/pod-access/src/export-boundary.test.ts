@@ -79,7 +79,8 @@ describe("public export boundary", () => {
         [
           "addGrant", "ensurePrivateContainerAccess", "grantsWithRoles", "isGrantableTarget",
           "isRoleError", "isSealed", "modesToRole", "movePreservingAccess", "readAccessModes",
-          "readGrants", "readScopedGrants", "removeGrant", "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants",
+          "readGrants", "readScopedGrants", "removeCopiedGrants", "removeGrant", "rolesToModes", "sealAccess", "sealDataset",
+          "setGrants", "setScopedGrants",
           "unsealAccess", "verifyPrivateDemoAccess",
         ].sort());
       assert.equal(roles.modesToRole(["read"], "resource"), "viewer");
