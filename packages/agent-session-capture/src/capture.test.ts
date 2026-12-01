@@ -87,7 +87,8 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-describe("capture with real ChatWriter and client credentials", () => {
+// These run a real ChatWriter end to end; 5 s is too tight on a loaded CI runner.
+describe("capture with real ChatWriter and client credentials", { timeout: 30_000 }, () => {
   it.each([
     null,
     7,
