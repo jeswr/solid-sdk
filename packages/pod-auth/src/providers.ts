@@ -33,7 +33,7 @@ import {
 } from "@jeswr/reactive-authentication";
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
-import { isPublicRequest, viaSupplied } from "./injected-fetch.js";
+import { injectedFetchFailure, isPublicRequest, viaSupplied } from "./injected-fetch.js";
 import { protectStore, scopedStore } from "./kv.js";
 import { createLwsProvider } from "./lws-provider.js";
 import { namespaceFence } from "./namespace.js";
@@ -850,6 +850,13 @@ export function createProviders(
         await persistence.exclusive(async () => await persistence.begin(ownership));
         await loginAttempt(value, signal, grant, ownership.reauthorize !== undefined);
       } catch (error) {
+        // A host refusal after the grant arrived (verification or storage discovery) fails the login
+        // with no pointer written: discard only this attempt's new grant rather than orphan it. A
+        // storage failure while discarding propagates, as storage failures do everywhere else.
+        if (obtained && !signal.aborted && injectedFetchFailure(error) !== undefined) {
+          boundary.clear();
+          await persistence.discard();
+        }
         // Nothing was granted, or the rejected grant was discarded: forget the attempt's account choice.
         if ((signal.aborted && !obtained) || error instanceof OwnershipChangedError) {
           hint = {};

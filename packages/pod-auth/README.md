@@ -194,7 +194,12 @@ chosen and on every hop. Whatever the function returns must be a `Response`
 (`InvalidInjectedResponseError` otherwise), must not be the product of a redirect when the request did not
 ask to follow (`redirected: true`, or a `url` other than the request's, is rejected with
 `InvalidInjectedResponseError`), and is read under a 1 MiB cap (`MAX_SUPPLIED_BYTES`; larger documents are
-rejected the same way). The cap applies only on this path. The 256 KiB cap and 8 s deadline on the WebID
+rejected the same way). For a request that did not ask to follow, the `Response` must carry its final `url`:
+an empty `url` is rejected as unverifiable, because nothing then rules out a redirect. Return the platform
+`fetch` `Response` (which sets `url`); a host that rebuilds the response from IPC or a native HTTP client
+(`new Response(body, init)`) must restore `url` and `redirected` itself, or every non-follow read fails.
+The cap counts body bytes actually read: a `HEAD`'s `Content-Length`, which describes the `GET`
+representation, is never held against it. The cap applies only on this path. The 256 KiB cap and 8 s deadline on the WebID
 profile read are the engine's own and apply to both transports; no other read has a deadline. The
 engine's 8 s deadline includes time spent inside your function, so refuse promptly and prompt the user out
 of band: a late approval is cut off by the engine's `TimeoutError`, and a late refusal is still reported as
@@ -204,8 +209,10 @@ of band: a late approval is cut off by the engine's `TimeoutError`, and a late r
 message whose `cause` is your function's own error, unchanged (`error.cause instanceof OriginNotApproved`).
 A refused storage description or confirming `HEAD` during login fails the login the same way and the WebID
 is not marked learned, so the next `login()`/`restore()` on the same instance retries discovery. The typed
-refusal can surface from `login()`, `restore()` and `auth.fetch` (LWS/UMA discovery during a challenge, or a
-refresh whose response carries an ID token and so re-reads the WebID). `createAccountManager().restoreAll()`
+refusal can surface from `login()`, `restore()` and `auth.fetch`/`auth.fetchFor`. A refused LWS/UMA/RFC 9728
+discovery during a challenge rejects the resource request with `InjectedFetchError` itself. A refresh whose
+response carries an ID token re-reads the WebID through the gate too; on that path, or anywhere else the
+engine may wrap the error, find the refusal in the cause chain with `injectedFetchFailure(error)`. `createAccountManager().restoreAll()`
 emits `on("refused", ({ webId, error }) => ...)` and leaves the account remembered; `PodAuthProvider`
 reports it through `usePodAuth().error` and stays unauthenticated.
 
@@ -233,7 +240,8 @@ user authenticates when you can:
 - **Issuer-only login.** The WebID is known only from the ID token, and the engine verifies it before the
   session is stored. A refusal there fails the login after the user authenticated, with nothing persisted;
   approve the origin and retry, which costs a second trip to the identity provider. A refusal during storage
-  discovery comes after the engine stored the grant but before a pointer exists: log in again.
+  discovery comes after the engine stored the grant but before a pointer exists; pod-auth discards that
+  attempt's new grant (restoring anything it displaced), so nothing is left behind: approve and log in again.
 
 **Remote servers can drive your prompt.** Redirects, WebID profiles (storage descriptions) and resource
 challenges name origins of their server's choosing, and each one can become an `InjectedFetchError` and so

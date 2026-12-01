@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 /** Largest document read through `PodAuthOptions.fetch` (discovery, Client ID Document, profiles). */
 export const MAX_SUPPLIED_BYTES = 1024 * 1024;
 
@@ -16,15 +17,18 @@ export class InjectedFetchError extends Error {
 
 /**
  * The supplied transport returned something pod-auth will not accept: not a `Response`, a response that
- * followed a redirect pod-auth did not allow, or an oversized document. A defect of the supplied
+ * followed a redirect pod-auth did not allow (or carries no final `url` to rule one out), or an oversized
+ * document. A defect of the supplied
  * function rather than a refusal, so it is not an {@link InjectedFetchError}.
  */
 export class InvalidInjectedResponseError extends Error {
-  constructor(reason: "not-a-response" | "redirected" | "oversized") {
+  constructor(reason: "not-a-response" | "redirected" | "unverifiable-url" | "oversized") {
     super(
       {
         "not-a-response": "The supplied fetch did not return a Response",
         redirected: "The supplied fetch followed a redirect that pod-auth did not allow",
+        "unverifiable-url":
+          "The supplied fetch returned a Response without its final URL, so a redirect cannot be ruled out",
         oversized: "The supplied fetch returned a document over the size limit",
       }[reason],
     );
@@ -70,10 +74,15 @@ const sameDocument = (a: string, b: string) => {
   }
 };
 
-async function bounded(response: Response, signal: AbortSignal): Promise<Response> {
-  if (Number(response.headers.get("content-length")) > MAX_SUPPLIED_BYTES)
-    throw new InvalidInjectedResponseError("oversized");
+async function bounded(response: Response, request: Request): Promise<Response> {
   if (response.body == null) return response;
+  // A HEAD's Content-Length describes the GET representation, not a body; only bytes read are capped.
+  if (
+    request.method !== "HEAD" &&
+    Number(response.headers.get("content-length")) > MAX_SUPPLIED_BYTES
+  )
+    throw new InvalidInjectedResponseError("oversized");
+  const { signal } = request;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -111,8 +120,9 @@ async function bounded(response: Response, signal: AbortSignal): Promise<Respons
 
 /**
  * Sends one credential-free request through the supplied function and enforces, on whatever it returns,
- * the guards the platform transport provides itself: the result must be a `Response`, must not be the
- * product of a redirect when the request did not ask to follow, and is read under a byte cap.
+ * the guards the platform transport provides itself: the result must be a `Response`, must carry a final
+ * `url` showing it is not the product of a redirect when the request did not ask to follow, and its body
+ * is read under a byte cap.
  */
 export async function viaSupplied(supplied: typeof fetch, request: Request): Promise<Response> {
   // Ambient credentials (cookies, HTTP auth) are never part of these requests.
@@ -126,10 +136,12 @@ export async function viaSupplied(supplied: typeof fetch, request: Request): Pro
     throw new InjectedFetchError(error);
   }
   if (!(response instanceof Response)) throw new InvalidInjectedResponseError("not-a-response");
-  if (
-    request.redirect !== "follow" &&
-    (response.redirected || (response.url !== "" && !sameDocument(response.url, request.url)))
-  )
-    throw new InvalidInjectedResponseError("redirected");
-  return await bounded(response, request.signal);
+  if (request.redirect !== "follow") {
+    // A Response the host rebuilt (IPC, a native client) has no `url`, and so no evidence that it
+    // did not follow a redirect: fail closed rather than skip the check.
+    if (response.url === "") throw new InvalidInjectedResponseError("unverifiable-url");
+    if (response.redirected || !sameDocument(response.url, request.url))
+      throw new InvalidInjectedResponseError("redirected");
+  }
+  return await bounded(response, request);
 }

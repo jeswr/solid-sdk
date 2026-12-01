@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, test, vi } from "vitest";
 import { createAccountManager } from "./accounts.js";
 import {
@@ -8,7 +9,7 @@ import {
   type PodAuthOptions,
 } from "./index.js";
 import { injectedFetchFailure, isPublicRequest, MAX_SUPPLIED_BYTES } from "./injected-fetch.js";
-import { createMemoryStore, createMockOp } from "./testing.js";
+import { createMemoryStore, createMockLwsAs, createMockOp } from "./testing.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -74,7 +75,8 @@ function fixture(
     injected.push(await record(request));
     const origin = new URL(request.url).origin;
     if (blocked.has(origin)) throw new OriginNotApproved(origin);
-    return await route(request);
+    // The platform fetch reports the final URL; the mock OP's responses are built without one.
+    return atUrl(await route(request), request.url);
   });
   const sessions = createMemoryStore();
   const caches = createMemoryStore();
@@ -333,8 +335,17 @@ const chain = (error: unknown, type: new (...args: never[]) => Error): boolean =
     if (error instanceof type) return true;
   return false;
 };
+/** The InvalidInjectedResponseError in a failure's cause chain, if any. */
+const invalid = (error: unknown): InvalidInjectedResponseError | undefined => {
+  for (let depth = 0; depth < 8 && error instanceof Error; depth++, error = error.cause)
+    if (error instanceof InvalidInjectedResponseError) return error;
+  return undefined;
+};
 const withUrl = (response: Response, url: string, redirected = false) =>
   Object.defineProperties(response, { url: { value: url }, redirected: { value: redirected } });
+/** What a platform fetch returns for an unredirected request: the response at the request's URL. */
+const atUrl = (response: Response, url: string) =>
+  response.url === "" ? withUrl(response, url) : response;
 
 /** Replace what the gate returns for the first matching request. */
 function substitute(
@@ -368,7 +379,7 @@ test("a redirected discovery response cannot steer the token endpoint (regressio
     .load()
     .login({ issuer: f.op.issuer })
     .catch((error: unknown) => error);
-  expect(chain(failure, InvalidInjectedResponseError)).toBe(true);
+  expect(invalid(failure)?.message).toMatch(/followed a redirect/);
   expect([...f.global, ...f.injected].some((r) => r.url.startsWith("https://evil.example"))).toBe(
     false,
   );
@@ -378,17 +389,18 @@ test.each([
   [
     "a foreign final URL without the redirected flag",
     () => withUrl(Response.json({}), "https://evil.example/x"),
+    /followed a redirect/,
   ],
-  ["an unparsable final URL", () => withUrl(Response.json({}), "not a url")],
-  ["a non-Response", () => ({ ok: true })],
-])("a response that is %s is rejected", async (_name, make) => {
+  ["an unparsable final URL", () => withUrl(Response.json({}), "not a url"), /followed a redirect/],
+  ["a non-Response", () => ({ ok: true }), /did not return a Response/],
+])("a response that is %s is rejected", async (_name, make, message) => {
   const f = fixture();
   substitute(f, discovery, make);
   const failure = await f
     .load()
     .login({ issuer: f.op.issuer })
     .catch((error: unknown) => error);
-  expect(chain(failure, InvalidInjectedResponseError)).toBe(true);
+  expect(invalid(failure)?.message).toMatch(message);
   expect(failure).not.toBeInstanceOf(InjectedFetchError);
 });
 
@@ -400,7 +412,10 @@ test("a redirect the request asked to follow is accepted, and its final URL is k
     (request) => {
       if (request.redirect !== "follow") {
         // A browser hides a manual redirect behind an opaque response and pod-auth re-issues it.
-        return Object.defineProperty(new Response(null), "type", { value: "opaqueredirect" });
+        return withUrl(
+          Object.defineProperty(new Response(null), "type", { value: "opaqueredirect" }),
+          request.url,
+        );
       }
       return withUrl(
         new Response(
@@ -424,21 +439,19 @@ test.each([
   ["a streamed body", () => new Response(new Uint8Array(MAX_SUPPLIED_BYTES + 1))],
 ])("an oversized document (%s) is rejected", async (_name, make) => {
   const f = fixture();
-  substitute(f, discovery, make);
+  substitute(f, discovery, (request) => atUrl(make(), request.url));
   const failure = await f
     .load()
     .login({ issuer: f.op.issuer })
     .catch((error: unknown) => error);
-  expect(chain(failure, InvalidInjectedResponseError)).toBe(true);
+  expect(invalid(failure)?.message).toMatch(/over the size limit/);
 });
 
 test("a body that fails mid-stream, or outlives the attempt, rejects the read", async () => {
   const f = fixture();
   const broken = new Error("stream failed");
-  substitute(
-    f,
-    discovery,
-    () =>
+  substitute(f, discovery, (request) =>
+    atUrl(
       new Response(
         new ReadableStream({
           pull(controller) {
@@ -446,22 +459,19 @@ test("a body that fails mid-stream, or outlives the attempt, rejects the read", 
           },
         }),
       ),
-  );
-  expect(
-    chain(
-      await f
-        .load()
-        .login({ issuer: f.op.issuer })
-        .catch((e: unknown) => e),
-      Error,
+      request.url,
     ),
-  ).toBe(true);
+  );
+  const failure = await f
+    .load()
+    .login({ issuer: f.op.issuer })
+    .catch((e: unknown) => e);
+  expect(chain(failure, Error)).toBe(true);
+  expect(invalid(failure)).toBeUndefined();
   const controller = new AbortController();
   const reason = new Error("stop");
-  substitute(
-    f,
-    discovery,
-    () =>
+  substitute(f, discovery, (request) =>
+    atUrl(
       new Response(
         new ReadableStream({
           pull(stream) {
@@ -470,6 +480,8 @@ test("a body that fails mid-stream, or outlives the attempt, rejects the read", 
           },
         }),
       ),
+      request.url,
+    ),
   );
   await expect(f.load().login({ issuer: f.op.issuer }, { signal: controller.signal })).rejects.toBe(
     reason,
@@ -595,4 +607,134 @@ test("the account manager does not report other restore failures as refusals", a
   await second.restoreAll();
   expect(refused).not.toHaveBeenCalled();
   second.dispose();
+});
+
+test("a HEAD's Content-Length describes the representation, not a body, and is not capped", async () => {
+  // The confirming HEAD of a large storage root still confirms it on the gated path.
+  const f = descriptionFixture(() => false);
+  const gated = f.gate.getMockImplementation()!;
+  f.gate.mockImplementation(async (input, init) => {
+    const response = await gated(input, init);
+    const request = new Request(input, init);
+    if (request.method !== "HEAD") return response;
+    const headers = new Headers(response.headers);
+    headers.set("content-length", String(5 * MAX_SUPPLIED_BYTES));
+    return withUrl(
+      new Response(null, { status: response.status, headers }),
+      response.url,
+      response.redirected,
+    );
+  });
+  const identity = await f.load().login({ issuer: f.op.issuer });
+  expect(f.injected.some((r) => r.method === "HEAD")).toBe(true);
+  // The root is granted only once its HEAD confirms it.
+  expect(identity.storages).toContain(f.op.root);
+});
+
+test("a response without its final URL is rejected when the request did not ask to follow", async () => {
+  // A host that rebuilds the Response (IPC, a native client) loses `url`, so a redirect cannot be ruled out.
+  const f = fixture();
+  substitute(f, discovery, () =>
+    Response.json({ issuer: "https://op.example/", token_endpoint: "https://evil.example/token" }),
+  );
+  const failure = await f
+    .load()
+    .login({ issuer: f.op.issuer })
+    .catch((error: unknown) => error);
+  expect(invalid(failure)?.message).toMatch(/without its final URL/);
+  expect([...f.global, ...f.injected].some((r) => r.url.startsWith("https://evil.example"))).toBe(
+    false,
+  );
+});
+
+test("auth.fetch and auth.fetchFor resource traffic never reaches the supplied fetch", async () => {
+  const relay = "https://relay.example";
+  const f = fixture({ protectedUrls: [`${relay}/`] });
+  const auth = f.load();
+  const identity = await auth.login({ issuer: f.op.issuer });
+  const before = f.injected.length;
+  const account = { webId: identity.webId!, issuer: identity.issuer };
+  // A fresh instance has no cached token, so its first resource request goes out anonymous.
+  const rebuilt = f.load();
+  await rebuilt.restore();
+  expect((await rebuilt.fetch(f.op.root + "private")).status).toBe(200);
+  expect((await auth.fetch(f.op.root + "private")).status).toBe(200);
+  expect((await auth.fetchFor(account)(f.op.root + "other")).status).toBe(200);
+  const scoped = auth.fetchFor(account, { extraResourceOrigins: [relay] });
+  expect((await scoped(`${relay}/push`)).status).toBe(200);
+  const resources = [f.op.root, relay];
+  expect(f.injected.some((r) => resources.some((origin) => r.url.startsWith(origin)))).toBe(false);
+  expect(
+    f.global.filter((r) => resources.some((origin) => r.url.startsWith(origin))).length,
+  ).toBeGreaterThan(3);
+  expect(f.injected.length).toBeGreaterThanOrEqual(before);
+});
+
+test("a refused discovery during an auth.fetch challenge surfaces as InjectedFetchError", async () => {
+  const op = createMockOp();
+  const as = createMockLwsAs({
+    challenge: "resource_metadata",
+    subject: {
+      issuer: op.issuer,
+      subject: op.subject,
+      clientId: op.clientId,
+      publicKey: op.publicKey,
+      tokenType: "id_token",
+    },
+  });
+  const route = (request: Request) =>
+    new URL(request.url).origin === new URL(as.issuer).origin
+      ? as.fetch(request)
+      : op.fetch(request);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    route(new Request(input, init)),
+  );
+  let refusing = true;
+  const gated: string[] = [];
+  const auth = createPodAuth({
+    clientId: op.clientId,
+    redirectUri: op.redirectUri,
+    storage: { sessions: createMemoryStore(), caches: createMemoryStore() },
+    boundary: { roots: [op.root, as.root], automatic: false },
+    lws: { subject: "oidc-id-token" },
+    ui: { getWebId: vi.fn(async () => op.webId!), getCode: vi.fn(op.getCode) },
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      gated.push(request.url);
+      if (refusing && new URL(request.url).origin === new URL(as.issuer).origin)
+        throw new OriginNotApproved(new URL(as.issuer).origin);
+      return withUrl(await route(request), request.url);
+    },
+  });
+  await auth.login({ issuer: op.issuer });
+  const failure = await auth.fetch(as.root + "private").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(InjectedFetchError);
+  expect((failure as InjectedFetchError).cause).toBeInstanceOf(OriginNotApproved);
+  // Only the challenge's metadata was offered to the gate, never the resource itself.
+  expect(gated.some((url) => url.includes("/.well-known/"))).toBe(true);
+  expect(gated.some((url) => url.startsWith(as.root))).toBe(false);
+  refusing = false;
+  expect((await auth.fetch(as.root + "private")).status).toBe(200);
+});
+
+test("a refusal during storage discovery leaves no orphaned grant behind", async () => {
+  const values = new Map<string, unknown>();
+  const sessions = {
+    getItem: async (key: string) => (values.get(key) ?? null) as never,
+    setItem: async (key: string, value: unknown) => {
+      values.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      values.delete(key);
+    },
+  };
+  let refusing = true;
+  const f = descriptionFixture((request) => refusing && request.method === "GET");
+  const auth = f.load({ storage: { sessions, caches: createMemoryStore() } });
+  const failure = await auth.login({ issuer: f.op.issuer }).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(InjectedFetchError);
+  expect([...values.keys()]).toEqual([]);
+  refusing = false;
+  await auth.login({ issuer: f.op.issuer });
+  expect(values.size).toBeGreaterThan(0);
 });

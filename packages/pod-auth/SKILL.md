@@ -197,12 +197,16 @@ exchange, refresh, registration, revocation and every `auth.fetch` request stay 
 transport; never route them through it, and do not call the gate an enforcement point for token endpoints,
 pod origins or browser redirect hops.
 Guards around it: HTTPS/loopback first; the result must be a `Response`, must not have redirected unless
-the request asked to follow, and is read under a 1 MiB cap (`InvalidInjectedResponseError`). Only the
+the request asked to follow (a non-follow response with an empty `url` is rejected as unverifiable, so return
+the platform `Response` or restore `url`), and its body is read under a 1 MiB cap
+(`InvalidInjectedResponseError`; a HEAD's `Content-Length` is not counted). Only the
 engine's WebID read has its own 256 KiB cap and 8 s deadline, which includes your function's time, so refuse
 promptly and prompt the user out of band. A rejection becomes `InjectedFetchError` (URL-free message, your
 error as `cause`; only the attempt's own abort reason passes through). It can surface from `login()`,
-`restore()` and `auth.fetch`; `restoreAll()` emits `refused` and `PodAuthProvider` sets `error`. A refused
-description GET or confirming HEAD fails login typed and does not mark the WebID learned. A refusal never
+`restore()` and `auth.fetch` (directly for refused challenge discovery; use `injectedFetchFailure(error)`
+for wrapped paths such as a refresh that re-reads the WebID); `restoreAll()` emits `refused` and `PodAuthProvider` sets `error`. A refused
+description GET or confirming HEAD fails login typed, does not mark the WebID learned, and discards the
+attempt's new grant. A refusal never
 drops a stored session (restore again after approving); a session dropped for a dead grant is still `null`;
 a real issuer-verification failure behaves as before. WebID-hinted login lets the host approve the WebID
 origin before authentication; issuer-only login needs approve-then-retry. Remote servers can steer which
