@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
@@ -12519,6 +12520,8 @@ export class AgentRuntime {
       if (detail) {
         const reason = "not-authorised";
         this.outbound.discardPendingRelease(opts.intent);
+        // The staged message may already have advanced the conversation.
+        this.saveConversation(conv);
         delete this.state.recordMessages[entry.id];
         this.retainedMessageViews.delete(entry.id);
         this.state.duties.transfers = this.state.duties.transfers.filter(

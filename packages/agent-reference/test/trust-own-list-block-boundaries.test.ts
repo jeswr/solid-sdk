@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
@@ -816,7 +817,7 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
     }
   });
 
-  it("records a final-flush block in the refusal and ledger without a trace sink", async () => {
+  it("rolls back a blocked initial hand-off and records the final-flush refusal without a trace sink", async () => {
     const f = await controlsFixture();
     const trust = await TrustStore.load(f.cast.trust.get(principal.name));
     const ownList: OwnListEntry[] = [accepting];
@@ -848,6 +849,17 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
     expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
       expect.objectContaining({ type: "message-release-aborted", ...refusal }),
     );
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    const state = f.store.load();
+    expect(state.outbox).toEqual({});
+    const conversations = Object.values(state.conversations);
+    expect(conversations).toEqual([expect.objectContaining({ phase: "open", messageCount: 0 })]);
+    expect(conversations[0]?.invocation).toBeUndefined();
+
+    const restarted = await f.make({ gates: { resolver: resolverFor(trust, [accepting]) } });
+    expect(await restarted.recover()).toMatchObject({ outbound: [] });
+    expect(restarted.undeliveredOutbound()).toEqual([]);
+    expect(restarted.conversations()).toEqual(conversations);
   });
 
   it("withholds the initial request when a supporting register is blocked during the final flush", async () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
@@ -262,6 +263,12 @@ export const claimSchema = z
   .passthrough();
 type Claim = z.infer<typeof claimSchema>;
 
+interface CorroborationCandidate {
+  readonly claim: Claim;
+  readonly authorities?: readonly Iri[];
+  readonly resolution?: Resolution;
+}
+
 const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
   admit: "pass",
   "ask-more": "ask-more",
@@ -313,15 +320,15 @@ export class InboundGate {
   }
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
   private readonly mappingVersions = new Map<string, string>();
-  /** Authority settled per conversation (the representation statement accepted). */
-  private corroborationPool: Claim[] = [];
+  private corroborationPool: readonly CorroborationCandidate[] = [];
   private claimFailure: { outcome: "refuse" | "ask-more"; reason: string } | undefined;
   private getClaimFailure() {
     return this.claimFailure;
   }
-  setCorroborationPool(claims: Claim[]): void {
-    this.corroborationPool = claims;
+  setCorroborationPool(candidates: readonly CorroborationCandidate[]): void {
+    this.corroborationPool = candidates;
   }
+  /** Authority settled per conversation (the representation statement accepted). */
   private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
 
   constructor(private readonly deps: InboundDeps) {}
@@ -2566,15 +2573,19 @@ export class InboundGate {
       this.deps.gate.incomeCorroboration &&
       StatementQualityNode.from(c).claimType === "income.gross.monthly-series"
     ) {
-      const corroborated = corroborateIncome(c, this.corroborationPool, {
-        settings: this.deps.gate.incomeCorroboration,
-        trust: this.deps.trust,
-        reliance: this.deps.gate.reliance,
-        at,
-        verifier: this.deps.identity.actor,
-        purpose: need.purpose,
-        record: this.deps.record,
-      });
+      const corroborated = corroborateIncome(
+        c,
+        this.corroborationPool.map(({ claim }) => claim),
+        {
+          settings: this.deps.gate.incomeCorroboration,
+          trust: this.deps.trust,
+          reliance: this.deps.gate.reliance,
+          at,
+          verifier: this.deps.identity.actor,
+          purpose: need.purpose,
+          record: this.deps.record,
+        },
+      );
       this.verdictEvent(
         "fitness",
         corroborated.ok ? "pass" : "ask-more",
@@ -2595,14 +2606,14 @@ export class InboundGate {
     const completenessAuthorities = completeness
       ? this.corroborationPool
           .filter(
-            (candidate) =>
+            ({ claim: candidate }) =>
               candidate.claimType === completeness &&
               candidate.subject === receivedClaim.subject &&
               candidate.complete === true &&
               candidate.forClaim === receivedClaim.claimType &&
               digestOf(candidate.period ?? null) === digestOf(receivedClaim.period ?? null),
           )
-          .map((candidate) => {
+          .map(({ claim: candidate }) => {
             const fact = this.deps.memory.facts.get(candidate.id ?? "");
             return fact && fact.digest === digestOf(candidate) ? factAuthorities(fact) : undefined;
           })
@@ -2619,27 +2630,33 @@ export class InboundGate {
       this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
       return false;
     }
+    const authorities = new Set([
+      ...(r.resolution?.authorities ?? []),
+      ...(r.authorities ?? []),
+      ...(completenessAuthorities ?? []),
+    ]);
     const corroboration = this.deps.gate.reliance?.rules.find(
       (r) => r.claimType === receivedClaim.claimType,
     )?.corroboration;
     if (corroboration) {
-      const comparable = (claim: JsonObject) =>
+      const comparable = (claim: Claim) =>
         Object.fromEntries(
           Object.entries(claim).filter(
             ([key]) =>
               !["id", "issuer", "method", "asOf", "issuedAt", "terms", "validUntil"].includes(key),
           ),
         );
+      const valueDigest = digestOf(comparable(c));
       const matches = this.corroborationPool.filter(
-        (candidate) =>
+        ({ claim: candidate }) =>
           candidate.subject === receivedClaim.subject &&
           candidate.claimType === receivedClaim.claimType &&
-          digestOf(comparable(candidate as JsonObject)) === digestOf(comparable(c as JsonObject)),
+          digestOf(comparable(candidate)) === valueDigest,
       );
-      const issuers = new Set(matches.map((claim) => claim.issuer));
+      const issuers = new Set(matches.map(({ claim }) => claim.issuer));
       const controllers = new Set(
         matches
-          .map((claim) => this.deps.trust.data.controllers?.[claim.issuer])
+          .map(({ claim }) => this.deps.trust.data.controllers?.[claim.issuer])
           .filter((controller) => typeof controller === "string" && controller.length > 0),
       );
       const count = corroboration.independent
@@ -2655,6 +2672,11 @@ export class InboundGate {
         this.failedClaim(c, "completeness-not-established", need.taskId ?? need.task);
         this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
         return false;
+      }
+      for (const match of matches) {
+        authorities.add(match.claim.issuer);
+        for (const party of match.resolution?.authorities ?? []) authorities.add(party);
+        for (const party of match.authorities ?? []) authorities.add(party);
       }
     }
 
@@ -2723,11 +2745,6 @@ export class InboundGate {
         { reason: "fit-for-use" },
       );
     }
-    const authorities = new Set([
-      ...(r.resolution?.authorities ?? []),
-      ...(r.authorities ?? []),
-      ...(completenessAuthorities ?? []),
-    ]);
     if (receivedClaim.issuer !== c.issuer) authorities.add(receivedClaim.issuer);
     if (certifier) authorities.add(certifier);
     authorities.delete(c.issuer);
@@ -2911,7 +2928,7 @@ export class InboundGate {
         );
       }
     }
-    const candidates: Claim[] = [];
+    const candidates: CorroborationCandidate[] = [];
     for (const item of reference ? [] : items) {
       const checked = await this.assessClaim(
         { role: "credential", format: item.format ?? "jws-compact", value: item.jws },
@@ -2927,13 +2944,23 @@ export class InboundGate {
           target: c.id ?? "",
           purpose: opts.purpose,
           at: this.deps.now(),
-        }).verdict === "pass" &&
-        qualityTimesWellFormed(StatementQualityNode.from(c)) &&
-        ((await this.qualityCertifier(c, this.deps.now())) ||
-          fitnessOf(StatementQualityNode.from(c), this.deps.gate.reliance, this.deps.now())
-            .verdict === "pass")
+        }).verdict !== "pass"
       )
-        candidates.push(c);
+        continue;
+      const quality = StatementQualityNode.from(c);
+      if (!qualityTimesWellFormed(quality)) continue;
+      const certifier = await this.qualityCertifier(c, this.deps.now());
+      if (
+        certifier ||
+        fitnessOf(quality, this.deps.gate.reliance, this.deps.now()).verdict === "pass"
+      )
+        candidates.push({
+          claim: c,
+          resolution: checked.resolution,
+          authorities: certifier
+            ? [...(checked.authorities ?? []), certifier]
+            : checked.authorities,
+        });
     }
     this.corroborationPool = candidates;
     for (const item of items) {
@@ -3797,10 +3824,18 @@ export class Admission {
         }
       }
       this.gate.setCorroborationPool(
-        passed
-          .filter((item) => termsOk.get(item.value) === true)
-          .map((item) => this.claimCache.get(item.value)?.claim)
-          .filter((claim): claim is Claim => !!claim),
+        passed.flatMap((item) => {
+          const checked = this.claimCache.get(item.value);
+          return checked?.claim && termsOk.get(item.value) === true
+            ? [
+                {
+                  claim: checked.claim,
+                  authorities: checked.authorities,
+                  resolution: checked.resolution,
+                },
+              ]
+            : [];
+        }),
       );
       for (const item of passed) {
         if (this.pointers.has(item.value)) {

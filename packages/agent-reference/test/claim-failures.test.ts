@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
@@ -39,7 +40,7 @@ async function fixture(
   precedence = false,
   ownList: OwnListEntry[] = [],
   root?: TrustRoot,
-  supportingIssuer?: { id: string; key: Awaited<ReturnType<typeof testKey>>; claim: string },
+  supportingIssuer?: { id: string; key: Awaited<ReturnType<typeof testKey>>; claim?: string },
 ) {
   let now = AT;
   const cast = new Cast(() => new Date(AT));
@@ -60,13 +61,14 @@ async function fixture(
     });
   if (supportingIssuer) {
     cast.pinIssuer("receiver", supportingIssuer.id, supportingIssuer.key);
-    cast.rule("receiver", {
-      id: "urn:test:supporting-source-rule",
-      version: "1",
-      source: supportingIssuer.id,
-      claimTypes: [supportingIssuer.claim],
-      subjects: "any",
-    });
+    if (supportingIssuer.claim)
+      cast.rule("receiver", {
+        id: "urn:test:supporting-source-rule",
+        version: "1",
+        source: supportingIssuer.id,
+        claimTypes: [supportingIssuer.claim],
+        subjects: "any",
+      });
   }
   const trust = await TrustStore.load(cast.trust.get("receiver"));
   const memory = new GateMemory();
@@ -535,6 +537,123 @@ it("rechecks the issuer of the completeness statement used to admit a retained a
     reason: "source-not-authoritative",
     detail: expect.stringContaining(`${issuer} is blocked.`),
   });
+});
+
+const corroboratingIssuer = "urn:test:corroborator";
+
+it.each([
+  { admission: "message", direction: "inbound", party: corroboratingIssuer },
+  { admission: "message", direction: "outbound", party: claimRegister.id },
+  { admission: "read", direction: "inbound", party: claimRoot.id },
+  { admission: "read", direction: "outbound", party: corroboratingIssuer },
+])("rechecks $party for $direction reuse of corroboration admitted by $admission", async ({
+  admission,
+  direction,
+  party,
+}) => {
+  const key = await testKey(corroboratingIssuer);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], false, ownList, undefined, {
+    id: corroboratingIssuer,
+    key,
+  });
+  f.sources.assessment.push(corroboratingIssuer);
+  const reliance = f.gate.reliance!;
+  Object.assign(f.gate, {
+    resolver: new TrustResolver({
+      principal: "Receiver",
+      name: String,
+      trust: f.trust,
+      ownList,
+      root: {
+        ...claimRoot,
+        delegates: [
+          {
+            ...claimRegister,
+            entries: [{ ...claimRegister.entries[0]!, party: corroboratingIssuer }],
+          },
+        ],
+      },
+    }),
+    reliance: {
+      ...reliance,
+      rules: [{ ...reliance.rules[0]!, corroboration: { sources: 2, independent: false } }],
+    },
+  });
+  const assessment = await signClaim(f.key, f.claim);
+  const corroboration = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:corroboration",
+    issuer: corroboratingIssuer,
+  });
+  if (admission === "message") {
+    expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
+  } else {
+    expect(
+      await f.inbound.admitStatements(
+        [assessment, corroboration].map((jws) => ({ jws })),
+        {
+          task: "urn:test:task",
+          purpose: PURPOSE,
+        },
+      ),
+    ).toEqual({ admitted: 2, refused: 0 });
+  }
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  const release = () =>
+    f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+  const detail = `${party} is blocked.`;
+  if (direction === "inbound") {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    ownList.push({ party, tasks: [], block: true });
+    expect(await messageAdmission(f, [])).toMatchObject({
+      ok: false,
+      reason: "source-not-authoritative",
+      detail: expect.stringContaining(detail),
+    });
+  } else {
+    expect(release().outcome).toBe("go");
+    ownList.push({ party, tasks: [], block: true });
+    expect(release()).toMatchObject({
+      outcome: "stop",
+      decision: { reason: "source-not-authoritative" },
+    });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        part: "outbound-gate",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        caption: expect.stringContaining(detail),
+      }),
+    );
+  }
+  expect(f.memory.facts.get(String(f.claim.id))?.authorities).toEqual(
+    expect.arrayContaining([corroboratingIssuer, claimRoot.id, claimRegister.id]),
+  );
 });
 
 it.each([

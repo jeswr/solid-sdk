@@ -87,3 +87,21 @@ The pre-release compatibility rule now also refuses retained facts that lack rec
 - The whole package run used the requested browser and state-file-format exclusions. It reported 2,374 passes, 13 failures, one expected failure, and 50 skips across 195 files. It began before the final record-provenance update. The twelve affected confinement, model and ledger round-trip, configuration-matrix, regulator-claim, reputation-post, and native-state cases passed on rerun against the final code.
 - The remaining failure detected generated JSON drift from the branch's supporting-authority SHACL property. Round 2 regenerated `codegen-manifest.json`, `codegen.lock.json`, and `full-admission.json`. These files use the generator's exact JSON output, with this report recording their provenance. The byte-for-byte codegen test passed after regeneration.
 - Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
+
+## Fix round 3
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3) -->
+
+| Review item | Change and regression |
+| --- | --- |
+| 1 | Fact admission records every matching corroborator and its supporting authorities in the existing retained authority field. The tests admit signed assessments from two issuers by message and by direct read, restore an RDF snapshot, and verify that inbound coverage and outbound reliance name a later-blocked co-issuer, root, or register. |
+| 2 | A veto at hand-off restores the conversation state from before the release. The test blocks the recipient during the final mirror flush, verifies the durable refusal and empty outbox, then restarts with the recipient accepted and confirms that recovery sends nothing and the conversation is still open. |
+
+Assessments saved before this round gain corroborator provenance through fresh admission with their supporting statements.
+
+### Verification
+
+- All five regression cases failed against the pre-round-3 implementation and passed with RDF-backed state enabled after the fixes.
+- Node 24 compilation, generated-file copying, typecheck, and lint passed. The RDF pipeline reported 0 failures, with one obsolete allowlist entry removed.
+- All 80 tests passed across the five targeted Vitest files, including the oracle.
+- The embedded package files and exported schemas were verified. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
