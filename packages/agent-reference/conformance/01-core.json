@@ -419,8 +419,8 @@
         "source-unknown",
         "deriver-not-accepted"
       ],
-      "note": "reference engine: met; daemon: it judges sources against local pins only and has no register lookup.",
-      "bead": "sst-ans.29"
+      "note": "The daemon cannot use a verified register answer for the claim-source decision because its source resolver does not receive the effective reliance purpose.",
+      "bead": "sst-ans.321"
     },
     {
       "id": "CORE-IN-5",
@@ -565,13 +565,21 @@
     },
     {
       "id": "CORE-IN-14",
-      "status": "partly",
-      "code": ["src/gates/inbound.ts", "src/gates/common.ts", "src/domains/purpose-store.ts"],
-      "tests": ["test/precedence-originals.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "status": "met",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/gates/common.ts",
+        "src/domains/purpose-store.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": [
+        "test/precedence-originals.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/admitted-precedence.test.ts"
+      ],
       "traces": ["credit-file-dispute--baseline.json"],
       "reasons": ["superseded-by-better-source"],
-      "note": "reference engine: met; daemon: precedence cases around refused deliveries remain unresolved.",
-      "bead": "sst-ans.43"
+      "note": "The engine records purpose-scoped supersession by admitted revision, and apps/agent-daemon/test/daemon.test.ts verifies that refused successor deliveries and revisions preserve recall before and after restart."
     },
     {
       "id": "CORE-IN-15",
@@ -670,7 +678,7 @@
     },
     {
       "id": "CORE-OUT-1",
-      "status": "partly",
+      "status": "met",
       "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/runtime/transmission.ts"],
       "tests": [
         "test/outside-effect-actions.test.ts",
@@ -681,8 +689,7 @@
       ],
       "traces": ["mortgage-over-ask--baseline.json", "mortgage-injected-fee--baseline.json"],
       "reasons": ["not-authorised"],
-      "note": "reference engine: met; daemon: it refuses unmapped proposals such as prose replies instead of carrying them through the engine's reply plan, and approval is not yet connected to staged memory writes (sst-ans.31).",
-      "bead": "sst-ans.31"
+      "note": "The engine checks proposed effects before release, with apps/agent-daemon/test/prose-reply.test.ts covering configured replies through the engine plan and apps/agent-daemon/test/remember.test.ts covering exact owner approval before a staged memory write."
     },
     {
       "id": "CORE-OUT-2",
@@ -814,7 +821,8 @@
         "mortgage-out-of-limit--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "The checking code renders approval requests and binds them to the action digest with expiry and single use, and unit tests refuse a mismatched approval, but no committed trace shows approval-mismatch."
+      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception.",
+      "bead": "sst-ans.326"
     },
     {
       "id": "CORE-OUT-8",
@@ -838,6 +846,7 @@
         "test/runtime-graph-ingress.test.ts",
         "test/durable-capabilities.test.ts",
         "test/pod-mirror.test.ts",
+        "test/outbound-content-binding.test.ts",
         "test/solid-by-reference.test.ts"
       ],
       "traces": [
@@ -851,7 +860,8 @@
         "execution-failed",
         "result-uncertain"
       ],
-      "note": "A published trace stops the action after a failed record write, while a definite adapter failure is recorded as not-executed and has no published execution-failed conclusion."
+      "note": "No committed trace shows an execution-failed conclusion for a definite execution failure.",
+      "bead": "sst-ans.327"
     },
     {
       "id": "CORE-OUT-10",
@@ -1069,17 +1079,19 @@
         "src/gates/common.ts",
         "src/gates/outbound.ts",
         "src/runtime/agent.ts",
+        "src/mechanisms/record-audit.ts",
         "src/trace/recorder.ts",
         "src/store/ledger.ts"
       ],
       "tests": [
         "test/traces.test.ts",
         "test/record-rdf.test.ts",
+        "test/record-audit.test.ts",
         "test/settlement/payment-journeys.test.ts"
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The reference run records the checks and effects, while the daemon records limits and approval in agent-audit after its gate has sealed the message.",
+      "note": "The daemon gate ledger lacks a per-release link to the executor's limits and approval decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {
