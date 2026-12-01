@@ -51,6 +51,14 @@ reads, this error surfaces when consuming `body`, `bytes()`, `text()` or `blob()
 backend can reject in `read()` itself because the byte length is already available. Conditional
 304 responses have no body budget cost. Use an abort signal with a deadline for stalled reads.
 
+`wacAllowOf(header)` (root export; `header` is a `Headers`, a `WAC-Allow` value or null) is the one
+rule for reading `WAC-Allow`, and `allow` is its result for the response. It returns
+`{ read, write, append, control }` or null. `user` describes whoever sent the request, and
+reactive auth sends credentials only after a 401, so a public resource's `user` group may be the
+anonymous view (CSS: `user="read",public="read"` for the owner). The result is non-null only when
+`user` grants a mode beyond `public` (an identified requester) or every mode. Null means unknown,
+not denied: never hide actions or mark a resource read-only on null; let the server decide.
+
 All mutations except `create` require `ifMatch`. A name is exact on Solid and a hint on LWS.
 Solid `create(container, body, { exactUrl, contentType })` preserves a canonical direct child's
 URL spelling (for example `system:inbox.ttl`), sending `If-None-Match: *`. `exactUrl` is mutually
@@ -117,6 +125,10 @@ TriG/N-Quads. Variables and nonempty `where` clauses are unsupported.
 
 LWS moves require MoveResource and update the linkset's `up` relation. `setMetadata` takes
 the **metadata document's ETag**, and refuses server-managed `type`, `up`, and `linkset`.
+`metadata(url, { signal })` and `setMetadata(..., { signal })` abort every request of their flow:
+an abort before the PATCH is sent rejects without writing, one while it is in flight rejects (the
+write may or may not have applied), and once its response has arrived the call resolves, with
+`etag: null` if the response had no ETag and the signal has fired (the follow-up HEAD is skipped).
 Recursive deletion preflights logical containment and deletes children before containers, with
 conditional requests throughout. `RecursiveDeleteService` availability does not establish
 `Depth: infinity` support, so deletion retains client traversal even when that service is advertised.

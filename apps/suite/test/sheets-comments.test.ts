@@ -351,7 +351,12 @@ it("treats missing permission headers as no comment access", async () => {
 it("requires resource Write for a claimed matching creator even when the container grants Write", async () => {
   const root = await store.create("Claimed owner", author, anchor);
   // A third-party appender can supply this creator claim. It never substitutes for WAC.
-  for (const hint of [null, 'user="read append"', 'public="read write",user="read"']) {
+  for (const hint of [
+    null,
+    'user="read append"',
+    'user="read",public=""',
+    'user="read append",public="read write"',
+  ]) {
     const limited = new CellCommentStore(container, async (url, init) => {
       const response = await pod.fetch(url, init);
       if (String(url) === root.url) {

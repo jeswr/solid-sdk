@@ -11,4 +11,5 @@ export {
   toStorageError,
 } from "./errors.js";
 export { displayNameOf } from "./helpers.js";
+export { wacAllowOf } from "./http.js";
 export type * from "./types.js";

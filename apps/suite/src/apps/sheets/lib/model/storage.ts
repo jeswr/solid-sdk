@@ -3,6 +3,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
+import { wacAllowOf } from "@jeswr/storage-client";
 import {
   httpIri,
   parseDescriptor,
@@ -65,11 +66,11 @@ export function createSheetStorage(fetch: typeof globalThis.fetch, podRoot: stri
   async function read(url: string, accept: string): Promise<Stored<string>> {
     const response = await scopedFetch(url, { headers: { Accept: accept }, cache: "no-store" });
     if (!response.ok) throw new SheetStorageError(response.status, response.headers.get("etag"));
-    const user = /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(response.headers.get("wac-allow") ?? "");
+    const allow = wacAllowOf(response.headers);
     return {
       value: await response.text(),
       etag: response.headers.get("etag"),
-      ...(user && !/\bwrite\b/i.test(user[1] as string) ? { readOnly: true } : {}),
+      ...(allow && !allow.write ? { readOnly: true } : {}),
     };
   }
   async function write(

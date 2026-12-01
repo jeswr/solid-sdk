@@ -141,6 +141,11 @@ declare function typeIndexTargets(typeIndexUrl: string, indexTurtle: string): st
 /**
  * Parse a `WAC-Allow` header into the modes granted to `user` / `public`.
  *
+ * @deprecated The warmer no longer reads WAC-Allow (a successful GET establishes readability and a
+ * refused fetch prunes). This raw parse keeps no notion of whether `user` describes the signed-in
+ * agent; to learn what the caller may do, use `wacAllowOf` from `@jeswr/storage-client`, which
+ * returns null (unknown) for an anonymous-looking header.
+ *
  * Example: `WAC-Allow: user="read write", public="read"`.
  * The warmer reads this on listings to decide whether a child subtree is worth
  * descending into (no read ⇒ prune without even attempting a 403).
@@ -150,7 +155,13 @@ interface WacAllow {
     public: Set<string>;
 }
 declare function parseWacAllow(header?: string | null): WacAllow;
-/** True if the (authenticated) user is granted read on a resource per WAC-Allow. */
+/**
+ * True unless WAC-Allow shows neither `user` nor `public` granting read; true when the header is
+ * absent. A deliberately permissive "worth trying" test, never a denial of write or append.
+ *
+ * @deprecated Unused by the warmer. Use `wacAllowOf` from `@jeswr/storage-client` for what the
+ * caller may do.
+ */
 declare function userCanRead(header?: string | null): boolean;
 
 /**

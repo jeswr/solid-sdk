@@ -5,6 +5,7 @@ import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
+import { wacUserAllow } from "../../../../lib/wac-allow";
 import { classificationForType, classifySubject } from "../../lib/model/classify";
 import { type DomainItem, nameFromUrl } from "../../lib/model/discovery";
 import {
@@ -40,9 +41,11 @@ export function isContainer(item: DomainItem): boolean {
   );
 }
 export function canWrite(url: string, storage: string, wac: string | null): boolean {
-  if (wac !== null)
-    return /\bwrite\b/i.test(/(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(wac)?.[1] ?? "");
-  return inStorage(url, storage);
+  if (wac === null) return inStorage(url, storage);
+  const allow = wacUserAllow(wac);
+  // An anonymous-looking `user` group is unknown, not a denial: judge by where the item lives.
+  if (allow.state === "unknown") return inStorage(url, storage);
+  return allow.state === "known" && allow.write;
 }
 export async function readItem(
   session: HomeSession,

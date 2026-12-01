@@ -63,7 +63,10 @@ and scoped to `description.root`; an LWS storage id never authorises a foreign f
   `If-Match: *` and still returns 404 when the resource is absent. Prefer the observed ETag
   for edits. `create` needs no `ifMatch` because it creates a new resource.
 - `setMetadata` takes the metadata document's ETag from `storage.metadata(url)`, rather than
-  the content ETag. A write result may have `etag: null` if a committed mutation omitted it
+  the content ETag. `metadata` and `setMetadata` accept `signal`: an abort before the PATCH rejects
+  without writing, during it rejects with the write possibly applied, and after its response the
+  call resolves, with `etag: null` when that response had no ETag (follow-up HEAD skipped); re-read
+  before chaining. A write result may have `etag: null` if a committed mutation omitted it
   and its follow-up HEAD failed; read again before the next conditional mutation.
   `etagSource` says where a write result's ETag came from: `"response"` is the mutation's own
   validator; `"follow-up"` came from a later HEAD and may already be another writer's version.
@@ -196,6 +199,8 @@ Solid read side (ADR-003 §6):
   identified requester) or grants every mode. A `false` mode is a real denial; null is unknown.
   Null also withholds proven grants (`user="read write",public="read write"`) and ACP denials
   where `user` is narrower than `public`; on null, send the request and let the server decide.
+  The same rule is exported as `wacAllowOf(headers | string | null)`; use it for any other
+  WAC-Allow reading (apps must not hand-parse `user=` and treat missing modes as read-only).
   `read` sends Accept, If-None-Match and `Range: bytes=…` (206). Only 200, a requested 206 and a
   conditional 304 succeed; any other 2xx/3xx is `invalid-response`. `body` is the live stream;
   `bytes()/text()/blob()` buffer that same stream once (use one or the other). A body failing

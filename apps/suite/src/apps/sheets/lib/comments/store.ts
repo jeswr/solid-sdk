@@ -5,6 +5,7 @@ import { httpIri, SheetResource, workbookLayout } from "@jeswr/solid-sheets";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { wacUserAllow } from "../../../../lib/wac-allow";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { deleteRdf, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
 import { DCT, OA, PD, RDF_TYPE } from "../../../docs/lib/model/vocab";
@@ -43,10 +44,16 @@ export interface CommentPermissions {
   write: boolean;
 }
 
-function userModes(headers: Headers): string[] {
-  return (
-    /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(headers.get("wac-allow") ?? "")?.[1]?.split(/\s+/) ?? []
-  );
+/**
+ * What the caller may do per WAC-Allow. A header that cannot speak for the signed-in agent (an
+ * anonymous-looking `user` group) is unknown, so the actions stay available and the server
+ * decides; only an absent header or a proven identified requester withholds them.
+ */
+function userModes(headers: Headers): { write: boolean; append: boolean } {
+  const allow = wacUserAllow(headers.get("wac-allow"));
+  if (allow.state === "known") return allow;
+  const unknown = allow.state === "unknown";
+  return { write: unknown, append: unknown };
 }
 function body(text: string): string {
   if (!text.trim() || text.length > MAX_COMMENT_LENGTH)
@@ -129,7 +136,7 @@ export class CellCommentStore {
         url,
         etag,
         creator,
-        writable: userModes(headers).includes("write"),
+        writable: userModes(headers).write,
         created: date(node, DCT.created),
         modified: date(node, DCT.modified),
         text,
@@ -146,11 +153,8 @@ export class CellCommentStore {
         method: "HEAD",
         cache: "no-store",
       });
-    const modes = response.ok ? userModes(response.headers) : [];
-    return {
-      append: modes.includes("append") || modes.includes("write"),
-      write: modes.includes("write"),
-    };
+    const modes = response.ok ? userModes(response.headers) : { write: false, append: false };
+    return { append: modes.append || modes.write, write: modes.write };
   }
   async list(): Promise<CellThread[]> {
     let listing: Awaited<ReturnType<typeof readRdf>>;
