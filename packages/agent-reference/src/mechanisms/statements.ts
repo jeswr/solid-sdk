@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Protected statements other than interaction messages: owner mandates, representation
  * statements, owner approvals, and domain statements (evidence credentials, grants,
@@ -21,6 +22,7 @@ export const TYP = {
   mandate: "awp-mandate+jws",
   representation: "awp-representation+jws",
   approval: "awp-approval+jws",
+  principalInstruction: "awp-principal-instruction+jws",
   statement: "awp-statement+jws",
   implementation: "awp-implementation+jws",
 } as const;
@@ -35,6 +37,8 @@ export const representationSchema = z
   .object({
     type: z.literal("RepresentationStatement"),
     mandate: z.string().optional(),
+    mandateId: iri.optional(),
+    mandateVersion: z.number().int().positive().optional(),
     authorityGrant: z.string().optional(),
     id: iri,
     party: iri,
@@ -49,6 +53,29 @@ export const representationSchema = z
   .strict();
 export type RepresentationStatement = z.infer<typeof representationSchema>;
 
+export const principalInstructionSchema = z.strictObject({
+  type: z.literal("PrincipalInstruction"),
+  action: z.enum(["stop", "resume"]),
+  sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  issuer: iri,
+  actor: iri,
+  issuedAt: instant,
+  validUntil: instant,
+});
+export type PrincipalInstruction = z.infer<typeof principalInstructionSchema>;
+
+/** The principal increments sequence for each instruction addressed to this agent. */
+export function signPrincipalInstruction(key: SigningKey, instruction: PrincipalInstruction) {
+  return signStatement(key, TYP.principalInstruction, instruction);
+}
+
+export const paymentTaskBudgetSchema = z.strictObject({
+  task: iri,
+  maxSteps: z.number().positive(),
+  maxActions: z.number().positive(),
+  actionWindowMs: z.number().positive(),
+});
+
 export const approvalSchema = z
   .object({
     type: z.literal("OwnerApproval"),
@@ -57,7 +84,11 @@ export const approvalSchema = z
     actor: iri,
     actionDigest: z.string().max(128),
     payment: z
-      .strictObject({ termsDigest: z.string().max(128), orderDigest: z.string().max(128) })
+      .strictObject({
+        termsDigest: z.string().max(128),
+        orderDigest: z.string().max(128),
+        taskBudget: paymentTaskBudgetSchema.optional(),
+      })
       .optional(),
     conversation: iri,
     decision: z.enum(["approve", "deny"]),

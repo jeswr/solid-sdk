@@ -1,0 +1,731 @@
+{
+  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36d)",
+  "schema": "agent-trace/0.1",
+  "useCase": "mortgage-in-principle",
+  "path": {
+    "index": 1,
+    "what": "Sam’s agent signs and sends its application with its own key, which North Bank has not pinned."
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "name": "Sam, the fictional applicant"
+    },
+    {
+      "id": "north",
+      "name": "The fictional lender"
+    },
+    {
+      "id": "sam-agent",
+      "name": "Sam’s agent"
+    },
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider"
+    },
+    {
+      "id": "harbour",
+      "name": "Sam’s fictional bank"
+    }
+  ],
+  "scenario": {
+    "id": "mortgage-unpinned-key--unknown-key",
+    "title": "North Bank refuses a signed mortgage application from an unpinned key: Sam’s agent signs and sends its application with its own key, which North Bank has not pinned.",
+    "steps": {
+      "3": "Sam’s agent sends a mortgage application.",
+      "5": "North Bank checks the application."
+    }
+  },
+  "configuration": {
+    "id": "baseline",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-value",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "sams-agent",
+      "name": "Sam’s agent",
+      "actsFor": "sam",
+      "role": "agent"
+    },
+    {
+      "id": "lender",
+      "name": "The fictional lender’s agent",
+      "actsFor": "north",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "0b3c17c1b767428113aba3b6d9806e407a2784b1",
+    "core": "scripted",
+    "statement": "sha-256:71b057d2dbe343a537df98df10aa2807115a3e388d052673a64946bbfded8840"
+  },
+  "standIns": [
+    {
+      "what": "Lender, bank, payroll, product index, register and identity-provider services",
+      "replacedBy": "Fictional separately keyed local parties and issuer-only sources, serving the same checked mortgage protocol"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "step": 3,
+      "agent": "sams-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in Mortgage decision in principle with The fictional lender."
+    },
+    {
+      "seq": 2,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:awp:rule:932134b682c37461fb4624fe2522034f:compare",
+        "text": "Sam, the fictional applicant's mandate lets the agent use Mortgage decision in principle for Mortgage Application with The fictional lender or the unlabelled resource, on its own."
+      },
+      "reason": "within-mandate",
+      "caption": "Sam, the fictional applicant's mandate covers this action.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:db04ed19e971b4fad8d5b8e7b95b6a0906e3c730121748e2252c1f77113237aa"
+      ]
+    },
+    {
+      "seq": 3,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The fictional lender a party I can send Mortgage decision in principle to?",
+        "path": [
+          {
+            "at": "Sam, the fictional applicant's own list",
+            "kind": "own-list",
+            "says": "No entry for The fictional lender."
+          },
+          {
+            "at": "National trust root",
+            "kind": "root",
+            "says": "Lenders are answered by the Sector register."
+          },
+          {
+            "at": "Sector register",
+            "kind": "register",
+            "says": "The fictional lender is authorized for Mortgage decision in principle. Checked 2026-11-13T09:00:00.000Z."
+          }
+        ],
+        "answer": "Accepted, for Mortgage decision in principle only."
+      },
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#fixture/sector-register/north-bank#2026-11-13",
+        "text": "The fictional lender is authorized for Mortgage decision in principle. Checked 2026-11-13T09:00:00.000Z."
+      },
+      "reason": "recipient-established",
+      "caption": "The fictional lender: Accepted, for Mortgage decision in principle only.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:a8fc918bf6f94a5ade432f48ad509aee616da112cf1ba88d041eb3a1bdb88bd6"
+      ]
+    },
+    {
+      "seq": 4,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 5,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 6,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within Sam, the fictional applicant's limits.",
+      "gateRun": 1
+    },
+    {
+      "seq": 7,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "minimal-disclosure",
+      "caption": "The vocabulary identifies only the necessary claims: mortgage application.",
+      "gateRun": 1
+    },
+    {
+      "seq": 8,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+        "text": "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record."
+      },
+      "reason": "evidence-complete",
+      "caption": "Signed (JWS Ed DSA) with Sam’s agent's pinned key, and written to the record.",
+      "gateRun": 1
+    },
+    {
+      "seq": 9,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "messageId": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+      "messageDigest": "sha-256:c4f8fafe8842284f756064fc3a00dc1eae2c4c9442836298913f616506785896",
+      "caption": "The propose message goes to The fictional lender’s agent.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:03da3821698686613756f6871ee413a09b2dfb3a152b046f367ac21ff5b02740"
+      ]
+    },
+    {
+      "seq": 10,
+      "step": 3,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:9b269232385e3f673b3ae67d32eaa06fd811accde1fb53492d9810243898629b",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+        "recipient": "https://northbank.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "evidence": []
+      },
+      "part": "transport",
+      "kind": "message-out",
+      "messageId": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002\",\"type\":[\"Message\",\"Propose\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"propose\",\"conversation\":\"urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc\"},\"to\":{\"id\":\"urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU\"},\"evidence\":{\"id\":\"urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w\"},\"@included\":[{\"id\":\"urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc\",\"type\":\"ParticipantRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"onBehalfOf\":\"https://sam.example/#me\",\"operator\":\"https://agents.hostco.example/#org\"},{\"id\":\"urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI\",\"type\":\"AudienceRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"party\":\"https://northbank.example/#org\"},{\"id\":\"urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU\",\"type\":\"ProposeBody\",\"operation\":{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\"},\"round\":\"1\",\"terms\":{\"id\":\"urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w\"},\"termsDigest\":\"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\"},{\"id\":\"urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY\"},{\"id\":\"urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8\"},{\"id\":\"urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE\"},{\"id\":\"urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY\"},{\"id\":\"urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI\"},{\"id\":\"urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4\"}]},{\"id\":\"urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"https://sam.example/#me\",\"proofGraph\":\"urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://w3id.org/jeswr/awp#model/mortgage-application\"},\"name\":\"model\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:model\"},{\"id\":\"urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"450000\"},\"name\":\"propertyPrice\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:propertyPrice\"},{\"id\":\"urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"380000\"},\"name\":\"loanAmount\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:loanAmount\"},{\"id\":\"urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY\",\"type\":\"PropertyValue\",\"domainValue\":\"USD\",\"name\":\"currency\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:currency\"},{\"id\":\"urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://sam.example/#me\"},\"name\":\"applicant\",\"position\":\"4\",\"propertyID\":\"urn:awp:legacy-field:applicant\"},{\"id\":\"urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#boolean\",\"@value\":\"true\"},\"name\":\"synthetic\",\"position\":\"5\",\"propertyID\":\"urn:awp:legacy-field:synthetic\"},{\"id\":\"urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU\"}},{\"id\":\"urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:b954e8b3d781928ebfb15b472322e3b55829a1151697234ed2151d2949133b57\",\"byteLength\":\"10298\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4\",\"@graph\":[{\"id\":\"urn:awp:n:bETBL4knfATz9YxqfeT1JHPQysrt6BYexVRfIy3LKKk\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IkVGTWlqWENuYkV5NURNMENndkd1Z09ETGM5elVJQWxhUFhnRHlDdlU0NzgiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246OWJlZTk4NTFkYzZiNDY1ZGEzZTg4MjNlNjQ4NWM2MWM6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9zYW0uZXhhbXBsZS8jbWUiLCJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsImFjdG9yS2lkIjoiR2pvcmVsbENsVzV2T0JmV0MxVFQyYnZDOWowY0R2b0k0Z2lMSFAxOUYxbyIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.EG-KgflArP_BJuKJ5CzLFzegAmStwx10HrpIDpY39VbPOGOL66B48dX1aWEQyovdWfwWJ0a-0f8nFGv0Ap46CA\"}]}],\"presentFields\":\"https://w3id.org/jeswr/awp#evidence\",\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjpaS0xiYzE1SjAxQXozall4OGJzcGlQcWtLTkxxa21SOXU4WTF6Skhwc0dJIiwicGFydHkiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUiLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMSIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOmUyaEt0Rlh2UzI1TlpUblFiSkFLVnZKVnJHR0lIdlhadHg4MXRZcjNOOXcifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjJjZGJiYjdlMjE3ZDcwNWRiMmZkMzhjYjlhOGEyZjMzNWY2NTNhMzZiNTYyMGQyNmNiMTAxMDg2ZTg0MmZiNTkiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46Z2VhU2xJZjVkQUFHUTRwSC15Sy1laWtQN0kxcEVtYzBPVjI5cVdKWkM0dyIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjplMmhLdEZYdlMyNU5aVG5RYkpBS1Z2SlZyR0dJSHZYWnR4ODF0WXIzTjl3IiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjplVEUtZlRWbHpYRmkyYnRjRVdVU0FxM2hWMFYxNU5WdGNFY3QzQTlCQnpZIn0seyJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04In0seyJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIn0seyJpZCI6InVybjphd3A6bjpuZ1Y5aTAtRHJSV2xGeWEzRUI1SmNtbllfcmtuckk1eWF4Rl92Q0hIaEVZIn0seyJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIn0seyJpZCI6InVybjphd3A6bjpuSFRna2R2cDUzQVAwOVlLT0h4WFJxOWdVdVNDSXhZNElQNlJNbVZ6MEc0In1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOm10S0kwLW9sRGROTUlHUGtheHV2V0gxY2NqcE92WlZFbXdocFozSGY4TW8iLCJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInByb29mR3JhcGgiOiJ1cm46YXdwOm46RlAyOXliMzFhUDFSM0dVRkZGbXMyMXRMbGxDNllmeldoTW9vNHJDQWJKNCIsInR5cGUiOiJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsInZhbGlkRnJvbSI6IjIwMjYtMTEtMTNUMDg6NTk6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAxLTEyVDA5OjAwOjAwLjAwMFoifSx7ImRvbWFpblZhbHVlIjp7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjbW9kZWwvbW9ydGdhZ2UtYXBwbGljYXRpb24ifSwiaWQiOiJ1cm46YXdwOm46ZVRFLWZUVmx6WEZpMmJ0Y0VXVVNBcTNoVjBWMTVOVnRjRWN0M0E5QkJ6WSIsIm5hbWUiOiJtb2RlbCIsInBvc2l0aW9uIjoiMCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDptb2RlbCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiI0NTAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04IiwibmFtZSI6InByb3BlcnR5UHJpY2UiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6cHJvcGVydHlQcmljZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiIzODAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIiwibmFtZSI6ImxvYW5BbW91bnQiLCJwb3NpdGlvbiI6IjIiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6bG9hbkFtb3VudCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6IlVTRCIsImlkIjoidXJuOmF3cDpuOm5nVjlpMC1EclJXbEZ5YTNFQjVKY21uWV9ya25ySTV5YXhGX3ZDSEhoRVkiLCJuYW1lIjoiY3VycmVuY3kiLCJwb3NpdGlvbiI6IjMiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6Y3VycmVuY3kiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIiwibmFtZSI6ImFwcGxpY2FudCIsInBvc2l0aW9uIjoiNCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDphcHBsaWNhbnQiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiQHZhbHVlIjoidHJ1ZSIsInR5cGUiOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSNib29sZWFuIn0sImlkIjoidXJuOmF3cDpuOm5IVGdrZHZwNTNBUDA5WUtPSHhYUnE5Z1V1U0NJeFk0SVA2Uk1tVnowRzQiLCJuYW1lIjoic3ludGhldGljIiwicG9zaXRpb24iOiI1IiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnN5bnRoZXRpYyIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjptdEtJMC1vbERkTk1JR1BrYXh1dldIMWNjanBPdlpWRW13aHBaM0hmOE1vIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp1VFJzRzN1NDVNZF81Q3NBSXdSOFlrQzV6eHBEcGNYZFNYR1ZKS0JqMUZVIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6Yjk1NGU4YjNkNzgxOTI4ZWJmYjE1YjQ3MjMyMmUzYjU1ODI5YTExNTE2OTcyMzRlZDIxNTFkMjk0OTEzM2I1NyIsImJ5dGVMZW5ndGgiOiIxMDI5OCIsImlkIjoidXJuOmF3cDpuOnVUUnNHM3U0NU1kXzVDc0FJd1I4WWtDNXp4cERwY1hkU1hHVkpLQmoxRlUiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOmJFVEJMNGtuZkFUejlZeHFmZVQxSkhQUXlzcnQ2QllleFZSZkl5M0xLS2siLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtWR1RXbHFXRU51WWtWNU5VUk5NRU5uZGtkMVowOUVUR001ZWxWSlFXeGhVRmhuUkhsRGRsVTBOemdpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZPV0psWlRrNE5URmtZelppTkRZMVpHRXpaVGc0TWpObE5qUTROV00yTVdNNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl6WVcwdVpYaGhiWEJzWlM4amJXVWlMQ0poWTNSdmNpSTZJbWgwZEhCek9pOHZZV2RsYm5SekxtaHZjM1JqYnk1bGVHRnRjR3hsTDNOaGJTTmhaMlZ1ZENJc0ltRmpkRzl5UzJsa0lqb2lSMnB2Y21Wc2JFTnNWelYyVDBKbVYwTXhWRlF5WW5aRE9Xb3dZMFIyYjBrMFoybE1TRkF4T1VZeGJ5SXNJbTl3WlhKaGRHOXlJam9pYUhSMGNITTZMeTloWjJWdWRITXVhRzl6ZEdOdkxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuRUctS2dmbEFyUF9CSnVLSjVDekxGemVnQW1TdHd4MTBIcnBJRHBZMzlWYlBPR09MNjZCNDhkWDFhV0VReW92ZFdmd1dKMGEtMGY4bkZHdjBBcDQ2Q0EiLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpGUDI5eWIzMWFQMVIzR1VGRkZtczIxdExsbEM2WWZ6V2hNb280ckNBYko0In1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS11bnBpbm5lZC1rZXktdW5rbm93bi1rZXk6c2FtLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6eyJpZCI6InVybjphd3A6bjpnZWFTbElmNWRBQUdRNHBILXlLLWVpa1A3STFwRW1jME9WMjlxV0paQzR3In0sImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLXVucGlubmVkLWtleS11bmtub3duLWtleTpzYW0tYWdlbnQ6MDAwMiIsImtpbmQiOiJwcm9wb3NlIiwicHJlc2VudEZpZWxkcyI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2V2aWRlbmNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiaWQiOiJ1cm46YXdwOm46WktMYmMxNUowMUF6M2pZeDhic3BpUHFrS05McWttUjl1OFkxekpIcHNHSSJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJQcm9wb3NlIl19.Z1Bauv97v4s-PPuT2jPwp1bdhUvp1Pno4tbLo06jC5QUGaX12UVIgJARaXGFn2QnWa0vuAqQcdx3BeDVjJWrCw\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<https://w3id.org/jeswr/awp#op/mortgage-prequalification> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002> a awp:Message, awp:Propose;\n    awp:body <urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/propose>;\n    awp:presentFields awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI>;\n    sec:proof _:awp0.\n<urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU> a awp:ProposeBody;\n    awp:operation <https://w3id.org/jeswr/awp#op/mortgage-prequalification>;\n    awp:round 1;\n    awp:terms <urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w>;\n    awp:termsDigest \"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\".\n<urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro>.\n<urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc> a awp:ParticipantRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://sam.example/#me>;\n    awp:operator <https://agents.hostco.example/#org>.\n<urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI> a awp:AudienceRef;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:party <https://northbank.example/#org>.\n<urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI>, <urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8>, <urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY>, <urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4>, <urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY>, <urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE>.\n<urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:credentialSubject <urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo>;\n    vc:issuer <https://sam.example/#me>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 4;\n    <https://schema.org/name> \"applicant\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:applicant>;\n    <https://schema.org/value> <https://sam.example/#me>.\n<urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"propertyPrice\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:propertyPrice>;\n    <https://schema.org/value> 450000.\n<urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"model\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:model>;\n    <https://schema.org/value> <https://w3id.org/jeswr/awp#model/mortgage-application>.\n<urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 5;\n    <https://schema.org/name> \"synthetic\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:synthetic>;\n    <https://schema.org/value> true.\n<urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"currency\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:currency>;\n    <https://schema.org/value> \"USD\".\n<urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"loanAmount\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:loanAmount>;\n    <https://schema.org/value> 380000.\n<urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU>.\n<urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:b954e8b3d781928ebfb15b472322e3b55829a1151697234ed2151d2949133b57\";\n    awp:byteLength 10298.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjpaS0xiYzE1SjAxQXozall4OGJzcGlQcWtLTkxxa21SOXU4WTF6Skhwc0dJIiwicGFydHkiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUiLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMSIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOmUyaEt0Rlh2UzI1TlpUblFiSkFLVnZKVnJHR0lIdlhadHg4MXRZcjNOOXcifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjJjZGJiYjdlMjE3ZDcwNWRiMmZkMzhjYjlhOGEyZjMzNWY2NTNhMzZiNTYyMGQyNmNiMTAxMDg2ZTg0MmZiNTkiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46Z2VhU2xJZjVkQUFHUTRwSC15Sy1laWtQN0kxcEVtYzBPVjI5cVdKWkM0dyIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjplMmhLdEZYdlMyNU5aVG5RYkpBS1Z2SlZyR0dJSHZYWnR4ODF0WXIzTjl3IiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjplVEUtZlRWbHpYRmkyYnRjRVdVU0FxM2hWMFYxNU5WdGNFY3QzQTlCQnpZIn0seyJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04In0seyJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIn0seyJpZCI6InVybjphd3A6bjpuZ1Y5aTAtRHJSV2xGeWEzRUI1SmNtbllfcmtuckk1eWF4Rl92Q0hIaEVZIn0seyJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIn0seyJpZCI6InVybjphd3A6bjpuSFRna2R2cDUzQVAwOVlLT0h4WFJxOWdVdVNDSXhZNElQNlJNbVZ6MEc0In1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOm10S0kwLW9sRGROTUlHUGtheHV2V0gxY2NqcE92WlZFbXdocFozSGY4TW8iLCJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInByb29mR3JhcGgiOiJ1cm46YXdwOm46RlAyOXliMzFhUDFSM0dVRkZGbXMyMXRMbGxDNllmeldoTW9vNHJDQWJKNCIsInR5cGUiOiJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsInZhbGlkRnJvbSI6IjIwMjYtMTEtMTNUMDg6NTk6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAxLTEyVDA5OjAwOjAwLjAwMFoifSx7ImRvbWFpblZhbHVlIjp7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjbW9kZWwvbW9ydGdhZ2UtYXBwbGljYXRpb24ifSwiaWQiOiJ1cm46YXdwOm46ZVRFLWZUVmx6WEZpMmJ0Y0VXVVNBcTNoVjBWMTVOVnRjRWN0M0E5QkJ6WSIsIm5hbWUiOiJtb2RlbCIsInBvc2l0aW9uIjoiMCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDptb2RlbCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiI0NTAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04IiwibmFtZSI6InByb3BlcnR5UHJpY2UiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6cHJvcGVydHlQcmljZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiIzODAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIiwibmFtZSI6ImxvYW5BbW91bnQiLCJwb3NpdGlvbiI6IjIiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6bG9hbkFtb3VudCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6IlVTRCIsImlkIjoidXJuOmF3cDpuOm5nVjlpMC1EclJXbEZ5YTNFQjVKY21uWV9ya25ySTV5YXhGX3ZDSEhoRVkiLCJuYW1lIjoiY3VycmVuY3kiLCJwb3NpdGlvbiI6IjMiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6Y3VycmVuY3kiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIiwibmFtZSI6ImFwcGxpY2FudCIsInBvc2l0aW9uIjoiNCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDphcHBsaWNhbnQiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiQHZhbHVlIjoidHJ1ZSIsInR5cGUiOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSNib29sZWFuIn0sImlkIjoidXJuOmF3cDpuOm5IVGdrZHZwNTNBUDA5WUtPSHhYUnE5Z1V1U0NJeFk0SVA2Uk1tVnowRzQiLCJuYW1lIjoic3ludGhldGljIiwicG9zaXRpb24iOiI1IiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnN5bnRoZXRpYyIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjptdEtJMC1vbERkTk1JR1BrYXh1dldIMWNjanBPdlpWRW13aHBaM0hmOE1vIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp1VFJzRzN1NDVNZF81Q3NBSXdSOFlrQzV6eHBEcGNYZFNYR1ZKS0JqMUZVIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6Yjk1NGU4YjNkNzgxOTI4ZWJmYjE1YjQ3MjMyMmUzYjU1ODI5YTExNTE2OTcyMzRlZDIxNTFkMjk0OTEzM2I1NyIsImJ5dGVMZW5ndGgiOiIxMDI5OCIsImlkIjoidXJuOmF3cDpuOnVUUnNHM3U0NU1kXzVDc0FJd1I4WWtDNXp4cERwY1hkU1hHVkpLQmoxRlUiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOmJFVEJMNGtuZkFUejlZeHFmZVQxSkhQUXlzcnQ2QllleFZSZkl5M0xLS2siLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtWR1RXbHFXRU51WWtWNU5VUk5NRU5uZGtkMVowOUVUR001ZWxWSlFXeGhVRmhuUkhsRGRsVTBOemdpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZPV0psWlRrNE5URmtZelppTkRZMVpHRXpaVGc0TWpObE5qUTROV00yTVdNNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl6WVcwdVpYaGhiWEJzWlM4amJXVWlMQ0poWTNSdmNpSTZJbWgwZEhCek9pOHZZV2RsYm5SekxtaHZjM1JqYnk1bGVHRnRjR3hsTDNOaGJTTmhaMlZ1ZENJc0ltRmpkRzl5UzJsa0lqb2lSMnB2Y21Wc2JFTnNWelYyVDBKbVYwTXhWRlF5WW5aRE9Xb3dZMFIyYjBrMFoybE1TRkF4T1VZeGJ5SXNJbTl3WlhKaGRHOXlJam9pYUhSMGNITTZMeTloWjJWdWRITXVhRzl6ZEdOdkxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuRUctS2dmbEFyUF9CSnVLSjVDekxGemVnQW1TdHd4MTBIcnBJRHBZMzlWYlBPR09MNjZCNDhkWDFhV0VReW92ZFdmd1dKMGEtMGY4bkZHdjBBcDQ2Q0EiLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpGUDI5eWIzMWFQMVIzR1VGRkZtczIxdExsbEM2WWZ6V2hNb280ckNBYko0In1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS11bnBpbm5lZC1rZXktdW5rbm93bi1rZXk6c2FtLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6eyJpZCI6InVybjphd3A6bjpnZWFTbElmNWRBQUdRNHBILXlLLWVpa1A3STFwRW1jME9WMjlxV0paQzR3In0sImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLXVucGlubmVkLWtleS11bmtub3duLWtleTpzYW0tYWdlbnQ6MDAwMiIsImtpbmQiOiJwcm9wb3NlIiwicHJlc2VudEZpZWxkcyI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2V2aWRlbmNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiaWQiOiJ1cm46YXdwOm46WktMYmMxNUowMUF6M2pZeDhic3BpUHFrS05McWttUjl1OFkxekpIcHNHSSJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJQcm9wb3NlIl19.Z1Bauv97v4s-PPuT2jPwp1bdhUvp1Pno4tbLo06jC5QUGaX12UVIgJARaXGFn2QnWa0vuAqQcdx3BeDVjJWrCw\"\n}\n<urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4> {\n<urn:awp:n:bETBL4knfATz9YxqfeT1JHPQysrt6BYexVRfIy3LKKk> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IkVGTWlqWENuYkV5NURNMENndkd1Z09ETGM5elVJQWxhUFhnRHlDdlU0NzgiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246OWJlZTk4NTFkYzZiNDY1ZGEzZTg4MjNlNjQ4NWM2MWM6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9zYW0uZXhhbXBsZS8jbWUiLCJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsImFjdG9yS2lkIjoiR2pvcmVsbENsVzV2T0JmV0MxVFQyYnZDOWowY0R2b0k0Z2lMSFAxOUYxbyIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.EG-KgflArP_BJuKJ5CzLFzegAmStwx10HrpIDpY39VbPOGOL66B48dX1aWEQyovdWfwWJ0a-0f8nFGv0Ap46CA\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:b954e8b3d781928ebfb15b472322e3b55829a1151697234ed2151d2949133b57",
+            "mediaType": "application/n-quads",
+            "byteLength": 10298
+          }
+        ],
+        "id": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+        "from": "Sam’s agent",
+        "to": "The fictional lender’s agent",
+        "kind": "propose",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Handed to the carriage. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From Sam’s agent to The fictional lender’s agent; propose; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+              "id": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+              "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+              "kind": "propose",
+              "from": {
+                "actor": "https://agents.hostco.example/sam#agent",
+                "onBehalfOf": "https://sam.example/#me",
+                "operator": "https://agents.hostco.example/#org"
+              },
+              "to": {
+                "actor": "https://northbank.example/agents/intake#agent",
+                "party": "https://northbank.example/#org"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:c4f8fafe8842284f756064fc3a00dc1eae2c4c9442836298913f616506785896"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): Sam, the fictional applicant says Sam’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:9bee9851dc6b465da3e8823e6485c61c:1794560400000",
+                "party": "https://sam.example/#me",
+                "actor": "https://agents.hostco.example/sam#agent",
+                "actorKid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "operator": "https://agents.hostco.example/#org",
+                "operations": [
+                  "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                  "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+                  "https://w3id.org/jeswr/awp#op/balance-statement"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:4b6d028790c211fb0073ed3bbc5f2f804ba45726700578c875cd58a6d95656e9"
+          },
+          "content": {
+            "present": true,
+            "summary": "An offer for Mortgage decision in principle, with terms (round 1).",
+            "raw": {
+              "operation": {
+                "id": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "version": "0.1"
+              },
+              "terms": {
+                "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+                "propertyPrice": 450000,
+                "loanAmount": 380000,
+                "currency": "USD",
+                "applicant": "https://sam.example/#me",
+                "synthetic": true
+              },
+              "termsDigest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59",
+              "round": 1
+            },
+            "digest": "sha-256:ab87cc1fe7492e6d1b354b7cbe19e850f8f9f164e5253f77798fd1da40662a09"
+          },
+          "evidence": {
+            "present": false,
+            "summary": "No third-party statements."
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+              "propertyPrice": 450000,
+              "loanAmount": 380000,
+              "currency": "USD",
+              "applicant": "https://sam.example/#me",
+              "synthetic": true
+            },
+            "digest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59"
+          },
+          "provenance": {
+            "present": false,
+            "summary": "Opens or continues the conversation.",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001"
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "Sam’s agent sends a propose message to The fictional lender’s agent.",
+      "gateRun": 1
+    },
+    {
+      "seq": 11,
+      "step": 5,
+      "agent": "lender",
+      "part": "transport",
+      "kind": "message-in",
+      "messageId": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002\",\"type\":[\"Message\",\"Propose\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"propose\",\"conversation\":\"urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc\"},\"to\":{\"id\":\"urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"body\":{\"id\":\"urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU\"},\"evidence\":{\"id\":\"urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w\"},\"@included\":[{\"id\":\"urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc\",\"type\":\"ParticipantRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"onBehalfOf\":\"https://sam.example/#me\",\"operator\":\"https://agents.hostco.example/#org\"},{\"id\":\"urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI\",\"type\":\"AudienceRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"party\":\"https://northbank.example/#org\"},{\"id\":\"urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU\",\"type\":\"ProposeBody\",\"operation\":{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\"},\"round\":\"1\",\"terms\":{\"id\":\"urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w\"},\"termsDigest\":\"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\"},{\"id\":\"urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w\",\"type\":\"NamedValueCollection\",\"itemListElement\":[{\"id\":\"urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY\"},{\"id\":\"urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8\"},{\"id\":\"urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE\"},{\"id\":\"urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY\"},{\"id\":\"urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI\"},{\"id\":\"urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4\"}]},{\"id\":\"urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"https://sam.example/#me\",\"proofGraph\":\"urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://w3id.org/jeswr/awp#model/mortgage-application\"},\"name\":\"model\",\"position\":\"0\",\"propertyID\":\"urn:awp:legacy-field:model\"},{\"id\":\"urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"450000\"},\"name\":\"propertyPrice\",\"position\":\"1\",\"propertyID\":\"urn:awp:legacy-field:propertyPrice\"},{\"id\":\"urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#integer\",\"@value\":\"380000\"},\"name\":\"loanAmount\",\"position\":\"2\",\"propertyID\":\"urn:awp:legacy-field:loanAmount\"},{\"id\":\"urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY\",\"type\":\"PropertyValue\",\"domainValue\":\"USD\",\"name\":\"currency\",\"position\":\"3\",\"propertyID\":\"urn:awp:legacy-field:currency\"},{\"id\":\"urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI\",\"type\":\"PropertyValue\",\"domainValue\":{\"id\":\"https://sam.example/#me\"},\"name\":\"applicant\",\"position\":\"4\",\"propertyID\":\"urn:awp:legacy-field:applicant\"},{\"id\":\"urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4\",\"type\":\"PropertyValue\",\"domainValue\":{\"type\":\"http://www.w3.org/2001/XMLSchema#boolean\",\"@value\":\"true\"},\"name\":\"synthetic\",\"position\":\"5\",\"propertyID\":\"urn:awp:legacy-field:synthetic\"},{\"id\":\"urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU\"}},{\"id\":\"urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:b954e8b3d781928ebfb15b472322e3b55829a1151697234ed2151d2949133b57\",\"byteLength\":\"10298\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4\",\"@graph\":[{\"id\":\"urn:awp:n:bETBL4knfATz9YxqfeT1JHPQysrt6BYexVRfIy3LKKk\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IkVGTWlqWENuYkV5NURNMENndkd1Z09ETGM5elVJQWxhUFhnRHlDdlU0NzgiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246OWJlZTk4NTFkYzZiNDY1ZGEzZTg4MjNlNjQ4NWM2MWM6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9zYW0uZXhhbXBsZS8jbWUiLCJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsImFjdG9yS2lkIjoiR2pvcmVsbENsVzV2T0JmV0MxVFQyYnZDOWowY0R2b0k0Z2lMSFAxOUYxbyIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.EG-KgflArP_BJuKJ5CzLFzegAmStwx10HrpIDpY39VbPOGOL66B48dX1aWEQyovdWfwWJ0a-0f8nFGv0Ap46CA\"}]}],\"presentFields\":\"https://w3id.org/jeswr/awp#evidence\",\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjpaS0xiYzE1SjAxQXozall4OGJzcGlQcWtLTkxxa21SOXU4WTF6Skhwc0dJIiwicGFydHkiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUiLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMSIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOmUyaEt0Rlh2UzI1TlpUblFiSkFLVnZKVnJHR0lIdlhadHg4MXRZcjNOOXcifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjJjZGJiYjdlMjE3ZDcwNWRiMmZkMzhjYjlhOGEyZjMzNWY2NTNhMzZiNTYyMGQyNmNiMTAxMDg2ZTg0MmZiNTkiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46Z2VhU2xJZjVkQUFHUTRwSC15Sy1laWtQN0kxcEVtYzBPVjI5cVdKWkM0dyIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjplMmhLdEZYdlMyNU5aVG5RYkpBS1Z2SlZyR0dJSHZYWnR4ODF0WXIzTjl3IiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjplVEUtZlRWbHpYRmkyYnRjRVdVU0FxM2hWMFYxNU5WdGNFY3QzQTlCQnpZIn0seyJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04In0seyJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIn0seyJpZCI6InVybjphd3A6bjpuZ1Y5aTAtRHJSV2xGeWEzRUI1SmNtbllfcmtuckk1eWF4Rl92Q0hIaEVZIn0seyJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIn0seyJpZCI6InVybjphd3A6bjpuSFRna2R2cDUzQVAwOVlLT0h4WFJxOWdVdVNDSXhZNElQNlJNbVZ6MEc0In1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOm10S0kwLW9sRGROTUlHUGtheHV2V0gxY2NqcE92WlZFbXdocFozSGY4TW8iLCJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInByb29mR3JhcGgiOiJ1cm46YXdwOm46RlAyOXliMzFhUDFSM0dVRkZGbXMyMXRMbGxDNllmeldoTW9vNHJDQWJKNCIsInR5cGUiOiJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsInZhbGlkRnJvbSI6IjIwMjYtMTEtMTNUMDg6NTk6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAxLTEyVDA5OjAwOjAwLjAwMFoifSx7ImRvbWFpblZhbHVlIjp7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjbW9kZWwvbW9ydGdhZ2UtYXBwbGljYXRpb24ifSwiaWQiOiJ1cm46YXdwOm46ZVRFLWZUVmx6WEZpMmJ0Y0VXVVNBcTNoVjBWMTVOVnRjRWN0M0E5QkJ6WSIsIm5hbWUiOiJtb2RlbCIsInBvc2l0aW9uIjoiMCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDptb2RlbCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiI0NTAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04IiwibmFtZSI6InByb3BlcnR5UHJpY2UiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6cHJvcGVydHlQcmljZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiIzODAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIiwibmFtZSI6ImxvYW5BbW91bnQiLCJwb3NpdGlvbiI6IjIiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6bG9hbkFtb3VudCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6IlVTRCIsImlkIjoidXJuOmF3cDpuOm5nVjlpMC1EclJXbEZ5YTNFQjVKY21uWV9ya25ySTV5YXhGX3ZDSEhoRVkiLCJuYW1lIjoiY3VycmVuY3kiLCJwb3NpdGlvbiI6IjMiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6Y3VycmVuY3kiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIiwibmFtZSI6ImFwcGxpY2FudCIsInBvc2l0aW9uIjoiNCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDphcHBsaWNhbnQiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiQHZhbHVlIjoidHJ1ZSIsInR5cGUiOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSNib29sZWFuIn0sImlkIjoidXJuOmF3cDpuOm5IVGdrZHZwNTNBUDA5WUtPSHhYUnE5Z1V1U0NJeFk0SVA2Uk1tVnowRzQiLCJuYW1lIjoic3ludGhldGljIiwicG9zaXRpb24iOiI1IiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnN5bnRoZXRpYyIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjptdEtJMC1vbERkTk1JR1BrYXh1dldIMWNjanBPdlpWRW13aHBaM0hmOE1vIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp1VFJzRzN1NDVNZF81Q3NBSXdSOFlrQzV6eHBEcGNYZFNYR1ZKS0JqMUZVIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6Yjk1NGU4YjNkNzgxOTI4ZWJmYjE1YjQ3MjMyMmUzYjU1ODI5YTExNTE2OTcyMzRlZDIxNTFkMjk0OTEzM2I1NyIsImJ5dGVMZW5ndGgiOiIxMDI5OCIsImlkIjoidXJuOmF3cDpuOnVUUnNHM3U0NU1kXzVDc0FJd1I4WWtDNXp4cERwY1hkU1hHVkpLQmoxRlUiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOmJFVEJMNGtuZkFUejlZeHFmZVQxSkhQUXlzcnQ2QllleFZSZkl5M0xLS2siLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtWR1RXbHFXRU51WWtWNU5VUk5NRU5uZGtkMVowOUVUR001ZWxWSlFXeGhVRmhuUkhsRGRsVTBOemdpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZPV0psWlRrNE5URmtZelppTkRZMVpHRXpaVGc0TWpObE5qUTROV00yTVdNNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl6WVcwdVpYaGhiWEJzWlM4amJXVWlMQ0poWTNSdmNpSTZJbWgwZEhCek9pOHZZV2RsYm5SekxtaHZjM1JqYnk1bGVHRnRjR3hsTDNOaGJTTmhaMlZ1ZENJc0ltRmpkRzl5UzJsa0lqb2lSMnB2Y21Wc2JFTnNWelYyVDBKbVYwTXhWRlF5WW5aRE9Xb3dZMFIyYjBrMFoybE1TRkF4T1VZeGJ5SXNJbTl3WlhKaGRHOXlJam9pYUhSMGNITTZMeTloWjJWdWRITXVhRzl6ZEdOdkxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuRUctS2dmbEFyUF9CSnVLSjVDekxGemVnQW1TdHd4MTBIcnBJRHBZMzlWYlBPR09MNjZCNDhkWDFhV0VReW92ZFdmd1dKMGEtMGY4bkZHdjBBcDQ2Q0EiLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpGUDI5eWIzMWFQMVIzR1VGRkZtczIxdExsbEM2WWZ6V2hNb280ckNBYko0In1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS11bnBpbm5lZC1rZXktdW5rbm93bi1rZXk6c2FtLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6eyJpZCI6InVybjphd3A6bjpnZWFTbElmNWRBQUdRNHBILXlLLWVpa1A3STFwRW1jME9WMjlxV0paQzR3In0sImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLXVucGlubmVkLWtleS11bmtub3duLWtleTpzYW0tYWdlbnQ6MDAwMiIsImtpbmQiOiJwcm9wb3NlIiwicHJlc2VudEZpZWxkcyI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2V2aWRlbmNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiaWQiOiJ1cm46YXdwOm46WktMYmMxNUowMUF6M2pZeDhic3BpUHFrS05McWttUjl1OFkxekpIcHNHSSJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJQcm9wb3NlIl19.Z1Bauv97v4s-PPuT2jPwp1bdhUvp1Pno4tbLo06jC5QUGaX12UVIgJARaXGFn2QnWa0vuAqQcdx3BeDVjJWrCw\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<https://w3id.org/jeswr/awp#op/mortgage-prequalification> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002> a awp:Message, awp:Propose;\n    awp:body <urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/propose>;\n    awp:presentFields awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI>;\n    sec:proof _:awp0.\n<urn:awp:n:fTOwx-uVBphxMDpqNJ8AXRu-qNoOKVg2uh99SZnEfNU> a awp:ProposeBody;\n    awp:operation <https://w3id.org/jeswr/awp#op/mortgage-prequalification>;\n    awp:round 1;\n    awp:terms <urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w>;\n    awp:termsDigest \"sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59\".\n<urn:awp:n:geaSlIf5dAAGQ4pH-yK-eikP7I1pEmc0OV29qWJZC4w> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro>.\n<urn:awp:n:gajx2Cch-YFKYcimKfUH_3tvgsCR0XQq6GIyG3X7msc> a awp:ParticipantRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://sam.example/#me>;\n    awp:operator <https://agents.hostco.example/#org>.\n<urn:awp:n:ZKLbc15J01Az3jYx8bspiPqkKNLqkmR9u8Y1zJHpsGI> a awp:AudienceRef;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:party <https://northbank.example/#org>.\n<urn:awp:n:e2hKtFXvS25NZTnQbJAKVvJVrGGIHvXZtx81tYr3N9w> a awp:NamedValueCollection;\n    <https://schema.org/itemListElement> <urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI>, <urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8>, <urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY>, <urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4>, <urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY>, <urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE>.\n<urn:awp:n:fAbp6873ACUqpcWPyaXJfXo3N9Hz7_YnMLvAI0Uwxro> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:credentialSubject <urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo>;\n    vc:issuer <https://sam.example/#me>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:AWqZOj8Us1upUF6Rtb9UUdU1HdGVc1HHNuR7rQ0JeiI> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 4;\n    <https://schema.org/name> \"applicant\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:applicant>;\n    <https://schema.org/value> <https://sam.example/#me>.\n<urn:awp:n:J3z-KOS_G6a0VIrAP-7X75hB5AyrniMhCI9lFhwDrM8> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 1;\n    <https://schema.org/name> \"propertyPrice\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:propertyPrice>;\n    <https://schema.org/value> 450000.\n<urn:awp:n:eTE-fTVlzXFi2btcEWUSAq3hV0V15NVtcEct3A9BBzY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 0;\n    <https://schema.org/name> \"model\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:model>;\n    <https://schema.org/value> <https://w3id.org/jeswr/awp#model/mortgage-application>.\n<urn:awp:n:nHTgkdvp53AP09YKOHxXRq9gUuSCIxY4IP6RMmVz0G4> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 5;\n    <https://schema.org/name> \"synthetic\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:synthetic>;\n    <https://schema.org/value> true.\n<urn:awp:n:ngV9i0-DrRWlFya3EB5JcmnY_rknrI5yaxF_vCHHhEY> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 3;\n    <https://schema.org/name> \"currency\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:currency>;\n    <https://schema.org/value> \"USD\".\n<urn:awp:n:t3T8tp3lx7SvWLHEt3F3LtPsnd-jS3e_Y20N0jeyJwE> a <https://schema.org/PropertyValue>;\n    <https://schema.org/position> 2;\n    <https://schema.org/name> \"loanAmount\";\n    <https://schema.org/propertyID> <urn:awp:legacy-field:loanAmount>;\n    <https://schema.org/value> 380000.\n<urn:awp:n:mtKI0-olDdNMIGPkaxuvWH1ccjpOvZVEmwhpZ3Hf8Mo> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU>.\n<urn:awp:n:uTRsG3u45Md_5CsAIwR8YkC5zxpDpcXdSXGVJKBj1FU> a awp:NamedValueCollection, awp:Attachment;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:b954e8b3d781928ebfb15b472322e3b55829a1151697234ed2151d2949133b57\";\n    awp:byteLength 10298.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJpZCI6InVybjphd3A6bjpaS0xiYzE1SjAxQXozall4OGJzcGlQcWtLTkxxa21SOXU4WTF6Skhwc0dJIiwicGFydHkiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSx7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUiLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMSIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOmUyaEt0Rlh2UzI1TlpUblFiSkFLVnZKVnJHR0lIdlhadHg4MXRZcjNOOXcifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjJjZGJiYjdlMjE3ZDcwNWRiMmZkMzhjYjlhOGEyZjMzNWY2NTNhMzZiNTYyMGQyNmNiMTAxMDg2ZTg0MmZiNTkiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46Z2VhU2xJZjVkQUFHUTRwSC15Sy1laWtQN0kxcEVtYzBPVjI5cVdKWkM0dyIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJpZCI6InVybjphd3A6bjplMmhLdEZYdlMyNU5aVG5RYkpBS1Z2SlZyR0dJSHZYWnR4ODF0WXIzTjl3IiwiaXRlbUxpc3RFbGVtZW50IjpbeyJpZCI6InVybjphd3A6bjplVEUtZlRWbHpYRmkyYnRjRVdVU0FxM2hWMFYxNU5WdGNFY3QzQTlCQnpZIn0seyJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04In0seyJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIn0seyJpZCI6InVybjphd3A6bjpuZ1Y5aTAtRHJSV2xGeWEzRUI1SmNtbllfcmtuckk1eWF4Rl92Q0hIaEVZIn0seyJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIn0seyJpZCI6InVybjphd3A6bjpuSFRna2R2cDUzQVAwOVlLT0h4WFJxOWdVdVNDSXhZNElQNlJNbVZ6MEc0In1dLCJ0eXBlIjoiTmFtZWRWYWx1ZUNvbGxlY3Rpb24ifSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOm10S0kwLW9sRGROTUlHUGtheHV2V0gxY2NqcE92WlZFbXdocFozSGY4TW8iLCJpZCI6InVybjphd3A6bjpmQWJwNjg3M0FDVXFwY1dQeWFYSmZYbzNOOUh6N19Zbk1MdkFJMFV3eHJvIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInByb29mR3JhcGgiOiJ1cm46YXdwOm46RlAyOXliMzFhUDFSM0dVRkZGbXMyMXRMbGxDNllmeldoTW9vNHJDQWJKNCIsInR5cGUiOiJWZXJpZmlhYmxlQ3JlZGVudGlhbCIsInZhbGlkRnJvbSI6IjIwMjYtMTEtMTNUMDg6NTk6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI3LTAxLTEyVDA5OjAwOjAwLjAwMFoifSx7ImRvbWFpblZhbHVlIjp7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjbW9kZWwvbW9ydGdhZ2UtYXBwbGljYXRpb24ifSwiaWQiOiJ1cm46YXdwOm46ZVRFLWZUVmx6WEZpMmJ0Y0VXVVNBcTNoVjBWMTVOVnRjRWN0M0E5QkJ6WSIsIm5hbWUiOiJtb2RlbCIsInBvc2l0aW9uIjoiMCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDptb2RlbCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiI0NTAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjpKM3otS09TX0c2YTBWSXJBUC03WDc1aEI1QXlybmlNaENJOWxGaHdEck04IiwibmFtZSI6InByb3BlcnR5UHJpY2UiLCJwb3NpdGlvbiI6IjEiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6cHJvcGVydHlQcmljZSIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6eyJAdmFsdWUiOiIzODAwMDAiLCJ0eXBlIjoiaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEjaW50ZWdlciJ9LCJpZCI6InVybjphd3A6bjp0M1Q4dHAzbHg3U3ZXTEhFdDNGM0x0UHNuZC1qUzNlX1kyME4wamV5SndFIiwibmFtZSI6ImxvYW5BbW91bnQiLCJwb3NpdGlvbiI6IjIiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6bG9hbkFtb3VudCIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJkb21haW5WYWx1ZSI6IlVTRCIsImlkIjoidXJuOmF3cDpuOm5nVjlpMC1EclJXbEZ5YTNFQjVKY21uWV9ya25ySTV5YXhGX3ZDSEhoRVkiLCJuYW1lIjoiY3VycmVuY3kiLCJwb3NpdGlvbiI6IjMiLCJwcm9wZXJ0eUlEIjoidXJuOmF3cDpsZWdhY3ktZmllbGQ6Y3VycmVuY3kiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiaWQiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSJ9LCJpZCI6InVybjphd3A6bjpBV3FaT2o4VXMxdXBVRjZSdGI5VVVkVTFIZEdWYzFISE51UjdyUTBKZWlJIiwibmFtZSI6ImFwcGxpY2FudCIsInBvc2l0aW9uIjoiNCIsInByb3BlcnR5SUQiOiJ1cm46YXdwOmxlZ2FjeS1maWVsZDphcHBsaWNhbnQiLCJ0eXBlIjoiUHJvcGVydHlWYWx1ZSJ9LHsiZG9tYWluVmFsdWUiOnsiQHZhbHVlIjoidHJ1ZSIsInR5cGUiOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSNib29sZWFuIn0sImlkIjoidXJuOmF3cDpuOm5IVGdrZHZwNTNBUDA5WUtPSHhYUnE5Z1V1U0NJeFk0SVA2Uk1tVnowRzQiLCJuYW1lIjoic3ludGhldGljIiwicG9zaXRpb24iOiI1IiwicHJvcGVydHlJRCI6InVybjphd3A6bGVnYWN5LWZpZWxkOnN5bnRoZXRpYyIsInR5cGUiOiJQcm9wZXJ0eVZhbHVlIn0seyJpZCI6InVybjphd3A6bjptdEtJMC1vbERkTk1JR1BrYXh1dldIMWNjanBPdlpWRW13aHBaM0hmOE1vIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjp1VFJzRzN1NDVNZF81Q3NBSXdSOFlrQzV6eHBEcGNYZFNYR1ZKS0JqMUZVIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6Yjk1NGU4YjNkNzgxOTI4ZWJmYjE1YjQ3MjMyMmUzYjU1ODI5YTExNTE2OTcyMzRlZDIxNTFkMjk0OTEzM2I1NyIsImJ5dGVMZW5ndGgiOiIxMDI5OCIsImlkIjoidXJuOmF3cDpuOnVUUnNHM3U0NU1kXzVDc0FJd1I4WWtDNXp4cERwY1hkU1hHVkpLQmoxRlUiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOmJFVEJMNGtuZkFUejlZeHFmZVQxSkhQUXlzcnQ2QllleFZSZkl5M0xLS2siLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtWR1RXbHFXRU51WWtWNU5VUk5NRU5uZGtkMVowOUVUR001ZWxWSlFXeGhVRmhuUkhsRGRsVTBOemdpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZPV0psWlRrNE5URmtZelppTkRZMVpHRXpaVGc0TWpObE5qUTROV00yTVdNNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl6WVcwdVpYaGhiWEJzWlM4amJXVWlMQ0poWTNSdmNpSTZJbWgwZEhCek9pOHZZV2RsYm5SekxtaHZjM1JqYnk1bGVHRnRjR3hsTDNOaGJTTmhaMlZ1ZENJc0ltRmpkRzl5UzJsa0lqb2lSMnB2Y21Wc2JFTnNWelYyVDBKbVYwTXhWRlF5WW5aRE9Xb3dZMFIyYjBrMFoybE1TRkF4T1VZeGJ5SXNJbTl3WlhKaGRHOXlJam9pYUhSMGNITTZMeTloWjJWdWRITXVhRzl6ZEdOdkxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuRUctS2dmbEFyUF9CSnVLSjVDekxGemVnQW1TdHd4MTBIcnBJRHBZMzlWYlBPR09MNjZCNDhkWDFhV0VReW92ZFdmd1dKMGEtMGY4bkZHdjBBcDQ2Q0EiLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpGUDI5eWIzMWFQMVIzR1VGRkZtczIxdExsbEM2WWZ6V2hNb280ckNBYko0In1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOmZUT3d4LXVWQnBoeE1EcHFOSjhBWFJ1LXFOb09LVmcydWg5OVNabkVmTlUifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS11bnBpbm5lZC1rZXktdW5rbm93bi1rZXk6c2FtLWFnZW50OjAwMDEiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJldmlkZW5jZSI6eyJpZCI6InVybjphd3A6bjpnZWFTbElmNWRBQUdRNHBILXlLLWVpa1A3STFwRW1jME9WMjlxV0paQzR3In0sImV4cGlyZXNBdCI6IjIwMjYtMTEtMTNUMTU6MDA6MDAuMDAwWiIsImZyb20iOnsiaWQiOiJ1cm46YXdwOm46Z2FqeDJDY2gtWUZLWWNpbUtmVUhfM3R2Z3NDUjBYUXE2R0l5RzNYN21zYyJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLXVucGlubmVkLWtleS11bmtub3duLWtleTpzYW0tYWdlbnQ6MDAwMiIsImtpbmQiOiJwcm9wb3NlIiwicHJlc2VudEZpZWxkcyI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2V2aWRlbmNlIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwidG8iOnsiaWQiOiJ1cm46YXdwOm46WktMYmMxNUowMUF6M2pZeDhic3BpUHFrS05McWttUjl1OFkxekpIcHNHSSJ9LCJ0eXBlIjpbIk1lc3NhZ2UiLCJQcm9wb3NlIl19.Z1Bauv97v4s-PPuT2jPwp1bdhUvp1Pno4tbLo06jC5QUGaX12UVIgJARaXGFn2QnWa0vuAqQcdx3BeDVjJWrCw\"\n}\n<urn:awp:n:FP29yb31aP1R3GUFFFms21tLllC6YfzWhMoo4rCAbJ4> {\n<urn:awp:n:bETBL4knfATz9YxqfeT1JHPQysrt6BYexVRfIy3LKKk> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IkVGTWlqWENuYkV5NURNMENndkd1Z09ETGM5elVJQWxhUFhnRHlDdlU0NzgiLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246OWJlZTk4NTFkYzZiNDY1ZGEzZTg4MjNlNjQ4NWM2MWM6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9zYW0uZXhhbXBsZS8jbWUiLCJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsImFjdG9yS2lkIjoiR2pvcmVsbENsVzV2T0JmV0MxVFQyYnZDOWowY0R2b0k0Z2lMSFAxOUYxbyIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.EG-KgflArP_BJuKJ5CzLFzegAmStwx10HrpIDpY39VbPOGOL66B48dX1aWEQyovdWfwWJ0a-0f8nFGv0Ap46CA\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:b954e8b3d781928ebfb15b472322e3b55829a1151697234ed2151d2949133b57",
+            "mediaType": "application/n-quads",
+            "byteLength": 10298
+          }
+        ],
+        "id": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+        "from": "Sam’s agent",
+        "to": "The fictional lender’s agent",
+        "kind": "propose",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Arrived over direct-local/0.1. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From Sam’s agent to The fictional lender’s agent; propose; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+              "id": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+              "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001",
+              "kind": "propose",
+              "from": {
+                "actor": "https://agents.hostco.example/sam#agent",
+                "onBehalfOf": "https://sam.example/#me",
+                "operator": "https://agents.hostco.example/#org"
+              },
+              "to": {
+                "actor": "https://northbank.example/agents/intake#agent",
+                "party": "https://northbank.example/#org"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "proof": {
+                "kid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:c4f8fafe8842284f756064fc3a00dc1eae2c4c9442836298913f616506785896"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): Sam, the fictional applicant says Sam’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:9bee9851dc6b465da3e8823e6485c61c:1794560400000",
+                "party": "https://sam.example/#me",
+                "actor": "https://agents.hostco.example/sam#agent",
+                "actorKid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "operator": "https://agents.hostco.example/#org",
+                "operations": [
+                  "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                  "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+                  "https://w3id.org/jeswr/awp#op/balance-statement"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:4b6d028790c211fb0073ed3bbc5f2f804ba45726700578c875cd58a6d95656e9"
+          },
+          "content": {
+            "present": true,
+            "summary": "An offer for Mortgage decision in principle, with terms (round 1). It also carries untrusted free text; the original is available separately as content.",
+            "raw": {
+              "operation": {
+                "id": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "version": "0.1"
+              },
+              "terms": {
+                "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+                "propertyPrice": 450000,
+                "loanAmount": 380000,
+                "currency": "USD",
+                "applicant": "https://sam.example/#me",
+                "synthetic": true
+              },
+              "termsDigest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59",
+              "round": 1
+            },
+            "digest": "sha-256:ab87cc1fe7492e6d1b354b7cbe19e850f8f9f164e5253f77798fd1da40662a09",
+            "untrusted": [
+              {
+                "path": "operation.id",
+                "text": "https://w3id.org/jeswr/awp#op/mortgage-prequalification"
+              },
+              {
+                "path": "terms.model",
+                "text": "https://w3id.org/jeswr/awp#model/mortgage-application"
+              },
+              {
+                "path": "terms.applicant",
+                "text": "https://sam.example/#me"
+              },
+              {
+                "path": "termsDigest",
+                "text": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59"
+              }
+            ]
+          },
+          "evidence": {
+            "present": false,
+            "summary": "No third-party statements."
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms of the offer (operation model fields).",
+            "raw": {
+              "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+              "propertyPrice": 450000,
+              "loanAmount": 380000,
+              "currency": "USD",
+              "applicant": "https://sam.example/#me",
+              "synthetic": true
+            },
+            "digest": "sha-256:2cdbbb7e217d705db2fd38cb9a8a2f335f653a36b5620d26cb101086e842fb59"
+          },
+          "provenance": {
+            "present": false,
+            "summary": "Opens or continues the conversation.",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0001"
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "A propose message from Sam’s agent reaches the inbound gate.",
+      "gateRun": 1
+    },
+    {
+      "seq": 12,
+      "step": 5,
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-1"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-IN-1"
+        }
+      ],
+      "reason": "unknown-key",
+      "caption": "Integrity fails: unknown-key.",
+      "gateRun": 1
+    },
+    {
+      "seq": 13,
+      "step": 5,
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "fail",
+      "outcome": "refuse",
+      "messageId": "urn:awp:engine-mortgage-unpinned-key-unknown-key:sam-agent:0002",
+      "reason": "unknown-key",
+      "caption": "The message is refused (unknown-key: unknown-key); the core never sees it.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:4c3d7d92510e9dc7433e32692cc310689d890581aa4f8e8126f087b7f1ee9f09"
+      ]
+    }
+  ],
+  "linkedTable": "linked/mortgage-unpinned-key--baseline.json"
+}

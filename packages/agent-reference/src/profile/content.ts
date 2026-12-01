@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 /** A vocabulary types values, not field names guessed to contain prose (UNS-8..13). */
 
 import type { z } from "zod";
 import { isIri } from "../core/canonical.js";
-import { REASON_CODES } from "../core/types.js";
+import { type AnyMessage, REASON_CODES } from "../core/types.js";
+import { CONFIGURATION_PREFERENCE } from "./configurations.js";
 
 export interface ContentType {
   readonly type: "identifier" | "code" | "number" | "date" | "term";
@@ -17,6 +19,8 @@ export type ContentVocabulary = Readonly<Record<string, ContentType>>;
 /** Trusted domain configuration, installed with a handler rather than supplied by a proposal. */
 export interface ContentProfile {
   readonly vocabulary: ContentVocabulary;
+  /** Permits a prose answer of up to this many UTF-8 bytes. */
+  readonly proseReply?: { readonly maxBytes: number };
   readonly purposes?: Readonly<Record<string, readonly string[]>>;
   readonly identifiers?: readonly string[];
   readonly reliance?: import("../gates/common.js").RelianceProfile;
@@ -174,6 +178,7 @@ export const CORE_CONTENT_VOCABULARY: ContentVocabulary = {
   "operation.id": { type: "identifier" },
   "operation.version": { type: "code", values: ["0.1", "0.2", "1"] },
   reason: { type: "code", values: REASON_CODES },
+  "accepted.*": { type: "code", values: CONFIGURATION_PREFERENCE },
   termsDigest: { type: "identifier" },
   purpose: { type: "identifier" },
   ref: { type: "identifier" },
@@ -196,6 +201,23 @@ export const CORE_CONTENT_VOCABULARY: ContentVocabulary = {
   "basis.invocation": { type: "identifier" },
   outcome: { type: "code", values: ["completed", "not-executed", "uncertain"] },
 };
+
+/** Filter an admitted peer list to local configuration IDs, preserving its order. */
+export function peerConfigurationNotice(
+  message: AnyMessage,
+): Extract<AnyMessage, { kind: "refuse" | "unsupported" | "indeterminate" }> | undefined {
+  if (
+    (message.kind === "refuse" ||
+      message.kind === "unsupported" ||
+      message.kind === "indeterminate") &&
+    Array.isArray(message.body?.accepted)
+  ) {
+    const accepted = message.body.accepted.filter((id) => CONFIGURATION_PREFERENCE.includes(id));
+    if (accepted.length === message.body.accepted.length) return message;
+    return { ...message, body: { ...message.body, accepted } };
+  }
+  return undefined;
+}
 
 /** Classify the data-bearing portion of a message from declared vocabulary, not core flags. */
 export function dataClaims(
@@ -226,7 +248,7 @@ export function dataClaims(
 
 /** Model-authored readings remain free text even when transported inside a signed credential. */
 export function freeMessageStrings(
-  message: import("../core/types.js").AnyMessage,
+  message: AnyMessage,
   vocabulary: ContentVocabulary = {},
   known?: KnownContent,
 ): { path: string; text: string }[] {

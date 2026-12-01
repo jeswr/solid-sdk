@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -12,6 +15,8 @@
  * open) → `agreed` (an accept referenced the exact offer digest) → per-side outcomes
  * recorded from receipts → `completed` / `failed` / `uncertain`.
  */
+
+import { configurationAtLeast } from "../profile/configurations.js";
 import { digestOf } from "./canonical.js";
 import type { PilotLimits } from "./limits.js";
 import type {
@@ -80,6 +85,8 @@ export interface ConversationState {
         readonly basis: Basis;
         readonly by: Side;
         readonly delivered?: boolean;
+        readonly delivery?: Iri;
+        readonly replacementUntil?: string;
         readonly digest?: string;
       }
     >
@@ -198,13 +205,20 @@ export function transition(
       message.body.reason === "unsupported-profile");
   if (
     state.configuration &&
-    message.configuration !== state.configuration &&
+    !configurationAtLeast(message.configuration, state.configuration) &&
     !configurationNotice
   ) {
     return fail("configuration-mismatch", "configuration changed within a conversation");
   }
 
-  const base = { ...state, messageCount: state.messageCount + 1, updatedAt: at };
+  const base = {
+    ...state,
+    ...(!configurationNotice && state.configuration
+      ? { configuration: message.configuration }
+      : {}),
+    messageCount: state.messageCount + 1,
+    updatedAt: at,
+  };
   let next: ConversationState;
   const phase = state.phase;
 
@@ -294,6 +308,33 @@ export function transition(
       break;
     }
     case "challenge": {
+      if (phase === "agreed" && state.agreement && "claim" in message.body.needs) {
+        const id = state.agreement;
+        const request = state.requests?.[id];
+        // Only the requester can reopen the negotiated evidence delivery, and the
+        // signed challenge must answer the particular delivery it wants replaced.
+        if (
+          request?.delivered &&
+          request.delivery === message.body.ref &&
+          request.by === by &&
+          message.inReplyTo === message.body.ref
+        ) {
+          if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
+            return fail("expired", "challenge expired");
+          next = {
+            ...base,
+            requests: {
+              ...state.requests,
+              [id]: {
+                ...request,
+                delivered: false,
+                replacementUntil: message.body.needs.expiresAt,
+              },
+            },
+          };
+          break;
+        }
+      }
       if (!state.invocation || message.body.ref !== state.invocation)
         return fail("protocol-violation", "challenge must refer to the current invocation");
       if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
@@ -311,16 +352,27 @@ export function transition(
       };
       break;
     }
-    case "refuse": {
-      if (phase === "open" || phase === "discovering") {
-        return fail("protocol-violation", `nothing to refuse in ${phase}`);
-      }
-      next = { ...base, phase: "refused", closedReason: message.body.reason };
-      break;
-    }
+    case "refuse":
     case "unsupported":
     case "indeterminate": {
-      next = { ...base, phase: message.kind, closedReason: message.body.reason };
+      if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
+        return fail("protocol-violation", `nothing to refuse in ${phase}`);
+      }
+      // CORE-M-12 binds a received closing notice to an outbound message in this conversation.
+      if (
+        direction === "in" &&
+        !state.history.some(({ id, direction }) => id === message.body.ref && direction === "out")
+      ) {
+        return fail(
+          "protocol-violation",
+          "closing notice must refer to a message we sent in this conversation",
+        );
+      }
+      next = {
+        ...base,
+        phase: message.kind === "refuse" ? "refused" : message.kind,
+        closedReason: message.body.reason,
+      };
       break;
     }
     case "invoke": {
@@ -394,6 +446,8 @@ export function transition(
       if (!request || request.by === by || request.delivered) {
         return fail("protocol-violation", "delivery does not answer an outstanding peer request");
       }
+      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
+        return fail("expired", "delivery replacement window expired");
       if (
         request.operation.id !== message.body.operation.id ||
         request.operation.version !== message.body.operation.version
@@ -419,9 +473,17 @@ export function transition(
       } else {
         return fail("protocol-violation", `cannot deliver in ${phase}`);
       }
+      const { replacementUntil: _replacementUntil, ...fulfilled } = request;
       next = {
         ...next,
-        requests: { ...state.requests, [message.body.ref]: { ...request, delivered: true } },
+        requests: {
+          ...state.requests,
+          [message.body.ref]: {
+            ...fulfilled,
+            delivered: true,
+            ...(message.body.ref === state.agreement ? { delivery: message.id } : {}),
+          },
+        },
       };
       break;
     }

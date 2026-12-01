@@ -29,6 +29,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef } from "@/lib/refs";
 import { usePageRouteParams } from "@/lib/route-params";
+import { AppHeading, useAppShell } from "@/shell/app-frame";
 import type { Message } from "../lib/client";
 import { roomContainer } from "../lib/model";
 import {
@@ -143,8 +144,10 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
   const send = useSend(url);
   const actions = useChatActions();
   const { session, client, details, setDetails, setCurrentRoom } = useChat();
+  const inShell = useAppShell();
   const [editing, setEditing] = useState<Message>();
   const [deleting, setDeleting] = useState<Message>();
+  const [deleteModeration, setDeleteModeration] = useState(false);
   const [task, setTask] = useState<Message>();
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -242,11 +245,26 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
       </div>
     );
   const data = room.data;
-  const canRewrite = data.creator === session.webId;
+  const canModerate = data.memberContainers !== undefined && data.creator === session.webId;
+  const canRewrite =
+    data.creator === session.webId ||
+    !!data.memberContainers?.some((member) => member.owner === session.webId);
   const list = messages.data?.messages ?? [];
-  const lastOwn = [...list]
-    .reverse()
-    .find((message) => message.author === session.webId && !message.deleted);
+  // A delivered send stays in the outbox until the timeline rereads it; the shortcut must reach
+  // it meanwhile. Reread messages win, so a later edit or delete is never shadowed.
+  const lastOwn = [
+    ...new Map(
+      [...send.data.filter((item) => !item.status), ...list].map((message) => [
+        message.id,
+        message,
+      ]),
+    ).values(),
+  ]
+    .filter((message) => message.author === session.webId && !message.deleted)
+    .sort(
+      (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
+    )
+    .at(-1);
   return (
     <div className="chat-room">
       <header className="chat-room-header">
@@ -254,9 +272,9 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
           <MessageSquare size={22} />
         </span>
         <div className="chat-room-heading">
-          <h1>
+          <AppHeading>
             <RoomName room={data} />
-          </h1>
+          </AppHeading>
           <ul className="chat-members" aria-label={`${data.members.length} members`}>
             {data.members.slice(0, 4).map((member) => (
               <MemberAvatar key={member} webId={member} />
@@ -268,14 +286,32 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
         <IconButton label="Copy invite link" variant="ghost" onClick={copy}>
           <Copy size={18} aria-hidden="true" />
         </IconButton>
-        <IconButton
-          label={details ? "Hide details" : "Show details"}
-          variant="ghost"
-          aria-pressed={details}
-          onClick={() => setDetails(!details)}
-        >
-          <Info size={20} aria-hidden="true" />
-        </IconButton>
+        {isJoined && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void actions
+                .leave(url)
+                .catch(() => toast.error("Couldn't leave this room"))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Leave room
+          </Button>
+        )}
+        {!inShell && (
+          <IconButton
+            label={details ? "Hide details" : "Show details"}
+            variant="ghost"
+            aria-pressed={details}
+            onClick={() => setDetails(!details)}
+          >
+            <Info size={20} aria-hidden="true" />
+          </IconButton>
+        )}
       </header>
       {room.status === "error" && <ChatFailure error={room.error} retry={room.retry} />}
       {messages.status === "error" && <ChatFailure error={messages.error} retry={messages.retry} />}
@@ -294,11 +330,13 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
           loading={messages.status === "loading"}
           hasOlder={!!messages.data.next}
           canRewrite={canRewrite}
+          canModerate={canModerate}
           onRendered={setRenderedAt}
           loadOlder={messages.loadOlder}
           onEdit={setEditing}
           onDelete={(message) => {
             setDeleteError("");
+            setDeleteModeration(message.author !== session.webId);
             setDeleting(message);
           }}
           onTask={setTask}
@@ -314,12 +352,16 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
       ) : !isJoined || !member ? (
         <div className="chat-join">
           <p>
-            {isJoined
-              ? "This account is not a member. Ask the room creator for posting access."
+            {!member
+              ? isJoined
+                ? "This account is not a member. Ask the room creator for posting access."
+                : "You can't join because this account is not a member of this room. Ask the room creator to add you."
               : "Join this conversation to keep it in your room list."}
           </p>
           <Button
-            disabled={busy || isJoined || joined.status !== "ready"}
+            disabled={
+              busy || isJoined || joined.status !== "ready" || room.status !== "ready" || !member
+            }
             onClick={() => {
               setBusy(true);
               void actions
@@ -353,7 +395,9 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
       >
         <AlertDialogContent className="chat-dialog">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete message?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {deleteModeration ? "Remove message?" : "Delete message?"}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               The message text will be replaced with “Message deleted”. Replies keep their place.
             </AlertDialogDescription>
@@ -367,8 +411,11 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
                 event.preventDefault();
                 if (!deleting) return;
                 setBusy(true);
-                void actions
-                  .remove(url, deleting.id)
+                void (
+                  deleting.author === session.webId
+                    ? actions.remove(url, deleting.id)
+                    : actions.moderate(url, deleting.id)
+                )
                   .then(
                     () => setDeleting(undefined),
                     () => setDeleteError("Couldn't delete the message. Try again."),
@@ -376,7 +423,7 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
                   .finally(() => setBusy(false));
               }}
             >
-              {busy ? "Deleting…" : "Delete message"}
+              {busy ? "Deleting…" : deleteModeration ? "Remove message" : "Delete message"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -409,11 +456,13 @@ function RoomRouteContent({ reference }: { reference: string }) {
   let url: string;
   let messageId: string | undefined;
   try {
+    // Ordinary room links keep the pod-scope check below; only inbox Offers use the stricter
+    // chat/rooms/<slug>/ normaliser, so existing rooms elsewhere in the pod still open.
     url = roomContainer(decodeRef(reference));
   } catch {
     return (
       <div className="chat-state" role="alert">
-        <h1>This room link isn't valid</h1>
+        <AppHeading>This room link isn't valid</AppHeading>
         <p>Ask the sender to copy the invite link again.</p>
         <a href="/chat">Back to Chat</a>
       </div>
@@ -428,7 +477,7 @@ function RoomRouteContent({ reference }: { reference: string }) {
   if (!client.canOpen(url))
     return (
       <div className="chat-state" role="alert">
-        <h1>This conversation is in another pod</h1>
+        <AppHeading>This conversation is in another pod</AppHeading>
         <p>
           This conversation is in another pod. Opening conversations in other pods arrives with
           sign-in.

@@ -16,6 +16,7 @@
  * The partner-program application draft lives in
  * `docs/garmin-partner-application.md`.
  */
+
 import { DataFactory, Store } from "n3";
 import { getJson } from "../core/fixture-fetch.js";
 import type { ImportContext, ImportOutcome, IntegrationAdapter } from "../core/types.js";
@@ -40,7 +41,7 @@ export const garminAdapter: IntegrationAdapter = {
     scopes: SCOPES,
     categories: ["health", "mobility"],
     whatYouGet:
-      "Your Garmin activities — workouts into Health, commutes and journeys into Mobility.",
+      "Your Garmin activities — workouts into Health, commutes and journeys into Mobility. The recommended full account export ZIP also imports daily health summaries and sleep.",
     requirements: [
       "Garmin partner-program (Health/Connect API) approval: Garmin must admit the app to its developer program before it can read a user's activities.",
       "Register at developer.garmin.com and add <app-origin>/oauth-callback.html as the redirect URI.",
@@ -58,11 +59,13 @@ export const garminAdapter: IntegrationAdapter = {
   fixtures: () => GARMIN_FIXTURES,
 
   async import(ctx: ImportContext): Promise<ImportOutcome> {
+    const budget = ctx.budget;
     ctx.progress({ label: "Fetching your Garmin activities…", done: 0, total: 2 });
     const list = await getJson<GarminActivitiesAnswer>(
       ID,
       ctx.api,
       `${API}/activity-service/activities?limit=100`,
+      undefined,
     );
 
     const exDoc = ctx.resolve("health/activities.ttl");
@@ -70,6 +73,7 @@ export const garminAdapter: IntegrationAdapter = {
     const exercises = new Store();
     const journeys = new Store();
 
+    budget.items(list.length);
     for (const a of list) {
       const start = new Date(`${a.startTimeGMT.replace(" ", "T")}Z`);
       const distance =

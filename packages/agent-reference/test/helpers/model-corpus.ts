@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // Read-only test hooks capture exactly what real scenarios send, inspect and record.
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
@@ -217,16 +218,16 @@ export async function captureModelCorpus(
   const append = MemoryLedger.prototype.append;
   const ledgerSpy = vi.spyOn(MemoryLedger.prototype, "append").mockImplementation(function (
     this: MemoryLedger,
-    record,
-    at,
+    ...args: Parameters<typeof append>
   ) {
+    const [record] = args;
     ledgerSpy.mockClear();
     if (observeLedger) ledgers.add(this);
     if (record.type === "agreement") {
       const agreement = record as Agreement;
       agreements.set(digestOf(agreement), copyData(agreement));
     }
-    return append.call(this, record, at);
+    return append.apply(this, args);
   });
   try {
     for (const file of readdirSync(root + "scenarios")

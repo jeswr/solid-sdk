@@ -13,12 +13,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { available, needs } from "./test-support/requires.js";
 
-let server: Server;
+let server: Server | undefined;
 let base: string;
 
 beforeAll(async () => {
-  server = createServer((req, res) => {
+  if (!(await available("listen"))) return; // each test that needs the server says why
+  const s = createServer((req, res) => {
     if (req.url === "/redirect-local") {
       res.writeHead(302, { location: "/ok" }).end();
       return;
@@ -30,10 +32,11 @@ beforeAll(async () => {
     }
     res.writeHead(200, { "content-type": "text/plain" }).end("ok");
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  server = s;
+  base = `http://localhost:${(s.address() as AddressInfo).port}`;
 });
-afterAll(() => new Promise<void>((r) => server.close(() => r())));
+afterAll(() => new Promise<void>((r) => (server ? server.close(() => r()) : r())));
 
 /** The undici version guarded-fetch actually loads. */
 function undiciSeenByGuardedFetch(): string {
@@ -62,17 +65,20 @@ describe("guarded-fetch on the overridden undici", () => {
     expect(undiciSeenByGuardedFetch()).toBe("8.9.0");
   });
 
-  it("performs a pinned request through Agent/buildConnector/fetch under the loopback hatch", async () => {
+  it("performs a pinned request through Agent/buildConnector/fetch under the loopback hatch", async (ctx) => {
+    await needs("listen")(ctx);
     const res = await createNodeGuardedFetch({ allowLoopback: true })(`${base}/ok`);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("ok");
   });
 
-  it("refuses loopback without the hatch", async () => {
+  it("refuses loopback without the hatch", async (ctx) => {
+    await needs("listen")(ctx);
     await expect(createNodeGuardedFetch()(`${base}/ok`)).rejects.toThrow(/allowLoopback|refused/i);
   });
 
-  it("re-validates each redirect hop: a local hop is followed, a metadata-address hop is refused", async () => {
+  it("re-validates each redirect hop: a local hop is followed, a metadata-address hop is refused", async (ctx) => {
+    await needs("listen")(ctx);
     const fetch = createNodeGuardedFetch({ allowLoopback: true });
     const followed = await fetch(`${base}/redirect-local`);
     expect([followed.status, followed.url]).toEqual([200, `${base}/ok`]);

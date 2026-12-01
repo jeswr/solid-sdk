@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { useOnline } from "@/shell/lib/use-online";
 import { filterCatalogue } from "../../lib/connect/catalogue";
 import { relativeSync } from "../../lib/connect/copy";
 import { DOMAINS, UNCATEGORISED } from "../../lib/model/domains";
@@ -12,7 +13,6 @@ import { useConnectors } from "../../state/connectors";
 import { useHomeSession } from "../home-app";
 import { entries } from "./config";
 import { ConnectorLogo, StatusBadge } from "./shared";
-import { useOnline } from "./use-online";
 
 const domains = [...DOMAINS, UNCATEGORISED];
 export function ConnectCatalogue() {
@@ -101,16 +101,19 @@ export function ConnectCatalogue() {
       <div className="hm-connect-grid">
         {visible.map((entry) => {
           const connection = connections[entry.id];
-          const disabled = !online || entry.status === "soon";
-          const action = connection?.lastSync
-            ? "Sync now"
-            : entry.status === "demo"
-              ? "Try with demo data"
-              : entry.status === "import"
-                ? "Import a file"
-                : entry.status === "soon"
-                  ? "Coming soon"
-                  : "Connect";
+          const disabled = !online || entry.status === "soon" || entry.status === "cli-only";
+          const action =
+            entry.status === "cli-only"
+              ? "CLI only"
+              : connection?.lastSync
+                ? "Sync now"
+                : entry.status === "demo"
+                  ? "Try with demo data"
+                  : entry.status === "import"
+                    ? "Import a file"
+                    : entry.status === "soon"
+                      ? "Coming soon"
+                      : "Connect";
           return (
             <article
               className="hm-connect-card"
@@ -129,6 +132,7 @@ export function ConnectCatalogue() {
               </ul>
               <div>
                 <StatusBadge status={entry.status} />
+                {entry.howTo && <p>{entry.howTo}</p>}
               </div>
               {connection?.lastSync && (
                 <p className="hm-connect-sync">
