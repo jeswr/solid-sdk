@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 import { afterEach, expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
+import { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
-import { type EngineStorage, indexedDbEngineStorage } from "../src/engine/storage.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
+import { sessionStorage } from "./helpers/session-storage.js";
 import { channelWorker } from "./helpers/worker.js";
 
 const verified: Authorize = async (_bytes, _kind, challenge) => ({ status: "verified", challenge });
@@ -14,12 +15,19 @@ afterEach(async () => {
 });
 
 async function open(worker = false, now?: () => Date) {
-  const saveChat = vi.fn<NonNullable<EngineStorage["saveChat"]>>(async () => {});
+  const storage = sessionStorage();
+  const saveChat = vi.spyOn(storage, "saveChat");
   const session = new Session({
     demoMode: true,
     now,
-    storage: { ...indexedDbEngineStorage(true), saveChat },
-    openHost: worker ? (options) => WorkerHost.open(channelWorker(), options) : undefined,
+    storage,
+    openHost: worker
+      ? (options) =>
+          WorkerHost.open(
+            channelWorker((workerOptions) => EngineHost.open({ ...workerOptions, storage })),
+            options,
+          )
+      : undefined,
   });
   sessions.push(session);
   const { engine } = session;
