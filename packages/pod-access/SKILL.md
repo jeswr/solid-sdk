@@ -37,20 +37,19 @@ their own ACLs, or later writes (README: "What private means and does not mean")
 never raw policies, identifiers or error text. Never build a privacy assertion on `readGrants`,
 `grantsWithRoles`, or caller-only `effective()`: roles omit odd/partial grants.
 Read raw WAC/ACP through the existing offline readers, validate omitted/unknown modes and
-constructs, and fail closed on every parser/discovery/transport uncertainty. WAC inherits
-defaults only after explicit 404s; ACP adds ancestor member policies through storage.root.
-Revalidate access-document HEADs and bind RDF to matching usable ETags; absent/mismatched
-validators refuse. Only HEAD 404 permits WAC inheritance, never a GET 404 after HEAD 200.
-Containers include their own member defaults, without claiming to inspect existing children.
-Only the exact supplied owner WebID may have any modes; groups, public/authenticated agents,
-other agents and conditional non-owner grants must refuse. Unsupported models report that
-fact. ACP requires a trusted CSS/ESS dialect. Keep unsupported matcher forms, partial ACR
-management, parser complexity and missing/unreadable documents closed.
-Policies above `storage.root` are never examined: reaching the caller-supplied root requires
-its HEAD to advertise `rel="type"` pim:Storage, else `not-storage-root`. Read access documents
-through `storage.read` and the roles 1 MiB bounded reader; refuse targets equal to the resource
-only after URL normalisation. Preserve 100% coverage
-and document read-time races; this check neither locks policies nor proves caller write access.
+constructs, and fail closed on every parser/discovery/transport uncertainty. WAC inherits defaults
+only after explicit 404s; ACP adds ancestor member policies through storage.root. Revalidate
+access-document HEADs and bind RDF to matching usable ETags; absent/mismatched validators refuse.
+Only HEAD 404 permits WAC inheritance, never a GET 404 after HEAD 200. Containers include their own
+member defaults, without claiming to inspect existing children. Only the exact supplied owner WebID
+may have any modes; groups, public/authenticated agents, other agents and conditional non-owner
+grants must refuse. Unsupported models report that fact. ACP requires a trusted CSS/ESS dialect.
+Keep unsupported matcher forms, partial ACR management, parser complexity and missing/unreadable
+documents closed. Policies above `storage.root` are never examined: reaching the caller-supplied
+root requires its HEAD to advertise `rel="type"` pim:Storage, else `not-storage-root`. Read access
+documents through `storage.read` and the roles 1 MiB bounded reader; refuse targets equal to the
+resource only after URL normalisation. Preserve 100% coverage and document read-time races; this
+check neither locks policies nor proves caller write access.
 
 For nominal Solid document destinations whose parents may be missing, use root
 `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal? })`.
@@ -71,7 +70,11 @@ Use the public StorageClient interface. Never fetch directly or reach into backe
 comes from available `features.accessControl`; Solid methods use HEAD's advertised ACL/ACR
 link, readRdf, then writeRdf with the access document's non-wildcard ETag. No automatic retries,
 suffix guesses, ancestor resolution or creation of missing access documents. Preserve unrelated
-RDF. Refuse advertised lack of Control; absent WAC-Allow leaves authorization to the server.
+RDF. Do not refuse on `head.allow`/WAC-Allow: with reactive (anonymous-first)
+auth it describes the anonymous caller on any publicly readable resource, so it would block the
+owner from revoking exactly when a resource is public. The server authorises the ACL read and
+the If-Match write; propagate its 401/403 as `forbidden`. Do not trust `allow` as the signed-in
+user's permissions (`effective()` and the move guard still do; see the README known limitation).
 
 Read and author access graphs using `@solid/object` AclResource/Authorization and
 AccessControlResource/AccessControl/Policy/Matcher, with typed `@rdfjs/wrapper` accessors for
@@ -154,45 +157,70 @@ not establish safe migration. Run its regression suite when changing the transla
 
 ## Notification delivery and reading
 
-`createNotify({ fetch, clock?, recipientProtocol?, pinningFetch? })` returns a callable
-`notify(agentWebId, activity)`. Supply the pod-auth fetch and an explicit actor WebID.
-Builders return templates without actor: `shareNotification`, `assignmentAnnounce`,
-`mentionNotification`, `roomInvitation`. Preserve Tasks §5.7's assignment summary exactly.
-Delivery failures return structured values and never throw. Do not change permissions here.
+`createNotify({ webId, fetch, clock?, recipientProtocol?, pinningFetch? })` returns
+`notify(agentWebId, activity)`; supply the pod-auth fetch and session `webId` (a different actor is
+refused). Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
+`mentionNotification`, `roomInvitation`, `issueAnnounce(issue, recipient, summary)` (Issues'
+recipient target and summary as an Announce draft). Preserve Tasks §5.7's assignment summary
+exactly. Delivery failures return structured values and never throw; never change permissions.
+Discovery caches exact WebIDs for ten minutes per identical fetch/pinningFetch/clock; supply fresh
+transport wrappers on account/session changes. Known LWS recipients use `recipientProtocol(webId)`
+(never infer it from the sender's storage); LWS media types also short-circuit. Accept only one
+unambiguous NamedNode inbox on the exact WebID subject. Profiles and inboxes use public HTTPS and
+refuse redirects. Node hostname targets require an authenticated `pinningFetch` (never label an
+ordinary auth fetch as DNS-pinned); browsers keep the guard's DNS limitation. Parse via fetch-rdf
+with remote contexts refused.
 
-Discovery caches exact WebIDs for ten minutes, shared by notifiers/readers with identical
-fetch, pinningFetch and clock functions. Supply fresh transport wrappers on account/session changes. Known LWS recipients use `recipientProtocol(webId)`;
-never infer the recipient's protocol from the sender's storage. LWS media types also short-circuit.
-Only one unambiguous NamedNode inbox on the exact WebID subject is accepted. Profiles and
-inboxes use public HTTPS and refuse redirects. Node hostname targets require an authenticated
-`pinningFetch`; never silently label an ordinary auth fetch as DNS-pinned. Browsers retain the
-guard's documented DNS limitation. All parsing goes through fetch-rdf, with remote contexts refused.
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` wraps the client
+reader. `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
+returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
+pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
+client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
+requests at a time; refuse foreign/outside/nested/query/fragment/encoded-slash members and skip
+unreadable ones. Container 404 and parse failures return []; 401/403 and other container failures
+reject; aborts reject with AbortError and start no further requests. `listPage` adds the complete
+eligible `members` and `truncated` (ceiling exceeded, even when fetched items are unreadable);
+`onTruncated(listed, read)` fires once per over-limit `list`/`listPage` and a throw fails it.
+Activities may carry `content`, `object`, Pod Manager `Invite`/`Update` verbs; legacy `as:name` and
+valid untyped dates stay readable. Require an ActivityStreams property or an `as:`/`ldp:` type
+(unrelated RDF is skipped; unknown types with recognizable properties are kept).
+`createNotifyFetch(options)` guards notification-linked foreign resources alike, rejecting a changed
+final URL if the transport ignored manual redirects.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems? })` wraps the client reader.
-`inbox(webId)` returns the owner's inbox or null, including LWS profiles. `list(inboxUrl,
-{ signal? })` returns `InboxNotification[]` newest first, undated last, deterministic URL ties.
-Reuse the shared pure scope/parser/ordering helpers and discovery cache; never import the
-Node transport into the client entry. Fetch at most maxItems children (default 50) with at
-most six requests active. Refuse foreign/outside/nested/query/fragment/encoded-slash members.
-Unreadable members are skipped; container 401/403/404 and parse failures return []; other
-container failures reject. Aborts reject with AbortError and start no further requests.
-There is no mark-read/delete API. `notificationKind(n)` maps Announce share summaries before
-Announce targets, then Create targets, then Offer to share/assignment/mention/invitation;
-every other shape is other. Keep wrapper and builder round-trip coverage at 100%.
+`createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
+unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
+session, never notification RDF) and has no query. It exposes `inboxUrl`, `list()`, `listPage()`,
+`markRead(url)` and `dismiss(url)`. `read` comes from an exactly named listed
+`<notification>.read.ttl` sidecar, whatever its content (never fetch it; legacy actorless markers
+work). Read state is advisory, since a sender can create its own sidecar even claiming the owner as
+actor, and must never gate security decisions. Hide reserved sidecars, keep ordinary `%` names;
+encoded aliases do not match. Mutations target direct children only, rejecting foreign origins,
+nesting, credentials, queries/fragments and encoded slash/backslash before I/O. Mark-read PUT and
+DELETE are unconditional and idempotent (no HEAD/ETag; only read-modify-write needs strong ETags);
+missing resources dismiss idempotently, sidecar cleanup is best effort. It fetches up to
+`MAX_INBOX_ITEMS` (500), sorts before its display cut and exposes `truncated`; sidecars never use
+the fetch budget; byte-limited listings keep complete statements with `truncated: true`; bodies keep
+the hard 256 KiB cap. Listing 401/403 must reach app error states. `includeUnknownActivities: true`
+keeps even empty readable RDF as unknown notifications without inventing an AS type IRI.
 
-`readInvitations<T>({ reader, webId, kind?, normalise, exclude?, limit?, signal? })` owns
-shared inbox discovery/filter/projection/de-duplication/capping. A projection returns `{ key,
-value }` or null; validation exceptions and empty keys are skipped. Reader order decides the
-newest duplicate; excluded keys are omitted. Omit kind for a generic mixed-tray projection
-(the name reflects Chat's first use). A throwing `normalise` drops the item by design, even for
-programming errors. Limits are non-negative safe integers, default 50; zero performs no I/O.
-Missing inboxes are empty. With `createInboxReader`, discovery never rejects: network, 401/403,
-5xx and unparseable profiles all read as no inbox (empty), so callers cannot tell an outage from
-a missing inbox. Listing 401/403/404 is empty; listing 5xx/network rejects. A custom reader's
-rejection propagates. Abort checks fence every await and projection. Reuse the reader.
-`withAbortSignal(fetch, signalOrGetter)` preserves both request deadlines and caller lifetimes,
-checks before I/O and after responses, and supports dynamic committed-session signal getters.
-Use it for discovery cancellation instead of copying transport wrappers into consumers.
+Delivery writes a typed RDF/JS dataset as n3.Writer Turtle with the named `<#it>` subject; HTTP 415
+retries once with JSON-LD from the same dataset (`@id: "#it"`). Read activity subjects as RDF/JS
+terms, blank nodes included. Issue drafts add PROV-O attribution and generation time; optional
+non-HTTPS object/target links are omitted. Results distinguish invalid targets, unreadable profiles,
+network failures and real HTTP status. All branches refuse dotless hosts, empty labels and trailing
+dots. Public delivery is HTTPS/443; trusted `ownStorageRoots` only relax HTTPS ports for scoped
+GET/HEAD, plus the manager's marker PUT and child DELETE within its inbox. Dot-prefixed and
+`.acl`/`.acr`/`.meta` resources are excluded from mutations and listings, and LDP containers never
+enter the unknown-activity fallback. `isLoopbackHostname` shares the host policy with apps, which
+gate their opt-in on development builds; `devLoopback` admits HTTP(S) on localhost/127.0.0.1/[::1]
+only, any port. Never propagate a development-discovered cache entry into a strict transport policy.
+
+`notificationKind(n)`: Announce share summaries, then Announce targets, Create targets and Offer map
+to share/assignment/mention/invitation; all else is other. Keep wrapper/builder coverage 100%.
+`readInvitations` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
+deadline plus caller lifetime; use it rather than copying transport wrappers) are specified in the
+README. With `createInboxReader`, discovery failures read as no inbox (empty); listing 404 is empty;
+listing 401/403, 5xx and network failures reject. Fence every await; reuse the reader.
 
 For `./requests-solid`, preserve resolve-once target pinning before the Approving CAS, deterministic
 grant IDs, create-only records/receipts, ACL writes after the CAS, and forward-only snapshot recovery.
@@ -222,48 +250,46 @@ they are bound to the requester. Never grant the storage root (slashless form in
 under `<storage>settings/`, whether discovered or pinned; compare the decoded path
 case-insensitively, never raw strings, and refuse any target with a query, fragment, empty segment
 or an ambiguous percent-encoding (unreserved characters, `%`, `/`, `\`, controls, invalid UTF-8),
-and segments ending in a dot or space or containing `::`;
-ordinary encoded names (spaces, non-ASCII) stay shareable; access-control and metadata documents
-(`.acl`, `.acr`, `.meta`) are never targets. A resumed approval
-(pending or Approving) compares role and expiry including their absence; only `dataTypes` may
-be omitted to keep the pinned subset. Legacy records with only `chosen.viewer` infer their role
-from pinned modes; omit `role` or repeat that role to resume, preserving the older API's default.
-New records distinguish an omitted role explicitly. Explicitly different legacy
-roles refuse with the inferred role in the error, in both `decide` and `previewDecision`.
-Different choices refuse. Approval results include `choices`
-with the actual granted types, strongest applied `role`, exact roles per target URL in
+and segments ending in a dot or space or containing `::`; ordinary encoded names (spaces, non-ASCII)
+stay shareable; access-control and metadata documents (`.acl`, `.acr`, `.meta`) are never targets. A
+resumed approval (pending or Approving) compares role and expiry including their absence; only
+`dataTypes` may be omitted to keep the pinned subset. Legacy records with only `chosen.viewer` infer
+their role from pinned modes; omit `role` or repeat that role to resume, preserving the older API's
+default. New records distinguish an omitted role explicitly. Explicitly different legacy roles
+refuse with the inferred role in the error, in both `decide` and `previewDecision`. Different
+choices refuse. Approval results include `choices` with the actual granted types, strongest applied
+`role`, exact roles per target URL in
 `targetRoles`, and recorded expiry (`Date`), including on
 completed replays that ignore new choices. A lost pin or CAS reports the request's re-read status
 in `RequestConflictError`.
 
-For ACP records, use the roles layer's raw bounded ACR discovery, preserving all triples rather
-than projecting conditions to role rows. Verify every reachable local control/policy/matcher and
-all additive ancestor ACRs through the origin root, including ancestors above storage. Privacy-check
-the folder's own accessControl/memberAccessControl and ACR access, plus every ancestor's
+For ACP records, use the roles layer's raw bounded ACR discovery, preserving all triples rather than
+projecting conditions to role rows. Verify every reachable local control/policy/matcher and all
+additive ancestor ACRs through the origin root, including ancestors above storage. Privacy-check the
+folder's own accessControl/memberAccessControl and ACR access, plus every ancestor's
 memberAccessControl. Ancestor own-resource accessControl does not reach descendants: public Read,
-Append and Write are safe. Still privacy-check Control in every ancestor direct and ACR-self
-policy: non-owner Control can rewrite the ACR to add inherited access to the records and key.
-Privacy-check ACR-self Write and Append too, because they can change the ACR's access policies.
-Skip only initial nonexistent folders (HEAD 404) to the nearest existing ancestor; a 404 after
-any existing resource refuses. Public roles APIs still refuse missing resources. Preview and decide
-both check this parent when the records folder is missing, including WAC. Require every existing
-ancestor to advertise readable rules; missing links, 401/403 and server errors refuse with an
-explanation that the server's parent access rules cannot be checked. Owners
-must be able to read every ancestor's access rules. This holds on single-pod servers and subdomain
-pods, but not necessarily on path-based multi-pod servers. An owner on `https://host/alice/` who
-cannot read `https://host/.acr` sees "The server's root access rules are unreadable at https://host/";
-approval and preview refuse because server-wide inherited access and ACR controllers cannot be
-proven owner-only, even when the pod's own ACR is private. Keep strict discovery opt-in for this
-proof; shared roles discovery retains its default. Refuse external definitions, unknown
-predicates/structure, public,
-authenticated or other-agent allows, including access to the ACR itself. Owner-only alternatives
-and further client/issuer restrictions may narrow grants; only unconditional owner Read, Write
-and Control establish full access to folder and members. Denials are safe only while owner rights
-remain. Create a missing private ACR with the unverified mark and If-None-Match, re-read privacy
-and emptiness, then atomically replace the mark with a fresh key using If-Match. Crashes keep the
-mark or sealed key; records without a key refuse rather than being orphaned. ACP inheritance is
-additive, and ancestor/folder changes cannot be locked atomically: governing settings access must
-remain owner-controlled. Never edit ancestors to make a records folder private.
+Append and Write are safe. Still privacy-check Control in every ancestor direct and ACR-self policy:
+non-owner Control can rewrite the ACR to add inherited access to the records and key. Privacy-check
+ACR-self Write and Append too, because they can change the ACR's access policies. Skip only initial
+nonexistent folders (HEAD 404) to the nearest existing ancestor; a 404 after any existing resource
+refuses. Public roles APIs still refuse missing resources. Preview and decide both check this parent
+when the records folder is missing, including WAC. Require every existing ancestor to advertise
+readable rules; missing links, 401/403 and server errors refuse with an explanation that the
+server's parent access rules cannot be checked. Owners must be able to read every ancestor's access
+rules. This holds on single-pod servers and subdomain pods, but not necessarily on path-based
+multi-pod servers. An owner on `https://host/alice/` who cannot read `https://host/.acr` sees "The
+server's root access rules are unreadable at https://host/"; approval and preview refuse because
+server-wide inherited access and ACR controllers cannot be proven owner-only, even when the pod's
+own ACR is private. Keep strict discovery opt-in for this proof; shared roles discovery retains its
+default. Refuse external definitions, unknown predicates/structure, public, authenticated or
+other-agent allows, including access to the ACR itself. Owner-only alternatives and further
+client/issuer restrictions may narrow grants; only unconditional owner Read, Write and Control
+establish full access to folder and members. Denials are safe only while owner rights remain. Create
+a missing private ACR with the unverified mark and If-None-Match, re-read privacy and emptiness,
+then atomically replace the mark with a fresh key using If-Match. Crashes keep the mark or sealed
+key; records without a key refuse rather than being orphaned. ACP inheritance is additive, and
+ancestor/folder changes cannot be locked atomically: governing settings access must remain
+owner-controlled. Never edit ancestors to make a records folder private.
 
 `previewDecision(entry, decision, options): Promise<DecisionPreview>` shares `decide`'s resolution,
 pinned recovery, privacy checks and grant preflight, but sends only GET/HEAD. Never seal records,
@@ -276,10 +302,24 @@ Denials have no targets. Resuming previews use the persisted target set, never a
 `decide` accepts `options.expected: DecisionPreview`; compare the resolved targets, roles, modes,
 provenance, model, identity and metadata before any write, and compare again on a concurrent pin.
 Refuse mismatches with `DecisionPreviewConflictError` so the consent UI must show a fresh preview.
+Resuming an approval the owner revoked throws `ApprovalRevokedError`; deny it to clear the request (an approving request that is not revoked cannot be denied).
 Preserve JSON round trips and order-independent set comparisons. Export DecisionPreview,
 DecisionTarget and the conflict class from requests-solid/index.ts; document public API changes
 in README and this skill together. Conditional-write and transport failures can still occur later;
 a preview is not a server transaction.
+
+Finishing a half-applied approval refuses with exported `ApprovalRevokedError` when its grant
+record or receipt says it was revoked; the check runs before the first target and before each
+later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
+
+Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
+The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in
+Node). The latter forces `credentials: "omit"` and `redirect: "error"`, refuses 3xx and bounds
+successful bodies to exported `MAX_NOTIFICATION_BYTES` (256 KiB). Pass only a pristine public fetch
+and no authentication headers: it cannot undo credentials added by its underlying fetch or remove
+caller-supplied headers. Reuse exported `requireStrongEtag(etag)` before updates and `roleFor(modes)`
+for decision role wording (Write → editor, otherwise Read → viewer; append-only/empty refuses).
+Do not duplicate these policies in consuming apps.
 
 Known limit: a requester-authored `approved` notification at a reused URL that matches an earlier
 `approved` record returns that earlier grant (nothing new is granted), and the owner cannot record a
@@ -294,7 +334,9 @@ plus the migrator's regression suite and the repository gate.
 <!-- AUTHORED-BY Codex -->
 
 The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and
-RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`, and branded `RoleError` classification via
+RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`,
+`removeCopiedGrants` (call it after removing a WAC folder role, or the agent keeps the rules
+copied into items inside it), and branded `RoleError` classification via
 `isRoleError`. Export helpers through `src/roles/index.ts` only; no mutable reader/error
 classes may escape. New public API changes must update this skill and README together.
 
@@ -361,16 +403,15 @@ its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an
 workspace runtime dependency for role HTTP parsing. Keep exactOptionalPropertyTypes enabled.
 
 `RoleContext.implementation` applies to both mapping helpers as well as HTTP options.
-CSS ACP managers use resource acl:Control; ESS uses acp:Read+Write on the own ACR.
-Validate the active mode vocabulary before normalization (CSS acl:*, ESS acp:*).
-Refuse inactive management forms, foreign CSS member controls and ancestor bindings back
-to the selected resource. Preserve CSS ACR-self controls as unrelated RDF using the same
-dialect-aware target invariant for reads, full-set detachment and single-agent splitting.
-ESS app matchers require PublicAgent alongside client; remove this activation marker when
-removing the last client so revocation cannot create public access. Client-only ESS input
-and special clients such as PublicClient are unsupported. Conjunctions of distinct non-public
-selectors must be refused, never treated as empty principal intersections. These refusals
-apply to reads and all three mutation operations.
+CSS ACP managers use resource acl:Control; ESS uses acp:Read+Write on the own ACR. Validate the
+active mode vocabulary before normalization (CSS acl:*, ESS acp:*). Refuse inactive management
+forms, foreign CSS member controls and ancestor bindings back to the selected resource. Preserve CSS
+ACR-self controls as unrelated RDF using the same dialect-aware target invariant for reads, full-set
+detachment and single-agent splitting. ESS app matchers require PublicAgent alongside client; remove
+this activation marker when removing the last client so revocation cannot create public access.
+Client-only ESS input and special clients such as PublicClient are unsupported. Conjunctions of
+distinct non-public selectors must be refused, never treated as empty principal intersections. These
+refusals apply to reads and all three mutation operations.
 
 ESS client matching carries a policy-level login requirement. The shared policy projection
 must refuse any public result from a policy containing client matchers, including mixed
@@ -385,29 +426,39 @@ unused or an existing root bound to the selected resource (or the implicit canon
 root). Otherwise allocate a fresh root. Preserve ACR-self/foreign bindings and identities
 used as controls, policies or matchers, including references with no outgoing statements.
 
-Combine each ACP principal's resource modes across documents before role projection, and
-emit its effective role for every contributing source. Keep partial source provenance visible.
-Inherited rows validate sources only; an explicit selection for the same principal always
-takes precedence regardless of input order. Preserve existing modes for unchanged role
-selections (including chatroom Write and partial ACP contributions completed by inheritance),
-even when another principal changes. Never reconstruct an unchanged selection solely by
-inverting the many-to-one role mapping.
+Combine each ACP principal's resource modes across documents before role projection, and emit its
+effective role for every contributing source. Keep partial source provenance visible. Inherited rows
+validate sources only; an explicit selection for the same principal always takes precedence
+regardless of input order. Preserve existing modes for unchanged role selections (including chatroom
+Write and partial ACP contributions completed by inheritance), even when another principal changes.
+Never reconstruct an unchanged selection solely by inverting the many-to-one role mapping.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
-For `./roles`, `kind: "folder"` with a trailing-slash URL edits resource and member scope
-together: WAC uses accessTo + default on the same authorization; ACP uses accessControl +
-memberAccessControl with the same policy. All three mutations use both scopes;
-revocation removes both. Non-folder operations preserve their resource-only contract.
-Before reads and every mutation, refuse own-folder permissions whose per-principal modes
-differ between resource and member scope with typed `partial-scope` (mutations report it
-in `failed`, without writes). This includes members-only rules and no-op selections.
-Track each policy placement's management provenance: exempt only ESS own-ACR `access`
-and own-ACR `accessControl` management. Member `memberAccess` and own-ACR
+For `./roles`, `kind: "folder"` with a trailing-slash URL edits resource and member scope together:
+WAC uses accessTo + default on the same authorization; ACP uses accessControl + memberAccessControl
+with the same policy. All three mutations use both scopes; revocation removes both. Non-folder
+operations preserve their resource-only contract. Before reads and every mutation, refuse own-folder
+permissions whose per-principal modes differ between resource and member scope with typed
+`partial-scope` (mutations report it in `failed`, without writes). This includes members-only rules
+and no-op selections. Track each policy placement's management provenance: exempt only ESS own-ACR
+`access` and own-ACR `accessControl` management. Member `memberAccess` and own-ACR
 `memberAccessControl` management must still cause `partial-scope`, including policies
-shared with own-ACR management. Never rewrite descendant access
-documents. Test shared principals, foreign targets, metadata, both scopes, owner lockout
-and ETag races; preserve 100% coverage.
+shared with own-ACR management. Never rewrite descendant access documents. Test shared principals,
+foreign targets, metadata, both scopes, owner lockout and ETag races; preserve 100% coverage.
+
+`readScopedGrants(url, options)` and `setScopedGrants(url, { folder, contents }, options)` are the
+scope-aware folder editor (sst-uo4.4): folders only (`kind: "folder"`, URL ending `/`), CSS dialect
+only, no comments container. Reads show both scopes instead of refusing `partial-scope`; the token is
+the same opaque version as `readGrants`. Writes need the folder's own document (an inherit-only
+folder is `unsupported`), the caller's Control on both scopes (or inherited ACP Control), valid
+ETags, and pass `expected` from `readScopedGrants` for a conflict check. Equal per-principal modes
+share one rule (WAC `accessTo`+`default`, ACP `accessControl`+`memberAccessControl`); different modes
+get a resource-only and a members-only rule (`replaceWac(..., memberModes)`,
+`appendAcp(..., "only")`). Generated RDF is re-read per scope before the PUT; ACP removals run
+`pruneAcp`. Unrelated principals, unprojectable rules and inherited rows keep the same rules as
+`setGrants`. Malformed selections (metadata, duplicates, Commenter) throw before any request. A
+split folder stays `partial-scope` for every other role operation, moves and request approvals.
 
 `movePreservingAccess(storage, from, destinationContainer, options)` extends the role mutation
 options with `name?`, `acceptReset?`, and `signal?`. Native moves bypass access. Emulated Solid
@@ -450,14 +501,13 @@ lockout, aborts and both WAC/ACP transports covered at 100%. README documents no
 and final-check races; never promise transactional visibility.
 
 `./roles` exports `verifyPrivateDemoAccess(session, target, owner)`, the shared fail-closed
-check for the isolated demo backend, and `ensurePrivateContainerAccess(session, target,
-{ created, storage, acpDialect? })`. The target must be a container below the storage root.
-Provisioning (owner manager grants for resource and members, `setGrants` with `ownOnly`) runs
-only when `created` is true for a container the caller just made; never pass `created` for an
-adopted container, because `ownOnly` replaces every existing grant. A WAC seal keeps only the
-selected principals in every rule (public/authenticated Append included) and drops rules left
-without one, so the result verifies owner-only; conditional or conjoined rules are refused unchanged.
-Every call then returns
+check for the isolated demo backend, and `ensurePrivateContainerAccess(session, target, { created,
+storage, acpDialect? })`. The target must be a container below the storage root. Provisioning (owner
+manager grants for resource and members, `setGrants` with `ownOnly`) runs only when `created` is
+true for a container the caller just made; never pass `created` for an adopted container, because
+`ownOnly` replaces every existing grant. A WAC seal keeps only the selected principals in every rule
+(public/authenticated Append included) and drops rules left without one, so the result verifies
+owner-only; conditional or conjoined rules are refused unchanged. Every call then returns
 `checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies
 pass and any other grant, untyped rule or unknown model refuses. Existing members keep their
 own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).

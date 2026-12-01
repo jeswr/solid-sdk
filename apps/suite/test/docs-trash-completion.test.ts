@@ -92,6 +92,8 @@ async function fixture() {
   return { pod, http, client, session, confirmationReads };
 }
 
+// These two cases assert directly that no confirmation read happens (`confirmationReads`
+// stays empty). They once also carried a 2 s limit, which a loaded CI runner exceeded.
 it("Docs dialog trash completes its whole pair on DELETE 205 without waiting for confirmation reads under strict Web Locks", async () => {
   const { pod, client, session, http, confirmationReads } = await fixture();
   expect(await trashDocumentWithUndo(DOC, session, vi.fn())).toBe(true);
@@ -111,7 +113,7 @@ it("Docs dialog trash completes its whole pair on DELETE 205 without waiting for
     expect(await deletionLedger(http).get(entry.original)).toBeUndefined();
     expect(await deletionLedger(http).get(entry.url)).toBeUndefined();
   }
-}, 2_000);
+});
 
 it("Drive folder trash completes nested DELETE 205 responses without waiting for confirmation reads under strict Web Locks", async () => {
   const { pod, client, session, http, confirmationReads } = await fixture();
@@ -128,7 +130,7 @@ it("Drive folder trash completes nested DELETE 205 responses without waiting for
   expect(await (await client.read(`${entry.url}nested/file`)).text()).toBe("payload");
   expect(await deletionLedger(http).get(source)).toBeUndefined();
   expect(await deletionLedger(http).get(entry.url)).toBeUndefined();
-}, 2_000);
+});
 
 it.each([
   true,

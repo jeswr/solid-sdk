@@ -10,6 +10,7 @@ export default defineConfig({
     env: { NODE_ENV: "development" },
     include: [
       "integration/registration.test.ts",
+      "integration/share-revoke.test.ts",
       "integration/owner-only.test.ts",
       "integration/owner-only-acp.test.ts",
     ],

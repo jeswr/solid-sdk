@@ -1,16 +1,60 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { type StorageClient, StorageError, type StorageErrorCode } from "@jeswr/storage-client";
 import { canonicalize, LEGACY_NAMESPACES } from "@jeswr/suite-vocab";
-import type { RegistrationOptions, TypeLocation } from "./types.js";
+import type {
+  FindOptions,
+  FoundRegistration,
+  RegistrationOptions,
+  TypeLocation,
+  TypeSource,
+} from "./types.js";
+
+const ALL_SOURCES: readonly TypeSource[] = ["private", "public", "lws-search"];
+
+/** Validate `options` and `sources` before any I/O; anything unexpected fails closed. */
+export function selectSources(options?: FindOptions): Set<TypeSource> {
+  if (options === undefined) return new Set(ALL_SOURCES);
+  if (
+    options === null ||
+    typeof options !== "object" ||
+    (Object.getPrototypeOf(options) !== Object.prototype &&
+      Object.getPrototypeOf(options) !== null) ||
+    Reflect.ownKeys(options).some((key) => key !== "sources")
+  ) {
+    throw new TypeError("Invalid type index options");
+  }
+  const requested = options.sources;
+  if (requested === undefined) return new Set(ALL_SOURCES);
+  // Array.from turns holes into undefined, so sparse arrays are rejected too.
+  if (!Array.isArray(requested) || Array.from(requested).some((v) => !ALL_SOURCES.includes(v))) {
+    throw new TypeError("Invalid type index sources");
+  }
+  return new Set(requested);
+}
+
+/** Locations de-duplicated across sources, first occurrence wins (legacy `find` shape). */
+export function locations(found: FoundRegistration[]): string[] {
+  return [...new Set(found.map((entry) => entry.location))];
+}
+
+// Regex literals are hoisted to named module-level constants: an inline literal after `(`, `!` or
+// `||` can be misread as division by bundler import-analysis lexers (see regex-literals.test.ts).
+// None carries the `g` or `y` flag, so `.test()` keeps no `lastIndex` state between calls.
+/** Absolute IRI: scheme, colon, then no whitespace, control characters or IRI-forbidden characters. */
+export const CLASS_IRI_PATTERN = /^[a-z][a-z0-9+.-]*:[^\s\p{Cc}<>"{}|^`\\]+$/iu;
+const HTTP_PROTOCOL_PATTERN = /^https?:$/;
+const HTTP_SCHEME_PREFIX_PATTERN = /^https?:\/\//i;
+const UNSAFE_URL_CHARS_PATTERN = /[\s\p{Cc}\\]/u;
 
 export function error(code: StorageErrorCode, url: string, method = "GET"): StorageError {
   return new StorageError(code, { url, method, feature: "typeIndex" });
 }
 
 export function classIri(value: string): string {
-  if (!/^[a-z][a-z0-9+.-]*:[^\s\p{Cc}<>"{}|^`\\]+$/iu.test(value)) {
+  if (!CLASS_IRI_PATTERN.test(value)) {
     throw new TypeError("Expected an absolute class IRI");
   }
   return canonicalize(value);
@@ -33,11 +77,11 @@ export function scoped(storage: StorageClient, value: string): string | undefine
   try {
     const url = new URL(value);
     if (
-      !/^https?:$/.test(url.protocol) ||
+      !HTTP_PROTOCOL_PATTERN.test(url.protocol) ||
       url.username ||
       url.password ||
-      !/^https?:\/\//i.test(value) ||
-      /[\s\p{Cc}\\]/u.test(value) ||
+      !HTTP_SCHEME_PREFIX_PATTERN.test(value) ||
+      UNSAFE_URL_CHARS_PATTERN.test(value) ||
       !storage.isWithinStorage(value)
     )
       return undefined;
