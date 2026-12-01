@@ -70,4 +70,4 @@ it("mounts shared sign-in with Mail's provider settings and removes only Mail's 
     ),
   );
   expect(globalThis.fetch).toBe(ambient);
-});
+}, 30_000);

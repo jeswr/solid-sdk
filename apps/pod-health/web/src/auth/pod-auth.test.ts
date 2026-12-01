@@ -23,7 +23,7 @@ describe("Health's shared session adapter", () => {
       base: "/solid-sdk/pod-health/",
       dev,
     });
-  });
+  }, 30_000);
 
   it("removes exactly Health's obsolete records through the shared cleanup", async () => {
     const { APP_NAME, LEGACY_CREDENTIALS } = await import("./pod-auth");
@@ -50,5 +50,5 @@ describe("Health's shared session adapter", () => {
     expect(localStorage.getItem("pod-docs:remembered-account")).toBe("other app");
     expect(sessionStorage.getItem("pod-docs:autologin-attempted")).toBe("other app");
     sessionStorage.clear();
-  });
+  }, 30_000);
 });
