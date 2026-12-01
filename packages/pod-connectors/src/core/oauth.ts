@@ -146,6 +146,17 @@ function checkEndpoint(endpoint: string): void {
     throw new Error();
 }
 
+/**
+ * HTTP Basic credentials as UTF-8 (RFC 7617). `btoa` alone throws on any character above
+ * U+00FF, which failed every exchange for such a client secret.
+ */
+function basicCredentials(clientId: string, clientSecret: string): string {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(`${clientId}:${clientSecret}`))
+    binary += String.fromCharCode(byte);
+  return `Basic ${btoa(binary)}`;
+}
+
 /** Client authentication shared by token and revocation requests. */
 function clientRequest(
   cfg: OAuthAppConfig,
@@ -159,14 +170,14 @@ function clientRequest(
   });
   if (cfg.tokenExchange === "public" && cfg.clientSecret) {
     if (cfg.tokenRequest === "basic-form" || cfg.tokenRequest === "basic-json") {
-      headers.set("authorization", `Basic ${btoa(`${clientId}:${cfg.clientSecret}`)}`);
+      headers.set("authorization", basicCredentials(clientId, cfg.clientSecret));
       if (cfg.tokenRequest === "basic-json") {
         body.delete("client_id");
         headers.set("content-type", "application/json");
         return { headers, body: JSON.stringify(Object.fromEntries(body)) };
       }
     } else body.set("client_secret", cfg.clientSecret);
-  } else if (cfg.basicAuthForToken) headers.set("authorization", `Basic ${btoa(`${clientId}:`)}`);
+  } else if (cfg.basicAuthForToken) headers.set("authorization", basicCredentials(clientId, ""));
   return { headers, body: body.toString() };
 }
 
@@ -419,7 +430,8 @@ async function refreshWithinLock(
   fetchImpl: typeof fetch,
   options?: OAuthVaultOptions,
 ): Promise<TokenSet | undefined> {
-  const key = { connectorId: adapterId, account: options?.account ?? "default" };
+  // No fallback account label: a vault without one fails closed in readSaved below.
+  const key = { connectorId: adapterId, account: options?.account as string };
   const saved = await readSaved(adapterId, options);
   if (saved?.expiresAt !== undefined && saved.expiresAt <= Date.now()) {
     await options?.vault?.delete(key);
@@ -470,8 +482,13 @@ export async function getOAuthToken(
   if (
     options.token &&
     (options.token.expiresAt === undefined || options.token.expiresAt > Date.now())
-  )
+  ) {
+    // A session whose refresh credential another session deleted is disconnected, even while
+    // its access token is still live.
+    if (options.vault && options.token.refreshToken && !(await readSaved(adapterId, options)))
+      throw new IntegrationAuthError(adapterId, "reauthorise", "Reconnect this source account.");
     return options.token;
+  }
   return withVaultLock(adapterId, options, async () => {
     const token = await refreshWithinLock(
       adapterId,
@@ -484,7 +501,14 @@ export async function getOAuthToken(
   });
 }
 
-/** A per-account session: bounded retries, single-flight refresh, durable disconnect. */
+/** How long a session trusts its last look at the vault before checking for a disconnect. */
+export const VAULT_PRESENCE_INTERVAL_MS = 60_000;
+
+/**
+ * A per-account session: bounded retries, single-flight refresh, durable disconnect. With a
+ * vault, a session holding a refresh credential stops within
+ * {@link VAULT_PRESENCE_INTERVAL_MS} of another session deleting the stored record.
+ */
 export function createOAuthSourceAuth(
   adapter: IntegrationAdapter,
   cfg: OAuthAppConfig,
@@ -494,7 +518,30 @@ export function createOAuthSourceAuth(
   let token = options.token;
   let refreshing: Promise<TokenSet | undefined> | undefined;
   let disconnected = false;
+  let confirmedAt = Number.NEGATIVE_INFINITY;
   const id = adapter.metadata.id;
+  const confirmConnected = async () => {
+    if (
+      !options.vault ||
+      !token?.refreshToken ||
+      Date.now() - confirmedAt < VAULT_PRESENCE_INTERVAL_MS
+    )
+      return;
+    const previous = confirmedAt;
+    confirmedAt = Date.now();
+    let saved: VaultRecord | undefined;
+    try {
+      saved = await readSaved(id, options);
+    } catch (error) {
+      // An unreadable record is not a confirmation; the next request checks again.
+      confirmedAt = previous;
+      throw error;
+    }
+    if (!saved) {
+      token = undefined;
+      disconnected = true;
+    }
+  };
   const safeSource: typeof fetch = async (input, init) => {
     try {
       return await sourceFetch(input, init);
@@ -509,6 +556,8 @@ export function createOAuthSourceAuth(
     })
       .then((next) => {
         if (!disconnected) token = next;
+        // The refresh read the stored record under the account lock.
+        confirmedAt = Date.now();
         return next;
       })
       .catch((error: unknown) => {
@@ -542,6 +591,7 @@ export function createOAuthSourceAuth(
       if (disconnected) check();
       if (!token || (token.expiresAt !== undefined && token.expiresAt <= Date.now()))
         await refresh(false);
+      else await confirmConnected();
       check();
       checkRequest();
       const used = token;

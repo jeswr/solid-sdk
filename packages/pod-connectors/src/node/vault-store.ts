@@ -35,14 +35,25 @@ function leftover(name: string): boolean {
 function sameFile(a: import("node:fs").Stats, b: import("node:fs").Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino;
 }
-function safeFile(stat: import("node:fs").Stats): boolean {
+function safeFile(stat: import("node:fs").Stats, links = 1): boolean {
   return (
     stat.isFile() &&
-    stat.nlink === 1 &&
+    stat.nlink === links &&
     (stat.mode & 0o077) === 0 &&
     stat.size <= MAX_FILE_BYTES &&
     stat.uid === getuid?.()
   );
+}
+/**
+ * A lock with exactly one extra link: a waiter that claimed a live lock by mistake is putting it
+ * back (`link()` then `unlink()` of the claimed name). It is busy for a moment, not unsafe.
+ */
+function restoring(stat: import("node:fs").Stats): boolean {
+  return safeFile(stat, 2);
+}
+const STALE_LOCK_MS = 60000;
+function staleLock(stat: import("node:fs").Stats): boolean {
+  return Date.now() - stat.mtimeMs > STALE_LOCK_MS;
 }
 function safeAncestor(stat: import("node:fs").Stats): boolean {
   return (
@@ -162,7 +173,12 @@ export class FileVaultStore implements VaultStore {
           continue;
         }
         try {
-          const stat = await created.stat();
+          let stat = await created.stat();
+          // Wait out a restore by a waiter that claimed this new lock by mistake.
+          for (let waited = 0; restoring(stat) && waited < 10; waited++) {
+            await delay(25);
+            stat = await created.stat();
+          }
           if (!safeFile(stat)) {
             // Remove the name only while it still refers to the file this handle created.
             const current = await lstat(path);
@@ -204,8 +220,10 @@ export class FileVaultStore implements VaultStore {
   }
   /**
    * Take over a lock whose owner stopped renewing it. Returns true to retry acquisition now.
-   * The atomic rename claims exactly one file; it is deleted only if it is the file judged stale.
-   * Any other file is a live owner's lock and is restored without clobbering the lock path.
+   * The atomic rename claims exactly one file. Staleness is judged again on that claimed file:
+   * the lock seen before the rename may have been replaced, and a new lock can reuse its inode
+   * number. A claimed file that is not stale is a live owner's lock and is restored without
+   * clobbering the lock path.
    */
   private async breakStaleLock(path: string): Promise<boolean> {
     let stat: import("node:fs").Stats;
@@ -215,8 +233,9 @@ export class FileVaultStore implements VaultStore {
       if (missing(error)) return true;
       throw error;
     }
+    if (restoring(stat)) return false;
     if (stat.isSymbolicLink() || !safeFile(stat)) throw new ConnectorVaultError();
-    if (Date.now() - stat.mtimeMs <= 60000) return false;
+    if (!staleLock(stat)) return false;
     const claimed = `${path}.${globalThis.crypto.randomUUID()}.stale`;
     try {
       await rename(path, claimed);
@@ -231,11 +250,11 @@ export class FileVaultStore implements VaultStore {
       if (missing(error)) return true;
       throw error;
     }
-    if (sameFile(moved, stat)) {
+    if (safeFile(moved) && staleLock(moved)) {
       await removeTemporary(claimed);
       return true;
     }
-    // Another waiter replaced the lock first. link() never overwrites, so a lock created at the
+    // The claimed file is a live lock. link() never overwrites, so a lock created at the
     // path meanwhile is kept; the claimed file then ages out and its owner's release mismatches.
     try {
       await link(claimed, path);

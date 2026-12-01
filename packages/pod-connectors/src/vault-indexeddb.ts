@@ -71,13 +71,42 @@ async function wrappingKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): P
   }
 }
 
+/**
+ * The database of one Pod owner. The owner's WebID is part of the name, so two owners signed in
+ * to the same browser profile never open the same vault. The WebID is used verbatim: two
+ * spellings of one WebID are two vaults.
+ */
+function ownerDatabaseName(owner: unknown): string {
+  if (
+    typeof owner !== "string" ||
+    owner.length > 2048 ||
+    // No whitespace, control characters or lone surrogates.
+    Array.from(owner).some((char) => {
+      const code = char.charCodeAt(0);
+      return (
+        code <= 0x20 ||
+        (code >= 0x7f && code <= 0x9f) ||
+        (code >= 0xd800 && code <= 0xdfff && char.length === 1)
+      );
+    }) ||
+    !URL.canParse(owner)
+  )
+    throw new ConnectorVaultError();
+  const url = new URL(owner);
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password)
+    throw new ConnectorVaultError();
+  return JSON.stringify(["pod-connectors-vault", 1, owner]);
+}
+
 /** Ciphertexts and a structured-cloned, non-extractable CryptoKey share one database.
- * Use a distinct database name for each host/owner. Without a passphrase, anyone with a copy
+ * Each store belongs to one Pod owner: the constructor requires the signed-in owner's WebID and
+ * fails closed without one. Without a passphrase, anyone with a copy
  * of the browser profile, or script on the same origin, can use the key to decrypt records;
  * non-extractable only prevents exporting the raw key bytes.
  */
 export class IndexedDbVaultStore implements VaultStore {
   private database: Promise<IDBDatabase> | undefined;
+  private readonly name: string;
   async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     vaultKey(id);
     const name = JSON.stringify(["pod-connectors-vault", this.name, id]);
@@ -89,12 +118,15 @@ export class IndexedDbVaultStore implements VaultStore {
     }
     return mutex.withLock(name, fn);
   }
+  /**
+   * @param owner The Pod owner's WebID (an absolute http(s) IRI without credentials). There is
+   *   no default: a missing or malformed owner throws the generic vault error.
+   */
   constructor(
-    private readonly name = "pod-connectors-vault",
+    owner: string,
     private readonly factory: IDBFactory = globalThis.indexedDB,
   ) {
-    if (typeof name !== "string" || !name.length || name.length > 256)
-      throw new ConnectorVaultError();
+    this.name = ownerDatabaseName(owner);
   }
 
   private async db(): Promise<IDBDatabase> {

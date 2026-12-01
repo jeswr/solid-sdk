@@ -399,6 +399,89 @@ describe("private file vault store", () => {
       await judgedHandle.close();
     }
   });
+  it("restores a claimed lock that is live even when it is the inode judged stale", async () => {
+    // Bead sst-1t0u B-6: a new lock can reuse the stale lock's inode number, and a stalled
+    // owner can renew its lock. Staleness is judged on the file the rename claimed.
+    const { directory, store } = await fixture();
+    const lock = join(directory, `${name}.lock`);
+    await fs.writeFile(lock, "", { mode: 0o600 });
+    const old = new Date(Date.now() - 61000);
+    await fs.utimes(lock, old, old);
+    const judged = await fs.lstat(lock);
+    let renewed = false;
+    const originalRename = fs.rename;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(to).endsWith(".stale") && !renewed) {
+        renewed = true;
+        const now = new Date();
+        await fs.utimes(lock, now, now);
+      }
+      return originalRename(from, to);
+    });
+    const originalLink = fs.link;
+    const linked = vi.spyOn(fs, "link").mockImplementation((...args) => originalLink(...args));
+    let entered = false;
+    const waiter = store.withLock(id, async () => {
+      entered = true;
+      return "waiter";
+    });
+    await vi.waitFor(async () => {
+      expect(linked).toHaveBeenCalledTimes(1);
+      expect(await fs.readdir(directory)).toEqual([`${name}.lock`]);
+    });
+    const restored = await fs.lstat(lock);
+    expect([restored.dev, restored.ino, restored.nlink]).toEqual([judged.dev, judged.ino, 1]);
+    expect(entered).toBe(false);
+    // The live owner releases; only then does the waiter enter.
+    await fs.unlink(lock);
+    expect(await waiter).toBe("waiter");
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+  it("waits while another waiter restores a claimed lock instead of failing", async () => {
+    // Bead sst-1t0u B-6: between link() and unlink() of the claimed name the lock has two links.
+    const { directory, store } = await fixture();
+    const lock = join(directory, `${name}.lock`);
+    await fs.writeFile(lock, "", { mode: 0o600 });
+    const claimed = `${lock}.${crypto.randomUUID()}.stale`;
+    await fs.link(lock, claimed);
+    const old = new Date(Date.now() - 61000);
+    await fs.utimes(lock, old, old);
+    const originalLstat = fs.lstat;
+    let looks = 0;
+    vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+      const stat = await originalLstat(...args);
+      // The other waiter finishes its restore after this waiter has seen both links twice.
+      if (String(args[0]) === lock && stat.nlink === 2 && ++looks === 2) await fs.unlink(claimed);
+      return stat;
+    });
+    const renamed = vi.spyOn(fs, "rename");
+    expect(await store.withLock(id, async () => "waiter")).toBe("waiter");
+    expect(looks).toBe(2);
+    // The lock was claimed only once it was back to a single link (and still stale).
+    expect(renamed).toHaveBeenCalledTimes(1);
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+  it("accepts its own new lock once a mistaken claim of it has been restored", async () => {
+    const { directory, store } = await fixture();
+    const lock = join(directory, `${name}.lock`);
+    const originalOpen = fs.open;
+    let stats = 0;
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await originalOpen(...args);
+      if (String(args[0]) !== lock) return handle;
+      const stat = handle.stat.bind(handle);
+      vi.spyOn(handle, "stat").mockImplementation(async () => {
+        const result = await stat();
+        // The first two looks land inside another waiter's link()/unlink() restore.
+        if (++stats <= 2) result.nlink = 2;
+        return result;
+      });
+      return handle;
+    });
+    expect(await store.withLock(id, async () => (await fs.lstat(lock)).nlink)).toBe(1);
+    expect(stats).toBeGreaterThanOrEqual(3);
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
   it("keeps the callback outcome when releasing the lock fails", async () => {
     const { directory, store } = await fixture();
     const lock = join(directory, `${name}.lock`);

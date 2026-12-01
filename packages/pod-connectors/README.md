@@ -1919,7 +1919,14 @@ reads data; the API defines it as a POST. Every forwarded request has its
 cannot be turned into another method at Google.
 Web clients refresh through their configured token proxy; Desktop clients use the
 Google token endpoint and their locally supplied client secret when needed. A refresh keeps
-the token's granted scopes current. A 401 that survives the refresh, or a 403 without a rate
+the token's granted scopes current. A refused refresh is classified by what can repair it:
+`invalid_grant` (400), or a 403 without a rate or quota reason, raises `IntegrationAuthError`
+with `reason: 'reauthorise'`; a 401, or a 400 naming `invalid_client`, `unauthorized_client`,
+`unsupported_grant_type`, `invalid_request` or `invalid_scope`, raises it with
+`reason: 'not-configured'`, because a new user grant cannot fix the OAuth client or the token
+proxy; any other 400 is an `IntegrationSyncError`. A request cancelled while a shared refresh
+is in flight is released at once; the refresh itself still completes, so a rotated credential is
+kept and delivered to `onToken`. A 401 that survives the refresh, or a 403 without a rate
 or quota reason, fails the run with `IntegrationAuthError` and re-authorisation guidance. A
 403 naming `rateLimitExceeded`, `userRateLimitExceeded`, `quotaExceeded`, `dailyLimitExceeded`,
 `RATE_LIMIT_EXCEEDED` or `RESOURCE_EXHAUSTED` is handled like a 429. It is retried, and once
@@ -2500,13 +2507,21 @@ A browser host imports only the browser-safe entry:
 ```ts
 import { ConnectorTokenVault, IndexedDbVaultStore } from '@jeswr/pod-connectors/vault';
 
-// An owner-specific DB holds ciphertexts and its non-extractable CryptoKey.
-const store = new IndexedDbVaultStore('connector-vault-owner-label');
+// One database per Pod owner holds ciphertexts and its non-extractable CryptoKey. The signed-in
+// owner's WebID is required: there is no default database.
+const store = new IndexedDbVaultStore(ownerWebId);
 const browserVault = new ConnectorTokenVault(await store.getOrCreateKey(), store);
 // Or keep only a passphrase-wrapped key at rest (prompt the user; never store the passphrase).
-const protectedStore = new IndexedDbVaultStore('connector-vault-protected-owner-label');
-const protectedKey = await protectedStore.getOrCreateKey({ passphrase: userPassphrase });
+const protectedKey = await store.getOrCreateKey({ passphrase: userPassphrase });
 ```
+
+**Owner scope.** `IndexedDbVaultStore` takes the Pod owner's WebID (an absolute `http(s)` IRI
+without credentials, at most 2048 characters) and derives the database name from it, so two
+owners on one browser profile never read each other's refresh credentials. A missing or malformed
+owner throws `ConnectorVaultError`. The WebID is compared verbatim; build the store from the
+WebID of the current Solid session and rebuild it when the session changes. A database uses one
+key mode (plain or passphrase) for its lifetime. `FileVaultStore` and `MemoryVaultStore` are not
+owner-scoped: a Node host that serves several Pod owners gives each its own vault directory.
 
 **IndexedDB key boundary.** Without a passphrase the non-extractable key is stored in the same
 database as the ciphertexts. Anyone with a copy of the browser profile, and any script running on
@@ -2568,10 +2583,16 @@ and before list/put budget checks; temp files never consume the name budget. Enu
 has a separate 10,000-entry work cap. Refreshes use per-record exclusive 0600 lock files;
 stale locks break after 60 seconds by mtime, active owners renew mtime, and release runs in
 `finally`. A waiter takes over a stale lock by renaming it to `<lock>.<uuid>.stale` and deletes
-that file only if its device and inode match the lock it judged stale. Otherwise the file is
+that file only if the renamed file is itself still stale by its mtime (the lock judged before the
+rename may have been replaced, and a new lock can reuse its inode number). Otherwise the file is
 another owner's live lock: it is restored with a non-clobbering `link` back to the lock name and
 the renamed name is removed; if a third lock already holds that name, the renamed file is left
 to age out (its owner's release then sees a mismatch). Either way the waiter retries.
+While a restore is in progress the lock briefly has two links; waiters and the lock's own
+post-create check treat that as busy and look again instead of failing. One window remains: a
+live lock is absent from its name between the mistaken rename and the restore, and a third
+process that creates the lock in that moment runs alongside its owner. Refresh recovers from
+the resulting duplicate exchange by rereading the record.
 Leftover `.stale` files age out like temp files. A newly created lock that fails its safety check is unlinked, after the same
 device/inode comparison, before failing. A failed release never replaces the callback's value
 or error; the unreleased lock goes stale. Contention waits at most 65 seconds before failing
@@ -2603,6 +2624,15 @@ validated and persisted, with a generic `AbortError`. A code exchange that retur
 token deletes any stored record for that `{ connectorId, account }`, so another provider account
 cannot silently reuse the previous login's credential. `createOAuthSourceAuth` restores lazily,
 refreshes expired tokens, shares concurrent refreshes and retries a GET once after 401.
+A disconnect made in another tab or process deletes the stored record. A session that holds a
+refresh credential therefore rereads the record at most every 60 seconds
+(`VAULT_PRESENCE_INTERVAL_MS`) and before its first request; once the record is gone it stops
+with `reauthorise`, even while its access token is still live. `getOAuthToken` makes the same
+check before returning a live token. A session without a refresh credential has no record and is
+not checked. Bearer tokens go only to the adapter's `apiOrigins` when it declares them (Spotify,
+Google Health), otherwise to the origins of its recorded fixtures; this holds for the
+vault-backed session the CLI uses with `--vault` as well. HTTP Basic client credentials are
+sent as UTF-8.
 `disconnect()` waits for pending refresh before deleting so it cannot repopulate the vault.
 When the OAuth config has a `revocationEndpoint` (RFC 7009), disconnect first POSTs the stored
 and session refresh tokens there (`token_type_hint=refresh_token`, same client authentication

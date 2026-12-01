@@ -580,7 +580,8 @@ export async function runCli(args: readonly string[], options: CliOptions = {}):
           let failure = classifyVeSyncFailure(error);
           if (next)
             try {
-              await stateStore.write(previous ? { ...previous, lastOutcome: "error" } : next);
+              // VeSync is private: the checkpoint takes the same destination gate as any other.
+              await writeState(previous ? { ...previous, lastOutcome: "error" } : next);
             } catch (stateError) {
               if (failure.retry) failure = classifyVeSyncFailure(stateError);
             }
