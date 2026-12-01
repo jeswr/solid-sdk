@@ -20,6 +20,8 @@ function typeIndex(sources = new Map<string, string[]>()): TypeIndex {
   return {
     find: vi.fn(async (type: string) => sources.get(type) ?? []),
     findAll: vi.fn(async () => sources),
+    findRegistrations: vi.fn(async () => []),
+    findAllRegistrations: vi.fn(async () => new Map()),
     register: vi.fn(async () => undefined),
     unregister: vi.fn(async () => {}),
     listClasses: vi.fn(async () => []),
