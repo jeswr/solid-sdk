@@ -7488,7 +7488,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 598
+    "events": 597
   },
   {
     "file": "mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json",
@@ -7538,7 +7538,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 648
+    "events": 647
   },
   {
     "file": "mortgage-main--fault-was-the-principals--accountability-vendor-fault.json",
@@ -7588,7 +7588,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 605
+    "events": 604
   },
   {
     "file": "mortgage-main--accountability-reputation-post.json",
@@ -9942,5 +9942,392 @@
     },
     "configuration": "baseline",
     "events": 318
+  },
+  {
+    "file": "mortgage-envelope-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals",
+      "title": "North Bank refuses mortgage applications with invalid envelopes",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 27
+  },
+  {
+    "file": "mortgage-envelope-refusals--wrong-audience--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--wrong-audience",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--expired",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent sends a signed application whose validity window has already ended.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--not-yet-valid--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--not-yet-valid",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--lifetime-too-long--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--lifetime-too-long",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application valid for two days.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--malformed--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--malformed",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: The application’s JSON-LD bytes are truncated in transit.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 12
+  },
+  {
+    "file": "mortgage-envelope-refusals--too-many-items--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--too-many-items",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application with seventeen evidence items.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-fee-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "provider-receives.",
+        "14": "provider-settles.",
+        "15": "provider-receipt-statement.",
+        "16": "provider-receipt.",
+        "17": "provider-receipt-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 163
+  },
+  {
+    "file": "mortgage-fee-refusals--agreement-expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--agreement-expired",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "agreement-end-passes.",
+        "12": "pay."
+      }
+    },
+    "configuration": "baseline",
+    "events": 85
+  },
+  {
+    "file": "mortgage-fee-refusals--order-repeated--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--order-repeated",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "repeat-order."
+      }
+    },
+    "configuration": "baseline",
+    "events": 138
+  },
+  {
+    "file": "mortgage-fee-refusals--receipt-differs--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--receipt-differs",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "provider-receives.",
+        "14": "provider-settles.",
+        "15": "provider-receipt-statement.",
+        "16": "provider-receipt.",
+        "17": "provider-receipt-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 162
+  },
+  {
+    "file": "mortgage-authority-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-authority-refusals",
+      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 27
+  },
+  {
+    "file": "mortgage-authority-refusals--mandate-invalid--baseline.json",
+    "scenario": {
+      "id": "mortgage-authority-refusals--mandate-invalid",
+      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 3
+  },
+  {
+    "file": "mortgage-authority-refusals--representation-expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-authority-refusals--representation-expired",
+      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 23
+  },
+  {
+    "file": "mortgage-conversation-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals",
+      "title": "North Bank refuses messages that violate the conversation protocol",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-conversation-refusals--after-close--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--after-close",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "notice-after-close."
+      }
+    },
+    "configuration": "baseline",
+    "events": 50
+  },
+  {
+    "file": "mortgage-conversation-refusals--deliver-without-request--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--deliver-without-request",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 43
+  },
+  {
+    "file": "mortgage-conversation-refusals--operation-not-offered--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--operation-not-offered",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 51
+  },
+  {
+    "file": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--refuse-of-unsent-message",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends a refusal whose reference names a message North Bank never sent.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "conversation-unchanged."
+      }
+    },
+    "configuration": "baseline",
+    "events": 43
+  },
+  {
+    "file": "mortgage-terms-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-terms-refusals",
+      "title": "North Bank refuses acceptance of superseded mortgage terms",
+      "steps": {
+        "3": "apply.",
+        "5": "application-arrives.",
+        "10": "wallet-admission.",
+        "11": "consent.",
+        "12": "acceptance-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 88
+  },
+  {
+    "file": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json",
+    "scenario": {
+      "id": "mortgage-terms-refusals--accept-of-earlier-terms",
+      "title": "North Bank refuses acceptance of superseded mortgage terms: Sam’s agent signs and sends an acceptance referencing North Bank’s current counter-offer but naming the digest of Sam’s superseded opening terms.",
+      "steps": {
+        "3": "apply.",
+        "5": "application-arrives.",
+        "10": "wallet-admission.",
+        "11": "consent.",
+        "12": "acceptance-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 84
+  },
+  {
+    "file": "mortgage-unpinned-key--baseline.json",
+    "scenario": {
+      "id": "mortgage-unpinned-key",
+      "title": "North Bank refuses a signed mortgage application from an unpinned key",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 27
+  },
+  {
+    "file": "mortgage-unpinned-key--unknown-key--baseline.json",
+    "scenario": {
+      "id": "mortgage-unpinned-key--unknown-key",
+      "title": "North Bank refuses a signed mortgage application from an unpinned key: Sam’s agent signs and sends its application with its own key, which North Bank has not pinned.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-task-budget--baseline.json",
+    "scenario": {
+      "id": "mortgage-task-budget",
+      "title": "Sam’s agent stops at its mortgage task step limit",
+      "steps": {
+        "3": "Sam’s agent proposes a mortgage application.",
+        "4": "Sam’s agent proposes a second application in the same task."
+      }
+    },
+    "configuration": "baseline",
+    "events": 20
+  },
+  {
+    "file": "mortgage-task-budget--task-budget--baseline.json",
+    "scenario": {
+      "id": "mortgage-task-budget--task-budget",
+      "title": "Sam’s agent stops at its mortgage task step limit: Sam’s agent proposes a second mortgage application in the same task after using its one allowed step.",
+      "steps": {
+        "3": "Sam’s agent proposes a mortgage application.",
+        "4": "Sam’s agent proposes a second application in the same task."
+      }
+    },
+    "configuration": "baseline",
+    "events": 17
   }
 ]

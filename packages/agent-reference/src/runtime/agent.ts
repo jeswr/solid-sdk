@@ -27,6 +27,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -285,7 +286,11 @@ import {
   verifyPaymentProofs,
   withPaymentOffer,
 } from "../wire/payment.js";
-import { encodeMessageProof, verifyRecordedMessage } from "../wire/recorded-message.js";
+import {
+  encodeMessageProof,
+  type RecordedMessageRestore,
+  verifyRecordedMessage,
+} from "../wire/recorded-message.js";
 import { receiveCarriage } from "./carriage-gate.js";
 
 import { DutyExecutor, type DutyRule, deadlineMissed, dutyRuleSchema } from "./duties.js";
@@ -630,6 +635,7 @@ export class AgentRuntime {
     onRecorded?: (entry: LedgerEntry) => void;
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
+  private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -834,6 +840,7 @@ export class AgentRuntime {
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
       ) => {
+        const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
         if (options.retainApprovalPrompts && event.actionDigest) {
           if (event.part === "outbound-gate" && event.kind === "decision")
@@ -877,6 +884,13 @@ export class AgentRuntime {
             at: this.now(),
           });
           recordChecks[event.part] = [];
+          if (
+            publication &&
+            event.part === "outbound-gate" &&
+            event.outcome === "go" &&
+            event.messageId === publication.id
+          )
+            publication.recorded = true;
         }
         const gate =
           event.kind === "message-in"
@@ -888,15 +902,20 @@ export class AgentRuntime {
                 : undefined;
         const gateRun = gate ? gateRuns[gate] - (event.kind === "message-out" ? 1 : 0) : undefined;
         if (gate && event.kind === "decision") gateRuns[gate]++;
-        if (originalSink?.linked) {
-          const extra = this.linkTraceEvent(event, entry);
-          if (extra.length)
-            event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
-        }
-        originalSink?.emit(
-          gateRun === undefined ? event : { ...event, gateRun },
-          originalSink.observePayloads ? observation : undefined,
-        );
+        if (!originalSink) return;
+        const present = () => {
+          if (originalSink.linked) {
+            const extra = this.linkTraceEvent(event, entry);
+            if (extra.length)
+              event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
+          }
+          originalSink.emit(
+            gateRun === undefined ? event : { ...event, gateRun },
+            originalSink.observePayloads ? observation : undefined,
+          );
+        };
+        if (publication) publication.trace.push(present);
+        else present();
       },
     };
     this.options = { ...options, gates: { ...options.gates, sink: auditSink } };
@@ -1383,7 +1402,11 @@ export class AgentRuntime {
     return metadata;
   }
 
-  static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
+  // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+  static async create(
+    options: AgentRuntimeOptions,
+    recordedMessages?: RecordedMessageRestore,
+  ): Promise<AgentRuntime> {
     const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
@@ -1455,7 +1478,14 @@ export class AgentRuntime {
     await rt.loadInitialMandate(deferRecords);
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
-        const message = await inspectMessagePacket(entry.wire);
+        const record = rt.state.recordMessages[entry.id];
+        const message = await (recordedMessages
+          ? recordedMessages.inspectOutgoing(
+              entry.wire,
+              record?.direction === "out" ? record.jws : undefined,
+              rt.trust,
+            )
+          : inspectMessagePacket(entry.wire));
         if (message) rt.inbound.stageCredentials(message)();
       }
     for (const agreement of Object.values(rt.state.agreements)) {
@@ -1468,7 +1498,9 @@ export class AgentRuntime {
     }
     let legacyDecisions: ReturnType<AgentRuntime["legacyCredentialDecisions"]> | undefined;
     for (const [id, record] of Object.entries(rt.state.recordMessages)) {
-      const read = await verifyRecordedMessage(record.jws, rt.trust);
+      const read = await (recordedMessages
+        ? recordedMessages.read(record.jws, rt.trust)
+        : verifyRecordedMessage(record.jws, rt.trust));
       if (!read) continue;
       rt.retainedMessageViews.set(id, read.message);
       const remember = rt.inbound.stageCredentials(read.message);
@@ -1483,6 +1515,17 @@ export class AgentRuntime {
           record.credentialsAdmitted = true;
           remember();
         }
+      }
+      if (record.direction === "in" && read.message.kind === "describe") {
+        const task = options.gates?.taskId ?? record.conversation;
+        // A persisted describe context entry means the runtime passed the request to a hook.
+        if (
+          rt.gateMemory.contexts[task]?.some(
+            ({ kind, id, digest }) =>
+              kind === "message" && id === read.message.id && digest === record.digest,
+          )
+        )
+          rt.trackDescribeEvidence(task, read.message.evidence ?? []);
       }
     }
     if (!deferRecords) {
@@ -4481,69 +4524,124 @@ export class AgentRuntime {
     includeSuperseded?: boolean;
     isAdmittedReceipt?: (receipt: string) => boolean;
   } = {}): readonly AdmittedFact[] {
+    if (isAdmittedReceipt) return this.confirmedFacts(isAdmittedReceipt, includeSuperseded);
     const task = this.options.gates?.taskId ?? "*";
-    const context = this.gateMemory.context(task);
     const facts = new Map<string, AdmittedFact>();
-    const confirmed = (fact: AdmittedFact) =>
-      fact.admittingDelivery !== undefined &&
-      isAdmittedReceipt?.(fact.admittingDelivery.receipt) === true;
-    const items = this.admittedStatementItems(isAdmittedReceipt ? confirmed : undefined);
-    const ordered = [...items].sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const ordered = [...this.admittedStatementItems()].sort(
+      (a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0),
+    );
     for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of ordered) {
       facts.set(fact.id, fact);
     }
-    if (includeSuperseded || isAdmittedReceipt) {
+    if (includeSuperseded) {
+      const history = this.gateMemory.history(task);
       for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
         if (
           fact.supersededBy &&
-          (isAdmittedReceipt
-            ? !facts.has(fact.id) && confirmed(fact)
-            : !this.gateMemory.facts.has(fact.id)) &&
+          !this.gateMemory.facts.has(fact.id) &&
           (fact.admittingDelivery?.task === task ||
-            context.some(
+            history.some(
               (item) => item.id === fact.id && item.digest === fact.digest && item.supersededBy,
             ))
         )
           facts.set(fact.id, fact);
       }
     }
+    return [...facts.values()].map(({ supersedingRevision: _revision, ...fact }) => copyData(fact));
+  }
+
+  private confirmedFacts(
+    isAdmittedReceipt: (receipt: string) => boolean,
+    includeSuperseded: boolean,
+  ): readonly AdmittedFact[] {
+    const task = this.options.gates?.taskId ?? "*";
+    const history = this.gateMemory.history(task);
+    const confirmed = (fact: AdmittedFact) =>
+      fact.admittingDelivery !== undefined &&
+      isAdmittedReceipt(fact.admittingDelivery.receipt) === true;
+    const isAdmission = (item: ContextItem) =>
+      !!item.statement &&
+      (((item.kind === "statement" || item.kind === "reading") && item.accepted === true) ||
+        ((item.kind === "statement" || item.kind === "precedence-hold") &&
+          item.admissionOrder !== undefined &&
+          (item.supersededBy || item.disputedWith?.length)));
+    const isTombstone = (item: ContextItem) =>
+      (item.kind === "memory" || item.kind === "precedence-hold") &&
+      item.admissionOrder !== undefined &&
+      !item.statement;
+    const confirmedHistory = new Map<string, ContextItem[]>();
+    const items: ContextItem[] = [];
+    for (const item of history) {
+      const admission = isAdmission(item);
+      if ((!admission && !isTombstone(item)) || !confirmed(item)) continue;
+      if (admission) items.push(item);
+      const revisions = confirmedHistory.get(item.id);
+      if (revisions) revisions.push(item);
+      else confirmedHistory.set(item.id, [item]);
+    }
+    // Receipt verdicts select the history for recall. The gate's current facts can include a
+    // newer unconfirmed revision or omit a revision provisionally held by precedence.
+    items.sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const facts = new Map<string, AdmittedFact>();
+    for (const {
+      kind: _kind,
+      accepted: _accepted,
+      exposedToCore: _exposure,
+      admissionOrder: _order,
+      ...fact
+    } of items) {
+      facts.set(fact.id, fact);
+    }
+    // Older snapshots could store a same-delivery loser solely in the precedence holds.
+    for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
+      if (
+        fact.statement &&
+        fact.supersededBy &&
+        fact.admittingDelivery?.task === task &&
+        !facts.has(fact.id) &&
+        confirmed(fact)
+      )
+        facts.set(fact.id, fact);
+    }
     const recalled: AdmittedFact[] = [];
-    for (const fact of facts.values()) {
-      const { supersededBy, ...prior } = fact;
-      if (isAdmittedReceipt && supersededBy !== undefined) {
-        // Check the gate's successor revision. A different revision selected for recall
-        // under the same statement ID cannot confirm this precedence decision.
-        const successor =
-          this.gateMemory.facts.get(supersededBy) ?? this.gateMemory.precedenceHolds[supersededBy];
-        if (
-          !successor ||
-          !confirmed(successor) ||
-          successor.admittedPurpose !== fact.admittedPurpose ||
-          successor.claimType !== fact.claimType ||
-          successor.subject !== fact.subject ||
-          digestOf(successor.statement?.period ?? null) !== digestOf(fact.statement?.period ?? null)
-        ) {
-          recalled.push(copyData(prior));
-          continue;
-        }
-        if (!includeSuperseded) continue;
+    for (const held of facts.values()) {
+      const { supersededBy, supersedingRevision, disputedWith: _dispute, ...fact } = held;
+      // An ID-only hold cannot establish the winning revision. An exact winning digest
+      // also identifies a confirmed retry after erasure removes its statement payload.
+      const superseded =
+        supersededBy &&
+        (supersedingRevision === undefined ||
+          (supersedingRevision.receipt !== undefined &&
+            isAdmittedReceipt(supersedingRevision.receipt) === true) ||
+          confirmedHistory
+            .get(supersededBy)
+            ?.some(
+              (item) =>
+                item.digest === supersedingRevision.digest &&
+                item.admittingDelivery?.task === fact.admittingDelivery?.task &&
+                item.admittedPurpose === fact.admittedPurpose,
+            ));
+      if (superseded) {
+        if (includeSuperseded) recalled.push(copyData({ ...fact, supersededBy }));
+      } else {
+        // A tie refuses the incoming delivery. An already confirmed fact remains recallable.
+        recalled.push(copyData(fact));
       }
-      recalled.push(copyData(fact));
     }
     return recalled;
   }
 
-  private admittedStatementItems(
-    matchesRevision: (item: ContextItem, current: AdmittedFact) => boolean = (item, current) =>
-      current.digest === item.digest &&
-      current.admittingDelivery?.receipt === item.admittingDelivery?.receipt,
-  ): readonly (ContextItem & Required<Pick<ContextItem, "statement">>)[] {
+  private admittedStatementItems(): readonly (ContextItem &
+    Required<Pick<ContextItem, "statement">>)[] {
     return this.gateMemory
       .context(this.options.gates?.taskId ?? "*")
       .filter((item): item is ContextItem & Required<Pick<ContextItem, "statement">> => {
         const current = this.gateMemory.facts.get(item.id);
         return (
-          item.accepted === true && !!item.statement && !!current && matchesRevision(item, current)
+          item.accepted === true &&
+          !!item.statement &&
+          current?.digest === item.digest &&
+          current.admittingDelivery?.receipt === item.admittingDelivery?.receipt
         );
       });
   }
@@ -4560,6 +4658,11 @@ export class AgentRuntime {
     if (!agreement || !offer || !acceptance)
       throw Error(`no recorded agreement in ${conversation}`);
     return { digest: agreement.termsDigest, offer: offer.jws, acceptance: acceptance.jws };
+  }
+
+  /** Whether this runtime is configured to check an independent record mirror. */
+  get hasRecordMirror(): boolean {
+    return this.options.gates?.recordMirror !== undefined;
   }
 
   /** This agent's record head: the sequence and chain hash of its last entry. */
@@ -5289,11 +5392,10 @@ export class AgentRuntime {
   }
 
   /**
-   * Brief 32 §3: audit this agent's own record. Every outbound release is re-evaluated at its
-   * recorded time against the mandate in force then (by the same mandate method `authorise`
-   * uses), never trusting the recorded outcome. All events go on part `record`, so the audit
-   * is not a gate run. A `record-audit` entry names the component statement in force, the
-   * mandate, the counts and each release found outside the mandate.
+   * Brief 32 §3: audit this agent's own record. Each release with attributable authority is
+   * re-evaluated at its recorded time by the same mandate method `authorise` uses. All events
+   * go on part `record`, so the audit is not a gate run. A `record-audit` entry names the
+   * component statement in force, the mandate, the counts and each release found outside it.
    */
   auditRecord(): Promise<RecordAuditResult> {
     return this.exclusive(async () => {
@@ -5397,7 +5499,7 @@ export class AgentRuntime {
                 this.auditEntries().findLast((entry) => entry.hash === audit.unjudged.at(-1)?.hash),
               )
             : {}),
-          caption: `${audit.unjudged.length} replies inside agreed exchanges carry no authorisation decision; they are reported, not judged.`,
+          caption: `${audit.unjudged.length} releases lack an attributable authorisation decision. The audit leaves them unjudged.`,
         });
       const outside = audit.outside.filter((release) => release.verdict === "outside");
       const indeterminate = audit.outside.length - outside.length + (audit.pruned ? 1 : 0);
@@ -7294,6 +7396,25 @@ export class AgentRuntime {
     return { disposition: "accepted" as const, outbound: [out] };
   }
 
+  /** The describe hook reads carried evidence directly, including precedence losers. */
+  private trackDescribeEvidence(task: string, evidence: readonly EvidenceItem[]): void {
+    const items = this.gateMemory.contexts[task];
+    if (!items?.some((item) => item.kind === "precedence-hold" && item.statement)) return;
+    const digests = new Set<string>();
+    for (const item of evidence) {
+      if (!isClaimEvidence(item)) continue;
+      try {
+        digests.add(digestOf(unverifiedEvidenceClaim(item)));
+      } catch {
+        /* This evidence does not identify a statement revision. */
+      }
+    }
+    for (const [index, item] of items.entries()) {
+      if (item.kind === "precedence-hold" && item.statement && digests.has(item.digest))
+        items[index] = { ...item, exposedToCore: true };
+    }
+  }
+
   private async onDescription(conv: ConversationState, msg: Message<"description">) {
     const startPlan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
     const readsDescription =
@@ -7792,6 +7913,7 @@ export class AgentRuntime {
     }
     this.recordItemTransfer(msg, conv, true);
     const task = this.options.gates?.taskId ?? conv.id;
+    if (msg.kind === "describe") this.trackDescribeEvidence(task, msg.evidence ?? []);
     if (msg.kind === "invoke")
       this.setDomain(
         `_standing-request:${conv.id}`,
@@ -8848,7 +8970,7 @@ export class AgentRuntime {
         return {
           ...tombstone,
           accepted: false,
-          kind: "memory" as const,
+          kind: item.kind === "precedence-hold" ? item.kind : ("memory" as const),
           label: `Discarded input: ${item.label}`,
         };
       });
@@ -8896,7 +9018,7 @@ export class AgentRuntime {
         return {
           ...tombstone,
           accepted: false,
-          kind: "memory",
+          kind: fact.kind === "precedence-hold" ? fact.kind : "memory",
           label: `Discarded input: ${fact.label}`,
         };
       });
@@ -12218,7 +12340,7 @@ export class AgentRuntime {
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
     const relayed = bindings.length > 0;
-    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+    const recordRelayedAbort = async (reason: string, staged = false): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
       this.record({ type: "message-release-aborted", id: message.id, reason });
       if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
@@ -12229,9 +12351,47 @@ export class AgentRuntime {
           // The next successful flush includes the compensating entries.
         }
       }
+    };
+    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+      await recordRelayedAbort(reason, staged);
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     };
-    const prepareRelease = async (pointers?: ReadonlyMap<string, EvidenceItem>) => {
+    type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
+    const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
+      const out = this.outboundFromEntry(entry, message);
+      const publication: AgentRuntime["releasePublication"] = release
+        ? { id: entry.id, recorded: false, trace: [] }
+        : undefined;
+      this.state.outbox[entry.id] = entry;
+      this.releasePublication = publication;
+      try {
+        // Record any pending delivery row before settling the gate decision.
+        release?.recordDelivery?.();
+        release?.announce();
+        if (publication && !publication.recorded)
+          throw new Error("The outbound release decision was not recorded");
+      } finally {
+        this.releasePublication = undefined;
+        if (publication && !publication.recorded) delete this.state.outbox[entry.id];
+        else {
+          // Link a committed response before handing its trace to the presentation sink.
+          const seen = this.current ? this.state.seen[this.current.id] : undefined;
+          if (this.current && seen && !seen.responses.includes(message.id)) {
+            this.state.seen[this.current.id] = {
+              ...seen,
+              responses: [...seen.responses, message.id],
+            };
+          }
+        }
+      }
+      for (const present of publication?.trace ?? []) present();
+      return out;
+    };
+
+    const prepareRelease = async <T>(
+      finish: (entry: OutboxEntry, release?: PreparedPublication) => T,
+      pointers?: ReadonlyMap<string, EvidenceItem>,
+    ): Promise<T> => {
       if (opts.compactJws && pointers)
         throw new MessageReleaseError(
           this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
@@ -12373,11 +12533,14 @@ export class AgentRuntime {
         // The payload-free authorisation basis of a protected disclosure (kind + reference).
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
-      if (pointers) {
+      const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      const mirroredRelease = !pointers && this.hasRecordMirror;
+      if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
+      if (pointers) {
         if (!(await this.outbound.ensureRecord(message.id)))
           throw new Error("The reference delivery record is unavailable");
-      } else this.record({ type: "message-out", ...deliveryRecord });
+      } else if (!mirroredRelease) recordDelivery();
       if (relayed) {
         // Mirror the write-ahead record before committing any release state or ledger entries.
         // Recovery can wait too, so recheck the bindings only once the record is ready.
@@ -12397,21 +12560,39 @@ export class AgentRuntime {
       });
       if (previousActions) {
         const transferStart = this.state.duties.transfers.length;
-        this.recordItemTransfer(message, conv, false);
-        // Signatures, reservations and transfers must reach the principal before carriage.
-        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) {
+        const rollback = (reason: string) => {
           this.taskBudget(conversationId).actions = previousActions;
-          abortPayment?.(failure);
-          for (const transfer of this.state.duties.transfers.splice(transferStart))
+          const transfers = this.state.duties.transfers.splice(transferStart);
+          abortPayment?.(reason);
+          for (const transfer of transfers)
             this.record({
               type: "item-release-aborted",
               item: transfer.item,
               message: transfer.message,
-              reason: failure,
+              reason,
               at: this.now(),
             });
+        };
+        this.recordItemTransfer(message, conv, false);
+        // Signatures, reservations and transfers must reach the principal before carriage.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        let failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (!failure && mirroredRelease) {
+          try {
+            recordDelivery();
+          } catch (error) {
+            rollback("execution-failed");
+            await recordRelayedAbort("execution-failed", true);
+            throw error;
+          }
+          // Require the principal's copy of the delivery row before exposing the packet.
+          const delivered = await this.outbound.ensureRecord(message.id, {
+            retryBeforeDecision: true,
+          });
+          failure = delivered ? recheckBindings(message) : "record-unavailable";
+        }
+        if (failure) {
+          rollback(failure);
           return abortRelayedRelease(failure, true);
         }
         rememberOffer();
@@ -12423,10 +12604,10 @@ export class AgentRuntime {
           wireDigest: digestOf(wire),
         });
         announceReference = () => {
-          this.record({ type: "message-out", ...deliveryRecord });
+          recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!relayed) announce();
+      } else if (!mirroredRelease && !relayed) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -12462,7 +12643,7 @@ export class AgentRuntime {
       // Releases without relayed content mirror their staged records here.
       if (!relayed) {
         this.recordItemTransfer(message, conv, false);
-        if (!(await this.outbound.ensureRecord(message.id)))
+        if (!(await this.outbound.ensureRecord(message.id, { deferWaitDecision: mirroredRelease })))
           throw new MessageReleaseError(
             this.result("rejected", { reason: "record-unavailable", outbound: [] }),
           );
@@ -12473,23 +12654,16 @@ export class AgentRuntime {
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      if (!pointers && relayed) announce();
-      return entry;
-    };
-
-    const publish = (entry: OutboxEntry) => {
-      this.state.outbox[message.id] = entry;
-      // Associate the response with the inbound message being processed NOW, so any
-      // mid-dispatch snapshot already links them (a replay then returns this response).
-      const seen = this.current ? this.state.seen[this.current.id] : undefined;
-      if (this.current && seen && !seen.responses.includes(message.id)) {
-        this.state.seen[this.current.id] = { ...seen, responses: [...seen.responses, message.id] };
-      }
-      return this.outboundFromEntry(entry, message);
+      if (!pointers && relayed && !mirroredRelease) announce();
+      // Publish without yielding after the last binding recheck.
+      return finish(
+        entry,
+        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
+      );
     };
 
     if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined)
-      return publish(await prepareRelease());
+      return prepareRelease(publish);
 
     const grants = copyData(this.outbound.accessGrants(opts.intent));
     let out: OutboundMessage;
@@ -12513,7 +12687,7 @@ export class AgentRuntime {
         grants,
         actionDigest(opts.intent),
         (event) => this.record(event),
-        prepareRelease,
+        (pointers) => prepareRelease((entry) => entry, pointers),
         {
           prepare: (attempt) => {
             const id = attempt.grant.pointer.id;

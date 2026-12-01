@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
@@ -111,17 +112,9 @@ const isHold = (row: LedgerEntry["record"], digest: string) =>
   (row.type === "approval-requested" || row.type === "configuration-approval-requested") &&
   row.actionDigest === digest;
 
-/**
- * Whether the runtime was created with a record mirror (`gates.recordMirror`). With a mirror
- * the engine writes `message-out` before its final mirror check and outbox insert, so a
- * committed release row does not prove the message reached the outbox. The engine exposes
- * no accessor, so this reads its options; an unreadable shape counts as no mirror only when
- * the options object itself is absent (test doubles).
- */
+/** Whether the runtime was created with a record mirror (`gates.recordMirror`). */
 export function recordMirror(runtime: AgentRuntime): boolean {
-  const options = (runtime as unknown as { options?: { gates?: { recordMirror?: unknown } } })
-    .options;
-  return options?.gates?.recordMirror !== undefined;
+  return runtime.hasRecordMirror;
 }
 
 /**
@@ -265,16 +258,14 @@ export class Adapter {
       now?: () => Date;
     },
   ) {
+    if (recordMirror(options.runtime))
+      throw new Error("The gate adapter cannot use a runtime with a record mirror");
     this.statuses = join(options.stateDir, "proposals");
     this.admissions = join(options.stateDir, "admissions");
     this.presentedDir = join(options.stateDir, "presented");
     this.answersDir = join(options.stateDir, "answers");
     for (const dir of [this.statuses, this.admissions, this.presentedDir, this.answersDir])
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (recordMirror(options.runtime))
-      throw new Error(
-        "The adapter does not support a runtime with a record mirror: a release record can precede a refused outbox release there",
-      );
     options.runtime.recoverRecord();
     const pending = this.pendingDigests();
     for (const id of readdirSync(this.statuses)) {

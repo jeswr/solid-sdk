@@ -8,6 +8,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Claude Opus 5.5 (demo fixtures)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import { type Money, money } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
@@ -53,6 +54,7 @@ import {
   permit,
   productRecord,
   RdfOrderSuite,
+  RecordedMessageRestore,
   type SigningKey,
   signMandate,
   type TraceRecorder,
@@ -85,6 +87,7 @@ import {
   UnsignedLedgerError,
   verifyStoreKeys,
 } from "./persist.js";
+import type { ProductDetails, Shipping } from "./product-view.js";
 import { displayableReceipt, sameReceipt } from "./receipt-match.js";
 import type { PurchaseReceipt } from "./tools.js";
 
@@ -94,7 +97,7 @@ export interface Store {
   readonly established: "own-list" | "register" | "not-established";
   readonly lookupPath: readonly string[];
   readonly returns: string;
-  readonly delivery: string;
+  readonly shipping: Shipping;
 }
 
 export const STORES: readonly Store[] = [
@@ -104,7 +107,7 @@ export const STORES: readonly Store[] = [
     established: "own-list",
     lookupPath: ["Your list"],
     returns: "Free for 30 days",
-    delivery: "Free, arrives Thu Nov 19",
+    shipping: { fee: money(0, "USD"), days: 3 },
   },
   {
     id: "store:peak",
@@ -112,7 +115,7 @@ export const STORES: readonly Store[] = [
     established: "register",
     lookupPath: ["Your list: not found", "Retail root", "Registered merchants"],
     returns: "14 days, $4.95 return label",
-    delivery: "$3.99, arrives Mon Nov 23",
+    shipping: { fee: money("3.99", "USD"), days: 7 },
   },
   {
     id: "store:fleet",
@@ -120,7 +123,7 @@ export const STORES: readonly Store[] = [
     established: "not-established",
     lookupPath: ["Your list: not found", "Retail root: not found"],
     returns: "Store credit only",
-    delivery: "$5.00, arrives Wed Nov 25",
+    shipping: { fee: money("5.00", "USD"), days: 9 },
   },
 ];
 
@@ -241,9 +244,14 @@ export function productById(id: string): Product {
   return p;
 }
 
+export function productDetails(id: string): ProductDetails {
+  const { pageText: _page, ...product } = productById(id);
+  const { id: storeId, name: store, returns, shipping } = storeById(product.store);
+  return { ...product, store, storeId, returns, shipping };
+}
+
 export function feesFor(store: Store): Money {
-  const m = /\$(\d+\.\d{2})/.exec(store.delivery);
-  return m ? money(m[1] as string, "USD") : money(0, "USD");
+  return store.shipping.fee;
 }
 
 export const SAM = "urn:errand:sam";
@@ -902,6 +910,7 @@ export async function createWorld(
     return purpose ? [{ party: id, purpose, kid: actorKey.kid, expiresAt: validUntil }] : [];
   });
 
+  let recordedMessages = saved ? new RecordedMessageRestore() : undefined;
   const runtimes = new Map(
     await Promise.all(
       people.map(async ({ id, actor, ownerKey, actorKey, checkpoint, cursor }) => {
@@ -1104,6 +1113,7 @@ export async function createWorld(
             : {}),
         };
         const runtime = await cursor.createRuntime({
+          recordedMessages,
           identity: { actor, party: id },
           actorKeys: [actorKey],
           trust,
@@ -1146,7 +1156,10 @@ export async function createWorld(
           { runtime, sourceKey: ownerKey, actorKey, cursor, mandateJws, representationJws },
         ] as const;
       }),
-    ),
+    ).finally(() => {
+      recordedMessages?.close();
+      recordedMessages = undefined;
+    }),
   );
 
   function party(id: string) {

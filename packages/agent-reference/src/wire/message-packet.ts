@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 /** Complete document carriage. No compatibility envelope is emitted here. */
 
 import { canonicalJson } from "../core/canonical.js";
@@ -165,6 +166,8 @@ export async function verifyMessagePacket(
     resolve: (id: string) => PublicKeyRecord | undefined;
     unsigned?: boolean;
     limits?: PilotLimits;
+    /** Cache the packet's presentation for trace consumers holding the packet. */
+    remember?: boolean;
   },
 ): Promise<ReadResult & { readonly kid?: string }> {
   try {
@@ -177,7 +180,7 @@ export async function verifyMessagePacket(
       await admitAttachments(read.dataset, packet.jsonld, packet.attachments, read.root);
     await validateRoot(materializeAttachments(read.dataset), read.root);
     const node = requireMessageNode(read.root, read.dataset);
-    await rememberMessagePacket(packet, node);
+    if (options.remember !== false) await rememberMessagePacket(packet, node);
     const document = readJson(packet.jsonld);
     const kid = options.unsigned
       ? undefined

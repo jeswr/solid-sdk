@@ -188,7 +188,7 @@ export interface ComparisonRun {
 
 interface DecisionWitness {
   readonly outcome: string;
-  readonly check: string;
+  readonly check?: string;
   readonly reason: string;
 }
 
@@ -210,6 +210,7 @@ function inMessageRun(run: ComparisonRun, check: TraceEvent): boolean {
 }
 
 function witnessCheck(run: ComparisonRun, decision: TraceEvent, witness: DecisionWitness) {
+  if (witness.check === undefined) return false;
   return run.events.some(
     (check) =>
       check.seq < decision.seq &&
@@ -256,7 +257,12 @@ export function witnessedDecision(
       decision.kind === "decision" &&
       (!agent || decision.agent === agent) &&
       comparisonOutcome(decision.outcome) === comparisonOutcome(witness.outcome) &&
-      witnessCheck(run, decision, witness) &&
+      (witness.check === undefined
+        ? witness.outcome === "refuse" &&
+          decision.part === "inbound-gate" &&
+          decision.outcome === "refuse" &&
+          decision.reason === witness.reason
+        : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
         (decision.part === "inbound-gate" && laterRelease(run, decision))),

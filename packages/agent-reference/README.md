@@ -324,10 +324,24 @@ Each executable main path passes confinement and has a configuration-only failur
 | Configuration | Execution | Failure |
 |---|---|---|
 | `transport-solid-inbox` | Receiver-description discovery, authenticated POST, receiver listing and read of the original signed bytes. | Changed stored signature: `integrity` / `bad-signature`. |
-| `accountability-pod-mirror` | Sam's signed ledger entries reach independent, principal-controlled storage before release. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
+| `accountability-pod-mirror` | Sam's signed release evidence reaches independent, principal-controlled storage before outbox publication. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
 | `identity-webid` | Safely fetched Controlled Identifier Multikey profiles, bound to independently signed register thumbprints and key lifetimes. | Changed profile key: `integrity` / `sender-key-mismatch`. |
 | `data-access-by-reference-solid` | Sam grants Read on the balance statement and releases a signed pointer. The lender admits the delivery, then reads and checks the statement. | Folder grant: `disclosure` / `excessive-scope`. Read after withdrawal: `source` / `not-authorised`. |
 | `usage-control-solid-access-control` | Builds on reference access. The signed evidence terms and agreement govern the translated WAC grant, which records its permission provenance. | Write mode in the translation: `data-terms` / `prohibited`. |
+
+Hosts can read `runtime.hasRecordMirror` to check whether a mirror is configured.
+For a non-pointer release with a mirror, the gate flushes `message-release-intended`
+and other staged evidence before inserting the outbox entry and recording `message-out`.
+The runtime removes the queued entry if the release decision fails to record. The
+ledger can retain attempt evidence, including a `message-out` row from a failed
+decision. Once `go` is recorded, the outbox entry and response link survive a
+presentation error. The error still reaches the caller.
+Recovery during the final flush keeps the same gate run open for mandate audit.
+The audit counts `go` as the release decision and reports releases with no action
+or ambiguous message evidence as unjudged. This includes releases with another
+authorisation recorded between `message-out` and `go`.
+If recovery fails, the gate closes the run with `ask-more` and withholds the message.
+The local release record reaches the mirror on a subsequent flush.
 
 The shared storage is a fictional provider with its own signing key, WAC on each supported
 HTTP operation, guarded in-process fetches and an operator-visible read log. Its request
@@ -410,6 +424,28 @@ chain and requires the saved head to match its last entry. Each runtime save
 records the ledger head in the state snapshot. Runtime creation refuses a restored
 ledger if that snapshot has a missing or different head. On the first run, create
 empty stores with `new MemoryStateStore()` and `new MemoryLedger()`.
+
+Hosts that track final delivery verdicts can pass a local `admissionReceipt` to
+`receive` and the corresponding `isAdmittedReceipt` predicate to `admittedFacts`.
+Recall selects the latest confirmed revision per statement ID in the configured
+task. Supersession takes effect when the original winning delivery or a delivery
+of the same winning revision for the same task and purpose is confirmed. Erasure
+removes the winning payload and retains the revision digest and receipt as evidence
+of supersession. A refused delivery or a refused tie preserves earlier confirmed
+facts for recall. With `includeSuperseded`, callers also get confirmed facts held by
+precedence, marked with `supersededBy`. Legacy ID-only holds stay in force because
+the winning revision can be absent from the retained task history.
+
+The gate records revisions held before core exposure in its precedence history.
+Outbound context checks use the items that entered core context, including
+previously exposed revisions that were later held by precedence. A `describeFor`
+hook reads the original evidence array. Its held revisions enter outbound context
+with their source terms, including when a checkpoint omits the optional `accepted`
+field on the hold. The checkpoint records the exposure on the existing hold, which
+continues to withhold that revision and older revisions of the same fact from the
+active view. On reopen, the runtime can recover exposure from a retained signed
+`describe` and its matching core context entry. Older snapshots that already stored
+held revisions as core context keep their existing context checks.
 
 After a step finishes, check that the head in `state.snapshot()` matches
 `ledger.head()` before writing the checkpoint. Save the snapshot, the new

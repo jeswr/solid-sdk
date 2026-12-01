@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "15-authenticity.md",
   "requirements": [
@@ -14,16 +14,16 @@
     },
     {
       "id": "AY-2",
-      "status": "document-only",
+      "status": "partly",
       "code": [
         "src/wire/authenticity.ts",
         "src/wire/jws-compact.ts",
         "src/wire/data-integrity-proof.ts"
       ],
-      "tests": ["test/wire.test.ts"],
+      "tests": ["test/wire.test.ts", "test/wire-proof-graphs.test.ts"],
       "traces": ["mortgage-main--authenticity-data-integrity.json"],
       "reasons": [],
-      "note": "The suite names its allowed algorithm and requires the verifier to reject incompatible headers."
+      "note": "JWS verification refuses an alg outside the configuration or different from the pinned key, and Data Integrity refuses another cryptosuite in wire-proof-graphs.test.ts, but no test exercises the JWS alg refusal and no committed trace shows an algorithm refusal."
     },
     {
       "id": "AY-3",
@@ -71,14 +71,14 @@
     },
     {
       "id": "AY-7",
-      "status": "document-only",
+      "status": "partly",
       "code": ["src/wire/authenticity.ts", "src/gates/inbound.ts"],
       "tests": ["test/wire.test.ts", "test/authenticity-selective-mortgage.test.ts"],
       "traces": [
         "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json"
       ],
-      "reasons": [],
-      "note": "The suite describes verification failures and requires failure without a weaker fallback."
+      "reasons": ["bad-signature"],
+      "note": "digest() rejects an unregistered suite with configuration-mismatch in test/wire.test.ts and a changed selective disclosure fails integrity with bad-signature in a published run, but no verifier test or outline shows the unknown-suite refusal, and carried-statement failures surface at the source check rather than integrity."
     }
   ]
 }

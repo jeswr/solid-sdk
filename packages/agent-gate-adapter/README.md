@@ -26,6 +26,7 @@ pnpm --filter @jeswr/agent-gate-adapter run build
 
 The commands below refer to the package's `bin/adapter.mjs` and `bin/approve.mjs`. Invoke
 them directly from the checkout, or put them on the appropriate account's command path.
+The adapter refuses runtimes with a configured independent record mirror at startup.
 
 ## Provision
 
@@ -205,9 +206,8 @@ proposal's link to that hold. An earlier link alone cannot establish that a late
 of the same digest came from the same submission.
 
 The adapter refuses to start with a runtime that has a record mirror (`gates.recordMirror`).
-With a mirror the engine writes `message-out` before its final mirror check and outbox
-insert, so a committed release row would not prove the message was released. `serve`
-never configures one.
+It checks the runtime's public `hasRecordMirror` flag before creating state directories.
+`serve` starts the runtime with mirroring disabled.
 
 Run `answerable-adapter --dir "$GATE" status` to verify the record the way the engine
 trusts it: only rows up to the head saved with the runtime state count as recorded. The
