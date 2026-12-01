@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 # AUTHORED-BY Codex GPT-6.2 Sol
 # AUTHORED-BY Codex GPT-6
@@ -895,6 +896,10 @@ awp:compactProofDigest a rdf:Property; rdfs:label "compact proof digest";
 awp:supportingAuthorities a rdf:Property; rdfs:label "supporting authorities";
     rdfs:comment "Records the authorities that supported admission of the memory item alongside its source.";
     rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
+
+awp:provenanceVersion a rdf:Property; rdfs:label "fact provenance version";
+    rdfs:comment "Records the admission provenance version required for retained reliance.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:integer .
 
 awp:identifiers a rdf:Property; rdfs:label "identifiers";
     rdfs:comment "Records the identifiers in a durable store projection.";

@@ -125,3 +125,22 @@ Payroll facts admitted before this round gain bank provenance through fresh admi
 - All 97 tests passed across the seven targeted Vitest files, including the oracle.
 - All seven focused cases passed with `AWP_STORE_RDF=1`.
 - Embedded package files and exported schemas passed verification. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.
+
+## Fix round 5
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5) -->
+
+| Review item | Change and regression |
+| --- | --- |
+| 1 | Message admission and direct reads build corroboration inputs after source, derivation, and terms checks. The inbound gate writes one versioned record of the source and supporting authorities at final admission. Inbound coverage and outbound reliance both read that record. The regression admits payroll with a derived bank statement, restores the RDF snapshot, and verifies that blocking the third-party credits provider stops both uses. |
+| 2 | Retained reliance requires the current provenance version and uses the round 2 missing-provenance refusal for older records. RDF snapshots simulating payroll before bank provenance and assessments before co-issuer provenance both require fresh evidence. Re-presenting the supporting evidence restores inbound coverage and outbound reliance. |
+| 3 | An own-list exclusion reopens precedence for eligible held alternatives. After RDF restore, blocking the previous winner or its supporting register makes the alternative cover a new request and supply the outbound authority without re-presentation. |
+| 4 | Without an own-list resolver, only facts admitted in the current exchange can establish precedence. The RDF restart regression admits a valid lower-ranked replacement and verifies that it remains active without a hold. |
+| 5 | A final-flush veto restores the action-window reservation and the conversation's known identifiers. After a one-action task aborts its first hand-off, the test checks the saved state and starts another invocation in the same task after the block is lifted. |
+
+### Verification
+
+- The regression cases reproduced all five findings before the fixes. The RDF-backed run passed 15 focused cases, including the cross-task precedence winner controls.
+- Node 24 compilation, generated-file copying, typecheck, and lint passed. The RDF pipeline reported 0 failures with the allowlist unchanged.
+- Codegen, embedded package files, and exported schemas were refreshed or verified. The store context pin was updated, and the scenario context pin still matches its source.
+- All 122 tests passed across the nine targeted Vitest files, including the codegen drift test and the oracle using SHA-verified aggregate recordings. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.

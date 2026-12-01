@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -174,7 +175,8 @@ export interface AdmittedFact {
   readonly label: string;
   readonly claimType: string;
   readonly source: string;
-  /** Authorities in addition to the source that the inbound gate relied on. */
+  /** Version of the admission provenance (source and supporting authorities). */
+  readonly provenanceVersion?: number;
   readonly authorities?: readonly Iri[];
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
@@ -204,13 +206,14 @@ export interface AuthorityRefusal {
   readonly block?: Resolution;
 }
 
+export const MISSING_FACT_PROVENANCE = "Retained evidence authority provenance is missing.";
+
 export function recheckRetainedAuthorities(
   resolver: TrustResolver | undefined,
   authorities: readonly Iri[] | undefined,
   at: string,
 ): AuthorityRefusal | undefined {
-  if (authorities === undefined)
-    return { detail: "Retained evidence authority provenance is missing." };
+  if (authorities === undefined) return { detail: MISSING_FACT_PROVENANCE };
   if (!resolver)
     return { detail: "The current own-list policy is unavailable for the retained authorities." };
   const block = resolver.resolveAuthorityBlock(
@@ -221,10 +224,25 @@ export function recheckRetainedAuthorities(
   if (block) return { detail: block.path[0]?.says ?? block.answer, block };
 }
 
+const FACT_PROVENANCE_VERSION = 1;
+
+export function factProvenance(
+  source: Iri,
+  authorities: Iterable<Iri>,
+): Required<Pick<AdmittedFact, "source" | "authorities" | "provenanceVersion">> {
+  return {
+    source,
+    authorities: [...new Set(authorities)].filter((party) => party !== source),
+    provenanceVersion: FACT_PROVENANCE_VERSION,
+  };
+}
+
 export function factAuthorities(
-  fact: Pick<AdmittedFact, "source" | "authorities">,
+  fact: Pick<AdmittedFact, "source" | "authorities" | "provenanceVersion">,
 ): Iri[] | undefined {
-  return fact.authorities === undefined ? undefined : [fact.source, ...fact.authorities];
+  if (fact.provenanceVersion !== FACT_PROVENANCE_VERSION || !Array.isArray(fact.authorities))
+    return undefined;
+  return [fact.source, ...fact.authorities];
 }
 
 /** A request for replacement evidence, built only from the receiver's profile. */
@@ -355,6 +373,37 @@ export class GateMemory {
       });
     }
   }
+  resumePrecedence(fact: AdmittedFact): void {
+    const {
+      supersededBy: _supersededBy,
+      supersedingRevision: _supersedingRevision,
+      disputedWith: _disputedWith,
+      ...active
+    } = fact;
+    this.facts.set(fact.id, active);
+    delete this.precedenceHolds[fact.id];
+    delete this.refusals[`statement:${fact.id}`];
+    for (const [scope, items] of Object.entries(this.contexts)) {
+      this.contexts[scope] = items.map((item) => {
+        if (
+          item.accepted !== false ||
+          (!item.supersededBy && !item.disputedWith?.length) ||
+          item.id !== fact.id ||
+          item.digest !== fact.digest ||
+          item.admittingDelivery?.receipt !== fact.admittingDelivery?.receipt ||
+          item.admittedPurpose !== fact.admittedPurpose
+        )
+          return item;
+        const { supersededBy, supersedingRevision, disputedWith, ...rest } = item;
+        return {
+          ...rest,
+          kind: item.kind === "precedence-hold" ? "statement" : item.kind,
+          accepted: true,
+        };
+      });
+    }
+  }
+
   rememberIdentifiers(scope: string, value: unknown): void {
     this.identifiers[scope] = [
       ...new Set([...(this.identifiers[scope] ?? []), ...identifiersIn(value)]),

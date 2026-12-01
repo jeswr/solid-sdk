@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
@@ -10,10 +11,16 @@ import { digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
+import { ruleSchema } from "../src/derive/rules.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
-import { type ContextItem, type GateContext, GateMemory } from "../src/gates/common.js";
+import {
+  type ContextItem,
+  factProvenance,
+  type GateContext,
+  GateMemory,
+} from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -160,7 +167,7 @@ it.each([
       label: id,
       claimType: "assessment",
       subject: "urn:test:subject",
-      source: ISSUER,
+      ...factProvenance(ISSUER, []),
       asOf,
       admittedPurpose: PURPOSE,
       kind: "statement",
@@ -547,6 +554,7 @@ it.each([
   { admission: "message", direction: "outbound", party: claimRegister.id },
   { admission: "read", direction: "inbound", party: claimRoot.id },
   { admission: "read", direction: "outbound", party: corroboratingIssuer },
+  { admission: "legacy", direction: "both", party: corroboratingIssuer },
 ])("rechecks $party for $direction reuse of corroboration admitted by $admission", async ({
   admission,
   direction,
@@ -587,7 +595,7 @@ it.each([
     id: "urn:test:corroboration",
     issuer: corroboratingIssuer,
   });
-  if (admission === "message") {
+  if (admission !== "read") {
     expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
   } else {
     expect(
@@ -600,6 +608,7 @@ it.each([
       ),
     ).toEqual({ admitted: 2, refused: 0 });
   }
+  if (admission === "legacy") removeProvenanceVersion(f.memory);
   const checkpoint = new SnapshotMemo(false).write({
     ...emptyState(),
     contextItems: f.memory.contexts,
@@ -627,6 +636,15 @@ it.each([
       reason: "within-mandate",
       policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
     });
+  if (admission === "legacy") {
+    ownList.push({ party, tasks: [], block: true });
+    await expectMissingProvenance(f);
+    ownList.pop();
+    expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    expect(release().outcome).toBe("go");
+    return;
+  }
   const detail = `${party} is blocked.`;
   if (direction === "inbound") {
     expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
@@ -678,13 +696,57 @@ function releaseWithRetainedClaims(f: Awaited<ReturnType<typeof fixture>>) {
   });
 }
 
+function removeProvenanceVersion(memory: GateMemory): void {
+  const task = "urn:test:task";
+  memory.contexts[task] = memory
+    .context(task)
+    .map(({ provenanceVersion: _version, ...item }) => ({ ...item, authorities: [] }));
+}
+
+async function expectMissingProvenance(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    askMore: true,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining("Retained evidence authority provenance is missing."),
+  });
+  expect(releaseWithRetainedClaims(f)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "source-not-authoritative" },
+  });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      part: "outbound-gate",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      caption: expect.stringContaining("Retained evidence authority provenance is missing."),
+    }),
+  );
+}
+
 const payrollBank = "urn:test:bank";
 
+const creditsProvider = "urn:test:credits-provider";
+
 it.each([
-  payrollBank,
-  claimRoot.id,
-  claimRegister.id,
-])("retained payroll data carries the bank authority (%s)", async (party) => {
+  { party: payrollBank, admission: "message" },
+  { party: claimRoot.id, admission: "message" },
+  { party: claimRegister.id, admission: "message" },
+  { party: creditsProvider, admission: "direct read of derived bank statement" },
+  { party: payrollBank, admission: "legacy" },
+])("checks retained payroll provenance for $party after $admission", async ({
+  party,
+  admission,
+}) => {
+  const derived = party === creditsProvider;
+  const rule = ruleSchema.parse({
+    id: "urn:test:derive-credits",
+    output: "deposit.balance",
+    inputsFrom: [creditsProvider],
+    template: "threshold",
+    params: { input: "credits", operator: "gt", value: 0 },
+    assurances: ["attested"],
+  });
   const income = "income.gross.monthly-series";
   const key = await testKey(payrollBank);
   const ownList: OwnListEntry[] = [];
@@ -697,6 +759,13 @@ it.each([
     },
     sourceAuthority: [
       ...f.trust.data.sourceAuthority,
+      {
+        id: "urn:test:credits-provider-rule",
+        version: "1",
+        source: creditsProvider,
+        claimTypes: ["credits"],
+        subjects: "any",
+      },
       {
         id: "urn:test:credits",
         version: "1",
@@ -724,6 +793,10 @@ it.each([
   const reliance = f.gate.reliance!;
   Object.assign(f.gate, {
     resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList, root }),
+    ...(derived && {
+      rules: [rule],
+      attestedDerivers: [{ deriver: payrollBank, rule: rule.id, purposes: [PURPOSE] }],
+    }),
     incomeCorroboration: { receivers: [], payroll: ISSUER, bank: payrollBank, tolerance: 1 },
     reliance: {
       ...reliance,
@@ -732,9 +805,16 @@ it.each([
         {
           id: "urn:test:deposits",
           claimType: "deposit.balance",
-          methods: ["recorded-by-authority"],
+          methods: derived ? ["derived"] : ["recorded-by-authority"],
           maxAgeDays: 30,
           text: "Current bank record.",
+        },
+        {
+          id: "urn:test:credits-fitness",
+          claimType: "credits",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 30,
+          text: "Current credits record.",
         },
       ],
     },
@@ -762,6 +842,30 @@ it.each([
     id: "urn:test:bank-statement",
     issuer: payrollBank,
     claimType: "deposit.balance",
+    ...(derived && {
+      method: "derived",
+      value: true,
+      derivation: {
+        rule: rule.id,
+        ruleDigest: digestOf(rule),
+        params: rule.params,
+        at: AT,
+        assurance: "attested",
+        deriver: payrollBank,
+        outputDigest: digestOf(true),
+        basis: ["recorded-by-authority"],
+        inputs: [
+          {
+            id: "urn:test:credits",
+            digest: digestOf("credits"),
+            issuer: creditsProvider,
+            claimType: "credits",
+            method: "recorded-by-authority",
+            asOf: AT,
+          },
+        ],
+      },
+    }),
     salaryCredits: {
       currency: "USD",
       period,
@@ -774,11 +878,28 @@ it.each([
     ok: false,
     reason: "evidence-missing",
   });
-  expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({ ok: true });
+  if (derived) {
+    expect(
+      await inbound.admitStatements(
+        [payroll, deposit].map((jws) => ({ jws })),
+        {
+          task: "urn:test:task",
+          subject: String(f.claim.subject),
+          purpose: PURPOSE,
+        },
+      ),
+    ).toEqual({ admitted: 2, refused: 0 });
+    expect(f.memory.facts.get("urn:test:bank-statement")?.authorities).toContain(creditsProvider);
+  } else {
+    expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({
+      ok: true,
+    });
+  }
   expect(f.recorder.events().some(({ caption }) => caption.includes("salary credits agree"))).toBe(
     true,
   );
 
+  if (admission === "legacy") removeProvenanceVersion(f.memory);
   const checkpoint = new SnapshotMemo(false).write({
     ...emptyState(),
     contextItems: f.memory.contexts,
@@ -787,6 +908,17 @@ it.each([
   f.memory.facts.clear();
   f.memory.restoreFacts();
 
+  if (admission === "legacy") {
+    ownList.push({ party, tasks: [], block: true });
+    await expectMissingProvenance({ ...f, inbound });
+    ownList.pop();
+    expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({
+      ok: true,
+    });
+    expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({ ok: true });
+    expect(releaseWithRetainedClaims(f).outcome).toBe("go");
+    return;
+  }
   expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({ ok: true });
   expect(releaseWithRetainedClaims(f).outcome).toBe("go");
   ownList.push({ party, tasks: [], block: true });
@@ -845,6 +977,65 @@ it("a newly excluded issuer cannot supersede an unblocked assessment", async () 
   const release = releaseWithRetainedClaims(f);
   expect(release.outcome).toBe("go");
   expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([other]);
+});
+
+it.each([
+  { condition: "issuer excluded", blocked: ISSUER },
+  { condition: "supporting register excluded", blocked: claimRegister.id },
+  { condition: "resolver unavailable", blocked: undefined },
+])("a retained precedence winner cannot suppress an eligible alternative when $condition", async ({
+  blocked,
+}) => {
+  const other = "urn:test:other-assessor";
+  const replacementId = "urn:test:replacement";
+  const key = await testKey(other);
+  const ownList: OwnListEntry[] = [];
+  const root = blocked === claimRegister.id ? claimRoot : undefined;
+  const f = await fixture(["assessment"], true, ownList, root, {
+    id: other,
+    key,
+    claim: "assessment",
+  });
+  f.sources.assessment.push(other);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, { sources: [ISSUER, other] });
+  const preferred = await signClaim(f.key, { ...f.claim, value: "preferred" });
+  const replacement = await signClaim(key, {
+    ...f.claim,
+    id: replacementId,
+    issuer: other,
+    value: "replacement",
+    asOf: "2026-11-12T09:00:00Z",
+  });
+  if (blocked) expect(await messageAdmission(f, [replacement])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [preferred])).toMatchObject({ ok: true });
+  if (blocked) {
+    expect(f.memory.facts.has(replacementId)).toBe(false);
+    expect(f.memory.precedenceHolds[replacementId]?.supersededBy).toBe(f.claim.id);
+  }
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+    precedenceHolds: f.memory.precedenceHolds,
+  });
+  const restored = readStateSnapshot(checkpoint);
+  Object.assign(f.memory.contexts, restored.contextItems);
+  Object.assign(f.memory.precedenceHolds, restored.precedenceHolds);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  if (blocked) {
+    ownList.push({ party: blocked, tasks: [], block: true });
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    const release = releaseWithRetainedClaims(f);
+    expect(release.outcome).toBe("go");
+    expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([other]);
+  } else {
+    Object.assign(f.gate, { resolver: undefined });
+    expect(await messageAdmission(f, [replacement])).toMatchObject({ ok: true });
+  }
+  expect(f.memory.facts.has(replacementId)).toBe(true);
+  expect(f.memory.precedenceHolds[replacementId]).toBeUndefined();
 });
 
 it("a resolver with no own list admits fresh claims and accepts retained coverage", async () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -113,6 +114,7 @@ import {
   alternativeInstalled,
   type ContextItem,
   contentScopesOf,
+  factProvenance,
   type GateContext,
   GateMemory,
   resolutionTrace,
@@ -5214,8 +5216,7 @@ export class AgentRuntime {
       facts.push({
         id,
         label: proof.label,
-        source: proof.issuer,
-        authorities: [],
+        ...factProvenance(proof.issuer, []),
         claimType: "record.proof",
         digest: proof.digest,
         terms: {
@@ -12515,10 +12516,12 @@ export class AgentRuntime {
       this.outbound.refuseQueuedRelease(message, refusal);
       return refusal.detail;
     };
+    let rollbackReservation: (() => void) | undefined;
     const requireReleaseAuthorities = (entry: OutboxEntry): void => {
       const detail = releaseAuthorityFailure(entry);
       if (detail) {
         const reason = "not-authorised";
+        rollbackReservation?.();
         this.outbound.discardPendingRelease(opts.intent);
         // The staged message may already have advanced the conversation.
         this.saveConversation(conv);
@@ -12732,7 +12735,14 @@ export class AgentRuntime {
         if (failure) return abortRelayedRelease(failure);
       }
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
-      const previousActions = relayed ? [...this.taskBudget(conversationId).actions] : undefined;
+      const budget = this.taskBudget(conversationId);
+      const previousActions = [...budget.actions];
+      const previousIdentifiers = this.state.knownIdentifiers[conversationId];
+      rollbackReservation = () => {
+        budget.actions = previousActions;
+        if (previousIdentifiers === undefined) delete this.state.knownIdentifiers[conversationId];
+        else this.state.knownIdentifiers[conversationId] = previousIdentifiers;
+      };
       this.countAction(conversationId);
       const { announce, abortPayment } = this.outbound.seal(message, wire, {
         vocabulary,
@@ -12741,10 +12751,10 @@ export class AgentRuntime {
         ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
         stagePayment: relayed,
       });
-      if (previousActions) {
+      if (relayed) {
         const transferStart = this.state.duties.transfers.length;
         const rollback = (reason: string) => {
-          this.taskBudget(conversationId).actions = previousActions;
+          rollbackReservation?.();
           const transfers = this.state.duties.transfers.splice(transferStart);
           abortPayment?.(reason);
           for (const transfer of transfers)

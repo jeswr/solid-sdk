@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
@@ -1583,8 +1584,9 @@ export class OutboundGate {
             this.deps.identity.actor,
             (label) => this.recipientAllows(scope.recipient, label),
             (fact) => {
+              const current = this.deps.memory.facts.get(fact.id);
               bindingRefusal = this.relyOnRetainedAuthorities(
-                factAuthorities(fact),
+                current ? factAuthorities(current) : undefined,
                 this.deps.now(),
               );
               return bindingRefusal ? "source-not-authoritative" : undefined;
@@ -1870,11 +1872,10 @@ export class OutboundGate {
       let blocked: AuthorityRefusal | undefined;
       const admitted = [...this.deps.memory.facts.values()].find((fact) => {
         if (fact.claimType !== claimType || !fact.statement) return false;
-        const matching = taskItems.filter(
-          (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
-        );
         if (
-          !matching.length ||
+          !taskItems.some(
+            (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
+          ) ||
           fitnessOf(
             StatementQualityNode.from({
               ...fact.statement,
@@ -1893,11 +1894,9 @@ export class OutboundGate {
           }).verdict !== "pass"
         )
           return false;
-        return matching.some((item) => {
-          const block = this.relyOnRetainedAuthorities(factAuthorities(item), at);
-          blocked ??= block;
-          return !block;
-        });
+        const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+        blocked ??= block;
+        return !block;
       });
       const proposedSupport = [intent.parameters.support, intent.parameters.evidence].flatMap(
         (v) => (Array.isArray(v) ? v : []),

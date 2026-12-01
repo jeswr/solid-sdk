@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -824,9 +825,13 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
     const flushing = deferred();
     const resume = deferred();
     let flushes = 0;
+    const taskId = "urn:test:initial-hand-off";
+    const limits = { maxActionsPerTaskWindow: 1 };
     const runtime = await f.make({
+      limits,
       gates: {
         sink: undefined,
+        taskId,
         resolver: resolverFor(trust, ownList),
         recordMirror: {
           flush: async () => {
@@ -856,10 +861,25 @@ describe("recipient addresses, decision time, exact expiry and queued traffic", 
     expect(conversations).toEqual([expect.objectContaining({ phase: "open", messageCount: 0 })]);
     expect(conversations[0]?.invocation).toBeUndefined();
 
-    const restarted = await f.make({ gates: { resolver: resolverFor(trust, [accepting]) } });
+    const restarted = await f.make({
+      limits,
+      gates: { taskId, resolver: resolverFor(trust, [accepting]) },
+    });
     expect(await restarted.recover()).toMatchObject({ outbound: [] });
     expect(restarted.undeliveredOutbound()).toEqual([]);
     expect(restarted.conversations()).toEqual(conversations);
+    const aborted = f.ledger
+      .entries()
+      .find(({ record }) => record.type === "message-release-aborted");
+    expect(aborted?.record.id).toBeDefined();
+    expect
+      .soft(state.knownIdentifiers[conversations[0]!.id] ?? [])
+      .not.toContain(aborted?.record.id);
+    expect.soft(state.taskBudgets?.[`configured:${taskId}`]?.actions ?? []).toEqual([]);
+    expect(await f.start(restarted)).toMatchObject({
+      disposition: "local",
+      outbound: [expect.objectContaining({ message: expect.objectContaining({ kind: "invoke" }) })],
+    });
   });
 
   it("withholds the initial request when a supporting register is blocked during the final flush", async () => {
