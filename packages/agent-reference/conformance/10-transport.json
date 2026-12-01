@@ -27,8 +27,8 @@
         "mortgage-main--transport-mcp.json"
       ],
       "reasons": [],
-      "note": "Direct HTTP, MIME, A2A and MCP carriage round-trip the signed bytes in tests and traces, but no test rewraps the email body to show the base64 part survives line changes, and the daemon still has no live A2A or MCP send (sst-ans.30).",
-      "bead": "sst-ans.30"
+      "note": "No test rewraps the base64 MIME body and asserts that the receiver recovers the same signed bytes.",
+      "bead": "sst-ans.324"
     },
     {
       "id": "TR-2",
@@ -77,8 +77,9 @@
         "mortgage-main--a2a-task-state-lies--transport-a2a.json",
         "mortgage-core--transport-direct-http-live.json"
       ],
-      "reasons": [],
-      "note": "Direct HTTP matches synchronous and deferred replies by the signed inReplyTo and refuses a mismatch in unit tests, but no committed trace shows a mismatched reply refused, and live A2A and MCP correlation is not shown."
+      "reasons": ["wrong-audience"],
+      "note": "No committed trace shows the transport correlation check refusing a mismatched signed inReplyTo with wrong-audience.",
+      "bead": "sst-ans.325"
     },
     {
       "id": "TR-5",
@@ -139,12 +140,13 @@
       ],
       "traces": [
         "mortgage-main--a2a-task-state-lies--transport-a2a.json",
+        "mortgage-main--transport-mcp.json",
         "mortgage-main--baseline.json",
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "reference engine: met; daemon: live A2A and MCP sends are not implemented, so their channel states are not mapped there (sst-ans.30).",
-      "bead": "sst-ans.30"
+      "note": "HTTP status and A2A task state are shown as carriage information only, but no test or trace shows an MCP error result carrying a signed reply that determines the verdict.",
+      "bead": "sst-ans.332"
     }
   ]
 }
