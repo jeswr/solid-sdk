@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Structural validation of decoded messages. Strict: an unknown field anywhere in the
  * envelope or a core body is refused (`unsupported-term`), because an unrecognised
@@ -16,12 +19,55 @@ import {
 
 const MAX_ID = 512;
 
-/** An ISO-8601 instant with an explicit offset (`Z` or `±hh:mm`). */
-export function isIsoInstant(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) {
-    return false;
-  }
-  return Number.isFinite(Date.parse(value));
+/**
+ * The first millisecond clock tick at or after a valid, explicitly offset ISO instant.
+ * Anything that is not a string is not an instant: NaN, never a throw (fail closed).
+ */
+export function instantClockTick(value: unknown): number {
+  if (typeof value !== "string") return NaN;
+  const match =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match || match[0] !== value) return NaN;
+  const [, calendar, seconds = "00", fraction = "", offset] = match;
+  const local = `${calendar}:${seconds}.${fraction.slice(0, 3).padEnd(3, "0")}`;
+  const localAsUtc = Date.parse(`${local}Z`);
+  if (!Number.isFinite(localAsUtc) || new Date(localAsUtc).toISOString() !== `${local}Z`)
+    return NaN;
+  return Date.parse(`${local}${offset}`) + Number(/[1-9]/.test(fraction.slice(3)));
+}
+
+/**
+ * Exact nanoseconds since the epoch of a valid, explicitly offset ISO instant, or undefined.
+ * Unlike a millisecond clock tick, it keeps two sub-millisecond instants distinct.
+ */
+export function instantNanoseconds(value: unknown): bigint | undefined {
+  const tick = instantClockTick(value);
+  if (typeof value !== "string" || !Number.isFinite(tick)) return undefined;
+  const fraction = /\.(\d{1,9})(?:Z|[+-]\d{2}:\d{2})$/.exec(value)?.[1] ?? "";
+  const below = BigInt(fraction.slice(3).padEnd(6, "0"));
+  // The clock tick rounds a sub-millisecond remainder up; take that rounding back.
+  return (BigInt(tick) - (below > 0n ? 1n : 0n)) * 1_000_000n + below;
+}
+
+/** Whether instant `a` is strictly before instant `b`; false unless both are valid. */
+export function instantBefore(a: unknown, b: unknown): boolean {
+  const x = a === undefined ? undefined : instantNanoseconds(a);
+  const y = b === undefined ? undefined : instantNanoseconds(b);
+  return x !== undefined && y !== undefined && x < y;
+}
+
+/** Whether instant `a` is at or before instant `b`; false unless both are valid. */
+export function instantAtOrBefore(a: unknown, b: unknown): boolean {
+  return instantBefore(a, b) || (a !== undefined && b !== undefined && sameInstant(a, b));
+}
+
+function sameInstant(a: unknown, b: unknown): boolean {
+  const x = instantNanoseconds(a);
+  return x !== undefined && x === instantNanoseconds(b);
+}
+
+export function isIsoInstant(value: unknown): boolean {
+  return Number.isFinite(instantClockTick(value));
 }
 
 export const iso = z.string().max(64).refine(isIsoInstant, "expected ISO-8601 instant");
@@ -34,6 +80,7 @@ const jsonObject = z.record(z.string(), z.unknown());
 const reason = z.enum(REASON_CODES as unknown as [ReasonCode, ...ReasonCode[]]);
 const operationRef = z.strictObject({ id, version: z.string().min(1).max(32) });
 const detail = z.string().max(1024).optional();
+export const acceptedConfigurations = z.array(id).max(64).optional();
 
 const basis = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("agreement"), agreement: id }),
@@ -59,7 +106,14 @@ const bodies = {
     selection: jsonObject.optional(),
     agreement: id,
   }),
-  refuse: z.strictObject({ ref: id, reason, detail }),
+  // CM-7: an offeror withdraws its own open offer by naming the offer's terms digest.
+  refuse: z.strictObject({
+    ref: id,
+    reason,
+    detail,
+    accepted: acceptedConfigurations,
+    termsDigest: z.string().max(128).optional(),
+  }),
   // CORE-M-8: a challenge says what would satisfy it.
   challenge: z.strictObject({
     ref: id,
@@ -91,8 +145,8 @@ const bodies = {
     observed: jsonObject.optional(),
     final: z.boolean().optional(),
   }),
-  unsupported: z.strictObject({ ref: id, reason, detail }),
-  indeterminate: z.strictObject({ ref: id, reason, detail }),
+  unsupported: z.strictObject({ ref: id, reason, detail, accepted: acceptedConfigurations }),
+  indeterminate: z.strictObject({ ref: id, reason, detail, accepted: acceptedConfigurations }),
 } satisfies Record<MessageKind, z.ZodType>;
 
 const evidenceItem = z

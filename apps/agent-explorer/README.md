@@ -6,7 +6,7 @@
 A no-build static site that replays `agent-trace/0.1` traces of software agents handling a mortgage request: every message, every inbound and outbound gate check, every decision. It also explains the reference architecture, the verifiable message, the spec layers and suites, the requirements, the specifications and the roadmap.
 
 - Run: `node scripts/bundle-data.mjs` once, then `python3 -m http.server` and open `http://localhost:8000/`, or serve the folder from any static host. No dependencies or external network calls. Trace loading needs HTTP; browsers block `fetch` from `file://`.
-- Data: `node scripts/bundle-data.mjs` (or `pnpm run bundle`) writes `data/bundle.js` (metadata and trace summaries) and one JSON document per trace in `data/traces/`, from `data/model.json`, `data/scenarios.json`, `data/roadmap.json`, `traces/*.json`, `tours/*.json` and `../../docs/specs/agent/*.md`. Rerun it after any change to those files.
+- Data: `node scripts/bundle-data.mjs` (or `pnpm run bundle`) writes `data/bundle.js` (metadata and trace summaries) and one JSON document per trace in `data/traces/`, from `data/model.json`, `data/scenarios.json`, `data/roadmap.json`, `traces/*.json`, `tours/*.json` and `../../docs/specs/agent/*.md`. It includes optional requirement matrices from `../../packages/agent-reference/conformance/*.json` or a local copy in `data/conformance/`. Rerun it after any change to those files.
 - Real traces require a scenario run manifest. `pnpm run import` refuses standalone `aa-trace-*.json` recordings, which lack the scenario result needed for the index. Use the engine import command below with the corresponding manifest.
 - Fixtures: `node scripts/make-fixture.mjs` writes development traces marked `generated.core: "fixture"`; it never overwrites a real trace.
 - Links: the URL hash holds the state, for example `#/explore?scenario=mortgage-core&config=baseline&step=5&level=checks`; add `&play=1` to play and `&present=1` for a recording view.
@@ -35,10 +35,10 @@ checks, decisions, reasons, captions, and settlement `objects` and `facts` remai
 apart from the stated attachment-byte omission. This shrinks the published copy while
 leaving the engine record untouched.
 
-The imported 205 engine runs total **298,730,669 bytes** before copying; compact trace
-files total **80,304,023 bytes**. The full Artifact build is **81,591,140 bytes
-(81.59 MB), 220 files**; the public build is **81,575,209 bytes (81.58 MB), 220 files**.
-The largest published file is `salary-benchmark--baseline.json`, **3,483,987 bytes
-(3.48 MB)**, below the bundler's 12 MB limit. Either build fits in two uploads under
-64 MB and 255 files each. Both build scripts print actual total bytes, file count and
-largest file. Run regression checks with `pnpm test` (Node 24 and Python 3).
+The explorer includes **278 recorded runs**. The hosted artifact build is
+**301,561,481 bytes (301.56 MB) across 415 files**. The public build is
+**301,705,219 bytes (301.71 MB) across 419 files** with the optional matrices
+and Errand app absent. The largest file in both builds is
+`media/answerable-walkthrough.mp4` at **13,691,855 bytes (13.69 MB)**.
+Both build scripts print the total bytes, file count and largest file.
+Run regression checks with `pnpm test` (Node 24 and Python 3).

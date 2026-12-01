@@ -1,4 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+// AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -6,7 +13,7 @@ import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf } from "../../core/canonical.js";
 import { assertJsonBounds, resolveLimits } from "../../core/limits.js";
 import { type Json, type JsonObject, REASON_CODES } from "../../core/types.js";
-import { entities } from "../../generated/model.js";
+import model, { entities } from "../../generated/model.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
 import type { LedgerEntry, LedgerRangeEntry } from "../../store/ledger.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
@@ -27,6 +34,8 @@ const CHECKS = AWP + "recordChecks";
 const ORIGINAL_DIGESTS = AWP + "recordOriginalDigests";
 const SUBJECT = AWP + "subject";
 const TRANSFER_SUBJECT_TEXT = AWP + "transferSubjectText";
+const ENTRY_SEAL_VERSION = AWP + "entrySealVersion";
+const ENTRY_STATEMENT = AWP + "implementationStatementDigest";
 const ENTRY_TIME = PROV + "generatedAtTime";
 const APPROVAL_JWS = AWP + "approvalJws";
 const APPROVAL_JWS_DIGEST = AWP + "approvalJwsDigest";
@@ -139,7 +148,114 @@ const approval: PayloadSpec = {
   },
 };
 
+const evictionEntity = entities.ConfigurationMemoryEviction;
+const evictionShape = model.manifest.entities.find(({ name }) => name === evictionEntity.name);
+if (!evictionShape || evictionShape.kind === "composite")
+  throw new TypeError("Expected a flat configuration memory eviction model");
+// The ledger codec uses the generated predicates and preserves the sealed date-time spelling.
+export const configurationEvictionFields = Object.fromEntries(
+  evictionShape.fields.map(({ name, predicate, kind, minCount }) => [
+    name,
+    field(kind === "iri" ? "iri" : "time", predicate, !minCount),
+  ]),
+);
+// These kinds were previously written as UntypedRecord in sealed ledger segments.
+const formerlyUntypedPayloads = {
+  "offer-withdrawn": {
+    className: "OfferWithdrawnRecord",
+    fields: {
+      conversation: iri("conversation"),
+      offer: iri("withdrawnOffer"),
+      termsDigest: text("termsDigest"),
+      by: text("withdrawalBy"),
+      withdrawal: iri("withdrawal"),
+      at,
+    },
+  },
+  derivation: {
+    className: "DerivationRecord",
+    fields: {
+      rule: text("derivationRule"),
+      outcome: enumeration("outcome", "derivation-outcome", ["completed", "refused"]),
+      reason: { ...reason, optional: false },
+      at,
+    },
+  },
+  duplicate: {
+    className: "DuplicateRecord",
+    fields: {
+      message: iri("recordIdentifier"),
+      interrupted: field("boolean", "recordInterrupted"),
+      at,
+    },
+  },
+  rejection: {
+    className: "RejectionRecord",
+    fields: {
+      reason: { ...reason, optional: false },
+      detail: text("recordDetail", true),
+      binding: text("recordBinding", true),
+      digest: text("digest", true),
+      conversation: iri("conversation", true),
+      count: field("integer", "rejectionCount", true),
+      dropped: field("integer", "rejectionDropped", true),
+      refusals: field("value", "rejectionRefusals", true),
+      at,
+    },
+  },
+  "principal-instruction": {
+    className: "PrincipalInstructionRecord",
+    fields: {
+      action: enumeration("instructionAction", "instruction-action", ["stop", "resume"]),
+      sequence: field("integer", "instructionSequence", true),
+      issuer: iri(VC + "issuer", true),
+      digest: text("digest", true),
+      outcome: enumeration("outcome", "instruction-outcome", ["applied", "refused"]),
+      reason,
+      at,
+    },
+  },
+  "action-stopped": {
+    className: "ActionStoppedRecord",
+    fields: {
+      subject: text("recordStoppedSubject"),
+      conversation: iri("conversation", true),
+      reason: { ...reason, optional: false },
+      at,
+    },
+  },
+  "approval-refused": {
+    className: "ApprovalRefusedRecord",
+    fields: {
+      id: iri("recordIdentifier"),
+      reason: { ...reason, optional: false },
+      at,
+    },
+  },
+  "mandate-revoked": {
+    className: "MandateRevokedRecord",
+    fields: {
+      mandate: iri("recordIdentifier"),
+      version: field("integer", "recordVersion", true),
+      digest: text("digest", true),
+      at: field("time", "at", true),
+    },
+  },
+} satisfies Readonly<Record<string, PayloadSpec>>;
+
 const payloads: Readonly<Record<string, PayloadSpec>> = {
+  "agreement-voided": {
+    className: "AgreementVoidedRecord",
+    fields: {
+      agreement: iri("agreement"),
+      conversation: iri("conversation"),
+      withdrawal: iri("withdrawal"),
+      effects: field("value", "voidedAgreementEffects"),
+      duties: field("value", "voidedAgreementDuties"),
+      released: list("voidedAgreementReleases"),
+      at,
+    },
+  },
   "gate-check": {
     className: "GateCheckRecord",
     fields: {
@@ -262,8 +378,13 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   "message-out": message,
   "item-received": transfer,
   "item-released": transfer,
+  "configuration-memory-evicted": {
+    className: evictionEntity.name,
+    fields: configurationEvictionFields,
+  },
   "approval-requested": approval,
   approval,
+  ...formerlyUntypedPayloads,
   "ledger-checkpoint": {
     className: "RecordCheckpoint",
     fields: {
@@ -271,6 +392,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       lastPrunedSeq: field("integer", "lastPrunedSeq"),
       lastPrunedHash: text("lastPrunedHash"),
       note: text("checkpointNote"),
+      implementation: open("checkpointImplementation", true),
     },
   },
 };
@@ -457,6 +579,23 @@ class RecordHeaderNode extends RdfNode {
     // Validate without canonicalizing the timestamp spelling committed by the seal.
     void this.at;
   }
+  get seal(): Pick<LedgerRangeEntry, "sealVersion" | "statement"> {
+    const version = this.text(ENTRY_SEAL_VERSION, XSD + "integer");
+    const statement = this.text(ENTRY_STATEMENT);
+    if (version === undefined && statement === undefined) return {};
+    if (version !== "2" || statement === undefined || !DIGEST.test(statement))
+      throw new TypeError("Invalid V2 record seal");
+    return { sealVersion: 2, statement };
+  }
+
+  set seal({ sealVersion, statement }: Pick<LedgerRangeEntry, "sealVersion" | "statement">) {
+    if (sealVersion === undefined && statement === undefined) return;
+    if (sealVersion !== 2 || statement === undefined || !DIGEST.test(statement))
+      throw new TypeError("Invalid V2 record seal");
+    setTerm(this, ENTRY_SEAL_VERSION, literal("2", namedNode(XSD + "integer")));
+    this.setText(ENTRY_STATEMENT, statement);
+  }
+
   get payload(): string | undefined {
     return this.iri(RECORD);
   }
@@ -490,13 +629,18 @@ function header(entry: LedgerRangeEntry, dataset: Store): RecordHeaderNode {
     wrapper.recordDigest = entry.recordDigest;
   }
   node.at = entry.at;
+  node.seal = entry;
   return node;
 }
 
-function recordPayload(record: LedgerEntry["record"], id: string): RecordPayloadNode {
+function recordPayload(
+  record: LedgerEntry["record"],
+  id: string,
+  legacyUntyped: boolean,
+): RecordPayloadNode {
   assertJsonBounds(record, STORE_LIMITS);
   if (typeof record.type !== "string") throw new TypeError("Expected a record type");
-  if (REQUIRED_TYPED_RECORDS.has(record.type)) {
+  if (!legacyUntyped && REQUIRED_TYPED_RECORDS.has(record.type)) {
     const node = new RecordPayloadNode(id, new IndexedStore(), "store/" + record.type);
     try {
       node.types.add(REQUIRED_TYPED_RECORDS.get(record.type)!);
@@ -525,15 +669,19 @@ function namedEntry(dataset: Store, name: string): IndexedStore {
   );
 }
 
-export function recordEntryDataset(entry: LedgerEntry): IndexedStore {
+function encodeRecordEntry(entry: LedgerEntry, legacyUntyped: boolean): IndexedStore {
   const dataset = new IndexedStore();
   const root = header(entry, dataset);
   const wrapper = new entities.RecordEntry.Wrapper(root.id, dataset, DataFactory);
-  const payload = recordPayload(entry.record, scopedId(root.id, "record"));
+  const payload = recordPayload(entry.record, scopedId(root.id, "record"), legacyUntyped);
   root.recordType = entry.record.type;
   for (const quad of payload.dataset) dataset.addQuad(quad);
   wrapper.record = payload.id;
   return namedEntry(dataset, root.id);
+}
+
+export function recordEntryDataset(entry: LedgerEntry): IndexedStore {
+  return encodeRecordEntry(entry, false);
 }
 
 export function rangeEntryDataset(entry: LedgerRangeEntry): IndexedStore {
@@ -568,11 +716,13 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
   )
     throw new TypeError("Malformed record entry header");
   let record: LedgerRangeEntry["record"] = null;
+  let legacyUntyped = false;
   if (!withheld) {
     const { recordType, payload: id } = root;
     if (recordType === undefined || id === undefined || id !== scopedId(graph, "record"))
       throw new TypeError("Missing record payload");
     const type = new RdfNode(id, local).types.has(UNTYPED) ? "untyped" : recordType;
+    legacyUntyped = type === "untyped" && Object.hasOwn(formerlyUntypedPayloads, recordType);
     const payload = new RecordPayloadNode(id, local, "store/" + type);
     record =
       type === "untyped"
@@ -586,9 +736,12 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     prev: previousEntryHash,
     hash: entryHash,
     record,
+    ...root.seal,
     ...(recordDigest === undefined ? {} : { recordDigest }),
   } as LedgerRangeEntry;
-  const canonical = rangeEntryDataset(entry);
+  const canonical = legacyUntyped
+    ? encodeRecordEntry(entry as LedgerEntry, true)
+    : rangeEntryDataset(entry);
   if (selected.size !== canonical.size || [...canonical].some((quad) => !selected.has(quad)))
     throw new TypeError("Malformed record entry graph");
   return entry;

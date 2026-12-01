@@ -1,11 +1,16 @@
 // AUTHORED-BY Codex GPT-6
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { join } from "path";
+
 import { digestOf } from "../core/canonical.js";
 import { parseBoundedJson, resolveLimits } from "../core/limits.js";
 import type { JsonObject } from "../core/types.js";
+import {
+  join,
+  mkdirSync,
+  process,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "../platform/index.js";
 import type { JsonValue, ProofSystem } from "./verifiers.js";
 import { DERIVATION_LIMITS } from "./verifiers.js";
 export type ProofInput = Parameters<ProofSystem["prove"]>[0];

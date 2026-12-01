@@ -1,14 +1,23 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
+import { DEFAULT_LIMITS } from "../core/limits.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
-import { ruleSchema } from "../derive/rules.js";
+import { ruleSchema, validateRules } from "../derive/rules.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
 import { datasetRowSchema, protocolSchema, queryGrantSchema } from "../mechanisms/dataset-query.js";
+import { TRANSPORT_DIRECT_HTTP_LIVE } from "../profile/configurations.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import { negotiatedMeaningSchema } from "../standins/deliberation.js";
 import { registryMeaningSchema } from "../suites/meaning-registry.js";
@@ -18,6 +27,7 @@ import { statedConfidenceSchema } from "../suites/reliance-confidence.js";
 import { relianceCorroborationSchema } from "../suites/reliance-corroboration.js";
 import { scenarioRegistry } from "../suites/scenario.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../trace/types.js";
+import { SCENARIO_CONTEXT } from "../wire/store-contexts.js";
 
 const iri = z.string().regex(/^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]+$/i);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -74,6 +84,9 @@ const baseDomainProfileSchema = z.strictObject({
         rule: iri,
         method: z.string(),
         minimumContributors: z.number().int().positive(),
+        item: z.string().min(1),
+        receivers: z.array(iri).optional(),
+        completeness: z.string().min(1).optional(),
         purposes: z.array(iri),
       }),
     )
@@ -262,6 +275,19 @@ const expectation = z.strictObject({
   continues: z.literal(true).optional(),
 });
 const catalogueExpectation = expectation.omit({ check: true, continues: true });
+const branchExpectation = expectation
+  .partial({ check: true })
+  .refine(
+    ({ check, outcome, continues }) =>
+      check !== undefined || (outcome === "refuse" && continues === undefined),
+    { error: "Only a refusal without continues may omit the deciding check", path: ["check"] },
+  )
+  .meta({
+    anyOf: [
+      { required: ["check"] },
+      { properties: { outcome: { const: "refuse" } }, not: { required: ["continues"] } },
+    ],
+  });
 const party = z.strictObject({
   id: slug,
   identity: iri,
@@ -274,6 +300,8 @@ const party = z.strictObject({
       z.enum([
         "baseline",
         "public-read",
+        "entry-email",
+        TRANSPORT_DIRECT_HTTP_LIVE,
         ...LAYER_IDS.flatMap((layer) =>
           scenarioRegistry()
             .suitesFor(layer)
@@ -287,6 +315,7 @@ const party = z.strictObject({
   role: z.enum(["principal", "agent", "source", "register"]),
   runs: z.enum(["agent", "issuer-only", "mailbox"]),
   actsFor: slug.optional(),
+  maxStepsPerTask: z.number().int().positive().max(DEFAULT_LIMITS.maxStepsPerTask).optional(),
 });
 const ownEntry = z.strictObject({
   party: iri,
@@ -553,6 +582,7 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({
     ...base,
     type: z.literal("receive"),
+    redeliver: slug.optional(),
     from: slug.optional(),
     stripSignature: z.boolean().optional(),
     reply: object.optional(),
@@ -562,6 +592,7 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({
     ...base,
     type: z.literal("approve"),
+    step: slug.optional(),
     decision: z.enum(["approve", "deny"]),
     note: z.string(),
     evidence: strings.default([]),
@@ -570,7 +601,9 @@ const step = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("message"),
     conversation: json,
-    kind: z.enum(["invoke", "deliver", "receipt"]),
+    // A scripted `refuse` is the offeror's withdrawal of its own open offer (CM-7). The
+    // runtime builds its body from the open offer, so `body` must be empty.
+    kind: z.enum(["invoke", "deliver", "receipt", "accept", "refuse"]),
     body: object,
     intent: object.optional(),
     evidence: strings.default([]),
@@ -644,6 +677,11 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("duties") }),
   z.strictObject({ ...base, type: z.literal("show-mandate") }),
   z.strictObject({ ...base, type: z.literal("revoke-mandate") }),
+  z.strictObject({
+    ...base,
+    type: z.literal("principal-stop"),
+    sequence: z.number().int().positive(),
+  }),
   z.strictObject({ ...base, type: z.literal("mint") }),
   z.strictObject({ ...base, type: z.literal("pending") }),
   z.strictObject({ ...base, type: z.literal("conversation"), conversation: json }),
@@ -666,7 +704,13 @@ const step = z.discriminatedUnion("type", [
     observed: object,
     final: z.boolean(),
   }),
-  z.strictObject({ ...base, type: z.literal("issue"), issuer: slug, value: object }),
+  z.strictObject({
+    ...base,
+    type: z.literal("issue"),
+    issuer: slug,
+    signer: z.literal("unregistered").optional(),
+    value: object,
+  }),
   z.strictObject({
     ...base,
     type: z.literal("underwriting-handover"),
@@ -711,15 +755,27 @@ const addedSegment = z.strictObject({
     .optional(),
 });
 const registry = scenarioRegistry();
+const configurationWorld = object
+  .refine((world) => !Object.hasOwn(world, "profileChange"), {
+    error: "Set profileChange on the configuration, outside world",
+    path: ["profileChange"],
+  })
+  .meta({ not: { required: ["profileChange"] } });
 const configurationOptions = LAYER_IDS.flatMap((layer) =>
   registry
     .suitesFor(layer)
-    .filter((suite) => suite.id !== registry.configuration("baseline")?.layers[layer])
+    .filter(
+      (suite) =>
+        suite.id !== registry.configuration("baseline")?.layers[layer] ||
+        suite.id === "direct-http",
+    )
     .map((suite) =>
       z.strictObject({
-        id: z.literal(`${layer}-${suite.id}`),
+        id: z.literal(
+          suite.id === "direct-http" ? TRANSPORT_DIRECT_HTTP_LIVE : `${layer}-${suite.id}`,
+        ),
         change: z.strictObject({ [layer]: z.literal(suite.id) }),
-        world: object.default({}),
+        world: configurationWorld.default({}),
         // Brief 31 §1 (C3): baseline items this layer replaces, as "<kind>:<id>".
         replaces: z.array(replacedItem).optional(),
         // Brief 31 §1 (C5): each added segment, named by its first step, and how it ends.
@@ -841,6 +897,7 @@ export const scenarioSchema = z.strictObject({
       fault: z
         .enum([
           "email-readable-copy-differs",
+          "email-footer-altered",
           "a2a-text-part-instruction",
           "a2a-task-state-lies",
           "mcp-tool-description-poisoned",
@@ -873,6 +930,10 @@ export const scenarioSchema = z.strictObject({
       requester: slug,
       finisher: slug,
       purpose: iri,
+      subject: iri,
+      item: z.string().min(1),
+      notBefore: z.iso.datetime({ offset: true }).optional(),
+      completeness: z.string().min(1).optional(),
       statistic: z.enum(["count", "sum", "count-and-sum"]),
       minimumGroup: z.number().int().nonnegative(),
       minimumContributors: z.number().int().positive(),
@@ -899,6 +960,7 @@ export const scenarioSchema = z.strictObject({
   result: expectation.optional(),
   catalogueExpected: catalogueExpectation.optional(),
   profile: slug,
+  profileChange: object.optional(),
   parties: z.array(party),
   trust: z.strictObject({
     introductions: z.array(z.tuple([slug, slug])),
@@ -1141,7 +1203,7 @@ export const scenarioSchema = z.strictObject({
       target: z.enum(["wire", "body", "message"]),
       path: strings,
       value: json,
-      resign: z.boolean().default(false),
+      resign: z.union([z.boolean(), slug]).default(false),
     }),
   ),
   branches: z.array(
@@ -1150,9 +1212,14 @@ export const scenarioSchema = z.strictObject({
       what: z.string(),
       onlyUnder: slug.optional(),
       judgedAgent: slug.optional(),
-      change: object,
+      change: object
+        .refine((change) => !Object.hasOwn(change, "profileChange"), {
+          error: "Set profileChange on the branch, outside change",
+          path: ["profileChange"],
+        })
+        .meta({ not: { required: ["profileChange"] } }),
       profileChange: object.optional(),
-      expect: expectation,
+      expect: branchExpectation,
       catalogueExpected: catalogueExpectation.optional(),
       outline: outlineSchema,
       blocked: z.string().optional(),
@@ -1167,3 +1234,25 @@ export const scenarioSchema = z.strictObject({
 export type DomainProfile = z.infer<typeof domainProfileSchema>;
 export type Scenario = z.infer<typeof scenarioSchema>;
 export type ScriptStep = z.infer<typeof step>;
+
+export function fixtureEnvelope(
+  document: Record<string, unknown>,
+  kind: "profile" | "scenario",
+  source: string,
+): Record<string, unknown> {
+  if (document.schema === `agent-${kind}/0.2` && document["@context"] === SCENARIO_CONTEXT) {
+    const { "@context": _context, ...fixture } = document;
+    return { ...fixture, schema: `agent-${kind}/0.1` };
+  }
+  if (document.schema === `agent-${kind}/0.1` && !("@context" in document)) return document;
+  throw new Error(`${source}: invalid agent-${kind} schema or @context`);
+}
+
+export function parseDomainProfile(
+  document: Record<string, unknown>,
+  source: string,
+): DomainProfile {
+  const profile = domainProfileSchema.parse(fixtureEnvelope(document, "profile", source));
+  validateRules(profile.rules.filter((rule) => "template" in rule));
+  return profile;
+}

@@ -1,0 +1,152 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "10-transport.md",
+  "requirements": [
+    {
+      "id": "TR-1",
+      "status": "partly",
+      "code": [
+        "src/engine/carriage.ts",
+        "src/bindings/direct.ts",
+        "src/bindings/direct-http.ts",
+        "src/bindings/email-mime.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": [
+        "test/transport-bindings.test.ts",
+        "test/solid-inbox.test.ts",
+        "test/direct-http-adversarial.test.ts"
+      ],
+      "traces": [
+        "mortgage-core--transport-direct-http-live.json",
+        "mortgage-main--baseline.json",
+        "mortgage-main--transport-email.json",
+        "mortgage-main--transport-a2a.json",
+        "mortgage-main--transport-mcp.json"
+      ],
+      "reasons": [],
+      "note": "No test rewraps the base64 MIME body and asserts that the receiver recovers the same signed bytes.",
+      "bead": "sst-ans.324"
+    },
+    {
+      "id": "TR-2",
+      "status": "partly",
+      "code": [
+        "src/bindings/bytes.ts",
+        "src/bindings/email-mime.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts",
+        "src/runtime/carriage-gate.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The MIME, A2A and MCP readers refuse differing structured copies with conflicting-structured-copies in transport-bindings.test.ts, but no receiver-level test or committed trace shows that refusal."
+    },
+    {
+      "id": "TR-3",
+      "status": "met",
+      "code": [
+        "src/runtime/carriage-gate.ts",
+        "src/bindings/email-footer.ts",
+        "src/bindings/email-mime.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts", "test/email-footer.test.ts"],
+      "traces": ["mortgage-main--email-readable-copy-differs--transport-email.json"],
+      "reasons": [],
+      "note": "The readable email copy is derived from the signed message, names the automated agent and its principal, states that the signed part is authoritative, and a differing copy fails integrity with human-parity-mismatch in receiver tests and the email branch trace."
+    },
+    {
+      "id": "TR-4",
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/bindings/direct-http.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": [
+        "test/transport-bindings.test.ts",
+        "test/runtime-packets.test.ts",
+        "test/direct-http-adversarial.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--a2a-task-state-lies--transport-a2a.json",
+        "mortgage-core--transport-direct-http-live.json"
+      ],
+      "reasons": ["wrong-audience"],
+      "note": "No committed trace shows the transport correlation check refusing a mismatched signed inReplyTo with wrong-audience.",
+      "bead": "sst-ans.325"
+    },
+    {
+      "id": "TR-5",
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/engine/carriage.ts",
+        "src/bindings/direct.ts",
+        "src/bindings/direct-http.ts"
+      ],
+      "tests": [
+        "test/runtime-graph-ingress.test.ts",
+        "test/durable-capabilities.test.ts",
+        "test/direct-http-adversarial.test.ts",
+        "test/direct-http-sockets.test.ts",
+        "test/scenario-runs.test.ts"
+      ],
+      "traces": ["mortgage-main--baseline.json", "mortgage-replay--baseline.json"],
+      "reasons": ["replay-conflict"],
+      "note": "Direct-local and Direct HTTP retries reuse the message identifier, replay the recorded reply, refuse changed content with replay-conflict and leave one durable effect, but no retry evidence exists for the email, A2A or MCP carriages."
+    },
+    {
+      "id": "TR-6",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The suite lists the metadata its operators and intermediaries can observe."
+    },
+    {
+      "id": "TR-7",
+      "status": "document-only",
+      "code": [
+        "src/bindings/mcp.ts",
+        "src/bindings/email.ts",
+        "src/mechanisms/authorization-server.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--mcp-token-passed-on--transport-mcp.json"],
+      "reasons": [],
+      "note": "The carriage suite states its token or mailbox requirements and limits the token to the target service."
+    },
+    {
+      "id": "TR-8",
+      "status": "partly",
+      "code": [
+        "src/engine/carriage.ts",
+        "src/bindings/direct-http.ts",
+        "src/bindings/a2a.ts",
+        "src/bindings/mcp.ts"
+      ],
+      "tests": [
+        "test/transport-bindings.test.ts",
+        "test/engine.test.ts",
+        "test/direct-http-adversarial.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--a2a-task-state-lies--transport-a2a.json",
+        "mortgage-main--transport-mcp.json",
+        "mortgage-main--baseline.json",
+        "mortgage-core--transport-direct-http-live.json"
+      ],
+      "reasons": [],
+      "note": "HTTP status and A2A task state are shown as carriage information only, but no test or trace shows an MCP error result carrying a signed reply that determines the verdict.",
+      "bead": "sst-ans.332"
+    }
+  ]
+}

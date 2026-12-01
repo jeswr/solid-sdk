@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 # Copies the reference runtime's data-driven runs into the explorer.
 # Usage: python3 scripts/import-engine-runs.py <traces dir> <scenario-runs.json> [commit]
 # Pass the commit only when the traces were generated from exactly that commit's tree before
@@ -23,6 +24,8 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..')
 MAX_LINKED_TABLE_BYTES = 12_000_000
+# This three-path recording includes the signed evidence and RDF views of six parties.
+COHORT_LINKED_TABLE_BYTES = 15_000_000
 
 def traces_directory(directory):
     root = Path(directory)
@@ -83,8 +86,10 @@ def copy_linked_table(src, dest, reference):
         table = json.load(source)
     text = json.dumps(table, ensure_ascii=False, separators=(',', ':')) + '\n'
     data = text.encode('utf-8')
-    if len(data) > MAX_LINKED_TABLE_BYTES:
-        raise ValueError(f'{reference}: linked table is {len(data)} bytes; limit is {MAX_LINKED_TABLE_BYTES} bytes')
+    limit = (COHORT_LINKED_TABLE_BYTES if reference == 'linked/cohort-count--baseline.json'
+             else MAX_LINKED_TABLE_BYTES)
+    if len(data) > limit:
+        raise ValueError(f'{reference}: linked table is {len(data)} bytes; limit is {limit} bytes')
     linked_table_path(dest, reference, create=True).write_bytes(data)
 
 def readable(agent_id):

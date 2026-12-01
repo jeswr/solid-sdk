@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -97,12 +99,48 @@ splits its input into random shares, one per computing party. Each computing par
 shares it holds and sends only that partial sum to the receiver. The receiver adds the
 partial sums and gets the total. No share and no partial sum says anything on its own.
 
-- Each holder MUST sign an **input attestation**: a statement that, for this session, it
-  contributed the true value of the named item about the named subject at a stated time,
-  with a commitment to the value and without the value. The receiver's source check runs on
-  these attestations.
-- The session, the question, the computing parties and the receiver MUST be fixed in a signed
-  opening message that each holder's inbound gate admits before it contributes.
+- **DA-7. Signed opening.** The requester MUST sign an opening message that fixes the
+  session, the computing parties, the rule digest and the **question**. The question
+  states: the rule; the receiver, which is the one party that will learn the output; the
+  purpose; the subject, which is the person, organization or named population that every
+  input is about (DER-26); the item, which is the kind of claim each holder commits a
+  value of; and, where the receiver sets one, the earliest observation time it will
+  accept. An opening with no question, or a question missing one of these, is not an
+  opening.
+- **DA-8. Admitting an opening.** A holder MUST admit the opening through its inbound
+  gate before it contributes, and whether it admits is decided by the holder's own
+  policy, never by how the exchange is labelled. The holder MUST refuse unless: its
+  policy accepts this rule, method and purpose for joint computation; the receiver is
+  one its policy accepts for them; the session's stated minimums are at least its own;
+  and every input it would commit is a statement it holds about the question's subject,
+  of the kind its policy maps to the question's item. A party that only computes checks
+  the first three. The refusal sent to the requester MUST NOT show which test failed,
+  because the difference would tell the requester whether the holder has records about
+  the subject. The holder records the failed test in its own record.
+- **DA-9. Input attestation.** Each holder that commits an input MUST sign, with the key
+  that identifies it to the receiver, an input attestation for the session. It states:
+  the session; a digest of the question (DA-7); the item and the subject, which MUST be
+  the question's; the observation time, which is the time of the oldest statement the
+  committed value was read from; the method of the weakest such statement; the earliest
+  expiry among those statements, where any has one; the currency or unit, where the item
+  has one; a reference to the holder's statement of completeness for that item and
+  subject, with that statement's kind, method, observation time and any expiry, where the
+  holder makes one (DER-25); the terms the output must carry on account of this input
+  (DER-22); and a digest of the holder's signed commitment in the computation. It does not
+  state the value. A party that only computes signs no attestation. The holder MUST NOT
+  commit a statement past its expiry or observed before the question's `notBefore`, and
+  MUST refer only to a statement of completeness that is fit under its reliance profile
+  for that kind, within the same floor and not past its expiry. The weakest method is
+  read from the holder's reliance profile for the item, where unlisted methods rank below
+  listed ones; if two different methods cannot be ranked against each other, the holder
+  MUST refuse to attest rather than choose one.
+- **DA-10. Attestations reach the receiver.** Each holder sends its attestation with its
+  commitment to every computing party. A computing party MUST NOT release a partial
+  result unless it holds a valid attestation from every holder on the roster, each naming
+  the same question digest. The party that sends the output to the receiver sends every
+  attestation with it. Each holder sends only its own attestation. When an attestation is
+  missing or fails, the party at fault in the record is the party that sent it, or that
+  sent the message missing it, never the party the attestation names.
 - The result MUST NOT be sent back to the holders when that would let one work out another's
   input. With two holders and a sum, it would.
 - Assumptions (DA-6): the parties follow the protocol, and no two computing parties share

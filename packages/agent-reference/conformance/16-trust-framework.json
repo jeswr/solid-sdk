@@ -1,0 +1,110 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "16-trust-framework.md",
+  "requirements": [
+    {
+      "id": "TF-1",
+      "status": "document-only",
+      "code": ["src/gates/common.ts", "src/suites/trust-federation.ts", "src/derive/rules.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/derive.test.ts"],
+      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
+      "reasons": [],
+      "note": "The suite enumerates trust questions and distinguishes the input issuer from the entity doing a derivation."
+    },
+    {
+      "id": "TF-2",
+      "status": "document-only",
+      "code": ["src/mechanisms/trust.ts", "src/gates/common.ts"],
+      "tests": ["test/capabilities.test.ts", "test/trust-pinned-mortgage.test.ts"],
+      "traces": ["mortgage-main--stranger--trust-pinned-list.json"],
+      "reasons": [],
+      "note": "The own-list suite specifies an expiring scoped party and key entry or a block."
+    },
+    {
+      "id": "TF-3",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json"],
+      "reasons": [],
+      "note": "apps/agent-daemon/test/trust-registers.test.ts covers operator confirmation of named roots against out-of-band key thumbprints, but no committed trace shows the principal or operator accepting or declining a trusted root.",
+      "bead": "sst-ans.333"
+    },
+    {
+      "id": "TF-4",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": [
+        "mortgage-main--trust-federation.json",
+        "mortgage-main--federation-business-only--trust-federation.json"
+      ],
+      "reasons": ["source-not-authoritative"],
+      "note": "The reference verifier checks signed delegation scopes at every hop and apps/agent-daemon/test/trust-registers.test.ts covers the hop limit, but no committed trace shows a delegation refused for exceeding the hop limit.",
+      "bead": "sst-ans.328"
+    },
+    {
+      "id": "TF-5",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
+      "tests": ["test/trust-federation-proofs.test.ts", "test/register-freshness.test.ts"],
+      "traces": ["mortgage-main--trust-federation.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The daemon's signed federation answers lack the explicit registration status required by TF-5, such as a signed suspension.",
+      "bead": "sst-ans.322"
+    },
+    {
+      "id": "TF-6",
+      "status": "partly",
+      "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
+      "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-main--trust-federation.json",
+        "mortgage-main--chain-with-a-gap--trust-federation.json"
+      ],
+      "reasons": [],
+      "note": "The daemon records one check time and optional expiry for the whole lookup rather than freshness per answer in the path, and its restart test does not reassert the saved path, freshness and decision association.",
+      "bead": "sst-ans.329"
+    },
+    {
+      "id": "TF-7",
+      "status": "partly",
+      "code": [
+        "src/suites/trust-federation.ts",
+        "src/gates/common.ts",
+        "src/gates/inbound.ts",
+        "src/trust/resolver.ts"
+      ],
+      "tests": [
+        "test/trust-federation-mortgage.test.ts",
+        "test/trust-pinned-mortgage.test.ts",
+        "test/register-freshness.test.ts",
+        "test/trust-own-list-block.test.ts"
+      ],
+      "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
+      "reasons": ["lookup-failed"],
+      "note": "An unreachable register still produces a failed integrity check and a daemon refusal with lookup-failed, leaving the required indeterminate check verdict absent.",
+      "bead": "sst-ans.323"
+    },
+    {
+      "id": "TF-8",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The trust framework documents listing, delisting and complaint governance and separates it from the principal's own choices."
+    },
+    {
+      "id": "TF-9",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The trust framework documents the data disclosed to each queried register."
+    }
+  ]
+}

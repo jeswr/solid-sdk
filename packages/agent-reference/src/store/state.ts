@@ -1,4 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -19,28 +26,7 @@
  *    removed automatically: the operator must check and remove it;
  *  - close() removes the lock only if it still carries this store's token.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
-import {
-  closeSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-  writeSync,
-  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-} from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { hostname } from "os";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { dirname } from "path";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { isDeepStrictEqual } from "util";
+
 import type { ConversationState } from "../core/conversation.js";
 import type {
   ActionIntent,
@@ -52,12 +38,35 @@ import type {
   OutcomeConclusion,
 } from "../core/types.js";
 import type { ContextItem } from "../gates/common.js";
+import type { PinnedKey } from "../mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo, SnapshotReader } from "../model/store/state.js";
+import {
+  closeSync,
+  dirname,
+  fsyncSync,
+  hostname,
+  isDeepStrictEqual,
+  linkSync,
+  mkdirSync,
+  openSync,
+  process,
+  randomUUID,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
   readonly digest: string;
+  /** Digest of the received wire bytes for replay budgeting. */
+  readonly wireDigest?: string;
+  /** Verified signing key for budgeting exact redeliveries after a restart. */
+  readonly senderKid?: string;
   /** Selected suite digest of the complete admitted native document. */
   readonly documentDigest?: string;
   readonly expiresAt: string;
@@ -125,6 +134,12 @@ export interface EffectState {
   readonly attempts: number;
   readonly receiptSent: boolean;
   readonly uncertainReported?: boolean;
+  /**
+   * Set once a final receipt that was never sent can no longer be sent because its
+   * conversation closed (a failed release moved it to `failed`, or it expired idle). The
+   * runtime records `receipt-undeliverable` in the ledger when it sets this.
+   */
+  readonly receiptDisposition?: "conversation-closed";
   readonly emailChallenge?: EmailChallenge;
   readonly startedAt: string;
   readonly endedAt?: string;
@@ -137,6 +152,7 @@ export interface PendingAction {
   /** The serialisable continuation the runtime resumes once approved. */
   readonly continuation: Json;
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
+  readonly prompt?: string;
   readonly createdAt: string;
 }
 
@@ -158,7 +174,54 @@ export interface MandateRevocation {
   readonly at: string;
 }
 
+export interface PrincipalControl {
+  readonly stopped: boolean;
+  readonly sequence: number;
+  /** Approvals issued up to and including this instant cannot release another action. */
+  readonly stoppedAt?: string;
+}
+
+export interface TaskBudget {
+  steps: number;
+  actions: number[];
+}
+
+export interface RememberedConfiguration {
+  readonly configuration: string;
+  /** Older snapshots did not record when the party was last seen. */
+  readonly lastSeenAt?: string;
+}
+
+export interface ConfigurationMemoryEviction {
+  readonly party: Iri;
+  readonly configuration?: Iri;
+  readonly lastSeenAt: string;
+  readonly at: string;
+}
+
+/** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
+export interface ConfigurationHold {
+  readonly intent: ActionIntent;
+  readonly prompt?: string;
+  readonly wire: WireMessage;
+  readonly binding?: string;
+  readonly admissionReceipt?: string;
+  readonly settlement?: boolean;
+  readonly messageId: Iri;
+  readonly expiresAt: string;
+}
+
 export interface RuntimeState {
+  principalControl?: PrincipalControl;
+  senderWindows?: Record<string, number[]>;
+  taskBudgets?: Record<Iri, TaskBudget>;
+  strongestConfigurations?: Record<Iri, RememberedConfiguration>;
+  /** Recent floor evictions, oldest first. */
+  configurationEvictions?: ConfigurationMemoryEviction[];
+  /** Eviction times in the replay window, independent of which evicted parties return. */
+  configurationEvictionTimes?: number[];
+  configurationHolds?: Record<string, ConfigurationHold>;
+  configurationRefusals?: Record<string, string>;
   ledgerAuditHead?: import("./ledger.js").LedgerHead;
   authoredProofs: Record<
     string,
@@ -175,6 +238,9 @@ export interface RuntimeState {
       conversation: string;
       digest: string;
       jws: string;
+      /** Local recording time and digest of the original envelope bytes. */
+      recordedAt?: string;
+      envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
     }
@@ -191,17 +257,20 @@ export interface RuntimeState {
     {
       id: Iri;
       decision: "approve" | "deny";
+      issuedAt?: string;
       validUntil: string;
       jws: string;
       payment?: import("../settlement/types.js").PaymentApprovalBinding;
       releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
     }
   >;
-  agreements: Record<Iri, Agreement>;
+  agreements: Record<Iri, Agreement & { readonly crossingEligible?: boolean }>;
   /** Operation-scoped state; owned entries wrap their JSON as { owner, value }. Legacy/shared entries stay unowned. */
   domain: Record<string, Json>;
   /** Owner revocations of mandates (by id + version, and digest). Never dropped. */
   revokedMandates: MandateRevocation[];
+  /** Highest installed mandate version and its policy digest, by mandate id. */
+  mandateVersions?: Record<Iri, { version: number; digest: string }>;
   tasks: Record<Iri, TaskState>;
   /** Provider transmissions of outbound messages, keyed by message id (see transmission.ts). */
   transmissions: Record<Iri, TransmissionRecord>;
@@ -225,7 +294,13 @@ export interface RuntimeState {
       message?: string;
     }
   >;
-  trustPins: { kid: string; party: string; purpose: string; expiresAt: string }[];
+  trustPins: {
+    kid: string;
+    party: string;
+    purpose: string;
+    expiresAt: string;
+    verifiedKey?: PinnedKey;
+  }[];
   trustHolds: Record<
     string,
     {
@@ -237,6 +312,7 @@ export interface RuntimeState {
       party: string;
       purpose: string;
       expiresAt: string;
+      verifiedKey?: PinnedKey;
     }
   >;
   trustRefusals: Record<string, true>;
@@ -316,7 +392,16 @@ export function emptyState(): RuntimeState {
 export function normaliseState(value: unknown): RuntimeState {
   const s = value as Partial<RuntimeState> & { version?: unknown };
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
-  return { ...emptyState(), ...s } as RuntimeState;
+  const state = { ...emptyState(), ...s } as RuntimeState;
+  if (state.strongestConfigurations) {
+    state.strongestConfigurations = Object.fromEntries(
+      Object.entries(state.strongestConfigurations).map(([party, entry]) => [
+        party,
+        typeof entry === "string" ? { configuration: entry } : entry,
+      ]),
+    );
+  }
+  return state;
 }
 
 export interface StateStore {
@@ -339,7 +424,15 @@ function assertSameSnapshot(expected: RuntimeState, actual: RuntimeState): void 
 }
 
 export class MemoryStateStore implements StateStore {
-  private snapshot = JSON.stringify(emptyState());
+  private text = JSON.stringify(emptyState());
+  private saves = 0;
+
+  static from(state: unknown): MemoryStateStore {
+    const store = new MemoryStateStore();
+    const saved = typeof state === "string" ? decodeSnapshotEntry(state) : state;
+    store.text = JSON.stringify(normaliseState(saved));
+    return store;
+  }
 
   constructor() {
     if (process.env.AWP_STORE_RDF === "1") {
@@ -355,10 +448,22 @@ export class MemoryStateStore implements StateStore {
   }
 
   load(): RuntimeState {
-    return normaliseState(JSON.parse(this.snapshot));
+    return normaliseState(JSON.parse(this.text));
   }
+
+  /** Current JSON snapshot for a host-managed checkpoint. */
+  snapshot(): string {
+    return this.text;
+  }
+
+  /** Number of saves made by this store instance since construction or load. */
+  get revision(): number {
+    return this.saves;
+  }
+
   save(state: RuntimeState): void {
-    this.snapshot = JSON.stringify(state);
+    this.text = JSON.stringify(state);
+    this.saves++;
   }
   close(): void {}
 }

@@ -84,8 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:b8deb41f0ae5b4ce542a94e289dc5d6e461280d90f8b3c0f1dd0b45b259e39f5"
   },
   "standIns": [
     {
@@ -263,7 +264,7 @@
       "caption": "The fictional company register's company exists statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9ab910fd3743c1e5b471c54b3e9d01d7aacef7a60a561a3f1eb8f8e469775e87"
+        "sha-256:29dd345122a3f8a503a9a04bce05ed51424f9dec83f17bed9d06c16b9d6ef09c"
       ]
     },
     {
@@ -453,7 +454,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:757bc950051955b9465e2cd3af22d9e8f60df173fd9545c3c946295b4ea33a77"
+        "sha-256:a04fe2d22cde53e457b8e19de2d6e8cf897f380e67b677494872379d4df2110c"
       ]
     },
     {
@@ -561,7 +562,7 @@
       "caption": "The fictional certifier's certificate statement is refused and kept out of memory.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5b6e6b1aac738081d0539a140f57320f0da1e7c12a570c16364866f4c977587c"
+        "sha-256:09a685ee5093d87da002a711592dedaea4c230c84db3214598a24de6681c5dc1"
       ]
     },
     {
@@ -657,7 +658,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1721936af304231f69becb2642fdd11b011fc41ddaa2b601d78617d428dff30c"
+        "sha-256:8cea25ada86b297db573093873cc667994b1197036326ebbeb2e1de5cc8f59f3"
       ]
     }
   ],

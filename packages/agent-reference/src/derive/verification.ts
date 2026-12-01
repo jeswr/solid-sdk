@@ -1,19 +1,50 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
+import { instantAtOrBefore } from "../core/schema.js";
 import type { JsonObject } from "../core/types.js";
 import type { GateContext } from "../gates/common.js";
+import { fitnessOf } from "../gates/quality.js";
+import { jointOutcomePayloadSchema } from "../mechanisms/joint.js";
+import {
+  attestedQuality,
+  jointMethodOrder,
+  jointPolicy,
+  type VerifyAttestations,
+} from "../mechanisms/joint-attestation.js";
+import { StatementQualityNode } from "../model/quality.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
 import { queryPolicyOptions, SPARQ_ZK_QUERY } from "./adapters/sparq-zk-query.js";
 import {
+  resultPolicy,
   resultPublicKey,
   resultSupportsSubject,
   SPARQ_ZK_RESULT,
+  trustMember,
 } from "./adapters/sparq-zk-result.js";
-import { resultRequestPolicy } from "./result-trust.js";
+import {
+  type admittedResultPolicy,
+  issuedResultIssuerKeys,
+  resultRequestPolicy,
+  resultStatusPublisherPins,
+} from "./result-trust.js";
 import { type DerivationRule, isBooleanRule, queryFor, ruleInputs } from "./rules.js";
-import type { FixedJointSession, JointOutcome, ProofBinds } from "./verifiers.js";
+import type {
+  FixedJointSession,
+  JointOutcome,
+  ProofBinds,
+  ResultStatusPublisher,
+  StoredDerivedRequest,
+} from "./verifiers.js";
 
 // Claims are held across every asynchronous verifier and source check.
 const inFlight = new WeakSet<object>();
@@ -37,18 +68,19 @@ export function contributorUpperBound(
 /** Bare outcome messages (including refusals) also verify before handler/core admission. */
 export async function verifyJointMessageOutcome(
   gate: GateContext,
-  value: JsonObject,
+  payload: unknown,
+  verifyAttestations: VerifyAttestations,
+  acceptsSource: (issuer: string, kind: string, subject: string) => boolean,
   purpose?: string,
-): Promise<{ ok: boolean; reason?: string; detail?: string }> {
-  const fixed = gate.fixedJointSessions?.[String(value.sessionId)];
+  at?: string,
+  event?: (step: DerivationStep) => void,
+): Promise<{ ok: boolean; reason?: string; detail?: string; partyAtFault?: string }> {
+  const value = jointOutcomePayloadSchema.safeParse(payload).data;
+  if (!value) return { ok: false, reason: "derivation-not-verified" };
+  const fixed = gate.fixedJointSessions?.[value.sessionId];
   const protocol = fixed && gate.jointProtocols?.get(fixed.method);
-  if (!fixed || !protocol) return { ok: false, reason: "source-not-accepted" };
-  const accepted = gate.acceptedJoint?.find(
-    (entry) =>
-      entry.method === fixed.method &&
-      entry.rule === fixed.rule &&
-      entry.purposes.includes(fixed.purpose),
-  );
+  if (!fixed?.question || !protocol) return { ok: false, reason: "source-not-accepted" };
+  const accepted = jointPolicy(gate, fixed);
   if (!accepted || (purpose !== undefined && purpose !== fixed.purpose))
     return { ok: false, reason: "method-not-accepted" };
   if (fixed.outcomeConsumed || inFlight.has(fixed)) return { ok: false, reason: "replay-conflict" };
@@ -56,8 +88,8 @@ export async function verifyJointMessageOutcome(
   try {
     const checked = await protocol.verifyOutcome({
       session: fixed.session,
-      outcome: value.outcome as unknown as JointOutcome,
-      contributions: value.contributions as JsonObject[],
+      outcome: value.outcome,
+      contributions: value.contributions,
     });
     if (!checked.ok)
       return {
@@ -65,16 +97,33 @@ export async function verifyJointMessageOutcome(
         reason: "derivation-not-verified",
         detail: `${checked.reason}; check: ${checked.check ?? "unknown"}; roster index: ${checked.index ?? "unknown"}; party at fault: ${checked.partyAtFault ?? "unknown"}`,
       };
-    const outcome = value.outcome as JsonObject;
-    if (
-      !["below-minimum-group", "too-few-contributors"].includes(String(outcome.type)) &&
-      contributorUpperBound(fixed, checked.contributors) < accepted.minimumContributors
-    )
+    const attestations = await verifyAttestations(fixed, value.contributions, value.attestations);
+    if (!attestations.ok)
       return {
         ok: false,
         reason: "derivation-not-verified",
-        detail: "The upper bound on contributors with inputs is below the receiver's minimum.",
+        detail: attestations.detail,
+        partyAtFault: attestations.partyAtFault,
       };
+    if (!["below-minimum-group", "too-few-contributors"].includes(value.outcome.type)) {
+      if (contributorUpperBound(fixed, checked.contributors) < accepted.minimumContributors)
+        return {
+          ok: false,
+          reason: "derivation-not-verified",
+          detail:
+            "The number of verified contributors with inputs is below the receiver's minimum.",
+        };
+      const quality = checkedJointQuality(
+        gate,
+        fixed,
+        attestations.attestations,
+        accepted.completeness,
+        (issuer, kind) => acceptsSource(issuer, kind, fixed.question.subject),
+        at,
+        event,
+      );
+      if (!quality.ok) return quality;
+    }
     fixed.outcomeConsumed = true;
     gate.saveDerivationState?.();
     return { ok: true };
@@ -94,17 +143,122 @@ export interface DerivationStep {
   ok: boolean;
   reason: string;
   text: string;
+  resolution?: import("../trust/resolver.js").Resolution;
 }
+function checkedJointQuality(
+  gate: GateContext,
+  fixed: FixedJointSession,
+  attestations: Parameters<typeof attestedQuality>[0],
+  completeness: string | undefined,
+  acceptsSource: (issuer: string, kind: string) => boolean,
+  at: string | undefined,
+  event?: (step: DerivationStep) => void,
+) {
+  const step = (clause: string, ok: boolean, reason: string, text: string) => {
+    event?.({ clause, ok, reason: ok ? "source-accepted" : reason, text });
+    return ok;
+  };
+  const fail = (reason: string) => ({ ok: false as const, reason });
+  let sourcesOk = true;
+  for (const { issuer, value } of attestations) {
+    if (
+      !step(
+        "DER-18",
+        acceptsSource(issuer, value.item),
+        "source-not-authoritative",
+        `${issuer} must be an accepted source for ${value.item} about the question's subject.`,
+      )
+    )
+      sourcesOk = false;
+  }
+  if (!sourcesOk) return fail("source-not-authoritative");
+  const quality = attestedQuality(
+    attestations,
+    jointMethodOrder(gate.reliance, fixed.question.item),
+  );
+  if (!quality) {
+    step(
+      "DER-14c",
+      false,
+      "derivation-not-verified",
+      "The input attestations must agree on currency or unit.",
+    );
+    return fail("derivation-not-verified");
+  }
+  if (
+    completeness &&
+    attestations.some(({ value }) => value.completeness?.claimType !== completeness)
+  ) {
+    step(
+      "DER-25",
+      false,
+      "completeness-not-established",
+      "A holder did not attest the required completeness claim.",
+    );
+    return fail("completeness-not-established");
+  }
+  if (completeness) {
+    let completeSources = true;
+    for (const { issuer } of attestations) {
+      if (
+        !step(
+          "DER-25",
+          acceptsSource(issuer, completeness),
+          "completeness-not-established",
+          `${issuer} must be accepted to attest ${completeness} about the question's subject.`,
+        )
+      )
+        completeSources = false;
+    }
+    if (!completeSources) return fail("completeness-not-established");
+    // The reference is checked like any input: the question's floor, then age, method and
+    // expiry under the receiver's profile for its kind. No time to judge by fails closed.
+    const floor = fixed.question.notBefore;
+    for (const { issuer, value } of attestations) {
+      const reference = value.completeness;
+      const fitness =
+        reference &&
+        at !== undefined &&
+        (floor === undefined || instantAtOrBefore(floor, reference.asOf))
+          ? fitnessOf(
+              StatementQualityNode.from({
+                claimType: reference.claimType,
+                method: reference.method,
+                asOf: reference.asOf,
+                ...(reference.validUntil ? { validUntil: reference.validUntil } : {}),
+              }),
+              gate.reliance,
+              at,
+            )
+          : { verdict: "fail" as const, reason: at === undefined ? undefined : "stale-data" };
+      if (fitness.verdict !== "pass") {
+        const reason =
+          fitness.verdict === "fail" && fitness.reason
+            ? fitness.reason
+            : "completeness-not-established";
+        step(
+          "DER-14c",
+          false,
+          reason,
+          `${issuer}'s ${completeness} reference must be at or after the question's floor and fit under the profile for its kind.`,
+        );
+        return fail(reason);
+      }
+    }
+  }
+  return { ok: true as const, quality };
+}
+
 export function opaqueDerivation(statement: JsonObject): boolean {
   const d = statement.derivation as JsonObject | undefined;
   return !!d && (!!d.proof || d.assurance === "joint" || d.assurance === "proved");
 }
-export function proofPolicy(
+export function proofRequestPolicy(
   gate: GateContext,
   rule: DerivationRule,
   subject: string,
   accepted: (issuer: string, kind: string) => boolean,
-): JsonObject {
+): Pick<StoredDerivedRequest, "policy" | "resultStatusPublishers"> {
   const kinds = ruleInputs(rule);
   const sources = rule.inputsFrom.map((source) => gate.sourceAliases?.[source] ?? source);
   if (
@@ -127,9 +281,11 @@ export function proofPolicy(
     });
     if (!members.length) throw new Error("No trusted query issuer for the rule");
     return {
-      ...queryPolicyOptions.parse(dataset.policy),
-      trustedIssuers: [...new Set(members.map(({ publicKey }) => publicKey))],
-      trustMembers: [...new Map(members.map((member) => [digestOf(member), member])).values()],
+      policy: {
+        ...queryPolicyOptions.parse(dataset.policy),
+        trustedIssuers: [...new Set(members.map(({ publicKey }) => publicKey))],
+        trustMembers: [...new Map(members.map((member) => [digestOf(member), member])).values()],
+      },
     };
   }
   if (
@@ -142,28 +298,93 @@ export function proofPolicy(
       kinds.every((kind) => claimTypes.includes(kind) && accepted(issuer, kind)),
     );
   return {
-    issuerKeys: (gate.proofIssuerKeys ?? [])
-      .filter((k) => kinds.some((kind) => k.claimTypes.includes(kind) && accepted(k.issuer, kind)))
-      .map((k) => k.key),
-    claims: Object.fromEntries(
-      kinds.map((kind) => [
-        kind,
-        (gate.proofIssuerKeys ?? [])
-          .filter((k) => k.claimTypes.includes(kind) && accepted(k.issuer, kind))
-          .map((k) => k.key),
-      ]),
-    ),
-    status: gate.proofStatusPolicy ?? {},
-    ...(gate.proofDatasets?.find((d) => d.rule === rule.id)
-      ? { dataset: gate.proofDatasets.find((d) => d.rule === rule.id) as unknown as JsonObject }
-      : {}),
+    policy: {
+      issuerKeys: (gate.proofIssuerKeys ?? [])
+        .filter((k) =>
+          kinds.some((kind) => k.claimTypes.includes(kind) && accepted(k.issuer, kind)),
+        )
+        .map((k) => k.key),
+      claims: Object.fromEntries(
+        kinds.map((kind) => [
+          kind,
+          (gate.proofIssuerKeys ?? [])
+            .filter((k) => k.claimTypes.includes(kind) && accepted(k.issuer, kind))
+            .map((k) => k.key),
+        ]),
+      ),
+      status: gate.proofStatusPolicy ?? {},
+      ...(gate.proofDatasets?.find((d) => d.rule === rule.id)
+        ? { dataset: gate.proofDatasets.find((d) => d.rule === rule.id) as unknown as JsonObject }
+        : {}),
+    },
   };
 }
+
+function issuedProofIssuers(
+  gate: GateContext,
+  method: string,
+  issuedPolicy: unknown,
+  presentation: unknown,
+  sources: readonly string[],
+): readonly string[] {
+  const pins = gate.proofIssuerKeys ?? [];
+  const policy = (
+    issuedPolicy && typeof issuedPolicy === "object" && !Array.isArray(issuedPolicy)
+      ? issuedPolicy
+      : {}
+  ) as JsonObject;
+  if (method === SPARQ_ZK_RESULT.method) {
+    // Result-proof slots are public inputs authenticated by the verifier. For this precheck
+    // they only select which of the receiver's issued authorities to consult.
+    const issued = resultPolicy.safeParse(policy).data;
+    if (!issued) return [];
+    const usedKeys = issuedResultIssuerKeys(issued.trustedIssuers, presentation);
+    if (issued.trustMembers)
+      return issued.trustMembers.filter((m) => usedKeys.has(m.publicKey)).map((m) => m.issuer);
+    return pins
+      .filter(({ key }) => {
+        const parsed = resultPublicKey.safeParse(key).data;
+        return parsed && usedKeys.has(parsed.publicKey);
+      })
+      .map(({ issuer }) => issuer);
+  }
+  if (Array.isArray(policy.trustMembers))
+    return policy.trustMembers.flatMap((value) => {
+      const member = trustMember.safeParse(value).data;
+      return member ? [member.issuer] : [];
+    });
+  // An opaque method with alternative issuers must report which keys the proof used.
+  const issuedKeys = Array.isArray(policy.issuerKeys)
+    ? new Set(policy.issuerKeys.map(digestOf))
+    : undefined;
+  const candidates = new Set(
+    issuedKeys
+      ? pins
+          .filter(({ issuer, key }) => sources.includes(issuer) && issuedKeys.has(digestOf(key)))
+          .map(({ issuer }) => issuer)
+      : sources,
+  );
+  return candidates.size === 1 ? [...candidates] : [];
+}
+
 export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
+  /** Party bound to the authenticated actor key for this statement. */
+  signerParty?: string;
   gate: GateContext;
   purpose: string;
+  /** The receiver's current time, for the completeness reference's fitness (DER-14c). */
+  at?: string;
+  now?: () => string;
+  evaluator?: string;
+  receiver?: string;
   acceptsSource: (issuer: string, kind: string) => boolean;
+  checkResultMetadata?: (
+    policy: unknown,
+    presentation: unknown,
+    publisherPins: readonly ResultStatusPublisher[],
+  ) => ReturnType<typeof admittedResultPolicy>;
+  verifyAttestations?: VerifyAttestations;
   event: (step: DerivationStep) => void;
 }): Promise<
   | { ok: true; statement: JsonObject; reportedBySubject?: boolean; verifiedCondition?: false }
@@ -202,15 +423,15 @@ export async function verifyOpaqueDerivation(input: {
       a.assurance === d.assurance &&
       a.purposes.includes(purpose),
   );
-  const jointEntry = gate.acceptedJoint?.find(
-    (a) => a.rule === rule.id && a.method === method && a.purposes.includes(purpose),
-  );
+  const fixed =
+    gate.fixedJointSessions?.[String((joint?.session as JsonObject | undefined)?.sessionId ?? "")];
+  const jointEntry = fixed?.question && jointPolicy(gate, fixed);
   const verifier = gate.proofSystems?.get(method),
     protocol = gate.jointProtocols?.get(method);
   const realQuery = method === SPARQ_ZK_QUERY.method && verifier?.kind === "real";
+  const realResult = method === SPARQ_ZK_RESULT.method && verifier?.kind === "real";
   const booleanQuery = realQuery && isBooleanRule(rule);
-  const resultSubject =
-    method === SPARQ_ZK_RESULT.method && verifier?.kind === "real" && isBooleanRule(rule);
+  const resultSubject = realResult && isBooleanRule(rule);
   const methodAccepted =
     d.assurance === "joint"
       ? !!protocol && !!jointEntry
@@ -225,8 +446,6 @@ export async function verifyOpaqueDerivation(input: {
   )
     return fail("method-not-accepted");
   const request = gate.derivedRequests?.[String(proof?.nonce ?? "")];
-  const fixed =
-    gate.fixedJointSessions?.[String((joint?.session as JsonObject | undefined)?.sessionId ?? "")];
   const acceptedAssurances =
     d.assurance === "joint" ? fixed?.assurances : (request?.assurances ?? rule.assurances);
   if (
@@ -247,10 +466,43 @@ export async function verifyOpaqueDerivation(input: {
     );
     return fail("derivation-not-verified");
   }
+  const now = () => input.now?.() ?? input.at ?? String(d.at);
+  // Only attested assurance relies on the deriver's signature for source authority.
+  const attesterBlocked = () => {
+    if (d.assurance !== "attested") return false;
+    const resolution = gate.resolver?.resolveAuthorityBlock(
+      [String(s.issuer), input.signerParty],
+      now(),
+      (party) =>
+        `May the receiver rely on ${gate.name?.(party) ?? party} to attest this derived statement?`,
+    );
+    if (!resolution) return false;
+    event({
+      clause: "DER-18",
+      ok: false,
+      reason: "source-not-authoritative",
+      text: "The receiver cannot rely on the blocked deriver's signature.",
+      resolution,
+    });
+    return true;
+  };
+  if (attesterBlocked()) return fail("source-not-authoritative");
   if (d.assurance === "joint" && joint && fixed && protocol && jointEntry) {
     if (fixed.consumed || inFlight.has(fixed)) return fail("replay-conflict");
     inFlight.add(fixed);
     try {
+      if (
+        !step(
+          "DER-14d",
+          !!joint.question &&
+            digestOf(joint.question) === digestOf(fixed.question) &&
+            s.subject === fixed.question.subject &&
+            (input.receiver === undefined || input.receiver === fixed.question.receiver),
+          "derivation-not-verified",
+          "The signed result preserves the session's fixed question and subject.",
+        )
+      )
+        return fail("derivation-not-verified");
       const same =
         fixed.method === method &&
         fixed.rule === rule.id &&
@@ -302,6 +554,41 @@ export async function verifyOpaqueDerivation(input: {
         )
       )
         return fail("derivation-not-verified");
+      const attested = await input.verifyAttestations?.(fixed, contributions, joint.attestations);
+      if (!attested?.ok) return fail("derivation-not-verified");
+      const recomputed = checkedJointQuality(
+        gate,
+        fixed,
+        attested.attestations,
+        jointEntry.completeness,
+        input.acceptsSource,
+        input.at,
+        event,
+      );
+      if (!recomputed.ok) return fail(recomputed.reason);
+      const { quality } = recomputed;
+      const matches =
+        s.asOf === quality.asOf &&
+        (s.validUntil ?? null) === (quality.validUntil ?? null) &&
+        (s.currency ?? null) === quality.currency &&
+        (s.partial === undefined || s.partial === false) &&
+        d.inputs !== undefined &&
+        digestOf(d.inputs) === digestOf(quality.inputs) &&
+        d.basis !== undefined &&
+        digestOf(d.basis) === digestOf(quality.basis) &&
+        d.completeness !== undefined &&
+        digestOf(d.completeness) === digestOf(quality.completeness) &&
+        s.terms !== undefined &&
+        digestOf(s.terms) === digestOf(quality.terms);
+      if (
+        !step(
+          "DER-14c",
+          matches,
+          "derivation-not-verified",
+          "The output's input references, age, basis, currency, completeness and terms agree with the verified attestations.",
+        )
+      )
+        return fail("derivation-not-verified");
       fixed.consumed = true;
       gate.saveDerivationState?.();
       return { ok: true, statement: s };
@@ -337,20 +624,104 @@ export async function verifyOpaqueDerivation(input: {
       );
       return fail("derivation-not-verified");
     }
+    const sources = rule.inputsFrom.map((source) => gate.sourceAliases?.[source] ?? source);
+    const dataset =
+      realQuery && request.policy.inputCommitment
+        ? gate.queryProofPolicies?.find(
+            (d) =>
+              d.rule === rule.id &&
+              d.subject === request.subject &&
+              d.policy.inputCommitment === request.policy.inputCommitment,
+          )
+        : undefined;
+    const kinds = ruleInputs(rule);
+    const issuerBlocked = (issuers: Iterable<string>) => {
+      const resolver = gate.resolver;
+      if (!resolver) return false;
+      const at = now();
+      for (const issuer of new Set(issuers)) {
+        const claimTypes = dataset?.coverage
+          .filter((source) => source.issuer === issuer)
+          .flatMap((source) => source.claimTypes);
+        for (const claimType of claimTypes?.length ? new Set(claimTypes) : kinds) {
+          const resolution = resolver.resolveSource({
+            evaluator: input.evaluator ?? input.receiver ?? "",
+            source: issuer,
+            claimType,
+            subject: request.subject,
+            at,
+          });
+          if (resolution.outcome !== "blocked") continue;
+          event({
+            clause: "DER-18",
+            ok: false,
+            reason: "source-not-authoritative",
+            text: "The receiver cannot rely on the blocked proof input authority.",
+            resolution,
+          });
+          return true;
+        }
+      }
+      return false;
+    };
+    const presentation = proof.presentation as JsonObject;
+    const knownIssuers = new Set(
+      issuedProofIssuers(gate, method, request.policy, presentation, sources),
+    );
+    for (const { issuer } of dataset?.coverage ?? []) knownIssuers.add(issuer);
+    if (Array.isArray(d.inputs)) {
+      for (const ref of d.inputs) {
+        if (ref && typeof ref === "object" && !Array.isArray(ref) && typeof ref.issuer === "string")
+          knownIssuers.add(ref.issuer);
+      }
+    }
+    const publisherPins = realResult
+      ? (resultStatusPublisherPins.safeParse(request.resultStatusPublishers).data ?? [])
+      : [];
+    const statusPublishers = publisherPins.map(({ issuer }) => issuer);
+    const statusPublisherCheckFailed = () => {
+      if (!realResult) return false;
+      if (gate.resolver) return issuerBlocked(statusPublishers);
+      step(
+        "DER-18",
+        false,
+        "source-not-authoritative",
+        "The receiver's own-list resolver is unavailable for the result status publishers.",
+      );
+      return true;
+    };
+    if (statusPublisherCheckFailed() || issuerBlocked(knownIssuers))
+      return fail("source-not-authoritative");
+    if (realResult) {
+      const metadata = input.checkResultMetadata?.(request.policy, presentation, publisherPins);
+      if (!metadata?.ok) {
+        const reason = metadata?.reason ?? "source-not-accepted";
+        event({
+          clause: "DER-key-binding",
+          ok: false,
+          reason,
+          text: metadata?.detail ?? "The receiver's result-proof metadata check is unavailable.",
+        });
+        return fail(reason);
+      }
+    }
+
+    // Hold the native verifier's nonce claim in flight until the authority and output checks
+    // pass. The verifier may call add() before reporting the keys or after a block arrives.
+    let consumedByVerifier = false;
     let checked: Awaited<ReturnType<typeof verifier.verify>>;
     try {
       checked = await verifier.verify({
         expectedQuery: queryFor(rule),
-        presentation: proof.presentation as JsonObject,
+        presentation,
         policy: request.policy,
         nonce: request.nonce,
         ...(booleanQuery ? { booleanResult: true } : {}),
         seenNonces: gate.saveDerivationState
           ? {
-              has: () => request.consumed,
+              has: () => request.consumed || consumedByVerifier,
               add: () => {
-                request.consumed = true;
-                gate.saveDerivationState?.();
+                consumedByVerifier = true;
               },
             }
           : undefined,
@@ -358,6 +729,7 @@ export async function verifyOpaqueDerivation(input: {
     } catch {
       checked = { ok: false, reason: "verifier failed" };
     }
+    if (statusPublisherCheckFailed()) return fail("source-not-authoritative");
     if (
       !step(
         "DER-17",
@@ -417,15 +789,10 @@ export async function verifyOpaqueDerivation(input: {
       );
     }
     const keys = checked.issuerKeys;
-    const dataset =
-      realQuery && request.policy.inputCommitment
-        ? gate.queryProofPolicies?.find(
-            (d) =>
-              d.rule === rule.id &&
-              d.subject === request.subject &&
-              d.policy.inputCommitment === request.policy.inputCommitment,
-          )
-        : undefined;
+    const pinnedIssuers = keys.map((key) => {
+      const keyDigest = digestOf(key);
+      return gate.proofIssuerKeys?.find((pinned) => digestOf(pinned.key) === keyDigest);
+    });
     if (
       booleanQuery &&
       !step(
@@ -436,8 +803,6 @@ export async function verifyOpaqueDerivation(input: {
       )
     )
       return fail("derivation-not-verified");
-    const sources = rule.inputsFrom.map((s) => gate.sourceAliases?.[s] ?? s);
-    const kinds = ruleInputs(rule);
     const conditions = "conditions" in rule.params ? rule.params.conditions : undefined;
     const positiveKinds = kinds.filter(
       (kind) =>
@@ -445,6 +810,13 @@ export async function verifyOpaqueDerivation(input: {
         conditions.some((c) => c.input === kind && c.operator !== "not-in"),
     );
     const negativeOnlyKinds = kinds.filter((kind) => !positiveKinds.includes(kind));
+    if (
+      issuerBlocked([
+        ...knownIssuers,
+        ...pinnedIssuers.flatMap((pinned) => (pinned ? [pinned.issuer] : [])),
+      ])
+    )
+      return fail("source-not-authoritative");
     // Completeness can establish absence without a row from an issuer whose authority is
     // limited to a negative-only input. Keep the coverage requirement for positive suppliers.
     const sourcesOk = dataset
@@ -478,19 +850,17 @@ export async function verifyOpaqueDerivation(input: {
         keys.every((key) =>
           dataset.coverage.some((source) => digestOf(key) === digestOf(source.key)),
         )
-      : keys.length > 0 &&
-        keys.every((key) => {
-          const pinned = gate.proofIssuerKeys?.find((k) => digestOf(k.key) === digestOf(key));
-          return (
+      : pinnedIssuers.length > 0 &&
+        pinnedIssuers.every(
+          (pinned) =>
             pinned &&
             kinds.every(
               (kind) =>
                 pinned.claimTypes.includes(kind) &&
                 input.acceptsSource(pinned.issuer, kind) &&
                 sources.includes(pinned.issuer),
-            )
-          );
-        });
+            ),
+        );
     if (
       !step(
         "DER-18",
@@ -502,6 +872,7 @@ export async function verifyOpaqueDerivation(input: {
       )
     )
       return fail("source-not-authoritative");
+    if (attesterBlocked()) return fail("source-not-authoritative");
     request.consumed = true;
     gate.saveDerivationState?.();
     return {

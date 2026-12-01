@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 /** In-process HTTP/mail hosting. Parties, signature verification and gates remain separate. */
 import {
   A2A_BINDING,
@@ -9,7 +11,14 @@ import {
   checkAgentCard,
 } from "../bindings/a2a.js";
 import { envelopeBytes, envelopeJson } from "../bindings/bytes.js";
+import {
+  DIRECT_HTTP_BINDING,
+  DIRECT_HTTP_PATH,
+  DirectHttpBinding,
+  type DirectHttpListener,
+} from "../bindings/direct-http.js";
 import { writeEmail } from "../bindings/email.js";
+import { FOOTER_LINK } from "../bindings/email-footer.js";
 import { isAgentDescriptionAddress } from "../bindings/email-mime.js";
 import {
   FictionalAuthorizationServer,
@@ -24,7 +33,7 @@ import {
 } from "../bindings/mcp.js";
 import { digestBytes } from "../core/canonical.js";
 import type { SigningKey } from "../mechanisms/jws.js";
-import type { OutboundMessage } from "../runtime/agent.js";
+import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
 import {
   type CarriageDelivery,
   type CarriageNotice,
@@ -36,6 +45,77 @@ import { peekWire } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
 import { carriageBytes } from "../wire/carriage.js";
 import type { Scenario } from "./schema.js";
+
+/** The scripted runner schedules replies as later POSTs at the script's existing receive steps. */
+export class ScenarioDirectHttp {
+  private readonly bindings = new Map<string, DirectHttpBinding>();
+  private readonly endpoints = new Map<string, string>();
+  private readonly handlers = new Map<string, DirectHttpBinding>();
+  private readonly received = new Map<string, StepResult>();
+  private readonly listeners: DirectHttpListener[] = [];
+  readonly summaries = new Map<string, string>();
+
+  endpoint(party: string): string | undefined {
+    return this.endpoints.get(party);
+  }
+
+  async host(party: string, runtime: () => AgentRuntime, sockets: boolean): Promise<void> {
+    const binding = new DirectHttpBinding(
+      {
+        receive: (input, meta) => runtime().receive(input, meta),
+        endpointsFor: (actor) => runtime().endpointsFor(actor),
+        disclosureHold: (id) => runtime().disclosureHold(id),
+      },
+      {
+        // The walkthrough sends document packets with embedded credentials.
+        maxEnvelopeBytes: 256 * 1024,
+        deferReplies: true,
+        allowLoopback: sockets,
+        onReceive: (result) => this.received.set(party, result),
+        ...(sockets
+          ? {}
+          : {
+              exchange: (endpoint, request) => {
+                const handler = this.handlers.get(endpoint.href);
+                if (!handler) throw new Error("No local HTTP handler at the pinned endpoint");
+                return handler.handle(request);
+              },
+            }),
+      },
+    );
+    let endpoint = `https://${party}.direct-http.example${DIRECT_HTTP_PATH}`;
+    if (sockets) {
+      const listener = await binding.listen();
+      this.listeners.push(listener);
+      endpoint = `http://127.0.0.1:${listener.port}${DIRECT_HTTP_PATH}`;
+    }
+    this.endpoints.set(party, endpoint);
+    this.bindings.set(party, binding);
+    this.handlers.set(endpoint, binding);
+  }
+
+  async deliver(from: string, to: string, out: OutboundMessage): Promise<StepResult> {
+    const sender = this.bindings.get(from);
+    if (!sender) throw new Error("The sender does not have a direct HTTP binding");
+    this.received.delete(to);
+    const { response } = await sender.send(out);
+    this.summaries.set(
+      out.id,
+      `POST ${DIRECT_HTTP_PATH} returned HTTP ${response.status}. Carriage metadata is untrusted.`,
+    );
+    const result = this.received.get(to);
+    if (!result) throw new Error("No agent processed the HTTP request");
+    return result;
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await Promise.all(this.listeners.map((listener) => listener.close()));
+  }
+}
+
+export function directHttpAdvertisement(endpoint: string) {
+  return [{ id: DIRECT_HTTP_BINDING, endpoint }];
+}
 
 export class ScenarioCarriage {
   private inboxHost?: SolidInboxHost;
@@ -144,6 +224,9 @@ export class ScenarioCarriage {
       let readable = await signedReadable(out.wire, this.keys(from), this.name);
       if (fault === "email-readable-copy-differs")
         readable = readable.replace(/\b380000\b/g, "999999");
+      // BL-11: the footer's wording is changed in the readable copy only.
+      if (fault === "email-footer-altered")
+        readable = readable.replace(FOOTER_LINK, "https://unrelated.example/edited");
       input = {
         carriage: "email",
         frame: writeEmail(message, readable, descriptionFor(from), {

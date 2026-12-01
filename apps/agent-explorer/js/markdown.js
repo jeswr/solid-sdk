@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // A small Markdown renderer for the Specifications view. No dependency. All text is escaped.
 // Supports: ATX headings with ids, paragraphs, bold, italic, inline code, links, autolinks,
 // ordered/unordered/nested lists, fenced code, tables, blockquotes, horizontal rules.
@@ -194,7 +195,14 @@
     items.forEach(function (body) {
       var inner = blocks(body, ctx);
       if (!loose) inner = inner.replace(/^<p>([\s\S]*?)<\/p>/, '$1');
-      html += '<li>' + inner + '</li>';
+      var clause = !ordered && baseIndent === 0 && /^\*\*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[a-zA-Z]*)\./.exec(body[0]);
+      var id = clause && clause[1].toLowerCase();
+      var attr = '';
+      if (id && !ctx.ids[id]) {
+        ctx.ids[id] = true;
+        attr = ' id="' + id + '"';
+      }
+      html += '<li' + attr + '>' + inner + '</li>';
     });
     return { html: html + '</' + tag + '>', next: i };
   }

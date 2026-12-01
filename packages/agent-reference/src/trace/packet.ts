@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /**
  * The inspector's view of one verifiable message: the carriage (never trusted) and, inside
  * the signature, header and proof, authority, content, evidence, terms, and provenance and
@@ -9,6 +10,7 @@
 
 import { digestBytes, digestOf } from "../core/canonical.js";
 import type { AnyMessage, EvidenceItem, JsonObject } from "../core/types.js";
+import { jointLogView } from "../mechanisms/joint-privacy.js";
 import { unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import {
   CORE_CONTENT_VOCABULARY,
@@ -16,6 +18,7 @@ import {
   freeMessageStrings,
   freeStrings,
   type KnownContent,
+  peerConfigurationNotice,
 } from "../profile/content.js";
 import type { WireMessage } from "../store/state.js";
 import { decodeJws } from "../wire/inspect.js";
@@ -60,19 +63,7 @@ export function freeTextOf(
   return freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known);
 }
 
-function contentSummary(
-  m: AnyMessage,
-  name: Namer,
-  vocabulary?: ContentVocabulary,
-  known?: KnownContent,
-): string {
-  const base = baseContentSummary(m, name);
-  const free = freeMessageStrings(m, vocabulary, known);
-  if (free.length === 0) return base;
-  return `${base} It also carries untrusted free text; the original is available separately as content.`;
-}
-
-function baseContentSummary(m: AnyMessage, name: Namer): string {
+function contentSummary(m: AnyMessage, name: Namer): string {
   const b = m.body as unknown as JsonObject;
   switch (m.kind) {
     case "describe":
@@ -136,6 +127,8 @@ export function packetView(
     name: Namer;
     vocabulary?: ContentVocabulary;
     known?: KnownContent;
+    inbound?: true;
+    jointPolicy?: Parameters<typeof jointLogView>[1];
   },
 ): PacketView {
   const { name } = opts;
@@ -188,10 +181,14 @@ export function packetView(
           digest: digestOf(reps),
         }
       : { present: false, summary: "No statement of who the sender acts for." };
-  const freeText = freeMessageStrings(message, opts.vocabulary, opts.known);
+  const contentMessage = opts.inbound ? (peerConfigurationNotice(message) ?? message) : message;
+  const freeText = freeMessageStrings(contentMessage, opts.vocabulary, opts.known);
+  const summary = contentSummary(message, name);
   const content: PacketLayerView = {
     present: true,
-    summary: contentSummary(message, name, opts.vocabulary, opts.known),
+    summary: freeText.length
+      ? `${summary} It also carries untrusted free text; the original is available separately as content.`
+      : summary,
     raw: message.content?.length ? { body: message.body, content: message.content } : message.body,
     digest: digestOf(message.body as unknown as JsonObject),
     ...(freeText.length > 0 ? { untrusted: freeText } : {}),
@@ -203,7 +200,7 @@ export function packetView(
           summary: `${creds.length} statement(s) signed by their sources: ${creds
             .map((c) => `${str(c.claimType)} from ${name(str(c.issuer))}`)
             .join("; ")}.`,
-          raw: creds,
+          raw: opts.jointPolicy ? jointLogView(creds, opts.jointPolicy) : creds,
           digest: digestOf(creds),
         }
       : { present: false, summary: "No third-party statements." };

@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 /** Construction and persistence data only. Gates receive each wrapper's live facade. */
 import type {
   AudienceRef,
@@ -85,6 +87,9 @@ export interface RefuseBody {
   readonly ref: Iri;
   readonly reason: ReasonCode;
   readonly detail?: string;
+  readonly accepted?: readonly Iri[];
+  /** CM-7: present only when the offeror withdraws its own open offer named by `ref`. */
+  readonly termsDigest?: string;
 }
 
 export interface InvokeBody {
@@ -115,12 +120,14 @@ export interface UnsupportedBody {
   readonly ref: Iri;
   readonly reason: ReasonCode;
   readonly detail?: string;
+  readonly accepted?: readonly Iri[];
 }
 
 export interface IndeterminateBody {
   readonly ref: Iri;
   readonly reason: ReasonCode;
   readonly detail?: string;
+  readonly accepted?: readonly Iri[];
 }
 
 export interface BodyByKind {

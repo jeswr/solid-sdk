@@ -1,4 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * The deterministic conversation state machine (one instance per conversation per side).
  *
@@ -12,6 +18,8 @@
  * open) → `agreed` (an accept referenced the exact offer digest) → per-side outcomes
  * recorded from receipts → `completed` / `failed` / `uncertain`.
  */
+
+import { configurationAtLeast } from "../profile/configurations.js";
 import { digestOf } from "./canonical.js";
 import type { PilotLimits } from "./limits.js";
 import type {
@@ -63,6 +71,8 @@ export interface ConversationState {
     readonly round: number;
   };
   readonly agreement?: Iri;
+  /** The offeror sent a signed acknowledgement of our outgoing acceptance. */
+  readonly peerAcknowledgedAgreement?: Iri;
   readonly invocation?: Iri;
   readonly challenge?: {
     readonly id: Iri;
@@ -80,6 +90,8 @@ export interface ConversationState {
         readonly basis: Basis;
         readonly by: Side;
         readonly delivered?: boolean;
+        readonly delivery?: Iri;
+        readonly replacementUntil?: string;
         readonly digest?: string;
       }
     >
@@ -103,6 +115,8 @@ export type ConversationEvent =
       readonly direction: "in" | "out";
       readonly message: AnyMessage;
       readonly at: string;
+      /** Local agreement formed by our outgoing acceptance, if a withdrawal arrives. */
+      readonly withdrawalAgreement?: { readonly offer: Iri; readonly termsDigest: string };
       /** Local operation obligation, never taken from the peer's message. */
       readonly agreementDelivery?: "offeror" | "acceptor";
     }
@@ -184,10 +198,31 @@ export function transition(
 
   const { direction, message, at } = event;
   const by: Side = direction === "out" ? "self" : "peer";
-  if (isTerminal(state.phase)) {
+  const withdrawal = message.kind === "refuse" && message.body.termsDigest !== undefined;
+  const crossing =
+    withdrawal &&
+    direction === "in" &&
+    state.agreement !== undefined &&
+    event.withdrawalAgreement?.offer === message.body.ref &&
+    event.withdrawalAgreement.termsDigest === message.body.termsDigest;
+  if (withdrawal && !crossing) {
+    const open = state.openProposal;
+    if (
+      (state.phase !== "negotiating" && state.phase !== "awaiting-approval") ||
+      !open ||
+      open.id !== message.body.ref ||
+      open.by !== by ||
+      open.termsDigest !== message.body.termsDigest
+    )
+      return fail(
+        "protocol-violation",
+        "a withdrawal must name the sender's own open offer and its terms digest",
+      );
+  }
+  if (isTerminal(state.phase) && !crossing) {
     return fail("conversation-closed", `conversation is ${state.phase}`);
   }
-  if (state.messageCount + 1 > limits.maxMessagesPerConversation) {
+  if (!crossing && state.messageCount + 1 > limits.maxMessagesPerConversation) {
     return fail("protocol-violation", "message limit for conversation reached");
   }
   // A peer that does not accept our configuration can only say so under one of its own;
@@ -198,13 +233,20 @@ export function transition(
       message.body.reason === "unsupported-profile");
   if (
     state.configuration &&
-    message.configuration !== state.configuration &&
+    !configurationAtLeast(message.configuration, state.configuration) &&
     !configurationNotice
   ) {
     return fail("configuration-mismatch", "configuration changed within a conversation");
   }
 
-  const base = { ...state, messageCount: state.messageCount + 1, updatedAt: at };
+  const base = {
+    ...state,
+    ...(!configurationNotice && state.configuration
+      ? { configuration: message.configuration }
+      : {}),
+    messageCount: state.messageCount + 1,
+    updatedAt: at,
+  };
   let next: ConversationState;
   const phase = state.phase;
 
@@ -294,6 +336,33 @@ export function transition(
       break;
     }
     case "challenge": {
+      if (phase === "agreed" && state.agreement && "claim" in message.body.needs) {
+        const id = state.agreement;
+        const request = state.requests?.[id];
+        // Only the requester can reopen the negotiated evidence delivery, and the
+        // signed challenge must answer the particular delivery it wants replaced.
+        if (
+          request?.delivered &&
+          request.delivery === message.body.ref &&
+          request.by === by &&
+          message.inReplyTo === message.body.ref
+        ) {
+          if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
+            return fail("expired", "challenge expired");
+          next = {
+            ...base,
+            requests: {
+              ...state.requests,
+              [id]: {
+                ...request,
+                delivered: false,
+                replacementUntil: message.body.needs.expiresAt,
+              },
+            },
+          };
+          break;
+        }
+      }
       if (!state.invocation || message.body.ref !== state.invocation)
         return fail("protocol-violation", "challenge must refer to the current invocation");
       if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
@@ -311,16 +380,46 @@ export function transition(
       };
       break;
     }
-    case "refuse": {
-      if (phase === "open" || phase === "discovering") {
-        return fail("protocol-violation", `nothing to refuse in ${phase}`);
-      }
-      next = { ...base, phase: "refused", closedReason: message.body.reason };
-      break;
-    }
+    case "refuse":
     case "unsupported":
     case "indeterminate": {
-      next = { ...base, phase: message.kind, closedReason: message.body.reason };
+      if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
+        return fail("protocol-violation", `nothing to refuse in ${phase}`);
+      }
+      if (withdrawal) {
+        const { openProposal: _withdrawn, agreement, requests, ...rest } = base;
+        const remaining =
+          requests &&
+          Object.fromEntries(
+            Object.entries(requests).filter(
+              ([, request]) =>
+                request.basis.kind !== "agreement" || request.basis.agreement !== agreement,
+            ),
+          );
+        next = {
+          ...rest,
+          ...(remaining ? { requests: remaining } : {}),
+          phase: "refused",
+          closedReason: message.body.reason,
+        };
+        break;
+      }
+      // CORE-M-12 binds a received closing notice to an outbound message in this conversation;
+      // a withdrawal (above) may instead name the sender's own open offer.
+      if (
+        direction === "in" &&
+        !state.history.some(({ id, direction }) => id === message.body.ref && direction === "out")
+      ) {
+        return fail(
+          "protocol-violation",
+          "closing notice must refer to a message we sent in this conversation",
+        );
+      }
+      next = {
+        ...base,
+        phase: message.kind === "refuse" ? "refused" : message.kind,
+        closedReason: message.body.reason,
+      };
       break;
     }
     case "invoke": {
@@ -394,6 +493,8 @@ export function transition(
       if (!request || request.by === by || request.delivered) {
         return fail("protocol-violation", "delivery does not answer an outstanding peer request");
       }
+      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
+        return fail("expired", "delivery replacement window expired");
       if (
         request.operation.id !== message.body.operation.id ||
         request.operation.version !== message.body.operation.version
@@ -419,9 +520,17 @@ export function transition(
       } else {
         return fail("protocol-violation", `cannot deliver in ${phase}`);
       }
+      const { replacementUntil: _replacementUntil, ...fulfilled } = request;
       next = {
         ...next,
-        requests: { ...state.requests, [message.body.ref]: { ...request, delivered: true } },
+        requests: {
+          ...state.requests,
+          [message.body.ref]: {
+            ...fulfilled,
+            delivered: true,
+            ...(message.body.ref === state.agreement ? { delivery: message.id } : {}),
+          },
+        },
       };
       break;
     }

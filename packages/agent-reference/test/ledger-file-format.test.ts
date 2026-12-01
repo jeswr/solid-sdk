@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 import {
   appendFileSync,
   cpSync,
@@ -19,6 +20,7 @@ import {
   FileLedger,
   LEDGER_GENESIS,
   type LedgerEntry,
+  LedgerRowError,
   MemoryLedger,
   readLedgerSegment,
   verifyLedgerAtHead,
@@ -122,7 +124,12 @@ it("keeps a legacy checkpointed segment in JSONL until rotation", () =>
       );
     const original = readFileSync(path, "utf8");
     const ledger = new FileLedger(path, { segmentMaxEntries: 3, maxSegments: 4 });
-    expect(verifyLedgerAtHead(ledger.entries(), ledger.head())).toMatchObject({
+    const fixtureHead = {
+      seq: 6,
+      hash: "sha-256:d3317aeb5064a90a6aaf96407217ba67da43fd6b2a3fac03aae7659cd2e5a58e",
+    };
+    expect(ledger.head()).toEqual(fixtureHead);
+    expect(verifyLedgerAtHead(ledger.entries(), fixtureHead)).toMatchObject({
       ok: true,
       prunedThroughSeq: 2,
     });
@@ -300,9 +307,94 @@ it("rejects malformed and truncated final blocks", () =>
   temp((path) => {
     const ledger = new FileLedger(path);
     ledger.append({ type: "event" }, now);
-    appendFileSync(path, readFileSync(path, "utf8").split("\n")[0] + "\n");
+    const complete = readFileSync(path, "utf8");
+    appendFileSync(path, complete.split("\n")[0] + "\n");
     expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
     expect(() => new FileLedger(path)).toThrow();
+    writeFileSync(path, complete + "invalid quad\n<urn:interrupted");
+    expect(() => new FileLedger(path, { allowIncompleteTail: true })).toThrow(
+      /invalid N-Quads block/i,
+    );
+  }));
+
+it.each([
+  "jsonl",
+  "nquads",
+] as const)("recovers a torn %s append against the saved head", (segmentFormat) =>
+  temp((path) => {
+    const ledger = new FileLedger(path, { segmentFormat });
+    const first = ledger.append({ type: "retained" }, now);
+    const saved = ledger.head();
+    const committed = readFileSync(path);
+    ledger.append({ type: "torn", value: "évidence" }, now);
+    const unsaved = ledger.head();
+    const complete = readFileSync(path);
+    const cut = complete.indexOf(Buffer.from("évidence"), committed.length) + 1;
+    expect(cut).toBeGreaterThan(committed.length);
+    const torn = complete.subarray(0, cut);
+    writeFileSync(path, torn);
+
+    expect(() => new FileLedger(path)).toThrow(/utf-8/i);
+    expect(() => ledger.entries()).toThrow(/utf-8/i);
+    expect(() => ledger.recoverUncommittedSuffix(saved)).toThrow(/utf-8/i);
+    const reopened = new FileLedger(path, { allowIncompleteTail: true });
+    expect(reopened.head()).toEqual(saved);
+    expect(reopened.entries()).toEqual([first]);
+    expect(() => reopened.entries({ allowIncompleteTail: false })).toThrow(/utf-8/i);
+    expect(() => reopened.append({ type: "unsafe" }, now)).toThrow(/incomplete/i);
+    expect(() => reopened.recoverUncommittedSuffix(unsaved)).toThrow(/invalid saved head/);
+    expect(() => reopened.recoverUncommittedSuffix({ seq: saved.seq, hash: unsaved.hash })).toThrow(
+      /invalid saved head/,
+    );
+    expect(readFileSync(path)).toEqual(torn);
+
+    reopened.recoverUncommittedSuffix(saved);
+    expect(readFileSync(path)).toEqual(committed);
+    const second = reopened.append({ type: "recovered" }, now);
+    expect(readLedgerSegment(path)).toEqual([first, second]);
+    expect(verifyLedgerAtHead(reopened.entries(), reopened.head()).ok).toBe(true);
+
+    const archive = `${path}.seg-000001`;
+    writeFileSync(archive, torn);
+    expect(() => reopened.entries()).toThrow(/utf-8/i);
+    expect(() => reopened.recoverUncommittedSuffix(saved)).toThrow(/utf-8/i);
+    expect(readFileSync(archive)).toEqual(torn);
+  }));
+
+it("recovers active N-Quads appends cut at a quad newline only against the saved prefix", () =>
+  temp((path) => {
+    const ledger = new FileLedger(path);
+    const first = ledger.append({ type: "retained", value: "évidence" }, now);
+    const saved = ledger.head();
+    const committed = readFileSync(path);
+    ledger.append({ type: "next", value: "a new record" }, now);
+    const next = ledger.head();
+    const full = readFileSync(path);
+    const archive = `${path}.seg-000001`;
+
+    const firstNewline = full.indexOf(0x0a, committed.length);
+    expect(firstNewline).toBeGreaterThan(committed.length);
+    expect(firstNewline).toBeLessThan(full.length - 1);
+    for (let end = firstNewline; end >= 0 && end < full.length - 1; ) {
+      const cut = full.subarray(0, end + 1);
+      writeFileSync(path, cut);
+      expect(() => new FileLedger(path)).toThrow(/incomplete/i);
+      const reopened = new FileLedger(path, { allowIncompleteTail: true });
+      expect(reopened.hasIncompleteTail).toBe(true);
+      expect(reopened.entries()).toEqual([first]);
+      expect(() => reopened.append({ type: "unsafe" }, now)).toThrow(/incomplete/i);
+      expect(() => reopened.recoverUncommittedSuffix(next)).toThrow(/invalid saved head/);
+      expect(readFileSync(path)).toEqual(cut);
+      expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
+      reopened.recoverUncommittedSuffix(saved);
+      expect(readFileSync(path)).toEqual(committed);
+
+      writeFileSync(archive, cut);
+      expect(() => reopened.recoverUncommittedSuffix(saved)).toThrow(/incomplete/i);
+      expect(readFileSync(archive)).toEqual(cut);
+      rmSync(archive);
+      end = full.indexOf(0x0a, end + 1);
+    }
   }));
 
 it("refuses an incomplete terminator, a malformed quad and a foreign graph", () =>
@@ -311,11 +403,27 @@ it("refuses an incomplete terminator, a malformed quad and a foreign graph", () 
     ledger.append({ type: "event" }, now);
     const complete = readFileSync(path, "utf8");
     writeFileSync(path, complete.slice(0, -1));
-    expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
-    writeFileSync(path, "broken quad\n" + complete);
-    expect(() => readLedgerSegment(path)).toThrow();
+    expect(() => readLedgerSegment(path)).toThrow(new LedgerRowError(0, "Incomplete record block"));
+    writeFileSync(path, `#\nprivate invalid quad\n${complete}`);
+    expect(() => readLedgerSegment(path)).toThrow(new LedgerRowError(0, "invalid N-Quads block"));
     writeFileSync(path, "<urn:x> <urn:y> <urn:z> <urn:foreign> .\n" + complete);
     expect(() => readLedgerSegment(path)).toThrow("another graph");
+  }));
+
+it("refuses to recover a complete append with a damaged entry hash predicate", () =>
+  temp((path) => {
+    const ledger = new FileLedger(path, { allowIncompleteTail: true });
+    ledger.append({ type: "retained" }, now);
+    const saved = ledger.head();
+    ledger.append({ type: "next" }, now);
+    const complete = readFileSync(path, "utf8");
+    const damaged = complete.replace(/#entryHash>(?=[^\n]*\n$)/, "#entryHashDamaged>");
+    expect(damaged).not.toBe(complete);
+    writeFileSync(path, damaged);
+
+    expect(() => new FileLedger(path, { allowIncompleteTail: true })).toThrow(/record block/i);
+    expect(() => ledger.recoverUncommittedSuffix(saved)).toThrow(/record block/i);
+    expect(readFileSync(path, "utf8")).toBe(damaged);
   }));
 
 it("recovers JSONL by filtering sequence numbers and rewriting the retained rows", () =>

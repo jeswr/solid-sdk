@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import { main } from "./cli.js";
 import { POLICY_ENGINE_FILE, policyEngineForAgent } from "./policy-config.js";
 import { CONFIG_ED25519, CONFIGURATIONS, POLICY_PROFILE } from "./profile/configurations.js";
@@ -98,7 +99,8 @@ describe("recorded policy module (stand-in executables, not the evaluator)", () 
     }
   });
 
-  it("init probes the binary: one without three-valued semantics is refused", async () => {
+  it("init probes the binary: one without three-valued semantics is refused", async (ctx) => {
+    await needs("spawn")(ctx);
     const root = temp("awp-pm-");
     const naive = standIn(root, { naive: true });
     await expect(run([...initArgs(root), `--sparq-bin=${naive}`])).rejects.toThrow(
@@ -107,7 +109,8 @@ describe("recorded policy module (stand-in executables, not the evaluator)", () 
     expect(existsSync(join(root, "alice"))).toBe(false);
   });
 
-  it("records and pins the probed binary; a changed or missing binary fails closed", async () => {
+  it("records and pins the probed binary; a changed or missing binary fails closed", async (ctx) => {
+    await needs("spawn")(ctx);
     const root = temp("awp-pm-");
     const bin = standIn(root);
     const init = await run([...initArgs(root), `--sparq-bin=${bin}`]);
@@ -161,7 +164,8 @@ describe("recorded policy module (stand-in executables, not the evaluator)", () 
     });
   });
 
-  it("an unavailable module stops a proposal: nothing is produced to send", async () => {
+  it("an unavailable module stops a proposal: nothing is produced to send", async (ctx) => {
+    await needs("spawn")(ctx);
     const root = temp("awp-pm-");
     const bin = standIn(root);
     const common = ["--dir", root, "--now", "2026-10-19T08:00:00Z"];
@@ -277,7 +281,8 @@ describe("recorded policy module (stand-in executables, not the evaluator)", () 
 });
 
 describe("phase-4 review — long-running pin, consistent inspection, described module", () => {
-  it("finding 1: the SAME resolved engine re-checks the pin before every decision", async () => {
+  it("finding 1: the SAME resolved engine re-checks the pin before every decision", async (ctx) => {
+    await needs("spawn")(ctx);
     const root = temp("awp-pm-");
     const bin = standIn(root);
     await run([...initArgs(root), `--sparq-bin=${bin}`]);
@@ -312,7 +317,8 @@ describe("phase-4 review — long-running pin, consistent inspection, described 
     expect(resolved.engine.evaluate(policy, request).reason).toMatch(/is missing/);
   });
 
-  it("finding 1: a running runtime reports current module availability", async () => {
+  it("finding 1: a running runtime reports current module availability", async (ctx) => {
+    await needs("spawn")(ctx);
     const root = temp("awp-pm-");
     const bin = standIn(root);
     await run([...initArgs(root), `--sparq-bin=${bin}`]);
@@ -343,7 +349,8 @@ describe("phase-4 review — long-running pin, consistent inspection, described 
     expect(JSON.stringify(a.runtime.description())).not.toContain(root);
   });
 
-  it("finding 2: inspection uses the runtime's resolution; re-pin is locked and audited", async () => {
+  it("finding 2: inspection uses the runtime's resolution; re-pin is locked and audited", async (ctx) => {
+    await needs("spawn")(ctx);
     const root = temp("awp-pm-");
     const bin = standIn(root);
     const common = ["--dir", root, "--now", "2026-10-19T08:00:00Z"];
@@ -366,6 +373,20 @@ describe("phase-4 review — long-running pin, consistent inspection, described 
       module: "missing-record",
       status: expect.stringMatching(/^unavailable: policy-engine\.json is missing/),
     });
+  });
+
+  it("preserves the policy re-pin audit row when status opens the runtime", async () => {
+    const root = temp("awp-pm-");
+    const agent = ["--name", "alice", "--dir", root, "--now", "2026-10-19T08:00:00Z"];
+    expect((await run([...initArgs(root), "--policy-engine=solid-odrl"])).code).toBe(0);
+    expect((await run(["status", ...agent])).code).toBe(0);
+    expect((await run(["policy-engine", ...agent, "--policy-engine=solid-odrl"])).code).toBe(0);
+    const path = join(root, "alice", "ledger.jsonl");
+    const afterRepin = readFileSync(path);
+    expect(readLedgerSegment(path).at(-1)?.record.type).toBe("policy-module-recorded");
+    expect((await run(["status", ...agent])).code).toBe(0);
+    expect(readLedgerSegment(path).at(-1)?.record.type).toBe("policy-module-recorded");
+    expect(readFileSync(path)).toEqual(afterRepin);
   });
 
   it("finding 3: configurations name the policy profile, not an evaluator; RDF keeps them apart", () => {

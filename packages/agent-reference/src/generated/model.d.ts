@@ -5,6 +5,40 @@ import type { DataFactory, DatasetCore, Term } from "@rdfjs/types";
 import type { EntityWrapper, ModelManifest, ParseOptions } from "@jeswr/model-runtime";
 import type { Store } from "n3";
 
+export interface ConfigurationMemoryEvictionData {
+  "at": Date;
+  "lastSeenAt": Date;
+  "configuration"?: string;
+  "party": string;
+}
+
+export interface ConfigurationMemoryEvictionWrapper extends EntityWrapper {
+  "at"?: Date;
+  "lastSeenAt"?: Date;
+  "configuration"?: string;
+  "party"?: string;
+}
+
+export interface ConfigurationMemoryEvictionEntity {
+  readonly name: "ConfigurationMemoryEviction";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ConfigurationMemoryEvictionWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ConfigurationMemoryEvictionData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ConfigurationMemoryEvictionData | undefined;
+  serialize(resourceUrl: string, data: ConfigurationMemoryEvictionData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ConfigurationMemoryEvictionData | undefined>;
+}
+
 export interface GrantRecordData {
   "derivedFrom"?: string;
   "at": Date;
@@ -219,6 +253,7 @@ export interface TrustPinData {
   "instantLexical"?: string;
   "kid": string;
   "party": string;
+  "verifiedKey"?: string;
 }
 
 export interface TrustPinWrapper extends EntityWrapper {
@@ -227,6 +262,7 @@ export interface TrustPinWrapper extends EntityWrapper {
   "instantLexical"?: string;
   "kid"?: string;
   "party"?: string;
+  "verifiedKey"?: string;
 }
 
 export interface TrustPinEntity {
@@ -297,6 +333,7 @@ export interface GeneratedModel {
   readonly manifest: ModelManifest;
   readonly prefixes: Record<string, string>;
   readonly entities: {
+  readonly ConfigurationMemoryEviction: ConfigurationMemoryEvictionEntity;
   readonly GrantRecord: GrantRecordEntity;
   readonly InvokeBodyChallenge: InvokeBodyChallengeEntity;
   readonly MandateRevocation: MandateRevocationEntity;

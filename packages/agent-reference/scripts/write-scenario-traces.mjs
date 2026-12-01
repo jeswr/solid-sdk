@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 import {
   closeSync,
   lstatSync,
@@ -15,6 +17,7 @@ import {
 } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
+import { compactTrace } from "../dist/trace/compact.js";
 import { traceFileSchema, traceLinkedTableSchema } from "../dist/trace/schema.js";
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
@@ -70,8 +73,9 @@ export class ScenarioTraceWriter {
   #stage;
   #reference;
   #stagedViews;
+  #compact;
 
-  constructor(directory, scenario, configuration) {
+  constructor(directory, scenario, configuration, { compact = false } = {}) {
     if (
       typeof scenario !== "string" ||
       typeof configuration !== "string" ||
@@ -83,6 +87,7 @@ export class ScenarioTraceWriter {
     this.directory = realpathSync(directory);
     this.scenario = scenario;
     this.configuration = configuration;
+    this.#compact = compact;
     this.#reference = `linked/${scenario}--${configuration}.json`;
     this.#stage = mkdtempSync(join(this.directory, ".scenario-"));
   }
@@ -102,7 +107,21 @@ export class ScenarioTraceWriter {
       for (const key of keys) addView(this.#views, key, linked[key]);
       if (keys.size) plain.linkedTable = this.#reference;
     }
-    const bytes = json(plain);
+    // Keep the published scenario corpus on its original question metadata. Live sinks retain
+    // the rule and action digest for payment and trust questions.
+    plain.events = plain.events.map((event) => {
+      if (
+        event.part !== "principal" ||
+        event.kind !== "ask-principal" ||
+        !event.actionDigest ||
+        !(event.reason === "source-unknown" || event.settlement)
+      )
+        return event;
+      const { actionDigest: _digest, rule: _rule, ...published } = event;
+      return published;
+    });
+    // The compact writer budgets the serialized form without whitespace.
+    const bytes = this.#compact ? JSON.stringify(compactTrace(plain)) : json(plain);
     writeFileSync(join(this.#stage, file), bytes);
     this.#files.add(file);
     return bytes;

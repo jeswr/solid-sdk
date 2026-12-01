@@ -71,20 +71,6 @@
   },
   {
     "file": "src/derive/verification.ts",
-    "function": "proofPolicy",
-    "rule": "json-signature",
-    "count": 1,
-    "reason": "Opaque/joint evidence verification still consumes the legacy signed statement and native backend records. The graph-native proof/session/assurance models are unfinished; verifier decisions remain oracle-stable."
-  },
-  {
-    "file": "src/derive/verification.ts",
-    "function": "verifyJointMessageOutcome",
-    "rule": "json-signature",
-    "count": 1,
-    "reason": "Opaque/joint evidence verification still consumes the legacy signed statement and native backend records. The graph-native proof/session/assurance models are unfinished; verifier decisions remain oracle-stable."
-  },
-  {
-    "file": "src/derive/verification.ts",
     "function": "verifyOpaqueDerivation",
     "rule": "json-signature",
     "count": 4,
@@ -235,13 +221,6 @@
     "function": "LocalForum.decision",
     "rule": "json-signature",
     "count": 1,
-    "reason": "The forum still validates legacy record-segment and dispute decision objects. Graph record/decision models and the existing record-signature bridge are unfinished."
-  },
-  {
-    "file": "src/mechanisms/forum.ts",
-    "function": "LocalForum.segment",
-    "rule": "json-signature",
-    "count": 2,
     "reason": "The forum still validates legacy record-segment and dispute decision objects. Graph record/decision models and the existing record-signature bridge are unfinished."
   },
   {

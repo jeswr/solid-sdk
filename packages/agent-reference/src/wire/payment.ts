@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /** The only boundary at which foreign RDF settlement objects are parsed. */
 
 import { BoundsError } from "../core/limits.js";
@@ -43,14 +45,34 @@ export async function readPaymentObjects(value: unknown): Promise<ProtocolObject
       ? await readAttachmentDocument(packet.jsonld, packet.attachments)
       : await readDocument(JSON.stringify(value), "application/ld+json");
   if (!result.ok) throw new TypeError(`Payment RDF refused: ${result.detail}`);
+  const facts = new PaymentFacts(result.root, result.dataset);
+  const agreement = facts.heldAgreement;
+  // A receipt links its order through schema:about; that order's expiry is checked too.
+  const linked = facts.order ? new PaymentFacts(facts.order, result.dataset) : undefined;
+  if (
+    !offsetInstants(
+      facts.validUntil,
+      agreement?.validFrom,
+      agreement?.validUntil,
+      linked?.validUntil,
+    )
+  )
+    throw new TypeError("Payment RDF refused: malformed validity time");
   return {
     suite: "rdf-order",
     objects: [{ name: "RDF payment document", form: "application/ld+json", shown: value }],
     native: {
-      facts: new PaymentFacts(result.root, result.dataset),
+      facts,
       documentDigest: digestOf(value),
     },
   };
+}
+/**
+ * The envelope's time rule for payment validity (sst-ans.113): every stated time names
+ * an explicit offset, or a later comparison would read it as local time.
+ */
+export function offsetInstants(...values: (string | undefined)[]): boolean {
+  return values.every((value) => value === undefined || isIsoInstant(value));
 }
 export async function paymentTrace(facts: PaymentFacts): Promise<SettlementTrace> {
   const name = facts.types.has(SCHEMA + "Invoice")
@@ -68,9 +90,9 @@ export async function paymentTrace(facts: PaymentFacts): Promise<SettlementTrace
   };
 }
 
-import { canonicalJson, digestOf } from "../core/canonical.js";
+import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
-import { validateMessage } from "../core/schema.js";
+import { instantBefore, isIsoInstant, validateMessage } from "../core/schema.js";
 import type { ActionIntent, Agreement } from "../core/types.js";
 import { sameAmount } from "../gates/payment.js";
 import { actionDigest, mandateSchema, type OwnerMandate } from "../mechanisms/mandate.js";
@@ -80,7 +102,7 @@ import { approvalSchema, TYP } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { PaymentAgreementNode, PaymentOfferNode } from "../model/payment.js";
 import { alternativeWireId } from "../profile/configurations.js";
-import { AgreementCredentialProtocol, agreementMessageNode } from "./agreement-credential.js";
+import { type AgreementCredentialProtocol, agreementMessageNode } from "./agreement-credential.js";
 import { verifyCompact } from "./jws-compact.js";
 import { verifyRecordedMessage } from "./recorded-message.js";
 /** Independently check both carried message proofs and the acceptance's mandate/approval. */
@@ -95,7 +117,7 @@ export async function verifyPaymentProofs(
   if (!agreement?.offerProof || !agreement.acceptanceProof) return false;
   const [offered, accepted] = await Promise.all(
     [agreement.offerProof, agreement.acceptanceProof].map((proof) =>
-      verifyRecordedMessage(proof, trust),
+      verifyRecordedMessage(proof, trust, now),
     ),
   );
   if (
@@ -171,8 +193,8 @@ export async function verifyPaymentProofs(
     original.duty?.constraint?.currency !== facts.currency ||
     original.validUntil !== agreement.validUntil ||
     original.validFrom !== agreement.validFrom ||
-    Date.parse(original.validUntil ?? "") <= Date.parse(now) ||
-    Date.parse(original.validUntil ?? "") <= Date.parse(acceptance.createdAt) ||
+    !instantBefore(now, original.validUntil) ||
+    !instantBefore(acceptance.createdAt, original.validUntil) ||
     original.instalment !== facts.instalment
   )
     return false;
@@ -184,7 +206,11 @@ export async function verifyPaymentProofs(
   );
   if (!mandateProof || !intentRecord) return false;
   const checked = await verifyCompact(mandateProof.value, {
-    resolve: trust.resolver("party"),
+    resolve: trust.resolver(
+      "party",
+      undefined,
+      trust.receiptTime(digestBytes(mandateProof.value), now),
+    ),
     typ: TYP.mandate,
     allowedAlgs: ["EdDSA", "ES256"],
     limits: DEFAULT_LIMITS,
@@ -235,7 +261,7 @@ export async function verifyPaymentProofs(
   );
   if (!proof) return false;
   const result = await verifyCompact(proof.value, {
-    resolve: trust.resolver("party"),
+    resolve: trust.resolver("party", undefined, trust.receiptTime(digestBytes(proof.value), now)),
     typ: TYP.approval,
     allowedAlgs: ["EdDSA", "ES256"],
     limits: DEFAULT_LIMITS,
@@ -317,6 +343,8 @@ export async function readPaymentOffer(
   if (!parsed.ok) throw new TypeError("The signed RDF offer is invalid");
   const offer = new PaymentOfferNode(parsed.root, parsed.dataset),
     due = terms.compensation;
+  if (!offsetInstants(offer.validFrom, offer.validUntil))
+    throw new TypeError("The RDF offer validity is malformed");
   if (
     !due ||
     typeof due !== "object" ||

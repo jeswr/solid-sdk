@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 /** Reputation tightens ordinary register/own-list acceptance. It can never create it. */
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -97,7 +98,10 @@ export class ReputationResolver extends TrustResolver {
     }
   }
   private tighten(result: Resolution, party: string, at: string): Resolution {
-    if (!this.policy.targets.some((t) => t.party === party)) return result;
+    // CORE-K-3: a block is the principal's answer; it is returned as it is (same path and
+    // trace basis), and no score is consulted.
+    if (result.outcome === "blocked" || !this.policy.targets.some((t) => t.party === party))
+      return result;
     if (result.outcome !== "accepted")
       return {
         ...result,

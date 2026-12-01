@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import {
   createGuardedFetch,
   type GuardOptions,
@@ -56,8 +57,15 @@ export interface OriginFetchOptions {
     readonly allowLoopback: boolean;
     /** Must run after all transport preflight awaits, immediately before dispatch. */
     readonly beforeDispatch?: () => void;
+    /** Present only when configured: the response body cap the transport must apply. */
+    readonly maxBytes?: number;
   }) => typeof guardedFetch;
   readonly allowLoopback?: boolean;
+  /**
+   * Response body cap in bytes, at most (and by default) 1 MiB. Both the outer guard and the
+   * transport factory apply it while reading the network body, so a larger stream is cancelled.
+   */
+  readonly maxResponseBytes?: number;
   readonly dnsLookup?: GuardOptions["dnsLookup"];
 }
 /** Request-local fence, never a way to override origin or guard policy. */
@@ -70,6 +78,14 @@ export function createOriginScopedFetch(
   options: OriginFetchOptions = {},
 ): (input: Parameters<typeof guardedFetch>[0], init?: OriginRequestInit) => Promise<Response> {
   const { createTransport = createNodeGuardedFetch, allowLoopback, dnsLookup } = options;
+  const { maxResponseBytes } = options;
+  if (
+    maxResponseBytes !== undefined &&
+    (!Number.isSafeInteger(maxResponseBytes) ||
+      maxResponseBytes <= 0 ||
+      maxResponseBytes > MAX_BODY_BYTES)
+  )
+    throw new RangeError("invalid response body cap");
   const allowed = new Set(origins);
   for (const origin of allowed) {
     let url: URL;
@@ -92,6 +108,7 @@ export function createOriginScopedFetch(
         allowLoopback: allowLoopback ?? false,
         maxRedirects: 0,
         ...(beforeDispatch ? { beforeDispatch } : {}),
+        ...(maxResponseBytes === undefined ? {} : { maxBytes: maxResponseBytes }),
       }),
     );
     return refuseRedirects(transport);
@@ -129,7 +146,7 @@ export function createOriginScopedFetch(
       },
       allowLoopback,
       dnsLookup,
-      maxBytes: MAX_BODY_BYTES,
+      maxBytes: maxResponseBytes ?? MAX_BODY_BYTES,
       requireDnsPinning: true,
       maxRedirects: 0,
     });

@@ -1,4 +1,5 @@
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 @prefix awp: <https://w3id.org/jeswr/awp#>.
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
@@ -425,7 +426,8 @@ awp:RefuseBodyShape a sh:NodeShape;
     sh:name "RefuseBody";
     sh:closed true;
     sh:ignoredProperties _:b1_b1_b0_n3-114;
-    sh:property _:b1_b1_b0_n3-115, _:b1_b1_b0_n3-116, _:b1_b1_b0_n3-193;
+    sh:property _:b1_b1_b0_n3-115, _:b1_b1_b0_n3-116, _:b1_b1_b0_n3-193, _:b1_b1_b0_n3-604;
+    sh:property awp:AcceptedConfigurationsProperty;
     rdfs:comment "The refuse body defined by the interaction model.".
 _:b1_b1_b0_n3-114 rdf:first rdf:type;
     rdf:rest rdf:nil.
@@ -447,6 +449,12 @@ _:b1_b1_b0_n3-193 sh:name "detail";
     sh:severity sh:Violation;
     sh:maxCount 1;
     sh:datatype xsd:string.
+_:b1_b1_b0_n3-604 sh:name "termsDigest";
+    sh:path awp:termsDigest;
+    sh:severity sh:Violation;
+    sh:maxCount 1;
+    sh:datatype xsd:string;
+    rdfs:comment "CM-7: present only when the offeror withdraws its own open offer named by ref.".
 _:b1_b1_b0_n3-117 rdf:first <https://w3id.org/jeswr/awp#reason/malformed>;
     rdf:rest _:b1_b1_b0_n3-118.
 _:b1_b1_b0_n3-118 rdf:first <https://w3id.org/jeswr/awp#reason/bounds-exceeded>;
@@ -761,6 +769,7 @@ awp:UnsupportedBodyShape a sh:NodeShape;
     sh:closed true;
     sh:ignoredProperties _:b1_b1_b0_n3-215;
     sh:property _:b1_b1_b0_n3-216, _:b1_b1_b0_n3-217, _:b1_b1_b0_n3-294;
+    sh:property awp:AcceptedConfigurationsProperty;
     rdfs:comment "The unsupported body defined by the interaction model.".
 _:b1_b1_b0_n3-215 rdf:first rdf:type;
     rdf:rest rdf:nil.
@@ -940,6 +949,7 @@ awp:IndeterminateBodyShape a sh:NodeShape;
     sh:closed true;
     sh:ignoredProperties _:b1_b1_b0_n3-295;
     sh:property _:b1_b1_b0_n3-296, _:b1_b1_b0_n3-297, _:b1_b1_b0_n3-374;
+    sh:property awp:AcceptedConfigurationsProperty;
     rdfs:comment "The indeterminate body defined by the interaction model.".
 _:b1_b1_b0_n3-295 rdf:first rdf:type;
     rdf:rest rdf:nil.
@@ -2465,3 +2475,10 @@ _:brief25bApprovalMismatch4 rdf:first <https://w3id.org/jeswr/awp#reason/approva
 
 # AUTHORED-BY Codex GPT-6
 awp:VerifiableCredentialShape sh:property [ sh:path awp:mandateCredential; sh:maxCount 1; sh:nodeKind sh:IRI; sh:node awp:VerifiableCredentialShape ].
+
+awp:AcceptedConfigurationsProperty a sh:PropertyShape;
+    sh:name "accepted";
+    sh:path awp:acceptedConfigurations;
+    sh:maxCount 1;
+    sh:class <https://schema.org/ItemList>;
+    sh:node awp:ItemListShape .

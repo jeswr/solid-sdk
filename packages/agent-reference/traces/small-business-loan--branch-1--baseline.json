@@ -87,8 +87,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:574cae050ed44abef4a3a8c5191f53c317c0740f741267cecfc1ab70ebef0938"
   },
   "standIns": [
     {
@@ -262,7 +263,7 @@
       "caption": "The accounting platform's business accounts statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:42e332342e657956a2e40aee318d15036fe7bd1e087add9b6474da0fe63bf9cc"
+        "sha-256:13a2310b04bce6de9b3fc719932567ca4cccf8a87919bf9edb3261186118bc6d"
       ]
     },
     {
@@ -452,7 +453,7 @@
       "caption": "The fictional tax authority's business tax filing statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bdd596dc61eb1e7ff7ac65dfbec99e94081a4d74d911d765558a18ceb814081e"
+        "sha-256:f327ba62dc5990886643a456048eeed4922a6cdc42267d4ebba6b8e763682afe"
       ]
     },
     {
@@ -642,7 +643,7 @@
       "caption": "The company register's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:82e03975d07ffff0876c22300c495b50e039124ccf9b92e11d802a02bd7b531f"
+        "sha-256:adf1ed515fc9dce8cbf1102aa7f6677a38d83dc6f33144b8d1b0c58f5b342c1c"
       ]
     },
     {
@@ -884,7 +885,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9bc32faa370f22811dde6c1e207463bb89599160bdb7815ed0a724e733de93f6"
+        "sha-256:29ebca69cf2728dd62390aa881d6332d8cbec261159d88f9a3a875d527ea5eee"
       ]
     },
     {
@@ -1480,7 +1481,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:be7e6d4dd19c1a8420d249e6daf8715ce2593c2b83c78b5267b5ceaaf12dbd1f"
+        "sha-256:13d3b5f9597eb22fa05033053c4b7ff88e6df6cd01d80fbd18dfa21ab9ee2879"
       ]
     },
     {
@@ -2149,7 +2150,7 @@
         }
       ],
       "linked": [
-        "sha-256:ebb99eb9eeda74a83aec6a5a94f9fc5c433724370d819ee887c240ec0dc02616"
+        "sha-256:16ea6ad2e10e7be1820c5adafc4ff8a355a110b6a36dfda8bff5383b3d606eb6"
       ]
     },
     {
@@ -2382,7 +2383,7 @@
       "caption": "The challenge message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a092f745190903651ad68202002ab08eca072e5841667eb48cefd44de66f78bd"
+        "sha-256:e029eb6c67d208923d502cb248d2e0382b22d0b92214eacd1a1c6d175c384282"
       ]
     },
     {

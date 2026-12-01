@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { spawn } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -25,7 +26,11 @@ import { publishScenarioRuns } from "../scripts/publish-scenario-runs.mjs";
 // @ts-expect-error Standalone Node scripts are deliberately JavaScript.
 import { ScenarioTraceWriter } from "../scripts/write-scenario-traces.mjs";
 import { digestBytes } from "../src/core/canonical.js";
-import { TRACE_SCHEMA } from "../src/trace/types.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import { InboundGate } from "../src/gates/inbound.js";
+import { outlineOf, TRACE_SCHEMA, type TraceEvent } from "../src/trace/types.js";
+import { clearDocumentCaches } from "../src/wire/document.js";
 import { STORE_CONTEXT } from "../src/wire/store-contexts.js";
 
 const scenario = "test";
@@ -311,3 +316,281 @@ it("removes traces and unused table keys when formerly runnable paths become blo
   expect(existsSync(join(traces, main.trace))).toBe(false);
   expect(existsSync(reference)).toBe(false);
 });
+
+const newMortgageScenarios = [
+  ["mortgage-stale-evidence", "lender", "fitness", "stale-data", "ask-more"],
+  ["mortgage-forged-source", "lender", "source", "unknown-key", undefined],
+  ["mortgage-withdrawn-mandate", "sams-agent", "mandate", "mandate-withdrawn", "stop"],
+  ["mortgage-replay", "lender", "integrity", "replay-conflict", "refuse"],
+  ["mortgage-stopped", "sams-agent", "limits-approval", "stopped-by-principal", "stop"],
+] as const;
+
+it.each(
+  newMortgageScenarios,
+)("%s runs and matches its baseline outline", async (id, agent, check, reason, outcome) => {
+  const root = new URL("../", import.meta.url).pathname;
+  const { profile, scenario } = loadCase(root, id);
+  const [result] = await runScenario(profile, scenario);
+  expect(result).toMatchObject({ path: "main", matches: true, disagrees: false });
+  const trace = result?.trace;
+  if (!trace) throw new Error(`${id}: expected a trace`);
+  expect(trace.configuration.id).toBe("baseline");
+  expect(trace.events).toContainEqual(
+    expect.objectContaining({ agent, kind: "check", check, verdict: "fail", reason }),
+  );
+  if (outcome)
+    expect(trace.events).toContainEqual(
+      expect.objectContaining({ agent, kind: "decision", outcome, reason }),
+    );
+  const outline = JSON.parse(readFileSync(join(root, "outlines", `${id}--baseline.json`), "utf8"));
+  expect(outlineOf(trace)).toEqual(outline.entries);
+  checkMortgageConsequences(id, trace.events);
+});
+
+it.each(newMortgageScenarios)("%s produces byte-identical baseline traces", async (id) => {
+  const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, id);
+  // Each run starts with cold conversion caches, as a fresh process does (bead sst-ans.74).
+  clearDocumentCaches();
+  const [one] = await runScenario(profile, scenario);
+  clearDocumentCaches();
+  const [two] = await runScenario(profile, scenario);
+  expect(one?.trace).toBeDefined();
+  expect(JSON.stringify(one?.trace) === JSON.stringify(two?.trace)).toBe(true);
+});
+
+it.fails("mortgage-core produces byte-identical traces with warm caches (sst-ans.74)", async () => {
+  const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-core");
+  clearDocumentCaches();
+  const [one] = await runScenario(profile, scenario);
+  const [two] = await runScenario(profile, scenario);
+  expect(one?.trace).toBeDefined();
+  expect(two?.trace).toBeDefined();
+  expect(JSON.stringify(one?.trace) === JSON.stringify(two?.trace)).toBe(true);
+});
+
+it("witnesses the forged statement being withheld from an admitted delivery", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "mortgage-forged-source",
+  );
+  const [result] = await runScenario(profile, scenario, { compare: false });
+  const withheld = { outcome: "admit", check: "source", reason: "unknown-key" };
+  expect(result?.expected).toMatchObject({ outcome: withheld.outcome, reason: withheld.reason });
+  expect(result?.actual).toEqual(withheld);
+  expect(result?.disagrees).toBe(false);
+});
+
+it("fails the forged-source run if the lender stores the withheld statement", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "mortgage-forged-source",
+  );
+  const store = InboundGate.prototype.storeEvent;
+  let payrollStores = 0;
+  const spy = vi.spyOn(InboundGate.prototype, "storeEvent").mockImplementation(function (
+    this: InboundGate,
+    claim,
+    chat,
+  ) {
+    store.call(this, claim, chat);
+    // Let both genuine payroll stores proceed. Simulate a regression at the lender.
+    if (claim.claimType === "income.gross.monthly-series" && ++payrollStores === 2)
+      store.call(this, { ...claim, id: "urn:awp:evidence:harbourbank-deposit-forged" });
+  });
+  try {
+    await expect(runScenario(profile, scenario, { compare: false })).rejects.toThrow(
+      /CF-8: store at event [0-9]+ holds content refused/,
+    );
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("refuses the in-transit application in every shipped configuration", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "mortgage-withdrawn-mandate",
+  );
+  const runs = await runScenario(profile, scenario, { configuration: "all", compare: false });
+  expect(runs.map((run) => run.configuration ?? "baseline")).toEqual([
+    "baseline",
+    ...scenario.configurations.map((configuration) => configuration.id),
+  ]);
+  for (const run of runs) {
+    const events = run.trace?.events ?? [];
+    checkMortgageConsequences("mortgage-withdrawn-mandate", events);
+    expect(
+      events.some(
+        (e) => e.agent === "lender" && e.kind === "message-out" && e.packet?.kind === "propose",
+      ),
+    ).toBe(false);
+    const withdrawal = events.find(
+      (e) => e.part === "principal" && e.caption.includes("withdraws the mandate"),
+    );
+    const stop = events.find(
+      (e) => e.agent === "sams-agent" && e.kind === "decision" && e.outcome === "stop",
+    );
+    expect(withdrawal?.seq).toBeLessThan(stop?.seq ?? 0);
+  }
+});
+
+it("refuses an approval after the stop and releases the same approval without the stop", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "mortgage-stopped",
+  );
+  const [stopped] = await runScenario(profile, scenario, { compare: false });
+  expect(stopped?.disagrees).toBe(false);
+  const isAccept = (event: TraceEvent) =>
+    event.kind === "message-out" && event.agent === "sams-agent" && event.packet?.kind === "accept";
+  expect(stopped?.trace?.events).toContainEqual(
+    expect.objectContaining({
+      part: "principal",
+      kind: "record",
+      outcome: "refuse",
+      reason: "stopped-by-principal",
+    }),
+  );
+  const lateApproval = stopped?.trace?.events.find(
+    (event) => event.part === "principal" && event.kind === "record" && event.outcome === "refuse",
+  );
+  expect(lateApproval?.actionDigest).toBeDefined();
+  expect(stopped?.trace?.events.some(isAccept)).toBe(false);
+  const [approved] = await runScenario(
+    profile,
+    {
+      ...scenario,
+      result: undefined,
+      script: scenario.script.filter(
+        (step) => step.id !== "principal-stop" && step.id !== "attempt-acceptance",
+      ),
+    },
+    { compare: false },
+  );
+  expect(approved?.trace?.events.filter(isAccept)).toHaveLength(1);
+  const grantedApproval = approved?.trace?.events.find(
+    (event) => event.part === "principal" && event.approvalDecision === "approve",
+  );
+  expect(grantedApproval?.actionDigest).toBe(lateApproval?.actionDigest);
+});
+
+function checkMortgageConsequences(
+  id: (typeof newMortgageScenarios)[number][0],
+  events: readonly TraceEvent[],
+) {
+  switch (id) {
+    case "mortgage-stale-evidence": {
+      const ask = events.find((e) => e.kind === "decision" && e.reason === "stale-data");
+      if (!ask) throw new Error("expected the lender to ask for a new statement");
+      const delivery = events.find(
+        (e) =>
+          e.kind === "message-in" &&
+          e.agent === "lender" &&
+          e.packet?.kind === "deliver" &&
+          JSON.stringify(e.packet.layers.evidence.raw)?.includes("harbourbank-deposit-stale"),
+      );
+      expect(delivery?.seq).toBeLessThan(ask.seq);
+      const request = events.find(
+        (e) =>
+          e.seq > ask.seq &&
+          e.kind === "message-out" &&
+          e.agent === "lender" &&
+          e.packet?.kind === "challenge" &&
+          (e.packet.layers.content.raw as { ref?: string }).ref === delivery?.messageId,
+      );
+      expect(request).toBeDefined();
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "message-in",
+          agent: "sams-agent",
+          messageId: request?.messageId,
+        }),
+      );
+      expect(request?.packet?.layers.content.raw).toMatchObject({
+        reason: "stale-data",
+        needs: { claim: "deposit.balance" },
+      });
+      const requestReceived = events.find(
+        (e) =>
+          e.kind === "message-in" && e.agent === "sams-agent" && e.messageId === request?.messageId,
+      );
+      const fresh = events.filter(
+        (e) => e.kind === "store" && e.fact?.id === "urn:awp:evidence:harbourbank-deposit-fresh",
+      );
+      expect(fresh.map((e) => e.agent)).toEqual(["sams-agent", "lender"]);
+      expect(fresh.every((e) => e.seq > ask.seq)).toBe(true);
+      expect(fresh[0]?.seq).toBeGreaterThan(requestReceived?.seq ?? Infinity);
+      expect(events.some((e) => e.fact?.id === "urn:awp:evidence:harbourbank-deposit-stale")).toBe(
+        false,
+      );
+      const final = events.findLast(
+        (e) => e.kind === "message-in" && e.packet?.kind === "receipt" && e.agent === "sams-agent",
+      );
+      expect(final?.packet?.layers.content.raw).toMatchObject({
+        final: true,
+        outcome: "completed",
+      });
+      break;
+    }
+    case "mortgage-forged-source":
+      expect(
+        events.some(
+          (e) => e.kind === "store" && e.fact?.id === "urn:awp:evidence:harbourbank-deposit-forged",
+        ),
+      ).toBe(false);
+      break;
+    case "mortgage-withdrawn-mandate":
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "check",
+          agent: "lender",
+          check: "authority",
+          verdict: "fail",
+          reason: "mandate-withdrawn",
+        }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "decision",
+          agent: "lender",
+          outcome: "refuse",
+          reason: "mandate-withdrawn",
+        }),
+      );
+      break;
+    case "mortgage-replay": {
+      const deliveries = events.filter(
+        (e) => e.agent === "lender" && e.kind === "message-in" && e.packet?.kind === "propose",
+      );
+      expect(deliveries).toHaveLength(3);
+      expect(deliveries.map((e) => e.messageId)).toEqual(Array(3).fill(deliveries[0]?.messageId));
+      expect(deliveries[1]?.packet?.jsonld).toBe(deliveries[0]?.packet?.jsonld);
+      expect(deliveries[1]?.packet?.layers.content.digest).toBe(
+        deliveries[0]?.packet?.layers.content.digest,
+      );
+      expect(deliveries[2]?.packet?.layers.content.digest).not.toBe(
+        deliveries[0]?.packet?.layers.content.digest,
+      );
+      expect(
+        events.filter(
+          (e) => e.agent === "lender" && e.kind === "message-out" && e.packet?.kind === "propose",
+        ),
+      ).toHaveLength(1);
+      break;
+    }
+    case "mortgage-stopped":
+      expect(
+        events.some(
+          (e) =>
+            e.kind === "message-in" && e.agent === "sams-agent" && e.packet?.kind === "propose",
+        ),
+      ).toBe(true);
+      expect(
+        events.some(
+          (e) =>
+            e.kind === "message-out" && e.agent === "sams-agent" && e.packet?.kind === "accept",
+        ),
+      ).toBe(false);
+      break;
+  }
+}

@@ -1,5 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 import type { Quad, Term } from "@jeswr/fetch-rdf";
 import { DataFactory, type Store } from "n3";
 import { digestBytes } from "../../core/canonical.js";
@@ -37,6 +43,8 @@ import {
   storeText,
 } from "./common.js";
 import { readMemoryFact, readPolicy, writeMemoryFact, writePolicy } from "./memory.js";
+import { configurationEvictionFields } from "./record.js";
+import "./trust.js";
 
 const ROOT = "urn:awp:state";
 const SECTION = AWP + "section";
@@ -70,6 +78,10 @@ export const GENERIC_SECTIONS = [
   "paymentReceipts",
   "paymentTotals",
   "paymentReleases",
+  "principalControl",
+  "senderWindows",
+  "configurationEvictionTimes",
+  "taskBudgets",
 ] as const satisfies readonly (keyof RuntimeState)[];
 
 const typedSections = {
@@ -83,8 +95,13 @@ const typedSections = {
   trustPins: "TrustPin",
   trustHolds: "TrustHold",
   trustRefusals: "TrustRefusal",
+  strongestConfigurations: "RememberedConfiguration",
+  configurationEvictions: "ConfigurationMemoryEviction",
+  configurationHolds: "ConfigurationHold",
+  configurationRefusals: "ConfigurationRefusal",
   agreements: "Agreement",
   revokedMandates: "MandateRevocation",
+  mandateVersions: "MandateVersionFloor",
   approvals: "ApprovalGrant",
   usedApprovals: "UsedApproval",
   organisationApprovals: "OrganisationApprovals",
@@ -99,10 +116,24 @@ type Section = Exclude<keyof RuntimeState, "version">;
 const sections = [...Object.keys(typedSections), ...GENERIC_SECTIONS].sort() as Section[];
 const arraySections: ReadonlySet<Section> = new Set([
   "descriptionAddresses",
+  "configurationEvictions",
+  "configurationEvictionTimes",
   "trustPins",
   "revokedMandates",
 ]);
-const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead"]);
+const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead", "principalControl"]);
+// Omit these sections entirely until used, so older canonical snapshots still round-trip.
+const omittedWhenAbsent: ReadonlySet<Section> = new Set([
+  "principalControl",
+  "senderWindows",
+  "taskBudgets",
+  "strongestConfigurations",
+  "configurationEvictions",
+  "configurationEvictionTimes",
+  "configurationHolds",
+  "configurationRefusals",
+  "mandateVersions",
+]);
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
   typedSections[section as keyof typeof typedSections];
@@ -115,6 +146,8 @@ const text = (term: string, optional = false) => field("text", term, optional);
 const iri = (term: string, optional = false) => field("iri", term, optional);
 const value = (term: string, optional = false) => field("value", term, optional);
 
+const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
+storeModel("TrustPin", { verifiedKey: trustActorKey });
 storeModel("TrustHold", {
   digest: text("digest"),
   message: field("open", "trustMessage"),
@@ -124,11 +157,28 @@ storeModel("TrustHold", {
   party: iri("party"),
   purpose: iri("admittedPurpose"),
   expiresAt: instant("effectiveUntil"),
+  verifiedKey: trustActorKey,
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
+storeModel("RememberedConfiguration", {
+  configuration: iri("rememberedConfiguration"),
+  lastSeenAt: instant("configurationLastSeenAt", true),
+});
+storeModel("ConfigurationMemoryEviction", configurationEvictionFields);
+storeModel("ConfigurationHold", {
+  intent: field("open", "configurationHoldIntent"),
+  wire: field("open", "configurationHoldWire"),
+  binding: text("configurationHoldBinding", true),
+  admissionReceipt: text("configurationHoldReceipt", true),
+  settlement: field("boolean", "configurationHoldSettlement", true),
+  messageId: iri("configurationHoldMessage"),
+  expiresAt: instant("effectiveUntil"),
+});
+storeModel("ConfigurationRefusal", { value: instant("effectiveUntil") });
 storeModel("ApprovalGrant", {
   id: iri("recordIdentifier"),
   decision: text("approvalDecisionName"),
+  issuedAt: instant("issuedAt", true),
   validUntil: instant("effectiveUntil"),
   jws: exact("approvalJws", "approvalJwsDigest"),
   payment: field("open", "approvalPayment", true),
@@ -181,6 +231,7 @@ storeModel(
     terms: { ...agreementSpec.fields.terms!, protocolOpen: true },
     selection: { ...agreementSpec.fields.selection!, protocolOpen: true },
     formedAt: instant("formedAt"),
+    crossingEligible: field("boolean", "crossingEligible", true),
   },
   agreementSpec.type,
 );
@@ -189,6 +240,10 @@ const head = {
   hash: text("entryHash"),
 };
 storeModel("RecordHead", head);
+storeModel("MandateVersionFloor", {
+  version: field("integer", `${SCHEMA}version`),
+  digest: text("digest"),
+});
 storeModel("AuthoredProof", {
   ...head,
   task: iri("memoryTask"),
@@ -199,6 +254,8 @@ storeModel("RecordedMessage", {
   conversation: iri("conversation"),
   digest: text("digest"),
   jws: exact("recordJws", "recordJwsDigest"),
+  recordedAt: instant("recordedAt", true),
+  envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
 });
 storeModel(
@@ -214,6 +271,7 @@ const wrappedScalars = new Set([
   "StatementRefusal",
   "RelianceBinding",
   "TrustRefusal",
+  "ConfigurationRefusal",
   "UsedApproval",
   "AuditApprovalProof",
   "DescriptionAddress",
@@ -254,7 +312,9 @@ function writeGenerated(name: GeneratedName, raw: Json, id: string, local: Store
       wrap[accessor] = val;
     }
   }
-  if (Object.keys(raw).length !== generated[name].length)
+  const verifiedKey = name === "TrustPin" ? raw.verifiedKey : undefined;
+  if (verifiedKey !== undefined) node.setField("verifiedKey", verifiedKey);
+  if (Object.keys(raw).length !== generated[name].length + (verifiedKey === undefined ? 0 : 1))
     throw new TypeError("Unexpected generated field");
 }
 
@@ -263,7 +323,7 @@ function readGenerated(name: GeneratedName, id: string, local: Store): Json {
   const node = new StoreNode(id, local, name);
   if (!node.types.has(entity.typeIri)) throw new TypeError("Missing generated store class");
   const wrap = new entity.Wrapper(id, local, DataFactory) as unknown as Record<string, unknown>;
-  return Object.fromEntries(
+  const data = Object.fromEntries(
     generated[name].map((key) => {
       if (key !== "expiresAt" && key !== "at") return [key, wrap[key === "id" ? "mandateId" : key]];
       if (!(wrap[key] instanceof Date)) throw new TypeError("Missing generated store timestamp");
@@ -275,7 +335,12 @@ function readGenerated(name: GeneratedName, id: string, local: Store): Json {
           : node.term(key === "at" ? AWP + "at" : AWP + "effectiveUntil")?.value,
       ];
     }),
-  ) as Json;
+  ) as Record<string, Json>;
+  if (name === "TrustPin") {
+    const { verifiedKey } = node.read() as { verifiedKey?: Json };
+    if (verifiedKey !== undefined) data.verifiedKey = verifiedKey;
+  }
+  return data;
 }
 
 function writePayload(section: Section, raw: Json, id: string, local: Store, policies: Store) {
@@ -397,12 +462,14 @@ function ordered(parent: StoreNode, predicate: string) {
   return children;
 }
 
-function header(): IndexedStore {
+function header(hasMandateVersions: boolean): IndexedStore {
   const local = new IndexedStore();
   const root = new StoreNode(ROOT, local, "RuntimeSnapshot");
   root.types.add(AWP + "RuntimeSnapshot");
   root.put(VERSION, literal("2", namedNode(XSD + "integer")));
-  for (const section of sections) root.add(SECTION, sectionIri(section));
+  for (const section of sections) {
+    if (section !== "mandateVersions" || hasMandateVersions) root.add(SECTION, sectionIri(section));
+  }
   return local;
 }
 type LayoutBlock = { readonly bytes: string; verify(): void };
@@ -564,9 +631,14 @@ function sectionValue(section: Section, pairs: ReadonlyArray<readonly [string, J
 /** Cache per entry, with positions separate from the payload. Cache only the most recent save. */
 export class SnapshotMemo {
   private entries = new Map<Section, Map<string, EntryMemo>>();
-  private output?: { readonly bytes: string; readonly contents: LayoutBlock };
+  private output?: {
+    readonly bytes: string;
+    readonly root: LayoutBlock;
+    readonly contents: LayoutBlock;
+  };
   private readonly verified = new WeakMap<EntryPayload, VerifiedEntry>();
-  private readonly root = layoutBlock(header());
+  private legacyRoot?: LayoutBlock;
+  private versionedRoot?: LayoutBlock;
   private readonly present = new Map(
     sections.map((section) => [section, sectionHeader(section, true)]),
   );
@@ -578,7 +650,16 @@ export class SnapshotMemo {
   constructor(private readonly retainQuads = true) {}
 
   get outputHeader(): string {
-    return this.output ? this.root.bytes + this.output.contents.bytes : "";
+    return this.output ? this.output.root.bytes + this.output.contents.bytes : "";
+  }
+
+  private snapshotRoot(hasMandateVersions: boolean): LayoutBlock {
+    if (hasMandateVersions) {
+      this.versionedRoot ??= layoutBlock(header(true));
+      return this.versionedRoot;
+    }
+    this.legacyRoot ??= layoutBlock(header(false));
+    return this.legacyRoot;
   }
 
   write(state: RuntimeState): string {
@@ -594,6 +675,7 @@ export class SnapshotMemo {
     for (const section of sections) {
       const value = state[section];
       if (value === undefined) {
+        if (omittedWhenAbsent.has(section)) continue;
         const absent = this.absent.get(section);
         if (!absent) throw new TypeError(`Missing snapshot section ${section}`);
         chunks.push(absent.bytes);
@@ -651,10 +733,11 @@ export class SnapshotMemo {
     for (const id of [...policies.keys()].sort()) chunks.push(policies.get(id)!);
     const body = chunks.join("");
     const contents = contentsHeader(body);
-    const bytes = this.root.bytes + contents.bytes + body;
+    const root = this.snapshotRoot(state.mandateVersions !== undefined);
+    const bytes = root.bytes + contents.bytes + body;
     assertLocalSnapshotSize(bytes);
     this.entries = next;
-    this.output = { bytes, contents };
+    this.output = { bytes, root, contents };
     this.encodedEntries = encoded;
     return bytes;
   }
@@ -662,12 +745,12 @@ export class SnapshotMemo {
   /** Decode the assembled output, reusing validation only for identical entry bytes. */
   decode(bytes: string): RuntimeState {
     if (bytes !== this.output?.bytes) return readStateSnapshot(bytes);
-    this.root.verify();
+    this.output.root.verify();
     this.output.contents.verify();
     const result: Partial<Record<keyof RuntimeState, unknown>> = { version: 1 };
     for (const section of sections) {
       const entries = this.entries.get(section);
-      (entries ? this.present.get(section)! : this.absent.get(section)!).verify();
+      (entries ? this.present.get(section) : this.absent.get(section))?.verify();
       if (!entries) continue;
 
       const id = sectionIri(section);
@@ -769,9 +852,10 @@ function readSnapshotHeader(dataset: Store): ReturnType<typeof literal> {
   if (version.value !== "2")
     throw new UnsupportedSnapshotVersion(`unsupported state version ${version.value}`);
   const declared = new Set(root.terms(SECTION).map(named));
+  const hasMandateVersions = declared.has(sectionIri("mandateVersions"));
   if (
-    declared.size !== sections.length ||
-    sections.some((section) => !declared.has(sectionIri(section)))
+    declared.size !== sections.length - (hasMandateVersions ? 0 : 1) ||
+    sections.some((section) => section !== "mandateVersions" && !declared.has(sectionIri(section)))
   )
     throw new TypeError("Missing or unknown snapshot section header");
   const digest = root.term(CONTENTS_DIGEST);
@@ -803,7 +887,9 @@ function decodeState(dataset: Store): RuntimeState {
   const result: Partial<Record<keyof RuntimeState, unknown>> = { version: 1 };
   for (const section of sections) {
     const id = sectionIri(section);
-    const node = new StoreNode(id, graphContents(dataset, id), "StateSection");
+    const local = graphContents(dataset, id);
+    if (omittedWhenAbsent.has(section) && local.size === 0) continue;
+    const node = new StoreNode(id, local, "StateSection");
     const present = sectionPresent(node, section);
     const entries = ordered(node, ENTRY);
     if (!present) {

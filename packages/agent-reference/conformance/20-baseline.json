@@ -1,0 +1,207 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
+  "schema": "agent-conformance/0.1",
+  "document": "20-baseline.md",
+  "requirements": [
+    {
+      "id": "BL-1",
+      "status": "partly",
+      "code": [
+        "src/profile/configurations.ts",
+        "src/profile/description.ts",
+        "src/suites/baseline.ts",
+        "src/suites/public-read.ts",
+        "src/engine/carriage.ts",
+        "src/bindings/direct.ts",
+        "src/bindings/direct-http.ts"
+      ],
+      "tests": [
+        "test/traces.test.ts",
+        "test/configuration-matrix.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/mandate-status.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/direct-http.test.ts",
+        "test/conformance-claim.test.ts"
+      ],
+      "traces": [
+        "mortgage-core--baseline.json",
+        "mortgage-main--baseline.json",
+        "mortgage-over-ask--baseline.json",
+        "mortgage-out-of-limit--baseline.json",
+        "mortgage-injected-fee--baseline.json",
+        "mortgage-stale-evidence--baseline.json",
+        "mortgage-forged-source--baseline.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "mortgage-replay--baseline.json",
+        "mortgage-core--transport-direct-http-live.json"
+      ],
+      "reasons": [],
+      "note": "All nine required scenarios pass with published baseline traces and mortgage-core also runs over live direct HTTP, but no test or trace shows that ordinary ledger entries are signed as the local-ledger suite requires."
+    },
+    {
+      "id": "BL-2",
+      "status": "partly",
+      "code": [
+        "src/profile/description.ts",
+        "src/profile/configurations.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": ["test/configuration-matrix.test.ts", "test/capabilities.test.ts"],
+      "traces": [],
+      "reasons": ["unsupported-configuration"],
+      "note": "The engine accepts the baseline when configured and refuses unsupported openings, but its refusal omits the list of accepted configurations."
+    },
+    {
+      "id": "BL-3",
+      "status": "met",
+      "code": [
+        "src/bindings/email-footer.ts",
+        "src/bindings/email.ts",
+        "src/runtime/transmission.ts"
+      ],
+      "tests": ["test/email-footer.test.ts", "test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "The email footer identifies the automated agent and its represented principal."
+    },
+    {
+      "id": "BL-4",
+      "status": "met",
+      "code": [
+        "src/bindings/email-footer.ts",
+        "src/runtime/transmission.ts",
+        "src/runtime/carriage-gate.ts"
+      ],
+      "tests": ["test/email-footer.test.ts", "test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "The footer is rendered from verified signed content and its Answerable wording requires the sender's own signed description with a claim."
+    },
+    {
+      "id": "BL-5",
+      "status": "met",
+      "code": ["src/bindings/email-footer.ts"],
+      "tests": ["test/email-footer.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "The exact footer wording describes the attached signed copy without claiming safety or trustworthiness."
+    },
+    {
+      "id": "BL-6",
+      "status": "met",
+      "code": [
+        "src/bindings/email-mime.ts",
+        "src/runtime/carriage-gate.ts",
+        "src/profile/description.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "An optional HTTPS description address is advertised only as a hint and the receiver negotiates from the signed description exchange."
+    },
+    {
+      "id": "BL-7",
+      "status": "partly",
+      "code": ["src/bindings/email-footer.ts"],
+      "tests": ["test/email-footer.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "The fixed link reaches a page with two routes and no provider account, but the page labels the adapter route a source-only preview and the hosted route demo only.",
+      "bead": "sst-ans.20"
+    },
+    {
+      "id": "BL-8",
+      "status": "partly",
+      "code": [
+        "src/profile/description.ts",
+        "src/profile/content.ts",
+        "src/runtime/agent.ts",
+        "src/core/conversation.ts"
+      ],
+      "tests": [
+        "test/configuration-matrix.test.ts",
+        "test/no-step-down.test.ts",
+        "test/transport-bindings.test.ts"
+      ],
+      "traces": ["mortgage-main--meaning-plain-language-upgrade.json"],
+      "reasons": ["unsupported-configuration"],
+      "note": "Tests cover signed discovery, local ranking and the refusal when selection differs from the discovery configuration, but that refusal is an unsupported notice from the core, which the scenario engine cannot judge as a gate decision, so no committed trace shows it."
+    },
+    {
+      "id": "BL-9",
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/gates/inbound.ts",
+        "src/model/store/state.ts",
+        "src/profile/configurations.ts",
+        "src/runtime/agent.ts",
+        "src/store/state.ts"
+      ],
+      "tests": [
+        "test/configuration-matrix.test.ts",
+        "test/no-step-down.test.ts",
+        "test/state-rdf.test.ts"
+      ],
+      "traces": ["mortgage-main--step-down-refused--transport-email.json"],
+      "reasons": ["configuration-mismatch", "approval-required", "unsupported-configuration"],
+      "note": "The published branch shows a same-conversation refusal. Tests exercise principal review in new conversations, durable floors, eviction recovery from a legacy ledger, the unbound-key rule, closing on a floor-filtered refusal with no alternatives, and capacity refusal before principal review. The committed corpus lacks an eviction or new-conversation approval trace."
+    },
+    {
+      "id": "BL-10",
+      "status": "met",
+      "code": ["src/engine/confinement.ts", "src/gates/common.ts", "src/store/ledger.ts"],
+      "tests": ["test/confinement.test.ts", "test/record-rdf.test.ts"],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-main--meaning-plain-language-upgrade.json"
+      ],
+      "reasons": [],
+      "note": "Entry and upgraded configurations retain the common gate checks and record format."
+    },
+    {
+      "id": "BL-11",
+      "status": "met",
+      "code": [
+        "src/runtime/carriage-gate.ts",
+        "src/bindings/email-mime.ts",
+        "src/bindings/email-footer.ts",
+        "src/engine/carriage.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts", "test/behaviour-scenarios.test.ts"],
+      "traces": [
+        "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+        "mortgage-selection-refusals--altered-footer-only--transport-email.json",
+        "mortgage-main--email-readable-copy-differs--transport-email.json"
+      ],
+      "reasons": ["bad-signature"],
+      "note": "Under the email transport, a changed signed message whose footer was also edited is refused at integrity with bad-signature, while a footer edit alone gives the readable-copy parity failure."
+    },
+    {
+      "id": "BL-12",
+      "status": "met",
+      "code": [
+        "src/bindings/email-footer.ts",
+        "src/runtime/carriage-gate.ts",
+        "src/runtime/transmission.ts"
+      ],
+      "tests": ["test/transport-bindings.test.ts", "test/email-footer.test.ts"],
+      "traces": [
+        "mortgage-main--transport-email.json",
+        "mortgage-main--email-readable-copy-differs--transport-email.json"
+      ],
+      "reasons": [],
+      "note": "The sender derives the wording from the signed message and the receiver checks the exact expected variant with the rest of the readable copy."
+    },
+    {
+      "id": "BL-13",
+      "status": "met",
+      "code": ["src/bindings/email-footer.ts", "src/bindings/email.ts"],
+      "tests": ["test/email-footer.test.ts", "test/transport-bindings.test.ts"],
+      "traces": ["mortgage-main--transport-email.json"],
+      "reasons": [],
+      "note": "Every footer uses the same fixed HTTPS anchor and its HTML contains no remote-fetch elements."
+    }
+  ]
+}

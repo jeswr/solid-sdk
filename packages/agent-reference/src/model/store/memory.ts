@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 import { DataFactory, type Store } from "n3";
 import type { Json } from "../../core/types.js";
 import type { AdmittedFact, ItemTerms } from "../../gates/common.js";
@@ -45,7 +46,9 @@ const factFields = {
   asOf: instant("asOf", true),
   identifiers: field("strings", "identifiers", true),
   admittedPurpose: field("iri", "admittedPurpose", true),
+  contentAdmission: field("open", "contentAdmission", true),
   supersededBy: field("iri", "supersededBy", true),
+  supersedingRevision: field("open", "supersedingRevision", true),
   disputedWith: field("strings", "disputedWith", true),
   admittingDelivery: field("open", "admittingDelivery", true),
   original: link("node", "original", "OriginalStatement", true),
@@ -60,8 +63,10 @@ storeModel("MemoryItem", {
     "message",
     "reading",
     "content",
+    "precedence-hold",
   ]),
   accepted: field("boolean", "accepted", true),
+  exposedToCore: field("boolean", "exposedToCore", true),
   admissionOrder: field("integer", "admissionOrder", true),
 });
 storeModel("PrecedenceHold", factFields, "MemoryItem");

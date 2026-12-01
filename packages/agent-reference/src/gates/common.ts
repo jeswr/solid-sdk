@@ -1,6 +1,13 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
@@ -113,6 +120,39 @@ export interface ItemTerms {
   readonly recipientMustBe?: { readonly task: string; readonly label: string };
 }
 
+/**
+ * One real admission of a content statement: the task and purpose it was admitted for, and the
+ * subject its source was checked against when the statement names none.
+ */
+export interface ContentAdmissionScope {
+  readonly task: Iri;
+  readonly purpose?: Iri;
+  readonly sourceSubject?: Iri;
+}
+
+/**
+ * Every admission scope recorded for a content statement. The earlier single-scope shape
+ * reads as one scope with the fact's admitted purpose; facts saved before content admission
+ * was recorded fall back to the delivery that admitted them. A recorded `*` task is never a
+ * scope.
+ */
+export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionScope[] {
+  const admission = fact.contentAdmission;
+  if (admission?.scopes) return admission.scopes;
+  const purpose = fact.admittedPurpose ? { purpose: fact.admittedPurpose } : {};
+  if (admission?.task !== undefined)
+    return admission.task === "*"
+      ? []
+      : [
+          {
+            task: admission.task,
+            ...purpose,
+            ...(admission.sourceSubject ? { sourceSubject: admission.sourceSubject } : {}),
+          },
+        ];
+  return fact.admittingDelivery ? [{ task: fact.admittingDelivery.task, ...purpose }] : [];
+}
+
 /** A fact the inbound gate admitted, with its labels (shared with the outbound gate). */
 export interface AdmittedFact {
   /** Local correlation with a host's final receipt, when supplied by the incoming binding. */
@@ -125,6 +165,8 @@ export interface AdmittedFact {
     readonly evidence: import("../core/types.js").EvidenceItem;
   };
   readonly supersededBy?: string;
+  /** Gate-local revision and delivery selected by the precedence check. */
+  readonly supersedingRevision?: { readonly digest: string; readonly receipt?: string };
   readonly disputedWith?: readonly string[];
   readonly id: string;
   readonly label: string;
@@ -139,6 +181,16 @@ export interface AdmittedFact {
   readonly terms?: ItemTerms;
   readonly identifiers?: readonly string[];
   readonly admittedPurpose?: string;
+  /**
+   * Admission scopes needed to recheck a relayed content statement (UNS-1). `task` and
+   * `sourceSubject` without `scopes` is the single-scope shape saved before scopes were kept;
+   * read it with `contentScopesOf`.
+   */
+  readonly contentAdmission?: {
+    readonly scopes?: readonly ContentAdmissionScope[];
+    readonly task?: Iri;
+    readonly sourceSubject?: Iri;
+  };
   readonly dataUseGrant?: import("@jeswr/solid-odrl").OdrlPolicy;
   readonly statement?: import("../core/types.js").JsonObject;
 }
@@ -170,11 +222,13 @@ export const CURABLE_CLAIM_FAILURES = new Set([
   "representation-out-of-scope",
 ]);
 
-/** Every item actually shown to the core, with labels retained across restarts. */
+/** Core context or gate-only precedence history, retained across restarts. */
 export interface ContextItem extends AdmittedFact {
-  readonly kind: "statement" | "memory" | "message" | "reading" | "content";
+  readonly kind: "statement" | "memory" | "message" | "reading" | "content" | "precedence-hold";
   readonly accepted?: boolean;
   readonly digest: string;
+  /** A describe hook saw this held revision, so its terms apply to outbound context. */
+  readonly exposedToCore?: boolean;
   /** Admission sequence, independent of where a revision first appears in the context. */
   readonly admissionOrder?: number;
 }
@@ -205,19 +259,68 @@ export class GateMemory {
     for (const item of Object.values(this.contexts).flat()) {
       const { id, kind, accepted, admissionOrder } = item;
       this.admissionOrder = Math.max(this.admissionOrder, admissionOrder ?? 0);
-      if (
-        !(kind === "statement" && accepted !== false) &&
-        !(kind === "reading" && accepted === true)
-      )
-        continue;
+      const statement = kind === "statement" && accepted !== false;
+      const held =
+        (kind === "statement" || kind === "precedence-hold") &&
+        admissionOrder !== undefined &&
+        item.statement &&
+        (item.supersededBy || item.disputedWith?.length);
+      if (!statement && !held && !(kind === "reading" && accepted === true)) continue;
       const priorOrder = revisions.get(id)?.admissionOrder;
       if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
         continue;
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }
-    for (const { admissionOrder: _order, ...item } of revisions.values()) {
-      this.facts.set(item.id, item);
+    for (const { admissionOrder: _order, kind, accepted, ...fact } of revisions.values()) {
+      if (accepted !== false && kind !== "precedence-hold") this.facts.set(fact.id, fact);
+    }
+  }
+  holdForPrecedence(
+    fact: AdmittedFact,
+    decision: Pick<AdmittedFact, "supersededBy" | "supersedingRevision" | "disputedWith">,
+    task: string,
+  ): void {
+    const { id, digest, admittingDelivery, admittedPurpose } = fact;
+    this.facts.delete(id);
+    const held = { ...fact, ...decision };
+    this.precedenceHolds[id] = held;
+    const holdTask = admittingDelivery?.task ?? task;
+    let retained = false;
+    // A receipt-free delivery can repeat an old digest before it gets a new context entry.
+    const order = admittingDelivery ? undefined : ++this.admissionOrder;
+    for (const [scope, items] of Object.entries(this.contexts)) {
+      this.contexts[scope] = items.map((item) => {
+        if (
+          (item.kind !== "statement" &&
+            item.kind !== "reading" &&
+            item.kind !== "precedence-hold") ||
+          !item.statement ||
+          item.id !== id ||
+          item.digest !== digest ||
+          item.admittingDelivery?.receipt !== admittingDelivery?.receipt ||
+          item.admittedPurpose !== admittedPurpose
+        )
+          return item;
+        retained ||= admittingDelivery === undefined || scope === holdTask;
+        return {
+          ...item,
+          ...decision,
+          accepted: false,
+          ...(order !== undefined && { admissionOrder: order }),
+        };
+      });
+    }
+    // A delivery can lose precedence before the core's ordinary context entry is made.
+    if (!retained && digest !== undefined) {
+      this.contexts[holdTask] ??= [];
+      this.contexts[holdTask].push({
+        ...held,
+        digest,
+        kind: "precedence-hold",
+        accepted: false,
+        admissionOrder: order ?? ++this.admissionOrder,
+      });
     }
   }
   rememberIdentifiers(scope: string, value: unknown): void {
@@ -237,6 +340,12 @@ export class GateMemory {
     return known;
   }
   context(task: string): readonly ContextItem[] {
+    return this.history(task).filter(
+      (item) =>
+        item.kind !== "precedence-hold" || (item.exposedToCore === true && item.accepted !== true),
+    );
+  }
+  history(task: string): readonly ContextItem[] {
     return [...(this.contexts["*"] ?? []), ...(this.contexts[task] ?? [])];
   }
   enter(task: string, item: ContextItem): void {
@@ -258,6 +367,20 @@ export class GateMemory {
 }
 
 export interface GateContext {
+  /** Current verified mandate for a peer, supplied by its authority resolver. */
+  readonly representationMandate?: (
+    party: string,
+    actor: string,
+    mandate: string | undefined,
+  ) =>
+    | {
+        readonly id: string;
+        readonly version: number;
+        readonly validFrom: string;
+        readonly validUntil: string;
+      }
+    | undefined;
+
   readonly accessPod?: import("../standins/pod-access.js").EvidencePod;
   readonly referenceResource?: (resource: string) => string;
   readonly translateAccess?: (
@@ -274,6 +397,7 @@ export interface GateContext {
   readonly negotiatedMeaning?: {
     readonly operation: string;
     readonly term: string;
+    readonly platform: Iri;
     readonly approved: (
       exchange: string,
       principal: string | undefined,
@@ -370,10 +494,14 @@ export interface GateContext {
     binds: readonly import("../derive/verifiers.js").ProofBinds[];
     purposes: readonly string[];
   }[];
+  readonly jointOpeningFailure?: (sender: string, message: unknown) => string | undefined;
   readonly acceptedJoint?: readonly {
     rule: string;
     method: string;
     minimumContributors: number;
+    item: string;
+    receivers?: readonly string[];
+    completeness?: string;
     purposes: readonly string[];
   }[];
   readonly proofIssuerKeys?: readonly {
@@ -396,7 +524,7 @@ export interface GateContext {
     commitment: string;
   }[];
   /** Runtime-owned durable requests, never populated from received evidence. */
-  readonly derivedRequests?: Record<string, import("../derive/verifiers.js").DerivedRequest>;
+  readonly derivedRequests?: Record<string, import("../derive/verifiers.js").StoredDerivedRequest>;
   readonly fixedJointSessions?: Record<string, import("../derive/verifiers.js").FixedJointSession>;
   readonly saveDerivationState?: () => void;
   readonly attestedDerivers?: readonly {
@@ -417,6 +545,10 @@ export interface GateContext {
   };
   readonly sink?: TraceSink;
   readonly configuration?: Configuration;
+  /** Hard cap on memory evictions in one replay window, strictly below maxSeenMessages. */
+  readonly maxConfigurationEvictionsPerReplayWindow?: number;
+  /** Number of evictions in one replay window that triggers a ledger alert. */
+  readonly configurationEvictionAlertThreshold?: number;
   /**
    * Configurations for exchanges not under the main one, by pilot configuration id: lookups
    * against public services use the public read configuration (model configurationNote).
@@ -425,6 +557,7 @@ export interface GateContext {
   /** Set by the runtime: the pilot configuration of the exchange being checked now. */
   readonly carriage?: () => string | undefined;
   readonly name?: Namer;
+  /** Required to rely on a single-use register or a deliberation platform's approval. */
   readonly resolver?: TrustResolver;
   readonly principalLimits?: PrincipalLimits;
   /** Display label for an operation id ("a mortgage application"). */
@@ -489,7 +622,10 @@ export interface GateContext {
     readonly action: string;
     readonly claims: readonly string[];
   }[];
-  readonly trust?: { readonly levels: readonly ["own-list"]; readonly onUnknown: "ask-principal" };
+  readonly trust?: {
+    readonly levels: readonly ("own-list" | "register")[];
+    readonly onUnknown: "ask-principal";
+  };
   readonly pins?: readonly {
     readonly kid: string;
     readonly party: string;

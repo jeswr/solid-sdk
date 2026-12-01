@@ -1,27 +1,22 @@
 // AUTHORED-BY Codex GPT-6
 /** Research-grade, unaudited verifiable aggregation. No cross-party private state. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync } from "fs";
+
+// The one CommonJS loader the agent layer guard exempts (sparq's aggregate glue is CommonJS
+// only), so it stays a direct import rather than going through the platform seam. This
+// adapter is Node-only and optional.
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { createRequire } from "module";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { resolve } from "path";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { fileURLToPath } from "url";
 import { z } from "zod";
 import { digestOf } from "../../core/canonical.js";
 import { jointLimits, parseBoundedJson } from "../../core/limits.js";
 import type { JsonObject } from "../../core/types.js";
+import { existsSync, fileURLToPath, process, resolve } from "../../platform/index.js";
 import { decodeAdapterJson } from "../../wire/inspect.js";
 import type { JointOutcome, JointProtocol, SessionParams } from "../verifiers.js";
+import { SPARQ_AGGREGATE } from "./aggregate-metadata.js";
 
-export const SPARQ_AGGREGATE = {
-  method: "sparq-aggregate/1",
-  package: "sparq-verifiable-aggregate",
-  commit: "61989f5",
-  sha256: "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-  notice: "Research-grade and unaudited.",
-} as const;
+export { SPARQ_AGGREGATE };
+
 const bytes = z.string().regex(/^[A-Za-z0-9_-]+$/);
 const uint = z.number().int().nonnegative();
 const decimal = z.string().regex(/^(0|[1-9][0-9]*)$/);

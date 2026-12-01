@@ -783,15 +783,33 @@ it("uses the durable file checkpoint and treats a missing historical approval ke
   }
 });
 
-it("retains checkpointed binding observations through recovery of an uncommitted suffix", async () => {
+it.each([
+  "jsonl",
+  "nquads",
+] as const)("preserves the %s ledger until the writer explicitly recovers", async (segmentFormat) => {
   const dir = mkdtempSync(join(tmpdir(), "agent-binding-checkpoint-"));
-  const f = await fixture({ stateDir: dir });
+  const f = await fixture({ stateDir: dir, ledgerBounds: { segmentFormat } });
   try {
     const type = "test-binding-observation";
     const binding = "urn:test:binding";
     await f.runtime.commitBindingEvent({ type, binding, disposition: "received" });
+    const committed = f.ledger.entries();
+    const head = f.ledger.head();
     f.runtime.recordBindingEvent({ type, binding, disposition: "uncommitted" });
+    const tail = f.ledger.head();
+    expect(tail.seq).toBeGreaterThan(head.seq);
+    const path = join(dir, "record.jsonl");
+    const before = readFileSync(path);
     await f.reopen();
+    expect(f.runtime.recordHead()).toEqual(head);
+    expect(f.ledger.head()).toEqual(tail);
+    expect(readFileSync(path)).toEqual(before);
+    f.runtime.recoverRecord();
+    expect(f.ledger.head()).toEqual(head);
+    expect(f.ledger.entries()).toEqual(committed);
+    expect(new FileLedger(path).entries()).toEqual(committed);
+    f.runtime.recoverRecord();
+    expect(f.ledger.entries()).toEqual(committed);
     await f.runtime.commitBindingEvent({ type, binding, disposition: "processed" });
     expect(
       f.ledger
@@ -815,17 +833,20 @@ it.each([
     await f.send();
     await f.approve();
     const checkpoint = f.runtime.recordHead();
+    const committed = f.ledger.entries();
     const type = "uncheckpointed-observation";
-    if (suffixKind === "appended observation")
-      f.runtime.recordObservation({ type, observedBy: "urn:test:observer" });
-    else
-      new FileLedger(join(dir, "record.jsonl")).append(
-        { type, gate: "outbound-gate", outcome: "go" },
-        "2026-11-13T09:00:00.000Z",
-      );
     for (let restart = 0; restart < 2; restart++) {
+      if (suffixKind === "appended observation")
+        f.runtime.recordObservation({ type, observedBy: "urn:test:observer" });
+      else
+        new FileLedger(join(dir, "record.jsonl")).append(
+          { type, gate: "outbound-gate", outcome: "go" },
+          "2026-11-13T09:00:00.000Z",
+        );
       await f.reopen();
       expect(f.runtime.recordHead()).toEqual(checkpoint);
+      expect(f.ledger.head().seq).toBeGreaterThan(checkpoint.seq);
+      expect(f.ledger.entries().slice(0, committed.length)).toEqual(committed);
       const { jws } = await f.runtime.exportRecord("urn:unrelated");
       const { entries } = decodeCompactPayload(jws);
       expect(entries).toHaveLength(checkpoint.seq);
@@ -834,6 +855,7 @@ it.each([
       expect(report.released).toContainEqual(expect.objectContaining({ verdict: "inside" }));
       expect(report.entry).toBeUndefined();
     }
+    f.runtime.recoverRecord();
     f.runtime.close();
     const store = new FileStateStore(join(dir, "state.json"));
     try {
@@ -841,6 +863,10 @@ it.each([
     } finally {
       store.close();
     }
+    await f.reopen();
+    expect(f.ledger.head()).toEqual(f.runtime.recordHead());
+    expect(f.ledger.entries().slice(0, committed.length)).toEqual(committed);
+    expect((await f.runtime.auditRecord()).entry).toBeDefined();
   } finally {
     f.runtime.close();
     rmSync(dir, { recursive: true, force: true });
@@ -878,8 +904,10 @@ it("recovers the saved audit head after interrupted rotation at the retention bo
       .findLast(({ record }) => record.type === "ledger-checkpoint");
     expect(pruningCheckpoint?.seq).toBeGreaterThan(checkpoint.seq);
     for (let restart = 0; restart < 2; restart++) {
+      if (restart > 0) f.runtime.recordObservation({ type, observedBy: "urn:test:observer" });
       await f.reopen();
       expect(f.runtime.recordHead()).toEqual(checkpoint);
+      expect(f.ledger.head().seq).toBeGreaterThan(checkpoint.seq);
       const { jws } = await f.runtime.exportRecord("urn:unrelated");
       expect(decodeCompactPayload(jws).entries).toEqual(
         before.map(({ seq, hash }) =>
@@ -889,6 +917,9 @@ it("recovers the saved audit head after interrupted rotation at the retention bo
       const report = await f.runtime.auditRecord();
       expect(report.released).toContainEqual(expect.objectContaining({ verdict: "inside" }));
       expect(report.entry).toBeUndefined();
+      f.runtime.recoverRecord();
+      expect(f.ledger.head()).toEqual(checkpoint);
+      expect(f.ledger.entries()).toEqual(before);
     }
   } finally {
     f.runtime.close();
@@ -1033,6 +1064,9 @@ it("refuses to resume writes when the saved ledger prefix fails verification", a
     tamperLedgerEntry(path, first, { ...first, record: { type: "altered" } });
     const corrupted = readFileSync(path, "utf8");
     await f.reopen();
+    expect(() => f.runtime.recoverRecord()).toThrow(
+      "Cannot resume the evidence ledger at an invalid saved head",
+    );
     expect(() =>
       f.runtime.recordObservation({ type: "after-recovery", observedBy: "urn:test" }),
     ).toThrow("Cannot resume the evidence ledger at an invalid saved head");
@@ -1098,11 +1132,12 @@ it("withholds an unrelated invoke row when its archived message is excluded", as
   const jws = await signStatement(f.cast.get("a").actorKey, TYP.message, message);
   const state = f.memoryStore.load();
   state.recordMessages[message.id] = { direction: "out", conversation, digest, jws };
-  f.memoryStore.save(state);
   const row = f.ledger.append(
     { type: "message-out", kind: "invoke", id: message.id, conversation, digest, at },
     at,
   );
+  state.ledgerAuditHead = f.ledger.head();
+  f.memoryStore.save(state);
   await f.reopen();
   const terminal = { seq: row.seq, hash: row.hash, receipt: "test-terminal" };
   const result = await f.runtime.exportRecord(conversation, anchor, terminal);

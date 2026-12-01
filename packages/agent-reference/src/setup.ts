@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6
 /**
  * Local provisioning: keys, owner-signed mandate and representation statement, public
@@ -19,24 +21,7 @@
  * custody or OS-level isolation. No location is discovered: the operator names it each time.
  */
 import { serialize } from "@jeswr/rdf-serialize";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { open } from "fs/promises";
 import type { JWK } from "jose";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { basename, dirname, join, resolve, sep } from "path";
 import { scopedUrn } from "./core/canonical.js";
 import type { Iri } from "./core/types.js";
 import {
@@ -47,8 +32,30 @@ import {
 } from "./mechanisms/jws.js";
 import { type OwnerMandate, signMandate } from "./mechanisms/mandate.js";
 import { type RepresentationStatement, signStatement, TYP } from "./mechanisms/statements.js";
-import type { PinnedKey, SourceAuthorityRule, TrustStoreData } from "./mechanisms/trust.js";
+import {
+  type PinnedKey,
+  type SourceAuthorityRule,
+  type TrustStoreData,
+  timestampRecordKeyDelegations,
+} from "./mechanisms/trust.js";
 import { trustFromRdf, trustTurtleGraph } from "./model/store/trust.js";
+import {
+  basename,
+  chmodSync,
+  dirname,
+  existsSync,
+  join,
+  lstatSync,
+  mkdirSync,
+  open,
+  randomUUID,
+  readFileSync,
+  renameSync,
+  resolve,
+  rmSync,
+  sep,
+  writeFileSync,
+} from "./platform/index.js";
 import { AWP, PROV, SCHEMA } from "./profile/vocabulary.js";
 import { fsyncDir } from "./store/state.js";
 import { readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";
@@ -481,15 +488,26 @@ function hasTrustFile(path: string): boolean {
 /** Read the authoritative trust file. A present Turtle file always wins, including on error. */
 export async function readTrustFile(dir: string): Promise<TrustStoreData> {
   const turtle = join(dir, "trust.ttl");
-  if (!hasTrustFile(turtle))
-    return JSON.parse(readLocalStoreFile(join(dir, "trust.json"), "text/turtle"));
-  try {
-    return trustFromRdf(
-      readLocalStoreRdf(readLocalStoreFile(turtle, "text/turtle"), "text/turtle"),
-    );
-  } catch (cause) {
-    throw new Error("trust store Turtle is malformed", { cause });
+  let data: TrustStoreData;
+  if (hasTrustFile(turtle)) {
+    try {
+      data = trustFromRdf(
+        readLocalStoreRdf(readLocalStoreFile(turtle, "text/turtle"), "text/turtle"),
+      );
+    } catch (cause) {
+      throw new Error("trust store Turtle is malformed", { cause });
+    }
+  } else {
+    data = JSON.parse(readLocalStoreFile(join(dir, "trust.json"), "text/turtle"));
   }
+  if (
+    Array.isArray(data?.recordKeys) &&
+    data.recordKeys.some((record) => record?.provisionedAt === undefined)
+  )
+    console.warn(
+      "Trust store contains undated record-key delegations. Their signers are checked at load time.",
+    );
+  return data;
 }
 
 /** Atomically replace the selected trust file. New stores use Turtle. */
@@ -502,9 +520,10 @@ export async function writeTrustFile(
   const json = join(dir, "trust.json");
   const legacy = format !== "turtle" && !hasTrustFile(turtle) && hasTrustFile(json);
   const destination = legacy ? json : turtle;
+  const provisioned = timestampRecordKeyDelegations(data, new Date().toISOString());
   const text = legacy
-    ? JSON.stringify(data, null, 2)
-    : await serialize([...trustTurtleGraph(data)], {
+    ? JSON.stringify(provisioned, null, 2)
+    : await serialize([...trustTurtleGraph(provisioned)], {
         format: "text/turtle",
         prefixes: { awp: AWP, prov: PROV, schema: SCHEMA, sec: "https://w3id.org/security#" },
       });

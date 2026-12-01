@@ -1,19 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 /** Research-grade, unaudited; sparq commitment-signed credentials (not standard VCs),
  * exclusively test-only issuer keys. No holder, absence or completeness binding. */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash } from "crypto";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync } from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { registerHooks } from "module";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { resolve } from "path";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { fileURLToPath, pathToFileURL } from "url";
+
 import { z } from "zod";
 import { scopedUrn } from "../../core/canonical.js";
 import { resultCredentialGraph } from "../../model/sparq-result.js";
+import { Buffer, createHash } from "../../platform/index.js";
 import { DERIVATION_LIMITS, type ProofSystem } from "../verifiers.js";
 
 export const SPARQ_ZK_RESULT = {
@@ -238,37 +230,6 @@ export class SparqZkResult implements ProofSystem {
 }
 
 export async function loadSparqZkResult(): Promise<SparqZkResult | undefined> {
-  const directory =
-    process.env.ANSWERABLE_SPARQ_ZK_RESULT ??
-    fileURLToPath(new URL("../../../.sparq/sparq-zk-result/", import.meta.url));
-  const entry = resolve(directory, "index.js");
-  if (!existsSync(entry)) return undefined;
-  // A narrowly scoped Node resolver hook keeps the import literal, as required by
-  // the layer guard, while supporting a host-selected offline installation directory.
-  const hooks = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (
-        specifier === "../../../.sparq/sparq-zk-result/index.js" &&
-        context.parentURL === import.meta.url
-      )
-        return { url: pathToFileURL(entry).href, shortCircuit: true };
-      return nextResolve(specifier, context);
-    },
-  });
-  try {
-    // biome-ignore lint/suspicious/noTsIgnore: the optional archive may be present or absent at typecheck time
-    // @ts-ignore Optional delivery is absent in ordinary SDK installations.
-    const loaded: unknown = await import("../../../.sparq/sparq-zk-result/index.js");
-    const api = z
-      .object({
-        testIssuerKeygen: z.function(),
-        testIssue: z.function(),
-        prove: z.function(),
-        verify: z.function(),
-      })
-      .parse(loaded);
-    return new SparqZkResult(api as ResultPackage);
-  } finally {
-    hooks.deregister();
-  }
+  const loader = await import("./load-sparq-zk-result.js");
+  return loader.loadSparqZkResult();
 }

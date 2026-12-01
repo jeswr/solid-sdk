@@ -4,6 +4,7 @@
 import { AuditWriter, MemoryLedger, PodMirror } from "@jeswr/agent-audit";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import {
+  composeApprovalPreview,
   createExecutor,
   type ExecutorOptions,
   type OutboxEntry,
@@ -111,17 +112,20 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         basis: { kind: "public" },
       },
     };
+    // Real JWS payloads: direct render and preview decode the signed message itself.
+    const jws = (value: unknown) =>
+      `e30.${Buffer.from(canonicalJson(value)).toString("base64url")}.c2ln`;
+    const seedMessage = { ...message, id: "urn:message:seed" };
     const direct = createInMemoryDirectBinding({
       tokens,
-      verify: async (carrier) =>
-        carrier.startsWith("seed.") ? { ...message, id: "urn:message:seed" } : message,
+      verify: async (carrier) => (carrier === jws(seedMessage) ? seedMessage : message),
       now: () => Date.parse(at),
     });
-    const renderable = { message, compactJws: "fixture.signed.message" };
+    const renderable = { message, compactJws: jws(message) };
     const wire = await direct.send.render(renderable, direct.carriage);
     // Seed one local inbound carrier without a provider or real credential.
     const seed = await direct.send.render(
-      { message: { ...message, id: "urn:message:seed" }, compactJws: "seed.signed.message" },
+      { message: seedMessage, compactJws: jws(seedMessage) },
       direct.carriage,
     );
     await direct.send.transmit(seed, {
@@ -143,6 +147,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         method === key.verificationMethod && controller === owner,
       resolveKey: async () => key.publicKey,
     };
+    const summarize = () => "Fixture decision";
     const proposal: OutboxEntry["proposal"] = {
       type: "action-proposal",
       id: `${root}agent/proposals/fixture.ttl`,
@@ -159,7 +164,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         parameters: {},
         conversation: message.conversation,
       },
-      renderedPreview: "Synthetic reply",
+      renderedPreview: composeApprovalPreview(summarize(), await direct.send.preview(wire)),
       wasGeneratedBy: actor,
       createdAt: at,
       validUntil: until,
@@ -187,6 +192,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       carriage: direct.carriage,
       send: {
         render: direct.send.render,
+        preview: direct.send.preview,
         validate: async (w, context) => direct.send.validate(w, context.renderable),
         // Separate reply mailbox/id is unnecessary here; use the direct transport and record the effect.
         transmit: async (w, context) => {
@@ -197,6 +203,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       },
     };
     const options: ExecutorOptions = {
+      summarize,
       ownerWebId: owner,
       agentWebId: actor,
       proposals: stores.proposals,
@@ -302,7 +309,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
           return {
             ok: true,
             renderable: entry.renderable,
-            preview: entry.proposal.renderedPreview,
+            preview: summarize(),
           };
         },
         async check({ message }) {
@@ -310,6 +317,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         },
       },
       workspace,
+      bindings: { direct: binding },
       accounts: [{ id: "fixture", binding: direct, category: "chat", enabled: true }],
       notifications: {
         subscribe: async () => {
