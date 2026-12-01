@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 import { DataFactory, type Store } from "n3";
 import type { Json } from "../../core/types.js";
 import type { AdmittedFact, ItemTerms } from "../../gates/common.js";
@@ -45,6 +46,7 @@ const factFields = {
   asOf: instant("asOf", true),
   identifiers: field("strings", "identifiers", true),
   admittedPurpose: field("iri", "admittedPurpose", true),
+  contentAdmission: field("open", "contentAdmission", true),
   supersededBy: field("iri", "supersededBy", true),
   disputedWith: field("strings", "disputedWith", true),
   admittingDelivery: field("open", "admittingDelivery", true),
