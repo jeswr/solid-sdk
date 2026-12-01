@@ -22,7 +22,8 @@ import java.io.IOException;
  */
 public final class SendActivity extends Activity {
 
-    private static final String TAG = "org.jeswr.suite.e2e.sharesender";
+    // At most 23 characters: older Android versions reject a longer log tag.
+    private static final String TAG = "SuiteShareSender";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

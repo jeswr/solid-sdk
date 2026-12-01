@@ -305,17 +305,17 @@ The driver owns these seven scenarios, each with bounded readiness/result waits 
    item on `/share` with “Save to Suite” and the controls that render only for a ready
    signed-in ShareSession. Discard through the UI.
 7. Ask the test-only sender app (`e2e/share-sender`, package `org.jeswr.suite.e2e.sharesender`)
-   to share a PDF. The sender writes the bytes into its own cache, sends `ACTION_SEND` with a
-   `content://` URI from its own non-exported provider and a read grant, then finishes, so the
-   suite reads the file after the sender's activity has gone. Require the exact name, MIME type
+   to share a PDF of a random length. The sender writes the bytes into its own cache, sends
+   `ACTION_SEND` with a `content://` URI from its own non-exported provider and a read grant,
+   then finishes. Require the sender's "share started" log line, then the exact name, MIME type
    and byte count in the signed-in `/share` screen (the shared-item list renders only after its
    session is ready). Discard through the UI. No pod save is triggered.
 
    adb cannot play the sender: a read grant attached by `am start` comes from the shell, and
    MediaProvider refuses the suite's read of a MediaStore row shared that way. The sender is its
    own small Gradle project, built with the shipped project's wrapper
-   (`./gradlew -p ../e2e/share-sender assembleDebug` from `android/`), and is never part of the
-   suite's APK. The driver installs it for the run and uninstalls it afterwards.
+   (`./gradlew -p ../e2e/share-sender assembleDebug` from `android/`, which needs `ANDROID_HOME`
+   set), and is never part of the suite's APK. The `mobile.yml` Android job compiles it too. The driver installs it for the run and uninstalls it afterwards.
 
 Each run creates a two-day localhost certificate and private key outside the repository. Node
 trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that
@@ -338,9 +338,11 @@ main pushes that also cover `apps/suite`, `packages/pod-auth` and the lockfile, 
 dispatch. It uploads the report, emulator log and sanitized logcat, and collects logcat when the
 40-minute run step fails or the job is cancelled.
 
-If a local run is killed before its cleanup, remove the stale port reverse with
-`adb reverse --remove tcp:8443` and restore `android/app/src/debug/res/xml/network_security_config.xml`
+If a local run is killed before its cleanup, uninstall the sender with
+`adb uninstall org.jeswr.suite.e2e.sharesender` (the next run removes a stale `tcp:8443` reverse
+itself) and restore `android/app/src/debug/res/xml/network_security_config.xml`
 with `git checkout`; the trust anchor `android/app/src/debug/res/raw/mob07_ca.crt` is gitignored.
+The sender's `e2e/share-sender/build` and `.gradle` directories are gitignored.
 The existing `mobile.yml` fixture job remains independent and unchanged.
 
 Host-only checks:

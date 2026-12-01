@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
-import { createHash, randomUUID, X509Certificate } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID, X509Certificate } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,6 @@ import {
   redactLogcat,
   reportStatus,
   SHARE_SENDER,
-  SHARE_SENDER_AUTHORITY,
   senderIntent,
   sendIntent,
 } from "./real-suite-checks.ts";
@@ -199,7 +198,9 @@ async function collectLogcat(serial, secrets = []) {
     const tail = redacted
       .split("\n")
       .filter((line) =>
-        /Capacitor|chromium|Console|AndroidRuntime|DatabaseUtils|org\.jeswr\.suite/.test(line),
+        /Capacitor|chromium|Console|AndroidRuntime|DatabaseUtils|SuiteShareSender|org\.jeswr\.suite/.test(
+          line,
+        ),
       )
       .filter((line) => !line.includes("[redacted sensitive log line]"))
       .slice(-80);
@@ -228,7 +229,7 @@ async function trustedRun(tlsDir) {
   let seed;
   const forwards = [];
   let reversed = false;
-  const share = { senderStarted: null, grantRecorded: null };
+  const share = { senderStarted: null };
   const login = {
     customTab: false,
     passwordSubmitted: false,
@@ -650,23 +651,30 @@ async function trustedRun(tlsDir) {
     return observed;
   }
   async function fileShareScenario() {
-    const name = `mob07-${randomUUID()}.pdf`;
-    const bytes = Buffer.from("%PDF-1.4\nMOB-07 incoming file\n%%EOF\n");
+    // Not a UUID: the logcat redaction drops every line that holds one.
+    const name = `mob07-${randomBytes(6).toString("hex")}.pdf`;
+    // A random length, so the byte count on the share screen can only come from this file.
+    const bytes = Buffer.from(
+      `%PDF-1.4\nMOB-07 incoming file ${"x".repeat(randomInt(1, 400))}\n%%EOF\n`,
+    );
+    await shell("logcat", "-c");
     lastWait = "file share from the sender app";
-    // The sender writes the file into its own storage and shares it through its own provider,
-    // then finishes: the suite reads it with the grant on the intent, after the sender has gone.
-    const started = await shell(...senderIntent(name, bytes));
-    // Booleans only: whether `am` reported a problem and whether the grant reached the app.
-    share.senderStarted = !/error|warning|denial|exception/iu.test(started);
+    // The sender writes the file into its own storage, shares it through its own provider and
+    // finishes. The suite can read it only with the grant on the sender's intent.
+    await shell(...senderIntent(name, bytes));
+    // The sender logs one fixed line for either outcome; its exceptions never reach `am`.
+    share.senderStarted = await poll("sender app outcome", async () => {
+      const log = await shell("logcat", "-d", "-s", "SuiteShareSender:I");
+      if (log.includes("share failed")) return "failed";
+      return log.includes("share started") && "started";
+    });
+    assert.equal(share.senderStarted, "started", "The sender app must start the share");
     const observed = await assertShare(`${name}\napplication/pdf · ${bytes.length} bytes`);
-    share.grantRecorded = (await shell("dumpsys", "activity", "permissions"))
-      .split("\n")
-      .some((line) => line.includes(`content://${SHARE_SENDER_AUTHORITY}/${name}`));
     await clickText(app, "Discard batch");
     await poll("file batch discarded", () =>
       app.evaluate(`!document.querySelector('[aria-label="Shared items"]')`),
     );
-    return { ...observed, sender: SHARE_SENDER, senderStarted: share.senderStarted };
+    return { ...observed, sender: SHARE_SENDER, bytes: bytes.length };
   }
   try {
     await scenario("Seed private CSS pod and local mobile Client ID Document", seedScenario);
