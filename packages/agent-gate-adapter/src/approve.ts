@@ -119,6 +119,8 @@ export async function approvalCli(args: string[]) {
       throw new Error(
         "The request was withheld while the answer was being queued. The answer is kept, and it applies only if the adapter restores this exact request.",
       );
-    console.log("Signed answer queued. The adapter submits it only while it presents this request.");
+    console.log(
+      "Signed answer queued. The adapter submits it only while it presents this request.",
+    );
   }
 }
