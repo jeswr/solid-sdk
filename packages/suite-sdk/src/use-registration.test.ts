@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import type { AuthEvent, AuthEventType, Identity, PodAuth } from "@jeswr/pod-auth";
 import { PodAuthProvider } from "@jeswr/pod-auth/react";
@@ -47,6 +48,7 @@ function fixture() {
   });
   const auth: PodAuth = {
     fetch: profile,
+    nonInteractiveFetch: profile,
     fetchFor: () => profile,
     login,
     restore: async () => current,
