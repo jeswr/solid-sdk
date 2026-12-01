@@ -24,26 +24,43 @@ import { strictJson } from "./strict-json.js";
 
 const PREFIX = "awp-jsonld-gzip:";
 const CAP = 12 * 1024 * 1024;
+const RESTORE_ENTRIES = 128;
+const RESTORE_PROOF_CHARS = 8 * 1024 * 1024;
+const RESTORE_DECODED_BYTES = 32 * 1024 * 1024;
+
 /** Compression changes no signed byte. The full original packet is retained losslessly. */
 export function encodeMessageProof(packet: MessagePacket): string {
   const bytes = Buffer.from(JSON.stringify(packet), "utf8");
   if (bytes.byteLength > CAP) throw new TypeError("Recorded packet too large");
   return PREFIX + gzipSync(bytes).toString("base64");
 }
-async function readRecordedMessage(
+
+function decodeRecordedProof(
   proof: string,
+): { packet: MessagePacket | undefined; byteLength: number } | undefined {
+  // The legacy compact JWS is ASCII and its encoded length bounds its decoded payload.
+  if (!proof.startsWith(PREFIX)) return { packet: undefined, byteLength: proof.length };
+  if (proof.length > CAP) return undefined;
+  try {
+    const bytes = gunzipSync(Buffer.from(proof.slice(PREFIX.length), "base64"), {
+      maxOutputLength: CAP,
+    });
+    const packet = strictJson(bytes, CAP);
+    return isMessagePacket(packet) ? { packet, byteLength: bytes.byteLength } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function verifyDecodedProof(
+  proof: string,
+  packet: MessagePacket | undefined,
   trust: TrustStore,
   ownKey?: (kid: string) => PinnedKey | undefined,
 ) {
   const resolveActor = (kid: string) => trust.resolver("actor")(kid) ?? ownKey?.(kid);
-  if (proof.startsWith(PREFIX)) {
+  if (packet) {
     try {
-      if (proof.length > CAP) return undefined;
-      const bytes = gunzipSync(Buffer.from(proof.slice(PREFIX.length), "base64"), {
-        maxOutputLength: CAP,
-      });
-      const packet = strictJson(bytes, CAP);
-      if (!isMessagePacket(packet)) return undefined;
       const declared = documentConfiguration(packet);
       if (!declared.signed) return undefined;
       const cfg = configurationById(declared.configuration);
@@ -74,6 +91,15 @@ async function readRecordedMessage(
     : undefined;
 }
 
+async function readRecordedMessage(
+  proof: string,
+  trust: TrustStore,
+  ownKey?: (kid: string) => PinnedKey | undefined,
+) {
+  const decoded = decodeRecordedProof(proof);
+  return decoded && verifyDecodedProof(proof, decoded.packet, trust, ownKey);
+}
+
 export async function verifyRecordedMessage(
   proof: string,
   trust: TrustStore,
@@ -97,21 +123,50 @@ export class RecordedMessageRestore {
     Promise<{ readonly read: VerifiedRecord; readonly key: string } | undefined>
   >();
   #proofChars = 0;
+  #decodedBytes = 0;
+  #closed = false;
+
+  /** Drop the shared projections when restore finishes, including on startup failure. */
+  close(): void {
+    this.#closed = true;
+    this.#entries.clear();
+  }
 
   async #checked(proof: string, trust: TrustStore): Promise<VerifiedRecord | undefined> {
     const prior = this.#entries.get(proof);
     let verification = prior;
     if (!verification) {
-      if (this.#entries.size >= 128 || this.#proofChars + proof.length > 8 * 1024 * 1024) {
+      if (
+        this.#closed ||
+        this.#entries.size >= RESTORE_ENTRIES ||
+        this.#proofChars + proof.length > RESTORE_PROOF_CHARS
+      ) {
         return readRecordedMessage(proof, trust);
       }
+      const decoded = decodeRecordedProof(proof);
+      if (!decoded) return undefined;
+      const { packet, byteLength } = decoded;
+      if (this.#decodedBytes + byteLength > RESTORE_DECODED_BYTES) {
+        return verifyDecodedProof(proof, packet, trust);
+      }
+      // Reserve the decoded packet (including attachment carriage) before verification
+      // yields, so simultaneous restores share the same limit.
       this.#proofChars += proof.length;
-      verification = readRecordedMessage(proof, trust).then((read) => {
-        if (read) return { read, key: canonicalJson(read.pinned) };
-        this.#proofChars -= proof.length;
-        this.#entries.delete(proof);
-        return undefined;
-      });
+      this.#decodedBytes += byteLength;
+      let retained = false;
+      verification = verifyDecodedProof(proof, packet, trust)
+        .then((read) => {
+          if (!read) return undefined;
+          const key = canonicalJson(read.pinned);
+          retained = true;
+          return { read, key };
+        })
+        .finally(() => {
+          if (retained || this.#closed) return;
+          this.#proofChars -= proof.length;
+          this.#decodedBytes -= byteLength;
+          this.#entries.delete(proof);
+        });
       this.#entries.set(proof, verification);
     }
     const checked = await verification;

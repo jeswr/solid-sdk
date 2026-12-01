@@ -21,6 +21,7 @@ import {
   verify,
   writeDocument,
 } from "../src/wire/index.js";
+import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { encodeMessageProof, RecordedMessageRestore } from "../src/wire/recorded-message.js";
 
 function message(): JsonLdDocument {
@@ -259,6 +260,75 @@ it("shares checked restore proofs only for the same actor key and isolates their
       firstTrust,
     ),
   ).toBeUndefined();
+});
+
+it("verifies large decoded records even when their shared restore cache is full", async () => {
+  const { key } = await generateSigningKey();
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: "urn:owner:restore",
+    keys: [
+      {
+        kid: key.kid,
+        alg: key.alg,
+        publicJwk: key.publicJwk,
+        role: "actor",
+        subject: "urn:awp:test:sender-actor",
+      },
+    ],
+    sourceAuthority: [],
+  });
+  const text = "x".repeat(768 * 1024);
+  const input = { first: text, second: text };
+  const records: { id: string; proof: string }[] = [];
+  for (let index = 0; index < 16; index++) {
+    const id = `urn:awp:test:restore:${index}`;
+    const packet = await writeMessagePacket(
+      MessageNode.toNode({
+        id,
+        profile: PILOT_PROFILE,
+        configuration: "urn:awp:test:configuration",
+        conversation: "urn:awp:test:conversation",
+        kind: "invoke",
+        from: { actor: "urn:awp:test:sender-actor" },
+        to: { actor: "urn:awp:test:recipient-actor" },
+        createdAt: "2026-11-13T10:00:00Z",
+        expiresAt: "2026-11-13T11:00:00Z",
+        body: {
+          operation: { id: "urn:awp:test:operation", version: "1" },
+          input,
+          basis: { kind: "public" },
+        },
+      }),
+      {
+        suite: "jws",
+        key,
+        verificationMethod: `urn:awp:key:${key.kid}`,
+        created: "2026-11-13T10:00:00Z",
+      },
+    );
+    expect(packet.attachments).toHaveLength(1);
+    records.push({ id, proof: encodeMessageProof(packet) });
+  }
+  // Each decoded packet is just over 2 MiB, while all the proofs together fit
+  // well within the compressed-text budget.
+  expect(records.reduce((total, { proof }) => total + proof.length, 0)).toBeLessThan(1024 * 1024);
+  const restore = new RecordedMessageRestore();
+  const verifySignature = vi.spyOn(crypto.subtle, "verify");
+  try {
+    const read = async ({ id, proof }: (typeof records)[number]) => {
+      expect(await restore.read(proof, trust)).toMatchObject({ message: { id, kind: "invoke" } });
+    };
+    for (const record of records.slice(0, -2)) await read(record);
+    // Both reads start before either verification finishes. Pending entries
+    // must already count against the budget.
+    await Promise.all(records.slice(-2).map(read));
+    expect(verifySignature).toHaveBeenCalledTimes(16);
+    for (const record of records) await read(record);
+    expect(verifySignature).toHaveBeenCalledTimes(17);
+  } finally {
+    verifySignature.mockRestore();
+  }
 });
 
 it("uses graph digests under RDFC, with key order and whitespace irrelevant", async () => {
