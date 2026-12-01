@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -429,6 +430,34 @@ solidTest("the reader refuses a pointer made out to someone else, and an expired
   expect(fixture!.pod.storage.accessLog.some((e) => e.actor === lender && e.method === "GET")).toBe(
     false,
   );
+});
+
+solidTest("the reader traces a block on the issuer named by a signed pod pointer", async () => {
+  const path = await run(() => {}, {
+    stopAfter: "evidence-arrives",
+    change: (scenario) => {
+      const issuer = scenario.parties.find(({ id }) => id === "harbour");
+      if (!issuer) throw new Error("The signed evidence needs its original bank issuer.");
+      scenario.trust.ownLists["north-agent"] ??= [];
+      scenario.trust.ownLists["north-agent"].push({
+        party: issuer.identity,
+        tasks: [],
+        block: true,
+      });
+    },
+  });
+  if (!path.trace) throw new Error("The scenario must run through the pointer delivery.");
+  const { checks, decision } = readDecision(path.trace, "source-not-authoritative");
+  expect(checks.at(-1)).toMatchObject({
+    check: "source",
+    verdict: "fail",
+    reason: "source-not-authoritative",
+    resolution: {
+      answer: "Blocked.",
+      path: [{ kind: "own-list", says: expect.stringMatching(/fictional bank.*is blocked/) }],
+    },
+  });
+  expect(decision.outcome).toBe("refuse");
 });
 
 solidTest("the reader refuses bytes the pointer did not name", async () => {

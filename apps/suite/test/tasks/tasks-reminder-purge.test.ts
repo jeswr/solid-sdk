@@ -1,0 +1,118 @@
+// AUTHORED-BY Claude Opus 5.5
+import { createRequire } from "node:module";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createAccountFiredStore,
+  createIndexedDbFiredStore,
+  purgeUnscopedFiredReminders,
+} from "../../src/apps/tasks/lib/reminders/fired-store";
+
+const { IDBFactory } = createRequire(
+  new URL("../../../../packages/solid-offline/package.json", import.meta.url),
+)("fake-indexeddb") as { IDBFactory: new () => IDBFactory };
+
+const STORE = "firedReminders";
+function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function seed(factory: IDBFactory, entries: [IDBValidKey, string][]) {
+  const open = factory.open("tasks", 1);
+  open.onupgradeneeded = () => {
+    open.result.createObjectStore(STORE);
+    open.result.createObjectStore("other");
+  };
+  const db = await request(open);
+  const tx = db.transaction([STORE, "other"], "readwrite");
+  for (const [key, value] of entries) tx.objectStore(STORE).put(value, key);
+  tx.objectStore("other").put("kept", "plain-key");
+  await new Promise<void>((resolve) => {
+    tx.oncomplete = () => resolve();
+  });
+  db.close();
+}
+async function keys(factory: IDBFactory, store = STORE) {
+  const db = await request(factory.open("tasks"));
+  try {
+    return await request(db.transaction(store).objectStore(store).getAllKeys());
+  } finally {
+    db.close();
+  }
+}
+
+describe("purging unscoped fired reminders", () => {
+  it("drops clear-text and non-string keys, keeps digests, and releases its connection", async () => {
+    const factory = new IDBFactory();
+    const digest = "ab".repeat(32);
+    const at = new Date().toISOString();
+    await seed(factory, [
+      [digest, at],
+      ["https://pod.test/task#it/reminder--PT1H@2026-10-30T12:00:00.000Z", at],
+      ["AB".repeat(32), at], // upper-case hex is not a digest this store writes
+      [7, at],
+    ]);
+    await purgeUnscopedFiredReminders(factory);
+    expect(await keys(factory)).toEqual([digest]);
+    expect(await keys(factory, "other")).toEqual(["plain-key"]);
+    // An upgrade proceeds, so the purge left no connection open to block it.
+    const upgrade = factory.open("tasks", 2);
+    const blocked = vi.fn();
+    upgrade.onblocked = blocked;
+    (await request(upgrade)).close();
+    expect(blocked).not.toHaveBeenCalled();
+  });
+
+  it("keeps account-scoped claims, so a purge never re-fires a claimed reminder", async () => {
+    const factory = new IDBFactory();
+    const account = "https://pod.test/alice/profile/card#me";
+    const first = createAccountFiredStore(createIndexedDbFiredStore(factory), () => account);
+    expect(await first.claim("reminder-key")).toBe(true);
+    await purgeUnscopedFiredReminders(factory);
+    const reloaded = createAccountFiredStore(createIndexedDbFiredStore(factory), () => account);
+    expect(await reloaded.claim("reminder-key")).toBe(false);
+    const other = createAccountFiredStore(
+      createIndexedDbFiredStore(factory),
+      () => "https://pod.test/bob/profile/card#me",
+    );
+    expect(await other.claim("reminder-key")).toBe(true);
+  });
+
+  it.each([
+    "error",
+    "abort",
+  ] as const)("rejects on a transaction %s and still closes the database", async (mode) => {
+    const failure = new Error(`transaction ${mode}`);
+    const close = vi.fn();
+    const tx = {} as IDBTransaction;
+    const db = {
+      objectStoreNames: { contains: (name: string) => name === STORE },
+      close,
+      transaction: () => {
+        Object.assign(tx, {
+          error: failure,
+          objectStore: () => ({
+            openCursor: () => {
+              const scan = {} as IDBRequest;
+              queueMicrotask(() =>
+                mode === "error" ? tx.onerror?.({} as Event) : tx.onabort?.({} as Event),
+              );
+              return scan;
+            },
+          }),
+        });
+        return tx;
+      },
+    } as unknown as IDBDatabase;
+    const factory = {
+      open: () => {
+        const open = { result: db } as unknown as IDBOpenDBRequest;
+        queueMicrotask(() => open.onsuccess?.({} as Event));
+        return open;
+      },
+    } as unknown as IDBFactory;
+    await expect(purgeUnscopedFiredReminders(factory)).rejects.toBe(failure);
+    expect(close).toHaveBeenCalledOnce();
+  });
+});

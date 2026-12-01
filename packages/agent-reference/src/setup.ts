@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6
 /**
  * Local provisioning: keys, owner-signed mandate and representation statement, public
@@ -30,7 +32,12 @@ import {
 } from "./mechanisms/jws.js";
 import { type OwnerMandate, signMandate } from "./mechanisms/mandate.js";
 import { type RepresentationStatement, signStatement, TYP } from "./mechanisms/statements.js";
-import type { PinnedKey, SourceAuthorityRule, TrustStoreData } from "./mechanisms/trust.js";
+import {
+  type PinnedKey,
+  type SourceAuthorityRule,
+  type TrustStoreData,
+  timestampRecordKeyDelegations,
+} from "./mechanisms/trust.js";
 import { trustFromRdf, trustTurtleGraph } from "./model/store/trust.js";
 import {
   basename,
@@ -481,15 +488,26 @@ function hasTrustFile(path: string): boolean {
 /** Read the authoritative trust file. A present Turtle file always wins, including on error. */
 export async function readTrustFile(dir: string): Promise<TrustStoreData> {
   const turtle = join(dir, "trust.ttl");
-  if (!hasTrustFile(turtle))
-    return JSON.parse(readLocalStoreFile(join(dir, "trust.json"), "text/turtle"));
-  try {
-    return trustFromRdf(
-      readLocalStoreRdf(readLocalStoreFile(turtle, "text/turtle"), "text/turtle"),
-    );
-  } catch (cause) {
-    throw new Error("trust store Turtle is malformed", { cause });
+  let data: TrustStoreData;
+  if (hasTrustFile(turtle)) {
+    try {
+      data = trustFromRdf(
+        readLocalStoreRdf(readLocalStoreFile(turtle, "text/turtle"), "text/turtle"),
+      );
+    } catch (cause) {
+      throw new Error("trust store Turtle is malformed", { cause });
+    }
+  } else {
+    data = JSON.parse(readLocalStoreFile(join(dir, "trust.json"), "text/turtle"));
   }
+  if (
+    Array.isArray(data?.recordKeys) &&
+    data.recordKeys.some((record) => record?.provisionedAt === undefined)
+  )
+    console.warn(
+      "Trust store contains undated record-key delegations. Their signers are checked at load time.",
+    );
+  return data;
 }
 
 /** Atomically replace the selected trust file. New stores use Turtle. */
@@ -502,9 +520,10 @@ export async function writeTrustFile(
   const json = join(dir, "trust.json");
   const legacy = format !== "turtle" && !hasTrustFile(turtle) && hasTrustFile(json);
   const destination = legacy ? json : turtle;
+  const provisioned = timestampRecordKeyDelegations(data, new Date().toISOString());
   const text = legacy
-    ? JSON.stringify(data, null, 2)
-    : await serialize([...trustTurtleGraph(data)], {
+    ? JSON.stringify(provisioned, null, 2)
+    : await serialize([...trustTurtleGraph(provisioned)], {
         format: "text/turtle",
         prefixes: { awp: AWP, prov: PROV, schema: SCHEMA, sec: "https://w3id.org/security#" },
       });

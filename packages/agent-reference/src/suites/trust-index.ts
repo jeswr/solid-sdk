@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** JSON-encoded transparency receipts. Source signatures remain a separate admission check. */
 import { z } from "zod";
 import { digestBytes } from "../core/canonical.js";
@@ -8,6 +9,7 @@ import { verifyConsistency, verifyInclusion } from "../mechanisms/merkle-log.js"
 import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
+import type { SourceAssessor } from "../trust/resolver.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const headSchema = z.strictObject({
@@ -46,9 +48,10 @@ export async function checkIndexReceipt(
   at: string,
   verifier: string,
   recordCheck: <T extends { type: string }>(entry: T) => void,
+  assessSource: SourceAssessor = (input) => trust.assessSource(input),
 ): Promise<boolean> {
   try {
-    const authority = trust.assessSource({
+    const authority = assessSource({
       evaluator: verifier,
       source: policy.source,
       claimType: "index.transparency",

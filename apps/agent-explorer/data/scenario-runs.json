@@ -17570,6 +17570,398 @@
     "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
     "notice": "Research-grade and unaudited."
    }
+  },
+  {
+   "scenario": "mortgage-offer-withdrawn",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 95,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 103,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "mortgage-offer-withdrawn--baseline.json"
+  },
+  {
+   "scenario": "mortgage-offer-withdrawn",
+   "useCase": "mortgage-in-principle",
+   "path": "accept-after-withdrawal",
+   "settlement": "rdf-order",
+   "what": "Sam approves and the acceptance crosses the withdrawal; North Bank receives it after the offer was withdrawn.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "conversation-closed",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "conversation-closed"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 40,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 64,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 71,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 79,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 87,
+     "agent": "sams-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 97,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 111,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json"
+  },
+  {
+   "scenario": "mortgage-offer-withdrawn",
+   "useCase": "mortgage-in-principle",
+   "path": "withdrawal-by-stranger",
+   "settlement": "rdf-order",
+   "what": "A third party signs a withdrawal that names North Bank\u2019s offer and the matching terms digest.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "protocol-violation",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 23,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 57,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 95,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json"
+  },
+  {
+   "scenario": "mortgage-offer-withdrawn",
+   "useCase": "mortgage-in-principle",
+   "path": "withdrawal-after-accept",
+   "settlement": "rdf-order",
+   "what": "Sam\u2019s acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "conversation-closed",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "conversation-closed"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 40,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 64,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 71,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 79,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 87,
+     "agent": "sams-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 97,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 111,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 127,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json"
+  },
+  {
+   "scenario": "mortgage-selection-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "consequences": [],
+   "trace": "mortgage-selection-refusals--baseline.json"
+  },
+  {
+   "scenario": "mortgage-selection-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "blocked-though-registered",
+   "settlement": "rdf-order",
+   "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "not-authorised",
+    "check": "recipient"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "not-authorised"
+   },
+   "consequences": [],
+   "trace": "mortgage-selection-refusals--blocked-though-registered--baseline.json"
+  },
+  {
+   "scenario": "mortgage-selection-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "configuration": "transport-email",
+   "status": "runs",
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-selection-refusals--transport-email.json"
+  },
+  {
+   "scenario": "mortgage-selection-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "blocked-though-registered",
+   "settlement": "rdf-order",
+   "configuration": "transport-email",
+   "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "not-authorised",
+    "check": "recipient"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "not-authorised"
+   },
+   "consequences": [],
+   "addedExchanges": 0,
+   "trace": "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
+  },
+  {
+   "scenario": "mortgage-selection-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "bad-signature-altered-footer",
+   "settlement": "rdf-order",
+   "configuration": "transport-email",
+   "what": "In transit, the signed application is changed and the readable email's footer is edited; the signature check refuses it before any readable-copy check.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "bad-signature",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "bad-signature"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 33,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 42,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json"
+  },
+  {
+   "scenario": "mortgage-offer-withdrawn",
+   "useCase": "mortgage-in-principle",
+   "path": "withdrawal-names-wrong-message",
+   "settlement": "rdf-order",
+   "what": "North Bank signs a withdrawal that names its description instead of its offer.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "protocol-violation",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "protocol-violation"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 23,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 48,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 57,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 95,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json"
+  },
+  {
+   "scenario": "mortgage-selection-refusals",
+   "useCase": "mortgage-in-principle",
+   "path": "altered-footer-only",
+   "settlement": "rdf-order",
+   "configuration": "transport-email",
+   "what": "The signed application is intact, but the link in its readable email footer was changed.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "human-parity-mismatch",
+    "check": "integrity"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "human-parity-mismatch"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 33,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 42,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "addedExchanges": 0,
+   "trace": "mortgage-selection-refusals--altered-footer-only--transport-email.json"
   }
  ]
 }
