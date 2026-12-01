@@ -245,7 +245,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       ? options.fetch
       : (input, init) => publicFetch(input, { ...init, credentials: "omit" });
     try {
-      return await read(url, createSheetStorage(transport, url), true);
+      const opened = await read(url, createSheetStorage(transport, url), true);
+      return shared.account ? { ...opened, account: true } : opened;
     } catch (error) {
       if (error instanceof WorkbookNotFoundError && error.reason === "forbidden")
         throw new PrivateWorkbookError(shared.account ? "denied" : "private");

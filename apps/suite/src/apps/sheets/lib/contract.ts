@@ -64,6 +64,11 @@ export interface WorkbookVersion {
 export interface OpenedWorkbook {
   /** Confirmed lack of write access; missing permission hints remain unknown. */
   readonly readOnly?: boolean;
+  /**
+   * Read with the account's per-file grants (index and snapshot only). The cell log under
+   * `collab/` is not granted, so such a workbook shows its snapshot without collaboration.
+   */
+  readonly account?: true;
   readonly container: string;
   readonly metadata: WorkbookMetadata;
   readonly snapshot: Snapshot;

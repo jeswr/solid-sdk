@@ -240,6 +240,15 @@ it("opens a private shared workbook with the account after the consent click", a
     expect(alert()).toContain(`${address.host}${address.pathname}${name}`);
   await click(button(editor.host, "Open with your account"));
   await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled());
+  // Only the index and snapshot are granted: the grid shows the snapshot without the cell log,
+  // and nothing under collab/ is read with the account or publicly.
+  expect(mocks.mount.mock.calls[0]?.[1].collaboration).toBeUndefined();
+  const collab = (calls: unknown[][]) =>
+    calls.some(([input]) =>
+      String(input instanceof Request ? input.url : input).includes("/collab/"),
+    );
+  expect(collab(sessionFetch.mock.calls)).toBe(false);
+  expect(collab(publicFetch.mock.calls)).toBe(false);
   await editor.unmount();
 });
 

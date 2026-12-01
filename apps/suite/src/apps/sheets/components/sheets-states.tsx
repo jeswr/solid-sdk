@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
-import type { ReactNode } from "react";
 import { Table2 } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 export function SheetsEmpty({ query, onClear }: { query: string; onClear: () => void }) {
   return query ? (

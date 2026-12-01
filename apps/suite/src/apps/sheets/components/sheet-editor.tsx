@@ -108,6 +108,7 @@ function Grid({
   engineRef,
   onReady,
   readOnly,
+  collaborative,
   locked,
   onMounted,
   onStale,
@@ -121,6 +122,8 @@ function Grid({
   onReady: (engine: SheetEngine | null) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
+  /** False for an account read: only the index and snapshot are granted, not the cell log. */
+  collaborative: boolean;
   /** A UI-only editing lock (version history). It never changes collaboration access. */
   locked: boolean;
   /** The workbook instance id this grid's collaboration was opened for. */
@@ -181,11 +184,9 @@ function Grid({
     void (async () => {
       const mount = await loadEngine();
       if (!live || !host.current) return;
-      collaboration = await service.collaborate?.(
-        container,
-        latestSnapshot.current.snapshot,
-        access.current,
-      );
+      collaboration = collaborative
+        ? await service.collaborate?.(container, latestSnapshot.current.snapshot, access.current)
+        : undefined;
       if (!live) {
         await collaboration?.destroy();
         return;
@@ -253,7 +254,7 @@ function Grid({
       engine?.dispose();
       void collaboration?.destroy().catch(() => {});
     };
-  }, [container, service, engineRef, onChange, onSaved, onReady, attempt]);
+  }, [container, service, engineRef, onChange, onSaved, onReady, attempt, collaborative]);
   return (
     <section
       className="sht-grid-region"
@@ -653,6 +654,7 @@ export function SheetEditor({ container }: { container: string }) {
                 engineRef={engine}
                 onReady={setChartEngine}
                 readOnly={state.readOnly}
+                collaborative={state.workbook.account !== true}
                 locked={viewingHistory}
                 onMounted={onMounted}
                 onStale={onStale}
