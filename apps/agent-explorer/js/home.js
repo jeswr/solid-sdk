@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // The home page: what Answerable is for, what this site shows, and the narrated walkthrough.
 // Classic script.
 (function () {
@@ -8,17 +9,7 @@
   var esc = AX.esc;
   var R = (AX.render = AX.render || {});
 
-  // Chapters of the walkthrough video (seconds, title). Kept beside the captions in media/.
-  var CHAPTERS = [
-    [0, 'Agents that act for us'], [12, 'The goals'], [36, 'Two gates around a black box'],
-    [61, 'The message and its layers'], [88, 'The explorer'], [117, 'Who is on the other end'],
-    [132, 'A bank asks for more'], [158, 'Asking Sam'], [186, 'RDF at every gate'],
-    [201, 'Payment is a contract'], [243, 'Swap a layer'], [256, 'When things go wrong'],
-    [278, 'Seventy use cases'], [305, 'Requirements and specifications'],
-    [322, 'Starting from email'], [334, 'Try it'],
-  ];
-
-  function clock(s) { return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function clock(s) { return Math.floor(s / 60) + ':' + ('0' + (Math.floor(s) % 60)).slice(-2); }
 
   function counts() {
     var real = (AX.traces || []).filter(function (t) { return !t.isFixture; }).length;
@@ -34,12 +25,14 @@
     { view: 'layers', title: 'Layers', text: 'The ' + AX.orderedLayers.length + ' questions two agents must agree on, and the choices for each.' },
     { view: 'usecases', title: 'Use cases', text: 'Seventy situations, from a mortgage to a hostile counterparty, and how the design copes with each.' },
     { view: 'specs', title: 'Specs', text: 'The draft specifications, with numbered clauses you can cite.' },
+    { view: 'conformance', title: 'Conformance', text: 'See which required scenarios have a recorded trace.' },
     { view: 'tests', title: 'Evaluation', text: 'How the design is being tested, and what the tests show so far.' },
     { view: 'get-an-agent', title: 'Get an agent', text: 'Two routes to an agent of your own, and what is ready today.' },
   ];
 
   R.home = function (root) {
     var n = counts();
+    var walkthrough = AX.data.walkthrough || {};
     var have = {};
     (AX.views || []).forEach(function (v) { have[v.id] = true; });
     var h = '<div class="page home">';
@@ -50,11 +43,15 @@
     h += '<video controls preload="metadata" playsinline poster="media/answerable-walkthrough-poster.jpg" src="media/answerable-walkthrough.mp4">';
     h += '<track kind="captions" srclang="en" label="English" src="media/answerable-walkthrough.vtt" default>';
     h += '</video>';
-    h += '<figcaption>A walkthrough of the design and this site, recorded against the current runs. The voice is a synthetic stand-in.</figcaption>';
+    h += '<figcaption>A walkthrough of the design and this site. ' +
+      (walkthrough.recorded ? 'Recorded ' + esc(walkthrough.recorded) + '. ' : '') +
+      'The voice is a synthetic stand-in.</figcaption>';
     h += '</figure>';
-    h += '<details class="home-chapters"><summary>Chapters</summary><ol>' + CHAPTERS.map(function (c) {
-      return '<li><button type="button" class="linkish" data-at="' + c[0] + '"><span class="t">' + clock(c[0]) + '</span>' + esc(c[1]) + '</button></li>';
-    }).join('') + '</ol></details>';
+    if (walkthrough.chapters && walkthrough.chapters.length) {
+      h += '<details class="home-chapters"><summary>Chapters</summary><ol>' + walkthrough.chapters.map(function (c) {
+        return '<li><button type="button" class="linkish" data-at="' + esc(c.at) + '"><span class="t">' + clock(c.at) + '</span>' + esc(c.title) + '</button></li>';
+      }).join('') + '</ol></details>';
+    }
 
     h += '<h2>The goals</h2><div class="cards">';
     h += '<div class="card"><h3>Check what comes in</h3><p>Before anything reaches the part that thinks, an agent asks: is this intact, who sent it, were they allowed to, on what terms, and is it good enough to rely on?</p></div>';

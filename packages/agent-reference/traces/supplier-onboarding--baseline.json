@@ -81,8 +81,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:1e38a5fc0cb46bccc2d01ba837cac6af31fc3b162a37f590544a3bb374b450fe"
   },
   "standIns": [
     {
@@ -260,7 +261,7 @@
       "caption": "The fictional company register's company exists statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3d4aaa810a9b66cf6073a1ad48fe582fe21d10c536d9d74005b8f411c8ea49db"
+        "sha-256:d8a51df3e5e698e9ca9be920bbde1e839d4c75426c4a35206e0c79f518d81efe"
       ]
     },
     {
@@ -450,7 +451,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0f21bf3c9fe3edc10ff72b7a151474faa8eb00be37dcdd4ba4b92198bfb74234"
+        "sha-256:506c9a79e9ffd5f0eee03200a9a6c44060519350f6c01afdb3380b3b403ee66b"
       ]
     },
     {
@@ -640,7 +641,7 @@
       "caption": "The fictional certifier's certificate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f3f48547b86568b274b47569eeb2b4b2daf8c455b23100c855b6ab715405540f"
+        "sha-256:6b8096a5c6607435dc37e7afc7a2e2f284bca6f6a6625b4dedf18a7f71ceaae8"
       ]
     },
     {
@@ -1136,7 +1137,7 @@
       "caption": "The invoke message goes to The buyer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a5a6ab602e0cfc2506e89f711a3f3767aeb6cbb5ed92bd0b21971dd714c1fe4f"
+        "sha-256:6f3af620fa1ebb8aa28a81b6345b49306785b7b1c6a5e05e26230dc713275f14"
       ]
     },
     {
@@ -2086,7 +2087,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c4af2a5c4edf17e45affb54486bb395f4b66c33de620d50e0e545f4316b3fd29"
+        "sha-256:41e24a71e009e753b4cc9104792903581ed631d0f02eb8a3234c41bdfa957081"
       ]
     },
     {
@@ -2409,7 +2410,7 @@
       "caption": "The action goes: use the unlabelled resource with The supplier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:21961f030f8edc6627e819e3dd2a57f81809d7fc582c0132168a69dcfa6f0f2c"
+        "sha-256:51d3029ef71cd5a72e68b73a714f7f362e89fbc60fc5ebe1ecdeafd3d05d9874"
       ]
     },
     {
@@ -2420,7 +2421,7 @@
       "kind": "record",
       "caption": "43 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:c9a189d6c700667a92efb009ca09d723fdeb9e2f0813bfc4c784a19eadb05019"
+        "sha-256:8f188f270f9aaaf0286dde77d515b7a439f6b5ef6166c690fc249e889536c73e"
       ]
     }
   ],

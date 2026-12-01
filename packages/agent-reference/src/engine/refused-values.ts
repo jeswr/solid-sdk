@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+
 import { digestBytes, digestOf, isIri } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
+import { Buffer } from "../platform/index.js";
 import type { VerifiedStatement } from "../trace/recorder.js";
 import { decodeAdapterJson } from "../wire/inspect.js";
 

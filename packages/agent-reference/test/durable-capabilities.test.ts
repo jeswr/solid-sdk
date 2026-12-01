@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import type { OdrlRule } from "@jeswr/solid-odrl";
+// AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -7,341 +7,15 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
-import type { GateContext } from "../src/gates/common.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
-import { TrustStore } from "../src/mechanisms/trust.js";
-import { CONFIG_ED25519 } from "../src/profile/configurations.js";
-import { testKey } from "../src/reference/keys.js";
-import { AgentRuntime } from "../src/runtime/agent.js";
-import type { OperationHandler } from "../src/runtime/operations.js";
-import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
-import { MemoryLedger } from "../src/store/ledger.js";
-import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
-import { BASELINE } from "../src/suites/baseline.js";
-import { TraceRecorder } from "../src/trace/recorder.js";
+import { FileStateStore } from "../src/store/state.js";
+import { descriptionUrl, paymentFixture as fixture, task } from "./helpers/payment.js";
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Missing payment fixture value");
   return value;
 }
 
-const task = "urn:task:pay",
-  purpose = "urn:purpose:pay",
-  op = "urn:op:pay",
-  descriptionUrl = "https://fictional.example/payer/description";
-async function fixture(action = "pay", canApprove = true, extra: Partial<GateContext> = {}) {
-  let time = new Date("2026-11-13T09:00:00.000Z");
-  const now = () => time;
-  const cast = new Cast(now);
-  const r = {
-    id: "urn:rule:spend",
-    type: "permission",
-    action,
-    target: op,
-    ...(action === "pay"
-      ? { limit: { perAction: 500, perPeriod: 2000, period: "calendar-month", currency: "GBP" } }
-      : {}),
-  } as unknown as OdrlRule;
-  const p = await cast.add(
-    { name: "payer", actor: "urn:payer:agent", party: "urn:payer" },
-    mandateOf(
-      "pay",
-      [
-        r,
-        ...(action === "pay"
-          ? [
-              {
-                id: "urn:rule:agree",
-                type: "permission",
-                action: "use",
-                target: "urn:op:paid-service",
-              } as OdrlRule,
-            ]
-          : []),
-      ],
-      canApprove
-        ? [
-            {
-              id: "urn:rule:approval",
-              type: "permission",
-              action,
-              target: op,
-            } as unknown as OdrlRule,
-          ]
-        : [],
-    ),
-    [op, "urn:op:paid-service"],
-  );
-  const service = "urn:op:paid-service";
-  const serviceHandler: OperationHandler = {
-    description: {
-      id: service,
-      version: "0.1",
-      label: "Agree the payment test service",
-      pattern: "negotiate",
-      access: "represented",
-      roles: ["initiator", "responder"],
-      models: [],
-      effects: [],
-      outcomes: [],
-    },
-    requiresRepresentation: true,
-    contentProfile: {
-      identifiers: [purpose],
-      vocabulary: {
-        "terms.service": { type: "term", values: ["Test service"] },
-        "terms.compensation.amount": { type: "term", values: ["500", "501", "600"] },
-        "terms.compensation.currency": { type: "code", values: ["GBP"] },
-        "terms.compensation.payee": { type: "identifier" },
-        "terms.invoice": { type: "identifier" },
-        "terms.validFrom": { type: "date" },
-        "terms.validUntil": { type: "date" },
-        "terms.purpose": { type: "identifier" },
-      },
-    },
-    intentForProposal: (ctx) => ({
-      action: "use",
-      operation: service,
-      target: service,
-      recipient: ctx.peer.party,
-      purpose,
-      conversation: ctx.conversation.id,
-      parameters: {},
-    }),
-    onProposal: (ctx) => ({
-      type: "accept",
-      intent: {
-        action: "use",
-        operation: service,
-        target: service,
-        recipient: ctx.peer.party,
-        purpose,
-        conversation: ctx.conversation.id,
-        parameters: {},
-      },
-    }),
-    onAgreement: (ctx, agreement, role) => ({
-      requiredOutcomes: [],
-      ...(role === "offeror"
-        ? {
-            messages: [
-              {
-                kind: "receipt",
-                body: {
-                  ref: required(ctx.message).id,
-                  activity: agreement.id,
-                  outcome: "completed",
-                  final: false,
-                },
-              },
-            ],
-          }
-        : {}),
-    }),
-    onReceipt: () => ({ type: "none" }),
-  };
-  if (action === "pay") {
-    await cast.add(
-      { name: "payee", actor: "urn:payee:agent", party: "urn:payee" },
-      mandateOf("payee", [
-        { id: "urn:rule:offer", type: "permission", action: "use", target: service },
-      ]),
-      [service],
-    );
-    cast.introduce("payer", "payee");
-  }
-  const issuer = await testKey("durable/bank");
-  cast.pinIssuer("payer", "urn:bank", issuer);
-  cast.rule("payer", {
-    id: "urn:rule:bank",
-    version: "1",
-    source: "urn:bank",
-    claimTypes: ["payee-account"],
-    subjects: "any",
-  });
-  let store: StateStore = new MemoryStateStore();
-  const ledger = new MemoryLedger(),
-    recorder = new TraceRecorder();
-  let effects = 0;
-  const gates: GateContext = {
-    configuration: BASELINE,
-    sink: recorder.sink("payer"),
-    taskId: task,
-    purposes: { [purpose]: ["payee-account"] },
-    reliance: {
-      id: "urn:rule:quality",
-      rules: [
-        {
-          id: "urn:rule:account",
-          claimType: "payee-account",
-          methods: ["recorded-by-authority"],
-          maxAgeDays: 100,
-          text: "Fictional account confirmations",
-        },
-      ],
-    },
-    ...extra,
-  };
-  // Each restart loads the same independently provisioned anchors.
-  const make = async ({ address }: { address?: string } = { address: descriptionUrl }) => {
-    const rtOptions = {
-      identity: {
-        actor: p.identity.actor,
-        party: p.identity.party,
-        ...(address ? { descriptionUrl: address } : {}),
-      },
-      actorKeys: [p.actorKey],
-      trust: await TrustStore.load(cast.trust.get("payer")),
-      mandateJws: p.mandateJws,
-      representationJws: p.representationJws,
-      accepted: [CONFIG_ED25519],
-      handlers: action === "pay" ? [serviceHandler] : [],
-      store,
-      ledger,
-      now,
-      gates,
-      effects: [
-        {
-          id: "urn:adapter:bank",
-          execute: async () => {
-            expect(Object.keys(store.load().paymentReleases).length).toBeGreaterThanOrEqual(
-              action === "pay" ? effects + 1 : 0,
-            );
-            effects++;
-            return { conclusion: "completed" as const, observed: { submitted: true } };
-          },
-          reconcile: async () => ({ conclusion: "not-executed" as const, reason: "not executed" }),
-        },
-      ],
-    };
-    return AgentRuntime.create(rtOptions);
-  };
-  const rt = await make();
-  await rt.admitStatements(
-    [
-      {
-        jws: await signClaim(issuer, {
-          id: "urn:account:binding",
-          issuer: "urn:bank",
-          subject: "urn:payee",
-          claimType: "payee-account",
-          method: "recorded-by-authority",
-          asOf: now().toISOString(),
-          payee: "urn:payee",
-          account: "urn:account:payee",
-          reference: "urn:invoice",
-          validUntil: "2027-01-01T00:00:00.000Z",
-          terms: {
-            policy: {
-              id: "urn:terms:payee-binding",
-              permissions: [
-                { type: "permission", action: "use", target: "urn:account:binding" },
-                { type: "permission", action: "distribute", target: "urn:account:binding" },
-              ],
-            },
-          },
-        }),
-      },
-    ],
-    { task, taskId: task, purpose },
-  );
-  const supplier =
-    action === "pay" ? (await cast.runtime("payee", [serviceHandler])).runtime : undefined;
-  const agreements = new Map<string, { digest: string; invoice: string }>();
-  const pay = async (
-    runtime: AgentRuntime,
-    key: string,
-    amount = 500,
-    reuse?: string,
-    reference?: string,
-  ) => {
-    let held = agreements.get(reuse ?? key);
-    if (action === "pay" && !held) {
-      const invoice = await required(supplier).mintIdentifier();
-      const sent = await required(supplier).startNegotiation({
-        peer: { actor: p.identity.actor, party: p.identity.party },
-        operation: { id: service, version: "0.1" },
-        models: [],
-        discover: false,
-        configuration: CONFIG_ED25519,
-        terms: {
-          service: "Test service",
-          compensation: { amount: String(amount), currency: "GBP", payee: "urn:payee" },
-          invoice,
-          purpose,
-          validFrom: now().toISOString(),
-          validUntil: "2027-01-01T00:00:00.000Z",
-        },
-      });
-      expect(sent.outbound, JSON.stringify(sent)).toHaveLength(1);
-      const accepted = await runtime.receive(required(sent.outbound[0]).wire);
-      expect(accepted).toMatchObject({ disposition: "accepted" });
-      expect(accepted.outbound[0]?.message.kind).toBe("accept");
-      const confirmed = await required(supplier).receive(required(accepted.outbound[0]).wire);
-      await runtime.receive(required(confirmed.outbound[0]).wire);
-      held = { digest: required(runtime.agreements().at(-1)).termsDigest, invoice };
-      agreements.set(key, held);
-    }
-    return runtime.runTask({
-      taskId: `urn:task:${key}`,
-      kind: "payment",
-      plan: {
-        adapter: "urn:adapter:bank",
-        key: `urn:effect:${key}`,
-        activityType: "urn:activity:payment",
-        intent: {
-          action,
-          operation: op,
-          target: op,
-          recipient: "urn:bank",
-          purpose,
-          conversation: task,
-          parameters:
-            action === "pay"
-              ? {
-                  payee: "urn:payee",
-                  account: "urn:account:payee",
-                  amount,
-                  currency: "GBP",
-                  reference: reference ?? required(held).invoice,
-                  agreement: required(held).digest,
-                  instalment: 1,
-                  validUntil: "2026-12-31T09:00:00.000Z",
-                }
-              : {},
-        },
-        params:
-          action === "pay"
-            ? {
-                payee: "urn:payee",
-                account: "urn:account:payee",
-                amount,
-                currency: "GBP",
-                reference: reference ?? required(held).invoice,
-                agreement: required(held).digest,
-                instalment: 1,
-                validUntil: "2026-12-31T09:00:00.000Z",
-              }
-            : {},
-      },
-    });
-  };
-  return {
-    rt,
-    make,
-    store,
-    replaceStore: (next: StateStore) => {
-      store = next;
-    },
-    recorder,
-    cast,
-    pay,
-    effects: () => effects,
-    advance: (date: string) => {
-      time = new Date(date);
-    },
-  };
-}
 it("does not treat the configured email description as a known payment reference", async () => {
   const f = await fixture();
   expect(f.rt.outboundVerifier().emailDescriptionAddress?.()).toBe(descriptionUrl);
@@ -599,5 +273,62 @@ it("a signed principal denial is recorded as a P6 refusal and never executes", a
   expect(f.recorder.events().findLast((e) => e.check === "P6")).toMatchObject({
     verdict: "fail",
     reason: "approval-denied",
+  });
+});
+
+it("stops an otherwise authorized payment after the payment checks", async () => {
+  const f = await fixture("pay", false);
+  await f.pay(f.rt, "before-stop");
+  expect(f.effects()).toBe(1);
+
+  // Form the second agreement without executing a payment, then retry that plan stopped.
+  await f.pay(f.rt, "second-agreement", 500, undefined, descriptionUrl);
+  expect(f.effects()).toBe(1);
+  await f.rt.stop(await f.control("stop", 1));
+  const stopped = await f.pay(f.rt, "payment-stopped", 500, "second-agreement");
+  expect(stopped.decisions).toContainEqual(
+    expect.objectContaining({
+      outcome: "deny",
+      reason: "stopped-by-principal",
+    }),
+  );
+  expect(f.recorder.events().slice(-8)).toContainEqual(
+    expect.objectContaining({
+      check: "limits-approval",
+      reason: "stopped-by-principal",
+      verdict: "fail",
+    }),
+  );
+  expect(f.effects()).toBe(1);
+  await f.rt.resume(await f.control("resume", 2));
+  await f.pay(f.rt, "payment-resumed", 500, "second-agreement");
+  expect(f.effects()).toBe(2);
+});
+
+it("reconciles an uncertain pre-stop action without retrying on its consumed approval", async () => {
+  const f = await fixture(
+    "use",
+    true,
+    {
+      personDecisions: [{ action: "use", decider: "principal" }],
+    },
+    true,
+  );
+  const held = await f.pay(f.rt, "uncertain-before-stop");
+  expect(held.pendingApproval).toBeDefined();
+  const pending = required(f.rt.pendingApprovals()[0]);
+  await f.rt.submitApproval(
+    await f.cast.approval("payer", pending.actionDigest, pending.conversation),
+  );
+  expect(f.effects()).toBe(1);
+  expect(f.store.load().effects["urn:effect:uncertain-before-stop"]?.status).toBe("attempting");
+  await f.rt.stop(await f.control("stop", 1));
+  await f.rt.resume(await f.control("resume", 2));
+  await f.rt.reconcile();
+  expect(f.effects()).toBe(1);
+  expect(f.store.load().effects["urn:effect:uncertain-before-stop"]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+    attempts: 1,
   });
 });

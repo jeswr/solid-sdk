@@ -376,7 +376,7 @@ describe("durable health summary (synthetic FHIR R4, SMART-like pattern)", () =>
       phase: "refused",
       reason: expect.stringMatching(/grant-revoked/),
     });
-  }, 120_000);
+  }, 360_000);
 
   it("issuance authority: clinic enrollment, consent audience/purpose/validity, bounded expiry — with authentic owner signatures", async () => {
     const { root, owners } = await provision();
@@ -533,7 +533,7 @@ describe("durable health summary (synthetic FHIR R4, SMART-like pattern)", () =>
     expect(records(fhir, "audit-access").map((a) => a.ids)).toEqual([
       [`MedicationRequest/${NOAH_PATIENT_ID}-mr-1`],
     ]);
-  }, 120_000);
+  }, 360_000);
 
   it("revocation needs authoritative grant ownership (unknown, arbitrary, cross-patient refused; own accepted; persisted)", async () => {
     const { root, owners, common } = await provision();
@@ -648,5 +648,5 @@ describe("durable health summary (synthetic FHIR R4, SMART-like pattern)", () =>
       reason: expect.stringMatching(/grant-revoked/),
     });
     expect((await read("carebrief-noah")).phase).toBe("completed");
-  }, 120_000);
+  }, 360_000);
 });

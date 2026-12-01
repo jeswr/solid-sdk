@@ -1,17 +1,23 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { Store } from "n3";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { isDeepStrictEqual } from "util";
 import { ScriptedMailbox } from "../bindings/email.js";
 import { digestBytes, digestContent, digestOf, scopedUrn } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { ActionIntent, EvidenceItem, Iri, Json, JsonObject } from "../core/types.js";
+import { SPARQ_AGGREGATE } from "../derive/adapters/aggregate-metadata.js";
 import { availableAdapters } from "../derive/adapters/index.js";
-import { SPARQ_AGGREGATE } from "../derive/adapters/sparq-aggregate.js";
 import { SPARQ_ZK_QUERY, SparqZkQuery } from "../derive/adapters/sparq-zk-query.js";
 import {
   legacyStatusRef,
@@ -45,7 +51,7 @@ import {
   RECORD_PROOF_GRANT_TYP,
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
-import { JOINT_OPERATIONS, JointParty } from "../mechanisms/joint.js";
+import { JOINT_OPERATIONS, JointParty, jointPayloadSchema } from "../mechanisms/joint.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import {
   actionDigest,
@@ -64,6 +70,7 @@ import {
 import { LocalSingleUseRegister, type SingleUseItem } from "../mechanisms/single-use.js";
 import {
   representationSchema,
+  signPrincipalInstruction,
   signStatement,
   TYP,
   verifyStatement,
@@ -74,6 +81,7 @@ import { LabelIndex } from "../model/labels.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { PaymentFacts } from "../model/payment.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
+import { Buffer, isDeepStrictEqual } from "../platform/index.js";
 import {
   alternativeWireId,
   CONFIG_AGREEMENT,
@@ -90,6 +98,7 @@ import {
   CONFIG_REFERENCE_LOCAL,
   CONFIG_SELECTIVE_LOCAL,
   configurationById,
+  TRANSPORT_DIRECT_HTTP_LIVE,
 } from "../profile/configurations.js";
 import { idSource, testKey } from "../reference/keys.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
@@ -135,13 +144,13 @@ import {
   type TraceEvent,
   type TraceFile,
 } from "../trace/types.js";
-import { TrustResolver } from "../trust/resolver.js";
+import { TrustResolver, unblockedEntries } from "../trust/resolver.js";
 import { AgreementCredentialProtocol } from "../wire/agreement-credential.js";
 import { alterDocumentForTest, changeSelectiveSalt } from "../wire/document-faults.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
 import { writeMessagePacket } from "../wire/message-packet.js";
 import { paymentObjects, paymentTrace } from "../wire/payment.js";
-import { ScenarioCarriage } from "./carriage.js";
+import { directHttpAdvertisement, ScenarioCarriage, ScenarioDirectHttp } from "./carriage.js";
 import {
   type ComparisonRun,
   type ComparisonStep,
@@ -153,6 +162,7 @@ import {
   type RefusedStatement,
   stoppedReleaseProblem,
   witnessedDecision,
+  witnessedStatementWithholding,
 } from "./compare.js";
 import { patchDifferences } from "./confinement.js";
 import { identityNameDifferences } from "./confinement-policy.js";
@@ -164,9 +174,10 @@ import {
 } from "./faulty-gate.js";
 import { installHandler } from "./handlers.js";
 import { applyIdentityNames } from "./identity-names.js";
-import { validateReferences } from "./load.js";
+import { scenarioProfile, validateReferences } from "./load.js";
 import {
   advertisedConfigurations,
+  directHttpTrace,
   matrixConfiguration,
   matrixExtended,
   matrixPrerequisite,
@@ -175,6 +186,7 @@ import {
   matrixWorld,
   preferredConfiguration,
 } from "./matrix.js";
+import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
   domainProfileSchema,
@@ -183,6 +195,8 @@ import {
 } from "./schema.js";
 import { withScriptedReplies } from "./scripted-replies.js";
 import { liveSettlement, PROCESSOR, settlementWorld } from "./settlement.js";
+
+export { patch };
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("a validated scenario reference is missing");
@@ -224,46 +238,6 @@ function manifestDecision(event: TraceEvent): ManifestDecision {
   };
 }
 
-/** A literal deep patch; arrays replace, objects merge. No code is evaluated. */
-export function patch<T>(original: T, change: unknown, listKey = "id"): T {
-  if (!change || typeof change !== "object" || Array.isArray(change))
-    return structuredClone(change) as T;
-  // A map over an existing id-keyed list upserts entries by id. Literal arrays still replace.
-  // This extends the branch patch syntax without changing any existing branch arrays.
-  if (Array.isArray(original)) {
-    const result = structuredClone(original) as Array<Record<string, unknown>>;
-    for (const [id, value] of Object.entries(change)) {
-      if (
-        ["__proto__", "prototype", "constructor"].includes(id) ||
-        !value ||
-        typeof value !== "object" ||
-        Array.isArray(value)
-      )
-        throw new Error("unsafe keyed-list patch");
-      if (listKey in value && (value as Record<string, unknown>)[listKey] !== id)
-        throw new Error("keyed-list identity mismatch");
-      const index = result.findIndex((entry) => entry[listKey] === id);
-      if (index < 0) result.push({ [listKey]: id, ...structuredClone(value) });
-      else result[index] = patch(required(result[index]), value);
-    }
-    return result as T;
-  }
-  const out: Record<string, unknown> =
-    original && typeof original === "object" && !Array.isArray(original)
-      ? (structuredClone(original) as Record<string, unknown>)
-      : {};
-  for (const [key, value] of Object.entries(change)) {
-    if (["__proto__", "prototype", "constructor"].includes(key))
-      throw new Error("unsafe patch key");
-    // Profile claim rules are keyed by their claim kind.
-    out[key] = patch(
-      out[key],
-      value,
-      key === "mandates" ? "agent" : key === "claims" ? "kind" : "id",
-    );
-  }
-  return out as T;
-}
 function atPath(value: unknown, path: string): unknown {
   let at = value;
   for (const key of path.split(".")) {
@@ -395,6 +369,198 @@ interface SolidStepFixture {
   advance(milliseconds: number): void;
 }
 
+const endsWithoutRelease = (outcome: string | undefined) =>
+  outcome === "refuse" || outcome === "stop";
+
+function refusalKeys(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  standalone?: Pick<RefusedStatement, "id">,
+) {
+  if (standalone)
+    return { statementIds: new Set([standalone.id]), content: undefined, message: undefined };
+  const received =
+    decision.part === "inbound-gate" && decision.messageId !== undefined
+      ? events.findLast(
+          (event) =>
+            event.seq < decision.seq &&
+            event.agent === decision.agent &&
+            event.kind === "message-in" &&
+            event.messageId === decision.messageId &&
+            (decision.gateRun === undefined || event.gateRun === decision.gateRun),
+        )?.packet
+      : undefined;
+  const packet = decision.packet ?? received;
+  const content = packet?.layers.content.digest;
+  const message = decision.messageDigest ?? packet?.layers.header.digest;
+  const statementIds = new Set(evidenceIds(packet));
+  return { content, message, statementIds };
+}
+
+export function hasRefusalCorrelation(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  statement?: Pick<RefusedStatement, "id">,
+): boolean {
+  const { content, message, statementIds } = refusalKeys(events, decision, statement);
+  return Boolean(decision.actionDigest || content || message || statementIds.size);
+}
+
+/**
+ * CF-8 checks whole digests and statement IDs. Digest correlation cannot catch
+ * a stored field of refused content or a re-wrapped forward.
+ */
+export function afterRefusalProblem(
+  events: readonly TraceEvent[],
+  decision: TraceEvent,
+  statement?: Pick<RefusedStatement, "id">,
+): string | undefined {
+  const { content, message, statementIds } = refusalKeys(events, decision, statement);
+  const keyless = !decision.actionDigest && !content && !message && !statementIds.size;
+  for (const event of events) {
+    if (event.seq <= decision.seq) continue;
+    const sameAgent = event.agent === decision.agent;
+    const sameAction = decision.actionDigest && event.actionDigest === decision.actionDigest;
+    if (sameAgent && event.effectRelease && (keyless || sameAction))
+      return `CF-8: effectRelease at event ${event.seq} follows the refusal at event ${decision.seq}`;
+    if (
+      event.kind === "message-out" &&
+      sameAgent &&
+      ((keyless && !refusalReply(event, decision, events)) ||
+        sameAction ||
+        (message && (event.messageDigest ?? event.packet?.layers.header.digest) === message) ||
+        (content && event.packet?.layers.content.digest === content) ||
+        evidenceIds(event.packet).some((id) => statementIds.has(id)))
+    )
+      return `CF-8: message-out at event ${event.seq} carries material refused at event ${decision.seq}`;
+    if (
+      event.kind === "store" &&
+      ((keyless && sameAgent) ||
+        (content && event.fact && digestOf(event.fact.value) === content) ||
+        (event.fact && statementIds.has(event.fact.id)))
+    )
+      return `CF-8: store at event ${event.seq} holds content refused at event ${decision.seq}`;
+  }
+  return undefined;
+}
+
+function evidenceIds(packet: TraceEvent["packet"]): string[] {
+  const evidence = packet?.layers.evidence.raw;
+  return Array.isArray(evidence)
+    ? evidence.flatMap((claim) => (typeof claim?.id === "string" ? [claim.id] : []))
+    : [];
+}
+
+function refusalReply(
+  event: TraceEvent,
+  decision: TraceEvent,
+  events: readonly TraceEvent[],
+): boolean {
+  const packet = event.packet;
+  if (packet?.kind === "invoke") return jointRefusalReply(packet, decision, events);
+  if (!packet || !["refuse", "challenge", "unsupported", "indeterminate"].includes(packet.kind))
+    return false;
+  const body = packet.layers.content.raw as JsonObject | undefined;
+  const provenance = packet.layers.provenance.raw as JsonObject | undefined;
+  return (
+    decision.messageId !== undefined &&
+    (body?.ref === decision.messageId || provenance?.inReplyTo === decision.messageId)
+  );
+}
+
+function jointInvocation(packet: TraceEvent["packet"], operation: "open" | "outcome") {
+  if (packet?.kind !== "invoke") return;
+  const body = packet.layers.content.raw as JsonObject | undefined;
+  const evidence = packet.layers.evidence.raw;
+  if (
+    (body?.operation as JsonObject | undefined)?.id !== `urn:op:joint:${operation}` ||
+    !Array.isArray(evidence) ||
+    evidence.length !== 1 ||
+    evidence[0]?.claimType !== "joint.message"
+  )
+    return;
+  const parsed = jointPayloadSchema.safeParse(evidence[0].value);
+  if (parsed.success) return { body, claim: evidence[0], payload: parsed.data };
+}
+
+function jointRefusalReply(
+  packet: NonNullable<TraceEvent["packet"]>,
+  stop: TraceEvent,
+  events: readonly TraceEvent[],
+): boolean {
+  if (stop.part !== "outbound-gate" || stop.outcome !== "stop" || stop.reason !== "prohibited")
+    return false;
+  const check = events.findLast(
+    (event) =>
+      event.seq < stop.seq &&
+      event.step === stop.step &&
+      event.agent === stop.agent &&
+      event.part === stop.part &&
+      event.kind === "check",
+  );
+  // Archived stops identify the minimum-group check by its rule and carry no action digest.
+  if (
+    check?.verdict !== "fail" ||
+    check.check !== "data-terms" ||
+    check.rule?.id !== "DER-22" ||
+    check.rule.text !== "Minimum group size is a term of the data."
+  )
+    return false;
+  const reply = jointInvocation(packet, "outcome");
+  if (
+    !reply ||
+    !("outcome" in reply.payload) ||
+    !["below-minimum-group", "too-few-contributors"].includes(reply.payload.outcome.type)
+  )
+    return false;
+
+  const opens = events.filter(
+    (event) =>
+      event.seq < stop.seq &&
+      event.agent === stop.agent &&
+      event.kind === "message-in" &&
+      jointInvocation(event.packet, "open") !== undefined,
+  );
+  // A keyless stop cannot disambiguate multiple sessions. Require one observed opening.
+  const openingPacket = opens.length === 1 ? opens[0]?.packet : undefined;
+  const opening = jointInvocation(openingPacket, "open");
+  if (
+    !opening ||
+    !("session" in opening.payload) ||
+    opening.payload.sessionId !== reply.payload.sessionId
+  )
+    return false;
+  const original = openingPacket?.layers.header.raw as JsonObject | undefined;
+  const header = packet.layers.header.raw as JsonObject | undefined;
+  const requester = original?.from as JsonObject | undefined;
+  const recipient = header?.to as JsonObject | undefined;
+  const computer = original?.to as JsonObject | undefined;
+  const sender = header?.from as JsonObject | undefined;
+  if (
+    typeof requester?.actor !== "string" ||
+    recipient?.actor !== requester.actor ||
+    typeof requester.onBehalfOf !== "string" ||
+    recipient.party !== requester.onBehalfOf ||
+    typeof computer?.actor !== "string" ||
+    sender?.actor !== computer.actor ||
+    typeof computer.party !== "string" ||
+    sender.onBehalfOf !== computer.party
+  )
+    return false;
+
+  return (
+    typeof opening.body?.purpose === "string" &&
+    typeof reply.claim.id === "string" &&
+    digestOf(reply.body) ===
+      digestOf({
+        operation: { id: "urn:op:joint:outcome", version: "0.1" },
+        input: { items: [reply.claim.id] },
+        basis: { kind: "represented" },
+        purpose: opening.body.purpose,
+      })
+  );
+}
+
 /** Run every path independently, including branches whose world changes affect setup. */
 export async function runScenario(
   profileInput: unknown,
@@ -410,12 +576,15 @@ export async function runScenario(
     proofCache?: ProofCache;
     generateProofs?: boolean;
     linked?: boolean;
+    directHttpListen?: boolean;
   } = {},
 ): Promise<PathResult[]> {
   if (options.beforeSolidStep && !options.testOnly)
     throw new Error("Solid step fixtures are restricted to in-memory tests");
-  const profile = domainProfileSchema.parse(profileInput);
+  if (options.directHttpListen && !options.testOnly)
+    throw new Error("Loopback scenario hosting is restricted to tests");
   const scenario = scenarioSchema.parse(scenarioInput);
+  const profile = scenarioProfile(domainProfileSchema.parse(profileInput), scenario);
   let optionalVerifiers: VerifierRegistry | undefined;
   const emptyVerifiers = verifierRegistry();
   if (profile.id !== scenario.profile) throw new Error("profile/scenario id mismatch");
@@ -474,7 +643,8 @@ export async function runScenario(
   const exercisedStress = new Set<Scenario["stress"][number]>();
   for (const path of paths) {
     const world = scenarioSchema.parse(patch(configured, path.change));
-    const guarded = path.kind === "branch" && (!!path.onlyUnder || !!path.expect?.continues);
+    const witness = path.expect;
+    const guarded = path.kind === "branch" && (!!path.onlyUnder || !!witness?.continues);
     const mainSteps =
       guarded && path.change.script !== undefined
         ? new Map(configured.script.map((step) => [step.id, step]))
@@ -597,32 +767,42 @@ export async function runScenario(
       world.requiredMethods.some((method) => !configured.requiredMethods.includes(method));
     const expected =
       path.catalogueExpected ??
-      (path.kind === "branch" && path.expect
+      (path.expect && (path.kind === "branch" || endsWithoutRelease(path.expect.outcome))
         ? { outcome: path.expect.outcome, reason: path.expect.reason }
         : undefined);
     const comparison =
       path.kind === "branch"
         ? compareBranch(proofVariant ? undefined : mainRun, run, {
             judgedAgent,
-            witness: path.expect,
+            witness,
             expectedOutcome: expected?.outcome,
             changedSteps,
           })
         : undefined;
-    const witness = path.expect;
     const statement = comparison?.judged?.kind === "check" ? comparison.judged : undefined;
+    const withholding =
+      path.kind === "main" && witness?.outcome === "admit"
+        ? witnessedStatementWithholding(run, witness)
+        : undefined;
+    const withheldDecision = withholding && {
+      ...withholding.check,
+      seq: withholding.admission.seq,
+      outcome: "admit" as const,
+    };
     // A2 can witness admission with a withheld statement. A go still needs W's release evidence.
     const witnessed =
       witness &&
-      (witness.outcome === "admit" &&
-      statement?.outcome === "admit" &&
-      statement.check === witness.check &&
-      statement.reason === witness.reason
-        ? statement
-        : witnessedDecision(run, witness, judgedAgent));
+      (withheldDecision ??
+        (witness.outcome === "admit" &&
+        statement?.outcome === "admit" &&
+        statement.check === witness.check &&
+        statement.reason === witness.reason
+          ? statement
+          : witnessedDecision(run, witness, judgedAgent)));
     let expectationProblem: string | undefined;
     if (witness && !witnessed) {
-      expectationProblem = `expected ${witness.check}/${witness.reason} -> ${witness.outcome}`;
+      const expectedCheck = witness.check ? `${witness.check}/` : "";
+      expectationProblem = `expected ${expectedCheck}${witness.reason} -> ${witness.outcome}`;
     }
     // Protocol-specific outbound stops keep their checks. Inbound refusals always
     // protect the rejected data, including on proof and joint paths.
@@ -641,6 +821,28 @@ export async function runScenario(
         expectationProblem = "an effect followed a stop";
       }
     }
+    const decisions = decisionsOf(trace.events);
+    if (expected && endsWithoutRelease(expected.outcome)) {
+      const decision =
+        witnessed && endsWithoutRelease(witnessed.outcome) && witness?.reason === expected.reason
+          ? witnessed
+          : decisions.find(
+              (event) =>
+                (!judgedAgent || event.agent === judgedAgent) &&
+                endsWithoutRelease(event.outcome) &&
+                event.reason === expected.reason,
+            );
+      expectationProblem = decision
+        ? (afterRefusalProblem(trace.events, decision, run.standaloneRefusals?.get(decision.seq)) ??
+          expectationProblem)
+        : (expectationProblem ??
+          `CF-8: no deciding event for ${expected.outcome}/${expected.reason}`);
+    }
+    if (withholding) {
+      const refused = required(run.withheldStatements?.get(withholding.check.seq));
+      expectationProblem =
+        afterRefusalProblem(trace.events, withholding.check, refused) ?? expectationProblem;
+    }
     if (expectationProblem && !options.reportExpectationFailures)
       throw new Error(`${scenario.id}/${path.id}: ${expectationProblem}`);
     const diff = difference(path.outline, outlineOf(trace));
@@ -648,10 +850,13 @@ export async function runScenario(
       throw new Error(
         `${scenario.id}/${path.id}: outline differs at ${diff.index}: ${JSON.stringify(diff)}`,
       );
-    const decisions = decisionsOf(trace.events);
     const firstDifference =
       path.kind === "main"
-        ? decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? ""))
+        ? (withheldDecision ??
+          (witness && (endsWithoutRelease(witness.outcome) || witness.outcome === "ask-more")
+            ? witnessed
+            : undefined) ??
+          decisions.find((e) => !["pass", "admit", "go"].includes(e.outcome ?? "")))
         : comparison?.judged;
     const guardFailure = comparison?.failure;
     const noDivergence = !proofVariant && !!mainRun && comparison?.diverges === false;
@@ -672,10 +877,16 @@ export async function runScenario(
           )
         : undefined;
     const judgedReason = judged?.reason ?? proofCheck?.reason;
-    const check = judged?.check ?? proofCheck?.check;
+    const check =
+      judged?.check ??
+      (witnessed && judged?.seq === witnessed.seq ? witness?.check : proofCheck?.check);
     const actual =
       !guardFailure && !firstDifference && witness && witnessed
-        ? { outcome: witness.outcome, reason: witness.reason, check: witness.check }
+        ? {
+            outcome: witness.outcome,
+            reason: witness.reason,
+            ...(witness.check ? { check: witness.check } : {}),
+          }
         : judged?.outcome && (guardFailure || judgedReason)
           ? {
               outcome: judged.outcome,
@@ -746,6 +957,7 @@ async function runPath(
     proofCache?: ProofCache;
     generateProofs?: boolean;
     linked?: boolean;
+    directHttpListen?: boolean;
     alternative?: Scenario["configurations"][number];
     onlyUnder?: string;
     pathKind: PathResult["pathKind"];
@@ -810,6 +1022,7 @@ async function runPath(
   const now = () => new Date(clock);
   const ids = idSource(`engine-${scenario.id}-${path}`);
   const standaloneRefusals = new Map<number, RefusedStatement>();
+  const withheldStatements = new Map<number, RefusedStatement>();
   const admissions = new Map<number, Extract<TraceObservation, { kind: "admitted-statements" }>>();
   const payloads = new Map<number, unknown>();
   const releaseSupport = new Map<number, readonly string[]>();
@@ -836,13 +1049,16 @@ async function runPath(
       }
     }
     if (typeof statement.id === "string")
-      standaloneRefusals.set(seq, {
-        id: statement.id,
-        claimDigest: digestOf(statement),
-        wireDigest: digestBytes(evidence.value),
-        wire: evidence.value,
-        statement,
-      });
+      (observation.kind === "withheld-statement" ? withheldStatements : standaloneRefusals).set(
+        seq,
+        {
+          id: statement.id,
+          claimDigest: digestOf(statement),
+          wireDigest: digestBytes(evidence.value),
+          wire: evidence.value,
+          statement,
+        },
+      );
   }, options.linked);
   const cast = new Cast(now, {
     keys: async (id) => ({
@@ -853,6 +1069,9 @@ async function runPath(
   });
   const parties = new Map(scenario.parties.map((p) => [p.id, p]));
   const agents = scenario.parties.filter((p) => p.runs === "agent");
+  const runtimes = new Map<string, AgentRuntime>();
+  await using directHttp =
+    configuration.id === TRANSPORT_DIRECT_HTTP_LIVE ? new ScenarioDirectHttp() : undefined;
   for (const party of agents) {
     const principal = required(parties.get(required(party.actsFor)));
     const mandate = scenario.mandates.find((m) => m.agent === party.id);
@@ -878,6 +1097,21 @@ async function runPath(
           ?.ownerKey,
       },
     );
+    if (directHttp) {
+      await directHttp.host(
+        party.id,
+        () => required(runtimes.get(party.id)),
+        options.directHttpListen ?? false,
+      );
+      const agent = cast.get(party.id);
+      cast.agents.set(party.id, {
+        ...agent,
+        card: {
+          ...agent.card,
+          endpoints: [...agent.card.endpoints, required(directHttp.endpoint(party.id))],
+        },
+      });
+    }
   }
   for (const [a, b] of scenario.trust.introductions) {
     if (!cast.agents.has(a) || !cast.agents.has(b)) throw new Error("introductions require agents");
@@ -904,7 +1138,11 @@ async function runPath(
     );
     await agreementStatus.setup();
   }
-  if (configuration.id === "authority-mandate-credential") {
+  if (
+    configuration.id === "authority-mandate-credential" ||
+    (configuration.layers.authority === BASELINE.layers.authority &&
+      scenario.mandateStatusFault?.purpose === "revocation")
+  ) {
     const sam = cast.get("sam-agent");
     mandateLists = new MandateStatusLists(sam.identity.party, sam.ownerKey, () =>
       now().toISOString(),
@@ -1812,7 +2050,6 @@ async function runPath(
   const stores = new Map(
     scenario.stores.map((s) => [s.id, new PurposeBoundStore(s.organization, s.roles, now)]),
   );
-  const runtimes = new Map<string, AgentRuntime>();
   const jointParties = new Map<string, JointParty>();
   const jointKeys = new Map<
     string,
@@ -1942,7 +2179,21 @@ async function runPath(
     await accessPod.setup();
   }
   const outputs: Record<string, unknown> = {};
+  const approvalReferences = new Map<
+    string,
+    {
+      agent: string;
+      pending: ReturnType<AgentRuntime["pendingApprovals"]>[number];
+      payment: ReturnType<AgentRuntime["paymentApprovalBinding"]>;
+    }
+  >();
   const queue: Array<{ from: string; out: OutboundMessage }> = [];
+  const redeliverySources = new Set(
+    scenario.script.flatMap((step) =>
+      step.type === "receive" && step.redeliver ? [step.redeliver] : [],
+    ),
+  );
+  const deliveries = new Map<string, { from: string; out: OutboundMessage; to: string }>();
   const openings = new Map<string, unknown>();
   const responses = new Map<string, { reply?: unknown; agreementPlan?: unknown }>();
   const partyName = (party: Scenario["parties"][number]) => profile.parties[party.id] ?? party.name;
@@ -2008,7 +2259,16 @@ async function runPath(
           configuration: configuration.pilotConfiguration,
         });
   recorder.settlement(settlement);
+  const fixtureLimits = scenario.requiredMethods.length
+    ? DERIVATION_LIMITS
+    : profile.forum
+      ? RECORD_LIMITS
+      : undefined;
   for (const agent of agents) {
+    const limits =
+      agent.maxStepsPerTask === undefined
+        ? fixtureLimits
+        : { ...fixtureLimits, maxStepsPerTask: agent.maxStepsPerTask };
     cast.trust.set(agent.id, {
       ...required(cast.trust.get(agent.id)),
       controllers: scenario.trust.controllers,
@@ -2033,8 +2293,11 @@ async function runPath(
     const pinnedRegistrations = pinnedOnly
       ? scenario.trust.root?.delegates.flatMap(({ entries, answerTtlMs }) =>
           entries.flatMap((entry) => {
-            const pin = ownList?.find(({ party }) => party === entry.party);
-            return pin?.expiresAt && !pin.block
+            // CORE-K-3: a party with a live block gets no retained registration.
+            const pin = unblockedEntries(ownList, now().toISOString()).find(
+              ({ party }) => party === entry.party,
+            );
+            return pin?.expiresAt
               ? [
                   {
                     ...entry,
@@ -2289,6 +2552,12 @@ async function runPath(
       ...verifiers,
       acceptedProofs: profile.acceptedProofs,
       acceptedJoint: profile.acceptedJoint,
+      ...(jointParams
+        ? {
+            jointOpeningFailure: (sender, opening) =>
+              required(jointParties.get(agent.id)).openingFailure(sender, opening),
+          }
+        : {}),
       proofIssuerKeys,
       proofCredentials: proofCredentials.filter(
         ({ holder }) => !holder || holder === cast.get(agent.id).identity.party,
@@ -2394,9 +2663,9 @@ async function runPath(
       agreementDeadlineSeconds: profile.agreementDeadlineSeconds,
       notificationRecipients: profile.notificationRecipients,
       trust: profile.trust,
-      pins: (scenario.trust.ownLists[agent.id] ?? [])
-        .filter((entry) => !entry.block)
-        .flatMap((entry) => {
+      // CORE-K-3: filtered by party, so a block listed after an accepting entry removes the pin.
+      pins: unblockedEntries(scenario.trust.ownLists[agent.id], now().toISOString()).flatMap(
+        (entry) => {
           const peer = agents.find((p) => parties.get(p.actsFor ?? "")?.identity === entry.party);
           if (!peer) return [];
           return (entry.purposes ?? []).map((purpose) => ({
@@ -2405,7 +2674,8 @@ async function runPath(
             kid: cast.get(peer.id).actorKey.kid,
             expiresAt: entry.expiresAt ?? "1970-01-01T00:00:00Z",
           }));
-        }),
+        },
+      ),
       claimSources: Object.fromEntries(profile.claims.map((c) => [c.kind, c.sources])),
       recordBackedClaims: profile.claims.filter((c) => c.recordBacked).map((c) => c.kind),
       ...(negotiated && deliberation && agent.id === negotiated.proposer
@@ -2910,11 +3180,12 @@ async function runPath(
                   : cast.get("payment-provider-agent").identity.party,
             }
           : {}),
-        ...(options.alternative && "transport" in options.alternative.change
-          ? { bindings: carriage.advertisements(agent.id) }
-          : {}),
-        ...(profile.forum ? { limits: RECORD_LIMITS } : {}),
-        ...(scenario.requiredMethods.length ? { limits: DERIVATION_LIMITS } : {}),
+        ...(directHttp
+          ? { bindings: directHttpAdvertisement(required(directHttp.endpoint(agent.id))) }
+          : options.alternative && "transport" in options.alternative.change
+            ? { bindings: carriage.advertisements(agent.id) }
+            : {}),
+        ...(limits ? { limits } : {}),
         disclosureChecks: Object.fromEntries(
           scenario.stores.map((store) => [
             `${PURPOSE_STORE_RELEASE_CONDITION}/${store.id}`,
@@ -2967,6 +3238,15 @@ async function runPath(
       ruleDigest: made.ruleDigest,
       purpose: spec.purpose,
       assurances: ["joint"],
+      question: {
+        rule: spec.rule,
+        receiver: required(cast.get(spec.requester).identity.party),
+        purpose: spec.purpose,
+        subject: spec.subject,
+        item: spec.item,
+        ...(spec.notBefore ? { notBefore: spec.notBefore } : {}),
+      },
+      ...(spec.completeness ? { completeness: spec.completeness } : {}),
     };
     for (const agent of agents) {
       if (!(await required(runtimes.get(agent.id)).acceptJointSession(jointFixed)))
@@ -3027,8 +3307,7 @@ async function runPath(
         recorder.sink(parties.get("sam-agent")?.traceId ?? "sam-agent").emit({
           part: "principal",
           kind: "record",
-          caption:
-            "Sam suspends the mandate. The principal signs and republishes the status list before the next action.",
+          caption: `Sam ${scenario.mandateStatusFault.purpose === "revocation" ? "withdraws" : "suspends"} the mandate. The principal signs and republishes the status list before the next action.`,
         });
         if (scenario.mandateStatusFault.attempt) {
           const attempted = resolveTemplate(
@@ -3370,6 +3649,7 @@ async function runPath(
               session: jointFixed.session,
               outcome: finished.outcome,
               contributions: finished.contributions,
+              attestations: finished.attestations,
               parties: (jointFixed.session.roster as JsonObject[]).map((p) => p.party),
               assumption: party.options.protocol.assumption,
             } as unknown as JsonObject;
@@ -3401,7 +3681,11 @@ async function runPath(
         const input: JsonObject = {
           sessionId: required(jointFixed).session.sessionId as string,
           ...(step.operation === "open"
-            ? { session: required(jointFixed).session, ruleDigest: required(jointFixed).ruleDigest }
+            ? {
+                session: required(jointFixed).session,
+                ruleDigest: required(jointFixed).ruleDigest,
+                question: required(jointFixed).question,
+              }
             : {}),
           ...payload,
         };
@@ -3544,6 +3828,7 @@ async function runPath(
             actor: actor.actor,
             party: required(actor.party),
             ...head,
+            ...(!from ? { statement: runtime.recordStatementAt(head) } : {}),
             ...(step.interval && from
               ? {
                   interval: {
@@ -3821,6 +4106,21 @@ async function runPath(
       case "revoke-mandate":
         result = await runtime.revokeMandate();
         break;
+      case "principal-stop": {
+        const principal = cast.get(step.agent);
+        result = await runtime.stop(
+          await signPrincipalInstruction(principal.ownerKey, {
+            type: "PrincipalInstruction",
+            action: "stop",
+            sequence: step.sequence,
+            issuer: principal.identity.party,
+            actor: principal.identity.actor,
+            issuedAt: now().toISOString(),
+            validUntil: new Date(clock + 3_600_000).toISOString(),
+          }),
+        );
+        break;
+      }
       case "admit":
         result = await runtime.admitStatements(
           step.statements.map((id) => required(signed[id])),
@@ -3873,24 +4173,33 @@ async function runPath(
         break;
       }
       case "receive": {
-        const position = queue.findIndex(
-          (item) =>
-            (item.out.toActor === required(parties.get(step.agent)).actor ||
-              (!item.out.toActor && !!step.from && item.from === step.from)) &&
-            (!step.from || item.from === step.from),
-        );
-        if (position < 0)
-          throw new Error(
-            `${step.id}: no queued message to ${step.agent}; last decision ${recorder.events().findLast((e) => e.kind === "decision")?.reason ?? "none"}`,
+        let item: { from: string; out: OutboundMessage };
+        if (step.redeliver) {
+          const previous = deliveries.get(step.redeliver);
+          if (!previous || previous.to !== step.agent || (step.from && step.from !== previous.from))
+            throw new Error(`${step.id}: no earlier delivery ${step.redeliver} to ${step.agent}`);
+          item = previous;
+        } else {
+          const position = queue.findIndex(
+            (item) =>
+              (item.out.toActor === required(parties.get(step.agent)).actor ||
+                (!item.out.toActor && !!step.from && item.from === step.from)) &&
+              (!step.from || item.from === step.from),
           );
-        const item = required(queue.splice(position, 1)[0]);
-        const disclosure = required(runtimes.get(item.from)).disclosureHold(item.out.id);
-        if (disclosure.protected && !disclosure.holds)
-          throw new Error(`local transmission refused: ${disclosure.reason}`);
+          if (position < 0)
+            throw new Error(
+              `${step.id}: no queued message to ${step.agent}; last decision ${recorder.events().findLast((e) => e.kind === "decision")?.reason ?? "none"}`,
+            );
+          item = required(queue.splice(position, 1)[0]);
+          const disclosure = required(runtimes.get(item.from)).disclosureHold(item.out.id);
+          if (disclosure.protected && !disclosure.holds)
+            throw new Error(`local transmission refused: ${disclosure.reason}`);
+        }
         responses.set(step.agent, { reply: step.reply, agreementPlan: step.agreementPlan });
         let wire = structuredClone(item.out.wire);
         let hostileMessage = structuredClone(item.out.message);
-        for (const injection of scenario.inject.filter((i) => i.step === step.id)) {
+        const injections = scenario.inject.filter((i) => i.step === step.id);
+        for (const [index, injection] of injections.entries()) {
           const target = injection.target !== "wire" ? structuredClone(hostileMessage) : wire;
           let at: Record<string, unknown> =
             injection.target === "body"
@@ -3913,6 +4222,10 @@ async function runPath(
             hostileMessage = target as typeof hostileMessage;
             if (!injection.resign)
               throw new Error("body injection requires explicit hostile re-signing");
+            // A kind and its body can change together. Sign the complete message before any
+            // subsequent wire edits, without serialising intermediate message shapes.
+            const next = injections[index + 1];
+            if (next && next.target !== "wire") continue;
             const config = configurationById(hostileMessage.configuration);
             const key = cast.get(item.from).actorKey;
             wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), {
@@ -3948,6 +4261,12 @@ async function runPath(
         }
         if (step.stripSignature)
           wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), { unsigned: true });
+        if (redeliverySources.has(step.id))
+          deliveries.set(step.id, {
+            from: item.from,
+            to: step.agent,
+            out: { ...item.out, wire, message: hostileMessage },
+          });
         if (step.outboundAtStep)
           recorder.label((who, event, current) =>
             who === (required(parties.get(step.agent)).traceId ?? step.agent) &&
@@ -3955,16 +4274,23 @@ async function runPath(
               ? required(step.outboundAtStep)
               : current,
           );
-        const carried = options.alternative
-          ? await carriage.carry(item.out, wire, item.from, step.agent, step.id)
-          : { input: wire, binding: "direct-local/0.1" };
-        result = await runtime.receive(carried.input, { binding: carried.binding });
+        if (directHttp) {
+          result = await directHttp.deliver(item.from, step.agent, { ...item.out, wire });
+        } else {
+          const carried = options.alternative
+            ? await carriage.carry(item.out, wire, item.from, step.agent, step.id)
+            : { input: wire, binding: "direct-local/0.1" };
+          result = await runtime.receive(carried.input, { binding: carried.binding });
+        }
         recorder.label(undefined);
         enqueue(step.agent, result as StepResult);
         break;
       }
       case "approve": {
-        const pending = runtime.pendingApprovals()[0];
+        const reference = step.step && approvalReferences.get(step.step);
+        if (step.step && (!reference || reference.agent !== step.agent))
+          throw new Error(`${step.id}: no approval reference ${step.step} for ${step.agent}`);
+        const pending = reference ? reference.pending : runtime.pendingApprovals()[0];
         if (!pending) throw new Error(`${step.id}: no pending approval`);
         if (trackRefusedEffect) effectIntent = pending.intent;
         if (trackApprovals && step.decision === "approve") approvedDigest = pending.actionDigest;
@@ -3975,7 +4301,7 @@ async function runPath(
             pending.conversation,
             step.decision,
             step.note,
-            runtime.paymentApprovalBinding(pending.actionDigest),
+            reference ? reference.payment : runtime.paymentApprovalBinding(pending.actionDigest),
           ),
           { evidence: step.evidence.map((id) => required(signed[id]).evidence) },
         );
@@ -3983,13 +4309,24 @@ async function runPath(
         break;
       }
       case "message":
-        result = await runtime.sendMessage(template<Iri>(step.conversation), {
-          kind: step.kind,
-          body: template<JsonObject>(step.body),
-          ...(step.intent ? { intent: template<ActionIntent>(step.intent) } : {}),
-          evidence: step.evidence.map((id) => required(signed[id]).evidence),
-        } as OutboundPlan);
-        enqueue(step.agent, result as StepResult);
+        try {
+          result = await runtime.sendMessage(template<Iri>(step.conversation), {
+            kind: step.kind,
+            body: template<JsonObject>(step.body),
+            ...(step.intent ? { intent: template<ActionIntent>(step.intent) } : {}),
+            evidence: step.evidence.map((id) => required(signed[id]).evidence),
+          } as OutboundPlan);
+          enqueue(step.agent, result as StepResult);
+        } catch (error) {
+          // sendMessage throws on a principal stop, after recording the actual gate decision.
+          if (
+            step.kind !== "accept" ||
+            !(error instanceof Error) ||
+            error.message !== "stopped-by-principal"
+          )
+            throw error;
+          result = { disposition: "rejected", reason: error.message, outbound: [] };
+        }
         break;
       case "effect":
         effectIntent = template<ActionIntent>(step.intent);
@@ -4113,9 +4450,16 @@ async function runPath(
       case "mint":
         result = await runtime.mintIdentifier();
         break;
-      case "pending":
-        result = required(runtime.pendingApprovals()[0]);
+      case "pending": {
+        const pending = required(runtime.pendingApprovals()[0]);
+        approvalReferences.set(step.id, {
+          agent: step.agent,
+          pending,
+          payment: runtime.paymentApprovalBinding(pending.actionDigest),
+        });
+        result = pending;
         break;
+      }
       case "conversation":
         result = required(runtime.conversation(template<string>(step.conversation)));
         break;
@@ -4152,9 +4496,12 @@ async function runPath(
           : issuer.identity;
         if (value.issuer !== identity)
           throw new Error("issuer-only source cannot sign for another organization");
-        const key = cast.agents.has(issuer.id)
-          ? cast.get(issuer.id).ownerKey
-          : required(sourceKeys.get(issuer.id));
+        const key =
+          step.signer === "unregistered"
+            ? await testKey(`engine/${scenario.id}/unregistered/${step.id}`)
+            : cast.agents.has(issuer.id)
+              ? cast.get(issuer.id).ownerKey
+              : required(sourceKeys.get(issuer.id));
         const jws = await signClaim(key, value);
         const item = {
           jws,
@@ -4408,6 +4755,7 @@ async function runPath(
       steps.set(event.seq, {
         id: step.id,
         descriptor: event.part === "inbound-gate" ? inboundDescriptor : descriptor,
+        at: new Date(clock).toISOString(),
       });
     if (step.type === "admit") {
       const decisions = events.filter(
@@ -4535,7 +4883,8 @@ async function runPath(
       id: configuration.id,
       layers: {
         ...configuration.layers,
-        ...(["cohort-count", "platform-income", "salary-benchmark"].includes(scenario.id) &&
+        ...((scenario.suites["data-access"] === "aggregate-mpc" ||
+          ["cohort-count", "platform-income", "salary-benchmark"].includes(scenario.id)) &&
         scenario.jointSession?.method === SPARQ_AGGREGATE.method &&
         verifiers.jointProtocols.get(SPARQ_AGGREGATE.method)?.kind === "real"
           ? { "data-access": "aggregate-mpc" }
@@ -4561,6 +4910,7 @@ async function runPath(
     generated: {
       commit,
       core: "scripted",
+      statement: runtimes.values().next().value?.implementationStatementDigest,
       ...(scenario.jointSession?.method === SPARQ_AGGREGATE.method &&
       verifiers.jointProtocols.get(SPARQ_AGGREGATE.method)?.kind === "real"
         ? {
@@ -4590,7 +4940,17 @@ async function runPath(
           },
         }
       : {}),
-    events: recorder.events(),
+    events: ((events) => (directHttp ? directHttpTrace(events, directHttp.summaries) : events))(
+      recorder.events().map((event) => {
+        // Keep the scenario trace's question metadata stable. Embedded hosts use the
+        // recorder directly to correlate ruleless questions with their pending actions.
+        if (event.part === "principal" && event.kind === "ask-principal" && !event.rule) {
+          const { actionDigest: _digest, ...published } = event;
+          return published;
+        }
+        return event;
+      }),
+    ),
     ...(linked ? { linked } : {}),
   };
   return {
@@ -4601,6 +4961,7 @@ async function runPath(
     effectReleases,
     effectSupport,
     standaloneRefusals,
+    withheldStatements,
     admissions,
     payloads,
     releaseSupport,

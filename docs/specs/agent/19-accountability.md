@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40) -->
 # Accountability and redress
 
 Draft 0.6, 15 November 2026. Layer 7 of the paper's seven gaps.
@@ -75,6 +76,118 @@ Chaining makes a removed or altered entry detectable to anyone who holds a later
 The agent therefore gives the latest digest of its record to the other party in each
 `receipt`, so that each side holds a commitment to the other's record as of that moment.
 
+#### Showing part of a record
+
+A party does not have to show its whole record. It can show a **range**: the entries that
+follow one point of its record, up to a later point. A **point** is a sequence number and
+the chain digest of the entry at that number. The first point is the **anchor** and the last
+is the **terminal**. The party whose record it is, is the **subject**.
+
+A range counts only when it is **witnessed**. In an exchange, the other party signs a receipt
+for the anchor and a receipt for the terminal. The reference forum can also accept a requested
+terminal from an independent witness whose actor key the forum has pinned. For that response,
+the claimant or the independent witness can sign the anchor receipt. A receipt names the
+subject and the point, and the terminal's receipt also names the anchor it closes. A verifier
+MUST refuse a receipt signed for the subject by anyone acting for the subject's own party,
+including when a claimant names its own party as respondent. A range that starts at the
+beginning of the record has no anchor receipt and needs only the terminal's.
+
+Each entry is sealed together with the digest of the statement of what the agent runs
+(CORE-L-13), so the digest cannot be changed without breaking the chain. An **activation
+entry** is the entry that brings a new statement into force. It carries the signed
+statement, and it is always written by the gate, never by the core. Entries written before
+statements were sealed in name no statement.
+
+A verifier reads a range in order and keeps one value, the statement in force. It starts as
+the digest in the anchor receipt, or as nothing when the receipt has none. An activation
+entry replaces it. Every other entry must name exactly it. An entry that names no statement
+is accepted only while nothing is in force.
+
+- **AC-10. What the witness signs.** A witness is shown a point, not the entries behind it.
+  Its receipt is the witness's own signed statement that the subject presented that point
+  to it, at or before the time in the receipt. It carries no signature of the subject, so it
+  is only as good as the witness: when the witness is a party to a dispute, its receipt is
+  that party's claim, and a verifier MUST NOT find fault on the subject for failing to
+  produce a range ending at a point that only that party's receipt attests. This applies when
+  the answer omits that point, arrives late, or never arrives. The reference forum leaves fault
+  unsettled and identifies the requested sequence and hash. A receipt from a pinned independent
+  witness can support a finding for a missing response. When a receipt carries a statement
+  digest, the digest is the subject's own claim about what was in force at the point. The witness
+  has not checked it and cannot. A verifier MUST NOT treat a receipt as the witness's opinion of
+  the subject's software, or of any entry.
+- **AC-11. What a witnessed range shows.** The anchor MUST precede the terminal. The verifier
+  MUST refuse the range and leave fault unsettled if the anchor fails that check or if the
+  evidence gives different verified receipts for the same sequence of the same subject's
+  record, including receipts naming different chain digests. Repeating the same signed receipt
+  is allowed.
+  When the receipts verify and the entries chain from the anchor to the terminal, a verifier
+  MAY conclude that:
+  1. the entries shown are the entries the subject's record held between the two points
+     when the terminal was witnessed, in that order, with none changed, added or removed
+     since;
+  2. the subject fixed the statement digest in the anchor receipt, or the absence of one,
+     no later than when the witness signed, and cannot change afterwards which statement
+     the entries after the anchor are attributed to;
+  3. every entry in the range names the statement in force at its position, as the range
+     itself establishes it: from the anchor receipt, then from each activation entry in turn.
+- **AC-12. What it does not show.** A verifier MUST NOT conclude from a witnessed range that:
+  1. an activation entry for the anchor's statement exists before the anchor, or that the
+     statement was ever signed. Only the subject's whole record shows that;
+  2. the statement in the anchor receipt was in force at the anchor, as opposed to being
+     what the subject said was in force;
+  3. any statement is true of the software that ran;
+  4. anything about entries before the anchor or after the terminal (CORE-R-4);
+  5. the record shown is the only record the subject keeps.
+- **AC-13. An anchor receipt with no statement.** When the anchor receipt carries no
+  statement digest, the range starts with nothing in force. Entries that name no statement
+  are then accepted up to the first activation entry in the range, and an entry that names
+  a statement before that activation makes the range fail. From such a range a verifier
+  MUST NOT conclude that no statement was in force at the anchor. A subject that had
+  already brought a statement into force can obtain a receipt without the digest. A verifier
+  that needs to rule this out MUST require the digest in the anchor receipt, or MUST refuse
+  a range in which an entry after the anchor names no statement. For verified ranges in a
+  signed decision, the reference forum reports the actor and party and the sequence, chain
+  digest and implementation statement digest at the anchor, first entry, terminal and any
+  record entries cited by the decision. A `null` statement digest means the range established
+  no digest at that point. The first entry shows whether the disclosed range starts with entries
+  that name no statement, even when a later activation supplies one.
+- **AC-14. Activation entries in a range.** Chain verification checks the form of an
+  activation entry: that it is sealed with the statement it brings into force, and that it is
+  not labelled as written by the core. That check does not show that the statement was signed. A verifier
+  that relies on which statement was in force, for example to decide who built or operates
+  the agent (`vendor-fault`), MUST also verify the signed statement in each activation
+  entry it relies on: that the signature is valid under the subject's statement key, that
+  the signed content has the digest the entry names, and that its issuer is the subject. A
+  verifier that has not done so MUST describe the statement as named by the subject, not as
+  signed. The reference forum verifies every disclosed activation entry using an actor key it
+  has pinned for the subject's actor and party. A subject that signs its statements with a
+  separate key (for example a dedicated gate key) MUST have that key pinned at the forum as
+  well, or its ranges that contain activation entries fail. A verified activation shows that
+  a key pinned for the subject signed a statement with that digest, identifier and issuer. It
+  does not show which component wrote the entry, or that the signed statement describes what
+  the agent actually ran. The reference forum also requires every entry proof to use a key
+  pinned for the segment's actor and party.
+- **AC-15. Activation entries are shown.** A subject that shows a range MUST show every
+  activation entry in it in full, and MAY withhold the content of other entries that the
+  case does not concern, leaving their seals. A range therefore shows each point between the
+  two receipts at which the statement in force changed. An activation entry whose content is
+  withheld does not bring a statement into force. A verifier cannot tell a withheld
+  activation that repeats the statement already in force from any other withheld entry, so
+  a range shows changes of statement, not every activation.
+- **AC-16. The terminal receipt.** The statement in force at the end of a range is the one
+  the last entry names. A statement digest in a terminal receipt adds nothing to it. If a
+  terminal receipt carries one, the verifier MUST check that it equals the digest the last
+  entry names, and MUST refuse the range when it does not.
+
+**Example.** North Bank's agent brings statement S into force at entry 40, then writes
+entries 41 to 60. Sam's agent witnesses the record at entry 45, and again at entry 60 for
+their conversation. North Bank later shows a forum entries 46 to 60. If the first receipt
+carried S, the forum can say: these fifteen entries are unchanged since Sam's agent saw the
+end of them, each is attributed to S, and North Bank committed to S by the time of the first
+receipt. The forum cannot say that entry 40 exists, that S was signed, or that S describes
+what North Bank ran. If the forum needs the second of these, it asks for a range that
+includes entry 40 and verifies the statement in it (AC-14).
+
 When what was sent was a derived statement, the entry holds the derivation record, and the
 sender's own record also refers to the inputs. A party that relied on a proof or a joint
 result it could not see into can ask a forum to have the derivation opened (DER-29). The
@@ -110,7 +223,8 @@ also names who regulates it).
   entries for them.
 - The regulator's agent can require the other party to produce its entries for the same
   digests. A party that conforms to this suite MUST produce them, and the chain commitments
-  exchanged in receipts let the regulator see whether anything was withheld.
+  exchanged in receipts let the regulator see whether anything was withheld. What a range of
+  entries shows about the statement of what the agent runs is limited as AC-11 to AC-14 set out.
 - The person or organization that delegated the act answers for it (AC-6). It is no answer
   that an agent did it.
 - The regulator's decision is itself a signed statement, which both parties' agents admit
@@ -179,3 +293,6 @@ force before anything is built on them.
 - What a person can do when the other side's agent is not accountable at all: no register
   entry, no record. The baseline answer is that their own gate refuses to commit to such a
   party, which the recipient check enforces.
+- Whether a witness should keep the last statement digest each subject disclosed to it, and
+  refuse to sign a later receipt that omits it or goes back to an earlier one. That would
+  close the gap in AC-13 without the forum having to guess.

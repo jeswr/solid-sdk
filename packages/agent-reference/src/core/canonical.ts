@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Content identity for terms, actions and records: RFC 8785 JSON Canonicalization
  * Scheme (via the `canonicalize` reference implementation) + SHA-256.
@@ -8,8 +9,7 @@
  */
 
 import canonicalizeModule from "canonicalize";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomUUID } from "../platform/index.js";
 
 // `canonicalize` is CommonJS; under NodeNext its default import is the module object for
 // the type checker but the function itself at runtime. Accept either shape.

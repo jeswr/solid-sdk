@@ -1,6 +1,10 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
 import {
   AuditWriter,
@@ -26,6 +30,7 @@ import { parseMatrixMessage } from "@jeswr/agent-channels/matrix";
 import { RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import {
   type ApprovalContext,
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   ProposalRefusedError,
@@ -60,6 +65,7 @@ import {
   PILOT_PROFILE,
   FileLedger as ReferenceLedger,
 } from "@jeswr/agent-reference";
+import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
 import type { JsonObject } from "@jeswr/agent-reference/core/types";
 import { evaluateRule, ruleSchema } from "@jeswr/agent-reference/derive/rules";
 import { GateMemory } from "@jeswr/agent-reference/gates/common";
@@ -69,6 +75,7 @@ import { addSourceRule, pinIssuer, saveTrust } from "@jeswr/agent-reference/setu
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { readRuntimeStateFile } from "@jeswr/agent-reference/store/state";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
+import { verifyCompact } from "@jeswr/agent-reference/wire/jws-compact";
 import { parseEmail } from "@jeswr/agentic-legacy-bridge";
 import type { ChangeEvent, NotificationsClient, Subscription } from "@jeswr/pod-notifications";
 import {
@@ -99,12 +106,23 @@ import {
 } from "../src/testing.js";
 import type { DaemonOptions } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
+import { fixtureBindings } from "./fixture-binding.js";
 import { testRecordPort } from "./record-port.js";
 
 export const ROOT = "https://pod.example/";
 export const OWNER = `${ROOT}profile/card#me`;
 export const AGENT_ID = `${ROOT}profile/agent#me`;
 export const AT = Date.parse("2026-11-01T12:00:00.000Z");
+/** A Proposer draft for a send: the projector fills in only its preview and terms digest. */
+const sendProposal = {
+  ...exampleRecords["action-proposal"],
+  intent: {
+    ...exampleRecords["action-proposal"].intent,
+    action: "https://jeswr.org/ns/agent#SendMessage",
+    recipientHash: `sha256:${"a".repeat(64)}`,
+  },
+};
+
 function harness() {
   const pod = createMemoryPod();
   const workspace = new PodWorkspace({
@@ -216,6 +234,7 @@ function harness() {
     workspace,
     notifications,
     executor,
+    bindings: fixtureBindings("direct", "gmail"),
     lease: state.lease,
     checkpoints: state.checkpoints,
     proposalResults: state.proposalResults,
@@ -238,12 +257,8 @@ function harness() {
       const entry: OutboxEntry = {
         proposal: {
           ...proposal,
-          renderedPreview: wire.bytes,
-          intent: {
-            ...proposal.intent,
-            action: "https://jeswr.org/ns/agent#SendMessage",
-            recipientHash: `sha256:${"a".repeat(64)}`,
-          },
+          renderedPreview: composeApprovalPreview(released.preview, wire.bytes),
+          intent: { ...proposal.intent },
         },
         renderable,
         account: { id: "fixture" },
@@ -259,7 +274,7 @@ function harness() {
         propose: vi.fn(async (conversation) => ({
           proposals: [
             {
-              ...exampleRecords["action-proposal"],
+              ...sendProposal,
               id: `urn:proposal:${digestOf(conversation).slice(8)}`,
             },
           ],
@@ -332,7 +347,7 @@ it.each([
   vi.mocked(h.options.gateway.proposer.propose).mockResolvedValue({
     calls: [proposer],
     proposals: Array.from({ length: count }, (_, i) => ({
-      ...exampleRecords["action-proposal"],
+      ...sendProposal,
       id: `urn:proposal:model-${i}`,
     })),
   });
@@ -471,7 +486,7 @@ it.each([
   const source = h.workspace.messageUrl(h.workspace.url("inbox/direct/fixture/"), "seed");
   const key = digestOf({ account: "fixture", source, digest: h.message.rawSha256 });
   const result = {
-    proposals: [{ ...exampleRecords["action-proposal"], id }],
+    proposals: [{ ...sendProposal, id }],
     calls: [measuredCall("proposer")],
   };
   if (cached) await h.state.proposalResults.put(key, result);
@@ -529,7 +544,7 @@ async function legacyRun(
     outbox.set(proposal.id, entry);
     return entry;
   });
-  const legacy = { ...exampleRecords["action-proposal"], id: legacyId };
+  const legacy = { ...sendProposal, id: legacyId };
   const entry = await project(legacy, async () => h.release(legacy));
   project.mockClear();
   const call = measuredCall("proposer");
@@ -681,7 +696,7 @@ it.each([
       return {
         calls: [call],
         proposals: ["first", "second"].map((id) => ({
-          ...exampleRecords["action-proposal"],
+          ...sendProposal,
           id: `urn:proposal:${id}`,
           wasGeneratedBy: call.id,
         })),
@@ -845,14 +860,13 @@ it("refuses changed trusted terms when replaying existing proposal evidence", as
   const h = harness();
   vi.spyOn(h.state.checkpoints, "put").mockRejectedValueOnce(new Error("cursor unavailable"));
   await expect(createDaemon(h.options).once()).rejects.toThrow("cursor unavailable");
-  const draft = exampleRecords["action-proposal"];
-  const entry = await h.options.project(draft, async () => h.release(draft));
   await expect(
     createDaemon({
       ...h.options,
+      // Same signed wire and preview, different trusted terms: the account changed.
       project: async (proposal, sign) => {
-        await sign();
-        const changed = { ...entry, proposal, wireDigest: digestBytes("different wire") };
+        const projected = await h.options.project(proposal, sign);
+        const changed = { ...projected, account: { id: "other-account" } };
         changed.proposal.intent.termsDigest = proposalTermsDigest(changed);
         return changed;
       },
@@ -901,7 +915,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
   const mandateId = `${ROOT}agent/mandates/default.ttl`;
   const approvalId = `${ROOT}agent/approvals/fixture.trig`;
   const statusId = `${ROOT}agent/mandates/status.ttl`;
-  const proposal = structuredClone(exampleRecords["action-proposal"]);
+  const proposal = structuredClone(sendProposal);
   proposal.id = h.workspace.proposalLocation("urn:proposal:fixture");
   proposal.createdAt = at;
   proposal.validUntil = until;
@@ -932,7 +946,9 @@ it("executes and audits daemon proposal evidence using the same signed approval"
   };
   const bytes = canonicalJson(renderable);
   const wire = { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
-  proposal.renderedPreview = wire.bytes;
+  // The harness gate releases "Fixture preview"; the owner approves that same summary.
+  const summarize = () => "Fixture preview";
+  proposal.renderedPreview = composeApprovalPreview(summarize(), wire.bytes);
   const outbox: OutboxEntry = {
     proposal,
     renderable,
@@ -1053,6 +1069,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
     return checked.valid ? [checked.approval] : [];
   });
   const executor = createExecutor({
+    summarize,
     ownerWebId: OWNER,
     agentWebId: AGENT_ID,
     proposals: stores.proposals,
@@ -1067,7 +1084,7 @@ it("executes and audits daemon proposal evidence using the same signed approval"
     bindings: {
       gmail: {
         id: "gmail",
-        carriage: { id: "fixture", structured: "native", footer: "none", maxBytes: 65536 },
+        carriage: { id: "fixture", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
         send: {
           render: async () => wire,
           preview: async (wire) => wire.bytes,
@@ -1140,6 +1157,50 @@ it("requires an inbound gate", () => {
   );
 });
 
+it("settles staged memory approvals under the lease with a per-record stop fence", async () => {
+  const h = harness();
+  const held: boolean[] = [];
+  const fences: boolean[] = [];
+  const settle = vi.fn(async ({ proceed }: { proceed(): Promise<boolean> }) => {
+    held.push(h.state.held());
+    fences.push(await proceed());
+    // A Halt lands mid-pass: the fence the next record checks reports it.
+    h.executor.status.mockResolvedValueOnce("stopped" as never);
+    fences.push(await proceed());
+    return [];
+  });
+  await createDaemon({ ...h.options, remember: { settle } }).once();
+  expect(settle).toHaveBeenCalledTimes(1);
+  expect(held).toEqual([true]);
+  expect(fences).toEqual([true, false]);
+
+  h.executor.status.mockResolvedValue("stopped" as never);
+  await createDaemon({ ...h.options, remember: { settle } }).once();
+  expect(settle).toHaveBeenCalledTimes(1);
+});
+
+it("isolates memory approval faults from outbound effects and logs only counts", async () => {
+  const h = harness();
+  const log = vi.fn();
+  const settle = vi.fn(async () => [
+    { record: "remember-x.json", status: "invalid" },
+    { proposal: "https://example.org/pod/agent/memory/pending/a.trig", status: "failed" },
+    { proposal: "https://example.org/pod/agent/memory/pending/b.trig", status: "approved" },
+  ]);
+  const runs = h.executor.runOutboxOnce.mock.calls.length;
+  await createDaemon({ ...h.options, log, remember: { settle } }).once();
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledTimes(runs + 1);
+  expect(log).toHaveBeenCalledWith("Memory approvals: 2 record(s) failed or quarantined");
+  expect(JSON.stringify(log.mock.calls)).not.toContain("pending/");
+
+  // Even an unreadable approval directory only skips memory writes for this pass.
+  settle.mockRejectedValueOnce(new Error("EACCES /state/memory-approvals"));
+  await createDaemon({ ...h.options, log, remember: { settle } }).once();
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledTimes(runs + 2);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("EACCES");
+  expect(h.state.held()).toBe(false);
+});
+
 it("opens the durable gate under the process lease and closes it after executor drain", async () => {
   const h = harness();
   const root = await mkdtemp(join(tmpdir(), "awp-gate-lease-"));
@@ -1173,6 +1234,50 @@ it("opens the durable gate under the process lease and closes it after executor 
     expect(gate.open).toHaveBeenCalledExactlyOnceWith({ actor: AGENT_ID, party: OWNER });
     expect(closed).toBe(true);
     expect(h.state.held()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  undefined,
+  { id: "urn:test:proposal-model", version: "1", kind: "model" } as const,
+])("signs the configured Proposer implementation %j", async (proposerImplementation) => {
+  const h = harness();
+  const root = await mkdtemp(join(tmpdir(), "awp-gate-core-"));
+  const directory = join(root, "gate");
+  const now = () => new Date(AT);
+  try {
+    await initGate({
+      directory,
+      ownerDir: join(root, "owner"),
+      agentWebId: AGENT_ID,
+      ownerWebId: OWNER,
+      now,
+      confirm: async () => true,
+    });
+    const key = (await readGate(directory)).actorKey;
+    const options = {
+      ...h.options,
+      accounts: [],
+      gate: createInboundGate({ directory, now }),
+      proposerImplementation,
+    };
+    await createDaemon(options).once();
+    const entry = readLedgerSegment(join(directory, "ledger.jsonl")).findLast(
+      ({ record }) => record.type === "implementation-statement",
+    );
+    expect(
+      await verifyCompact(String(entry?.record.jws), {
+        typ: "awp-implementation+jws",
+        allowedAlgs: [key.alg],
+        limits: DEFAULT_LIMITS,
+        resolve: (kid) => (kid === key.kid ? key : undefined),
+      }),
+    ).toMatchObject({
+      outcome: "valid",
+      payload: { issuer: AGENT_ID, core: proposerImplementation ?? { kind: "undeclared" } },
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -2718,6 +2823,167 @@ it("caches and audits a gate refusal without publishing or trying the proposal a
     proposal: proposal.id,
     reason: "unsupported-operation",
   });
+});
+
+it.each([
+  ["a plain channel preview with no gate summary", (_summary: string, wire: string) => wire],
+  [
+    "a different gate summary",
+    (_summary: string, wire: string) => composeApprovalPreview("Host-written summary", wire),
+  ],
+  [
+    "the gate summary below the channel preview",
+    (summary: string, wire: string) => `${wire}\n\n${composeApprovalPreview(summary, wire)}`,
+  ],
+  [
+    "the true summary above a different channel preview",
+    (summary: string) => composeApprovalPreview(summary, "Pay 1000 GBP to account 12345678"),
+  ],
+  [
+    "the true summary and channel preview followed by more text",
+    (summary: string, wire: string) =>
+      `${composeApprovalPreview(summary, wire)}\n\nWhat the gate decided:\nSomething else`,
+  ],
+  [
+    "the true summary with the channel preview omitted",
+    (summary: string, wire: string) => composeApprovalPreview(summary, wire).slice(0, -wire.length),
+  ],
+])("refuses a host projection whose approval preview has %s (CORE-OUT-7)", async (_case, preview) => {
+  const h = harness();
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const entry = await h.options.project(proposal, sign);
+    const released = await sign();
+    if (!released.ok) throw new Error(released.reason);
+    entry.proposal.renderedPreview = preview(released.preview, entry.wire.bytes);
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, project }).once();
+  expect(project).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+  const proposal = project.mock.calls[0]?.[0];
+  if (!proposal) throw new Error("Expected a projected proposal");
+  expect(h.pod.resources.has(proposal.id)).toBe(false);
+  expect(h.ledger.entries().filter(({ record }) => record.type === "proposal")).toEqual([]);
+  expect(
+    h.ledger
+      .entries()
+      .filter(({ record }) => record.type === "decision" && record.status === "refused")
+      .map(({ record }) => record),
+  ).toMatchObject([{ proposal: proposal.id, reason: "preview-mismatch" }]);
+});
+
+it("publishes a host projection whose preview is exactly the gate summary and the channel preview", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  const project = vi.fn(h.options.project);
+  await createDaemon({ ...h.options, project }).once();
+  expect(publish).toHaveBeenCalledOnce();
+  const entry = await project.mock.results[0]?.value;
+  expect(publish.mock.calls[0]?.[0].renderedPreview).toBe(
+    composeApprovalPreview("Fixture preview", entry.wire.bytes),
+  );
+  expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
+    /^What the gate decided:\nFixture preview\n\n/,
+  );
+});
+
+it("compares the projection with a private copy of the release, not the object it was handed", async () => {
+  const h = harness();
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const released = await sign();
+    if (!released.ok) throw new Error(released.reason);
+    // Rewrite the gate's own summary; the projector then composes from it consistently.
+    (released as { preview: string }).preview = "Pay 1000 GBP to account 12345678";
+    return h.options.project(proposal, sign);
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, project }).once();
+  expect(project).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+  expect(
+    h.ledger
+      .entries()
+      .filter(({ record }) => record.type === "decision" && record.status === "refused")
+      .map(({ record }) => record),
+  ).toMatchObject([{ reason: "preview-mismatch" }]);
+});
+
+it("snapshots the projected entry before re-rendering it", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  let projected: OutboxEntry | undefined;
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    projected = await h.options.project(proposal, sign);
+    return projected;
+  });
+  const bindings = fixtureBindings("direct", "gmail");
+  const direct = bindings.direct;
+  if (!direct) throw new Error("Missing fixture binding");
+  const render = direct.send.render;
+  direct.send.render = async (...args) => {
+    // A projector holding the entry changes it while the daemon re-renders.
+    if (projected) projected.proposal.renderedPreview = "Changed after projection";
+    return render(...args);
+  };
+  await createDaemon({ ...h.options, project, bindings }).once();
+  expect(publish).toHaveBeenCalledOnce();
+  expect(publish.mock.calls[0]?.[0].renderedPreview).toMatch(
+    /^What the gate decided:\nFixture preview\n\n/,
+  );
+});
+
+it.each([
+  ["target", { target: "urn:target:elsewhere" }],
+  ["binding", { binding: "gmail" }],
+  ["purpose", { purpose: "https://example.org/other-purpose" }],
+])("refuses a projected entry whose %s differs from the released proposal", async (_field, change) => {
+  const h = harness();
+  const project = vi.fn<DaemonOptions["project"]>(async (proposal, sign) => {
+    const entry = await h.options.project(proposal, sign);
+    Object.assign(entry.proposal.intent, change);
+    entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+    return entry;
+  });
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await expect(createDaemon({ ...h.options, project }).once()).rejects.toThrow(
+    "Outbox proposal mismatch",
+  );
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it("refuses a host projection for a binding the daemon was not given", async () => {
+  const h = harness();
+  const publish = vi.spyOn(h.workspace, "proposal");
+  await createDaemon({ ...h.options, bindings: {} }).once();
+  expect(publish).not.toHaveBeenCalled();
+  expect(
+    h.ledger
+      .entries()
+      .filter(({ record }) => record.type === "decision" && record.status === "refused")
+      .map(({ record }) => record),
+  ).toMatchObject([{ reason: "preview-mismatch" }]);
+});
+
+it("requires the send bindings it rebuilds approval previews with", () => {
+  const h = harness();
+  const { bindings: _bindings, ...options } = h.options;
+  expect(() => createDaemon(options as DaemonOptions)).toThrow(
+    "Missing send bindings for approval previews",
+  );
+});
+
+it("refuses a Proposer declaration that a pre-opened gate would silently ignore", () => {
+  const h = harness();
+  expect("open" in h.options.gate).toBe(false);
+  expect(() =>
+    createDaemon({
+      ...h.options,
+      proposerImplementation: { id: "urn:test:proposal-model", version: "1", kind: "model" },
+    }),
+  ).toThrow(/proposerImplementation requires a gate the daemon opens/);
+  expect(() => createDaemon(h.options)).not.toThrow();
 });
 
 it("writes a gate decision before handing the signed proposal to the projector", async () => {

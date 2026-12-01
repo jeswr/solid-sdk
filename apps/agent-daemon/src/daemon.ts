@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -7,8 +10,20 @@ import {
   ChannelParseError,
   type InboundRawMessage,
 } from "@jeswr/agent-channels";
-import { ProposalRefusedError, proposalApprovalTerms } from "@jeswr/agent-executor";
-import { canonicalJson, digestBytes, digestOf, podRecordSchema } from "@jeswr/agent-model";
+import {
+  approvalPreview,
+  type OutboxEntry,
+  ProposalRefusedError,
+  type ProposalRelease,
+  proposalApprovalTerms,
+} from "@jeswr/agent-executor";
+import {
+  type ActionProposal,
+  canonicalJson,
+  digestBytes,
+  digestOf,
+  podRecordSchema,
+} from "@jeswr/agent-model";
 import { GatewayError, type ModelCall } from "@jeswr/agent-model-gateway";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference";
 import { importInbound } from "@jeswr/agentic-legacy-bridge";
@@ -100,6 +115,12 @@ export async function composeDaemon(options: {
   }
 }
 
+/** The approval terms the gate released, without the terms digest the projector fills in. */
+function projectedTerms({ id, intent, validUntil }: ActionProposal) {
+  const { termsDigest: _digest, ...terms } = intent;
+  return { id, intent: terms, validUntil };
+}
+
 /** Serial account passes keep shared bindings and durable cursors ordered. */
 export function createDaemon(o: DaemonOptions): Daemon {
   if (!o.gate || typeof o.gate.check !== "function") throw new Error("Missing inbound gate");
@@ -108,6 +129,35 @@ export function createDaemon(o: DaemonOptions): Daemon {
     ...o.proposerContext,
     memoryRecall: (query: string) => o.memory.recall(query),
   };
+  // Only a gate the daemon opens can sign the declaration. Never drop a trusted declaration.
+  if (o.proposerImplementation && typeof o.gate.open !== "function")
+    throw new Error(
+      "proposerImplementation requires a gate the daemon opens; pass core to openGate instead",
+    );
+  const proposerImplementation = o.proposerImplementation && { ...o.proposerImplementation };
+  if (typeof o.bindings !== "object" || o.bindings === null)
+    throw new Error("Missing send bindings for approval previews");
+  const bindings = new Map(Object.entries(o.bindings));
+  /** Rebuild the approval text the executor will require, from the release itself. */
+  async function expectedPreview(
+    entry: OutboxEntry,
+    release: Extract<ProposalRelease, { ok: true }>,
+  ): Promise<string | undefined> {
+    const { intent } = entry.proposal;
+    const binding = bindings.get(intent.binding);
+    if (binding?.id !== intent.binding) return undefined;
+    if (canonicalJson(entry.renderable) !== canonicalJson(release.renderable)) return undefined;
+    const expected = { proposalId: entry.proposal.id, conversation: intent.conversation };
+    const wire = await binding.send.render(release.renderable, binding.carriage, expected);
+    if (
+      wire.bytes !== entry.wire.bytes ||
+      wire.mediaType !== entry.wire.mediaType ||
+      wire.digest !== entry.wireDigest ||
+      entry.wire.digest !== entry.wireDigest
+    )
+      return undefined;
+    return approvalPreview(release.preview, binding, wire, release.renderable);
+  }
   const now = o.now ?? Date.now;
   const timers = o.timers ?? systemTimers;
   const accounts = o.accounts.map((account) => ({ ...account }));
@@ -476,6 +526,13 @@ export function createDaemon(o: DaemonOptions): Daemon {
         let entry: Awaited<ReturnType<DaemonOptions["project"]>>;
         let signed: ReturnType<Gate["release"]> | undefined;
         let audited: ReturnType<Gate["release"]> | undefined;
+        let gateRelease: Extract<ProposalRelease, { ok: true }> | undefined;
+        // Private copies: the projector can mutate every object it is handed.
+        const draft = structuredClone(proposal);
+        let released: ProposalRelease | undefined;
+        const keep = (result: ProposalRelease) => {
+          released ??= structuredClone(result);
+        };
         const taskFields = { taskId: task.taskId, conversation: task.conversation };
         const recordRelease = (result: Awaited<ReturnType<Gate["release"]>>) =>
           recordGate(gate, { ...outboundAuditDecision(proposal, result), ...taskFields }).then(
@@ -486,6 +543,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
           task: taskFields,
           record(result) {
             if (audited) throw new Error("Outbox gate release mismatch");
+            keep(result);
             audited = recordRelease(result);
             return audited;
           },
@@ -493,15 +551,20 @@ export function createDaemon(o: DaemonOptions): Daemon {
         const sign = () => {
           signed ??= inGateOrder(async () => {
             const result = await gate.release(proposal);
+            keep(result);
             return audited ?? recordRelease(result);
-          });
+          }).then((result) => structuredClone(result));
           return signed;
         };
         try {
-          entry = await o.project(proposal, sign);
-          const released = (await signed) ?? (await audited);
-          if (!released?.ok || entry.renderable.compactJws !== released.renderable.compactJws)
+          // Snapshot the entry before any await lets the projector change it.
+          entry = structuredClone(await o.project(proposal, sign));
+          await signed;
+          await audited;
+          const release = released as ProposalRelease | undefined;
+          if (!release?.ok || entry.renderable.compactJws !== release.renderable.compactJws)
             throw new Error("Outbox gate release mismatch");
+          gateRelease = release;
         } catch (error) {
           // Surface a failed audit even if a projector converts it to a typed refusal.
           await signed;
@@ -512,9 +575,20 @@ export function createDaemon(o: DaemonOptions): Daemon {
         } finally {
           gate.setReleaseAudit?.(undefined);
         }
-        if (entry.proposal.id !== proposal.id) throw new Error("Outbox proposal mismatch");
+        // The projector supplies only the preview and the terms digest. The intent (binding,
+        // target, recipient, amount, purpose) and validity are the ones the gate released.
+        if (canonicalJson(projectedTerms(entry.proposal)) !== canonicalJson(projectedTerms(draft)))
+          throw new Error("Outbox proposal mismatch");
         if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
           throw new Error("Outbox terms digest mismatch");
+        // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview
+        // on every channel, including plain channels that carry no signed envelope.
+        const preview =
+          gateRelease && (await expectedPreview(entry, gateRelease).catch(() => undefined));
+        if (preview === undefined || preview !== entry.proposal.renderedPreview) {
+          refused.push({ id: proposal.id, reason: "preview-mismatch" });
+          continue;
+        }
         entries.push(entry);
       }
       result = checkedProposalResult({
@@ -592,6 +666,17 @@ export function createDaemon(o: DaemonOptions): Daemon {
       invalidate("approval");
       await authority;
       if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+      // Owner-approved memory writes run under the lease, never while the agent is stopped.
+      // The fence is checked again for each record right before its write. Memory faults are
+      // isolated per record and never fence outbound effects; counts only, no record content.
+      if (o.remember && (await o.executor.status()) !== "stopped") {
+        const outcomes = await o.remember
+          .settle({ proceed: async () => (await o.executor.status()) !== "stopped" })
+          .catch(() => [{ status: "failed" }]);
+        const failed = outcomes.filter(({ status }) => status === "failed" || status === "invalid");
+        if (failed.length > 0)
+          o.log?.(scrubLog(`Memory approvals: ${failed.length} record(s) failed or quarantined`));
+      }
       if (now() >= heartbeat) {
         await o.workspace.heartbeat(new Date(now()), await o.executor.status());
         heartbeat = now() + HEARTBEAT_MS;
@@ -622,7 +707,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
     try {
       signal?.throwIfAborted();
       release = await o.lease.acquire();
-      gateSession = await o.gate.open?.({ actor: o.agentWebId, party: o.ownerWebId });
+      gateSession = await o.gate.open?.({
+        actor: o.agentWebId,
+        party: o.ownerWebId,
+        ...(proposerImplementation && { proposerImplementation }),
+      });
       const gate = gateSession ?? o.gate;
       if (!("head" in gate && "anchor" in gate && "release" in gate))
         throw new Error("Missing gate record capability");
