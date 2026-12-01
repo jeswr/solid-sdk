@@ -51,7 +51,7 @@
     "@types/react-dom": "19.2.3",
     "dpop": "^2.1.1",
     "eslint": "^9",
-    "eslint-config-next": "15.5.19",
+    "eslint-config-next": "15.5.24",
     "jose": "^6.2.3",
     "jsdom": "^26.1.0",
     "oauth4webapi": "^3.8.6",
