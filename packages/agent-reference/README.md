@@ -405,6 +405,28 @@ records the ledger head in the state snapshot. Runtime creation refuses a restor
 ledger if that snapshot has a missing or different head. On the first run, create
 empty stores with `new MemoryStateStore()` and `new MemoryLedger()`.
 
+Hosts that track final delivery verdicts can pass a local `admissionReceipt` to
+`receive` and the corresponding `isAdmittedReceipt` predicate to `admittedFacts`.
+Recall selects the latest confirmed revision per statement ID in the configured
+task. Supersession takes effect when the original winning delivery or a delivery
+of the same winning revision for the same task and purpose is confirmed. Erasure
+removes the winning payload and retains the revision digest and receipt as evidence
+of supersession. A refused delivery or a refused tie preserves earlier confirmed
+facts for recall. With `includeSuperseded`, callers also get confirmed facts held by
+precedence, marked with `supersededBy`. Legacy ID-only holds stay in force because
+the winning revision can be absent from the retained task history.
+
+The gate records revisions held before core exposure in its precedence history.
+Outbound context checks use the items that entered core context, including
+previously exposed revisions that were later held by precedence. A `describeFor`
+hook reads the original evidence array. Its held revisions enter outbound context
+with their source terms, including when a checkpoint omits the optional `accepted`
+field on the hold. The checkpoint records the exposure on the existing hold, which
+continues to withhold that revision and older revisions of the same fact from the
+active view. On reopen, the runtime can recover exposure from a retained signed
+`describe` and its matching core context entry. Older snapshots that already stored
+held revisions as core context keep their existing context checks.
+
 After a step finishes, check that the head in `state.snapshot()` matches
 `ledger.head()` before writing the checkpoint. Save the snapshot, the new
 entries from `ledger.entriesSince(lastSavedHead)`, and the head together in
