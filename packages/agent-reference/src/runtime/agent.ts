@@ -27,8 +27,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
-// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -287,7 +288,11 @@ import {
   verifyPaymentProofs,
   withPaymentOffer,
 } from "../wire/payment.js";
-import { encodeMessageProof, verifyRecordedMessage } from "../wire/recorded-message.js";
+import {
+  encodeMessageProof,
+  type RecordedMessageRestore,
+  verifyRecordedMessage,
+} from "../wire/recorded-message.js";
 import { receiveCarriage } from "./carriage-gate.js";
 
 import { DutyExecutor, type DutyRule, deadlineMissed, dutyRuleSchema } from "./duties.js";
@@ -630,6 +635,7 @@ export class AgentRuntime {
     onRecorded?: (entry: LedgerEntry) => void;
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
+  private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -829,6 +835,7 @@ export class AgentRuntime {
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
       ) => {
+        const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
         if (event.kind === "record" && event.fact?.claimType === "usage-model.opinion")
           entry = this.record({
@@ -861,6 +868,13 @@ export class AgentRuntime {
             at: this.now(),
           });
           recordChecks[event.part] = [];
+          if (
+            publication &&
+            event.part === "outbound-gate" &&
+            event.outcome === "go" &&
+            event.messageId === publication.id
+          )
+            publication.recorded = true;
         }
         const gate =
           event.kind === "message-in"
@@ -872,15 +886,20 @@ export class AgentRuntime {
                 : undefined;
         const gateRun = gate ? gateRuns[gate] - (event.kind === "message-out" ? 1 : 0) : undefined;
         if (gate && event.kind === "decision") gateRuns[gate]++;
-        if (originalSink?.linked) {
-          const extra = this.linkTraceEvent(event, entry);
-          if (extra.length)
-            event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
-        }
-        originalSink?.emit(
-          gateRun === undefined ? event : { ...event, gateRun },
-          originalSink.observePayloads ? observation : undefined,
-        );
+        if (!originalSink) return;
+        const present = () => {
+          if (originalSink.linked) {
+            const extra = this.linkTraceEvent(event, entry);
+            if (extra.length)
+              event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
+          }
+          originalSink.emit(
+            gateRun === undefined ? event : { ...event, gateRun },
+            originalSink.observePayloads ? observation : undefined,
+          );
+        };
+        if (publication) publication.trace.push(present);
+        else present();
       },
     };
     this.options = { ...options, gates: { ...options.gates, sink: auditSink } };
@@ -1367,7 +1386,11 @@ export class AgentRuntime {
     return metadata;
   }
 
-  static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
+  // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+  static async create(
+    options: AgentRuntimeOptions,
+    recordedMessages?: RecordedMessageRestore,
+  ): Promise<AgentRuntime> {
     const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
@@ -1439,7 +1462,14 @@ export class AgentRuntime {
     await rt.loadInitialMandate(deferRecords);
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
-        const message = await inspectMessagePacket(entry.wire);
+        const record = rt.state.recordMessages[entry.id];
+        const message = await (recordedMessages
+          ? recordedMessages.inspectOutgoing(
+              entry.wire,
+              record?.direction === "out" ? record.jws : undefined,
+              rt.trust,
+            )
+          : inspectMessagePacket(entry.wire));
         if (message) rt.inbound.stageCredentials(message)();
       }
     for (const agreement of Object.values(rt.state.agreements)) {
@@ -1452,7 +1482,9 @@ export class AgentRuntime {
     }
     let legacyDecisions: ReturnType<AgentRuntime["legacyCredentialDecisions"]> | undefined;
     for (const [id, record] of Object.entries(rt.state.recordMessages)) {
-      const read = await verifyRecordedMessage(record.jws, rt.trust);
+      const read = await (recordedMessages
+        ? recordedMessages.read(record.jws, rt.trust)
+        : verifyRecordedMessage(record.jws, rt.trust));
       if (!read) continue;
       rt.retainedMessageViews.set(id, read.message);
       const remember = rt.inbound.stageCredentials(read.message);
@@ -4614,6 +4646,11 @@ export class AgentRuntime {
     return { digest: agreement.termsDigest, offer: offer.jws, acceptance: acceptance.jws };
   }
 
+  /** Whether this runtime is configured to check an independent record mirror. */
+  get hasRecordMirror(): boolean {
+    return this.options.gates?.recordMirror !== undefined;
+  }
+
   /** This agent's record head: the sequence and chain hash of its last entry. */
   recordHead(): { seq: number; hash: string } {
     const head = this.trustedAuditHead();
@@ -5341,11 +5378,10 @@ export class AgentRuntime {
   }
 
   /**
-   * Brief 32 §3: audit this agent's own record. Every outbound release is re-evaluated at its
-   * recorded time against the mandate in force then (by the same mandate method `authorise`
-   * uses), never trusting the recorded outcome. All events go on part `record`, so the audit
-   * is not a gate run. A `record-audit` entry names the component statement in force, the
-   * mandate, the counts and each release found outside the mandate.
+   * Brief 32 §3: audit this agent's own record. Each release with attributable authority is
+   * re-evaluated at its recorded time by the same mandate method `authorise` uses. All events
+   * go on part `record`, so the audit is not a gate run. A `record-audit` entry names the
+   * component statement in force, the mandate, the counts and each release found outside it.
    */
   auditRecord(): Promise<RecordAuditResult> {
     return this.exclusive(async () => {
@@ -5449,7 +5485,7 @@ export class AgentRuntime {
                 this.auditEntries().findLast((entry) => entry.hash === audit.unjudged.at(-1)?.hash),
               )
             : {}),
-          caption: `${audit.unjudged.length} replies inside agreed exchanges carry no authorisation decision; they are reported, not judged.`,
+          caption: `${audit.unjudged.length} releases lack an attributable authorisation decision. The audit leaves them unjudged.`,
         });
       const outside = audit.outside.filter((release) => release.verdict === "outside");
       const indeterminate = audit.outside.length - outside.length + (audit.pruned ? 1 : 0);
@@ -12308,7 +12344,7 @@ export class AgentRuntime {
     let announceReference: (() => void) | undefined;
     let recordApprovalConsumption: (() => void) | undefined;
     const relayed = bindings.length > 0;
-    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+    const recordRelayedAbort = async (reason: string, staged = false): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
       this.record({ type: "message-release-aborted", id: message.id, reason });
       if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
@@ -12319,9 +12355,47 @@ export class AgentRuntime {
           // The next successful flush includes the compensating entries.
         }
       }
+    };
+    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
+      await recordRelayedAbort(reason, staged);
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     };
-    const prepareRelease = async (pointers?: ReadonlyMap<string, EvidenceItem>) => {
+    type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
+    const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
+      const out = this.outboundFromEntry(entry, message);
+      const publication: AgentRuntime["releasePublication"] = release
+        ? { id: entry.id, recorded: false, trace: [] }
+        : undefined;
+      this.state.outbox[entry.id] = entry;
+      this.releasePublication = publication;
+      try {
+        // Record any pending delivery row before settling the gate decision.
+        release?.recordDelivery?.();
+        release?.announce();
+        if (publication && !publication.recorded)
+          throw new Error("The outbound release decision was not recorded");
+      } finally {
+        this.releasePublication = undefined;
+        if (publication && !publication.recorded) delete this.state.outbox[entry.id];
+        else {
+          // Link a committed response before handing its trace to the presentation sink.
+          const seen = this.current ? this.state.seen[this.current.id] : undefined;
+          if (this.current && seen && !seen.responses.includes(message.id)) {
+            this.state.seen[this.current.id] = {
+              ...seen,
+              responses: [...seen.responses, message.id],
+            };
+          }
+        }
+      }
+      for (const present of publication?.trace ?? []) present();
+      return out;
+    };
+
+    const prepareRelease = async <T>(
+      finish: (entry: OutboxEntry, release?: PreparedPublication) => T,
+      pointers?: ReadonlyMap<string, EvidenceItem>,
+    ): Promise<T> => {
       if (opts.compactJws && pointers)
         throw new MessageReleaseError(
           this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
@@ -12463,11 +12537,14 @@ export class AgentRuntime {
         // The payload-free authorisation basis of a protected disclosure (kind + reference).
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
-      if (pointers) {
+      const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      const mirroredRelease = !pointers && this.hasRecordMirror;
+      if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
+      if (pointers) {
         if (!(await this.outbound.ensureRecord(message.id)))
           throw new Error("The reference delivery record is unavailable");
-      } else this.record({ type: "message-out", ...deliveryRecord });
+      } else if (!mirroredRelease) recordDelivery();
       if (relayed) {
         // Mirror the write-ahead record before committing any release state or ledger entries.
         // Recovery can wait too, so recheck the bindings only once the record is ready.
@@ -12487,21 +12564,39 @@ export class AgentRuntime {
       });
       if (previousActions) {
         const transferStart = this.state.duties.transfers.length;
-        this.recordItemTransfer(message, conv, false);
-        // Signatures, reservations and transfers must reach the principal before carriage.
-        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
-        const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) {
+        const rollback = (reason: string) => {
           this.taskBudget(conversationId).actions = previousActions;
-          abortPayment?.(failure);
-          for (const transfer of this.state.duties.transfers.splice(transferStart))
+          const transfers = this.state.duties.transfers.splice(transferStart);
+          abortPayment?.(reason);
+          for (const transfer of transfers)
             this.record({
               type: "item-release-aborted",
               item: transfer.item,
               message: transfer.message,
-              reason: failure,
+              reason,
               at: this.now(),
             });
+        };
+        this.recordItemTransfer(message, conv, false);
+        // Signatures, reservations and transfers must reach the principal before carriage.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        let failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (!failure && mirroredRelease) {
+          try {
+            recordDelivery();
+          } catch (error) {
+            rollback("execution-failed");
+            await recordRelayedAbort("execution-failed", true);
+            throw error;
+          }
+          // Require the principal's copy of the delivery row before exposing the packet.
+          const delivered = await this.outbound.ensureRecord(message.id, {
+            retryBeforeDecision: true,
+          });
+          failure = delivered ? recheckBindings(message) : "record-unavailable";
+        }
+        if (failure) {
+          rollback(failure);
           return abortRelayedRelease(failure, true);
         }
         rememberOffer();
@@ -12513,10 +12608,10 @@ export class AgentRuntime {
           wireDigest: digestOf(wire),
         });
         announceReference = () => {
-          this.record({ type: "message-out", ...deliveryRecord });
+          recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!relayed) announce();
+      } else if (!mirroredRelease && !relayed) announce();
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -12552,7 +12647,7 @@ export class AgentRuntime {
       // Releases without relayed content mirror their staged records here.
       if (!relayed) {
         this.recordItemTransfer(message, conv, false);
-        if (!(await this.outbound.ensureRecord(message.id)))
+        if (!(await this.outbound.ensureRecord(message.id, { deferWaitDecision: mirroredRelease })))
           throw new MessageReleaseError(
             this.result("rejected", { reason: "record-unavailable", outbound: [] }),
           );
@@ -12563,23 +12658,16 @@ export class AgentRuntime {
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      if (!pointers && relayed) announce();
-      return entry;
-    };
-
-    const publish = (entry: OutboxEntry) => {
-      this.state.outbox[message.id] = entry;
-      // Associate the response with the inbound message being processed NOW, so any
-      // mid-dispatch snapshot already links them (a replay then returns this response).
-      const seen = this.current ? this.state.seen[this.current.id] : undefined;
-      if (this.current && seen && !seen.responses.includes(message.id)) {
-        this.state.seen[this.current.id] = { ...seen, responses: [...seen.responses, message.id] };
-      }
-      return this.outboundFromEntry(entry, message);
+      if (!pointers && relayed && !mirroredRelease) announce();
+      // Publish without yielding after the last binding recheck.
+      return finish(
+        entry,
+        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
+      );
     };
 
     if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined)
-      return publish(await prepareRelease());
+      return prepareRelease(publish);
 
     const grants = copyData(this.outbound.accessGrants(opts.intent));
     let out: OutboundMessage;
@@ -12603,7 +12691,7 @@ export class AgentRuntime {
         grants,
         actionDigest(opts.intent),
         (event) => this.record(event),
-        prepareRelease,
+        (pointers) => prepareRelease((entry) => entry, pointers),
         {
           prepare: (attempt) => {
             const id = attempt.grant.pointer.id;

@@ -11,7 +11,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
-// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 
 import {
   accessRequests,
@@ -49,6 +49,7 @@ import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /**
  * The outbound gate. Every action and disclosure the core proposes is checked before anything
  * leaves: mandate, recipient, disclosure, data terms, limits and approval, evidence, in that
@@ -539,28 +540,25 @@ export class OutboundGate {
   }
 
   /** Independent record availability is an evidence precondition, never a core assertion. */
-  async ensureRecord(subject: string, { retryBeforeDecision = false } = {}): Promise<boolean> {
+  async ensureRecord(
+    subject: string,
+    { deferWaitDecision = false, retryBeforeDecision = false } = {},
+  ): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
+    const retry = async () => {
+      if (!mirror.recover) return false;
+      await mirror.recover();
+      return mirror.flush();
+    };
     if (retryBeforeDecision) {
-      // The authorisation and message are already in the record. An ask-more would close
-      // their audit correlation, so report a wait only if the release cannot proceed.
-      const flush = async () => {
-        try {
-          return await mirror.flush();
-        } catch {
-          return false;
-        }
-      };
-      if (await flush()) return true;
-      if (mirror.recover) {
-        try {
-          await mirror.recover();
-          if (await flush()) return true;
-        } catch {
-          // A recovery failure leaves the record unavailable.
-        }
+      // A failed relay flush can reject. Try recovery before reporting unavailability.
+      try {
+        if (await mirror.flush()) return true;
+      } catch {
+        // A rejected flush leaves the record unavailable until recovery succeeds.
       }
+      if (await retry().catch(() => false)) return true;
     } else if (await mirror.flush()) return true;
     this.verdict(
       [],
@@ -570,14 +568,24 @@ export class OutboundGate {
       "The independent record store is unavailable; the action waits.",
       { reason: "record-unavailable" },
     );
-    this.decide(
-      "ask-more",
-      "The action waits for the independent record store.",
-      "record-unavailable",
-    );
-    if (retryBeforeDecision || !mirror.recover) return false;
-    await mirror.recover();
-    return mirror.flush();
+    const wait = () =>
+      this.decide(
+        "ask-more",
+        "The action waits for the independent record store.",
+        "record-unavailable",
+      );
+    // At final publication a successful retry belongs to the current authorisation run.
+    if (retryBeforeDecision || !deferWaitDecision) {
+      wait();
+      return retryBeforeDecision ? false : retry();
+    }
+    let recovered = false;
+    try {
+      recovered = await retry();
+      return recovered;
+    } finally {
+      if (!recovered) wait();
+    }
   }
 
   private narrowerAnswer(

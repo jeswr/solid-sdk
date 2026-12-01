@@ -199,6 +199,14 @@ it("is independent of domain identifiers and fixture names", async () => {
 });
 
 describe("data contracts", () => {
+  it("allows a branch expectation without a check for a refusal only", () => {
+    const branchExpectation = scenarioSchema.shape.branches.element.shape.expect;
+    const refusal = { outcome: "refuse", reason: "conversation-closed" };
+    expect(branchExpectation.parse(refusal)).toEqual(refusal);
+    expect(branchExpectation.safeParse({ ...refusal, outcome: "stop" }).success).toBe(false);
+    expect(branchExpectation.safeParse({ ...refusal, continues: true }).success).toBe(false);
+  });
+
   it("rejects profileChange inside a branch change when loading the scenario", () => {
     const { scenario } = loaded();
     const branch = required(scenario.branches[0]);

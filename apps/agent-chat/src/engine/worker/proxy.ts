@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import type { MandateDrafts, PrincipalAsk } from "../host/host.js";
 import type { AuthorizationResult, Authorize, EngineOpenOptions } from "../host/persist.js";
-import { selectVariant } from "../host/product-view.js";
+import { productView, selectVariant } from "../host/product-view.js";
 import type { ShoppingTools } from "../host/tools.js";
 import type { TraceLink } from "../host/trace.js";
 import type {
@@ -44,6 +45,7 @@ export class WorkerHost {
 
   private constructor(
     private readonly endpoint: ClientEndpoint,
+    private readonly now: () => Date,
     private readonly authorize?: Authorize,
   ) {
     endpoint.addEventListener("message", ({ data }) => void this.#receive(data));
@@ -54,8 +56,8 @@ export class WorkerHost {
   }
 
   static async open(endpoint: ClientEndpoint, options: EngineOpenOptions): Promise<WorkerHost> {
-    const { authorize, commit, demoMode } = options;
-    const host = new WorkerHost(endpoint, authorize);
+    const { authorize, commit, demoMode, now = () => new Date() } = options;
+    const host = new WorkerHost(endpoint, now, authorize);
     try {
       host.#catalogue = await host.#request({
         type: "open",
@@ -268,14 +270,18 @@ export class WorkerHost {
     return Object.hasOwn(this.#view.names, id) ? (this.#view.names[id] ?? id) : id;
   }
 
-  describeProduct(id: string) {
+  #productDetails(id: string) {
     const product = Object.hasOwn(this.#catalogue, id) ? this.#catalogue[id] : undefined;
     if (!product) throw new Error(`unknown product ${id}`);
     return product;
   }
 
+  describeProduct(id: string) {
+    return productView(this.#productDetails(id), this.now());
+  }
+
   chooseVariant(id: string, variant?: string) {
-    return selectVariant(this.describeProduct(id).variants, variant);
+    return selectVariant(this.#productDetails(id).variants, variant);
   }
 
   mandateDraft(...args: CommandArgs<"mandateDraft">) {

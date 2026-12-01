@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
-// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 /**
  * Trust as a lookup, not one stored list (trust suite `register-chain`). A question goes
  * first to the principal's own list (scoped by task or claim type; it can also block), then

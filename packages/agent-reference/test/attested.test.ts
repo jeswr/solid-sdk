@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { digestOf } from "@jeswr/agent-reference";
@@ -127,6 +128,7 @@ async function harness(existing?: { root: string; engine: Engine }) {
   } = {};
   const { prompts, sink } = approvalPrompts(undefined, stateDir);
   const runtime = {
+    hasRecordMirror: false,
     identity: { actor: "https://gate.example/#actor", party: "https://gate.example/#principal" },
     pendingApprovals: () =>
       [...pending].map(([actionDigest, conversation]) => ({
@@ -1135,7 +1137,7 @@ test("a release row with another approval id or another digest is never a releas
 test("the adapter refuses a runtime with a record mirror", async () => {
   const h = await harness();
   const runtime = Object.assign(Object.create(h.runtime), {
-    options: { gates: { recordMirror: { flush: async () => true } } },
+    hasRecordMirror: true,
   }) as AgentRuntime;
   expect(recordMirror(runtime)).toBe(true);
   expect(recordMirror(h.runtime)).toBe(false);

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -181,11 +181,15 @@
       "tests": [
         "test/agreements.test.ts",
         "test/approval-release.test.ts",
-        "test/settlement/ap2-suite.test.ts"
+        "test/settlement/ap2-suite.test.ts",
+        "test/refusal-scenarios.test.ts"
       ],
-      "traces": ["mortgage-main--commitments-agreement-credential.json"],
+      "traces": [
+        "mortgage-main--commitments-agreement-credential.json",
+        "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json"
+      ],
       "reasons": ["terms-digest-mismatch"],
-      "note": "Signatures and approval bind exact terms, but the prior-terms refusal has no published trace."
+      "note": "The lender refuses acceptance of superseded terms with terms-digest-mismatch in the inbound decision, which is published without a separate check event."
     },
     {
       "id": "CORE-M-8",
@@ -235,10 +239,10 @@
       "id": "CORE-M-12",
       "status": "partly",
       "code": ["src/core/conversation.ts", "src/runtime/agent.ts"],
-      "tests": ["test/inbound-closing.test.ts"],
-      "traces": [],
+      "tests": ["test/inbound-closing.test.ts", "test/refusal-scenarios.test.ts"],
+      "traces": ["mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"],
       "reasons": ["protocol-violation"],
-      "note": "The conversation core rejects a refuse, unsupported or indeterminate notice whose ref does not name a message the recipient sent in that conversation, and leaves the conversation unchanged; no committed trace shows the rejection yet."
+      "note": "The published run refuses a closing notice for an unsent message at the inbound decision without a separate check event, and the scenario asserts that the conversation is unchanged."
     },
     {
       "id": "CORE-C-1",
@@ -315,7 +319,7 @@
     },
     {
       "id": "CORE-IN-1",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/gates/inbound.ts",
         "src/gates/common.ts",
@@ -334,7 +338,8 @@
         "mortgage-main--profile-key-swapped--identity-webid.json",
         "mortgage-main--graph-reordered--authenticity-data-integrity.json",
         "salary-account-change--branch-1--baseline.json",
-        "mortgage-envelope-refusals--malformed--baseline.json"
+        "mortgage-envelope-refusals--malformed--baseline.json",
+        "mortgage-unpinned-key--unknown-key--baseline.json"
       ],
       "reasons": [
         "intact",
@@ -344,7 +349,7 @@
         "bad-signature",
         "sender-key-mismatch"
       ],
-      "note": "Independent key lookup and proof validation run and the envelope-refusals run publishes a malformed envelope refusal, but no committed trace shows a local unknown-key refusal."
+      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch."
     },
     {
       "id": "CORE-IN-2",
@@ -772,18 +777,21 @@
       ],
       "tests": [
         "test/task-budget.test.ts",
+        "test/payment-mandate-reload.test.ts",
         "test/outbound-held-payment.test.ts",
         "test/engine.test.ts",
         "test/traces.test.ts",
-        "test/settlement/payment-journeys.test.ts"
+        "test/settlement/payment-journeys.test.ts",
+        "test/refusal-scenarios.test.ts"
       ],
       "traces": [
         "mortgage-out-of-limit--baseline.json",
         "probing-counterparty--round-limit--baseline.json",
-        "mortgage-main--baseline.json"
+        "mortgage-main--baseline.json",
+        "mortgage-task-budget--task-budget--baseline.json"
       ],
       "reasons": ["limit-exceeded", "round-limit", "within-limits", "budget-exceeded"],
-      "note": "Spend, action-rate, step and round limits and the payment task-budget exception are enforced and unit tested, but no committed trace shows budget-exceeded."
+      "note": "Tests exercise spend, action-rate, step and round limits and the signed payment task-budget exception, and a published limits-approval check fails with budget-exceeded on the second proposal in a one-step task. No published trace yet shows the signed task-budget exception rejecting an approval for another task or releasing an approved over-budget payment, so the row stays partly."
     },
     {
       "id": "CORE-OUT-7",
@@ -843,7 +851,7 @@
         "execution-failed",
         "result-uncertain"
       ],
-      "note": "Recording precedes release and a failed record write stops the action in a published trace, but no committed trace shows execution-failed after a failed effect."
+      "note": "A published trace stops the action after a failed record write, while a definite adapter failure is recorded as not-executed and has no published execution-failed conclusion."
     },
     {
       "id": "CORE-OUT-10",
@@ -1368,11 +1376,15 @@
       "tests": [
         "test/challenge-record-key.test.ts",
         "test/inbound-closing.test.ts",
-        "test/configuration-matrix.test.ts"
+        "test/configuration-matrix.test.ts",
+        "test/refusal-scenarios.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
-        "mortgage-main--did-method-not-listed--identity-did.json"
+        "mortgage-main--did-method-not-listed--identity-did.json",
+        "mortgage-conversation-refusals--operation-not-offered--baseline.json",
+        "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json",
+        "mortgage-conversation-refusals--after-close--baseline.json"
       ],
       "reasons": [
         "unsupported-configuration",
@@ -1380,7 +1392,7 @@
         "protocol-violation",
         "conversation-closed"
       ],
-      "note": "Peer refusal messages and local details are separated on exercised paths, but there is no corpus evidence of minimal peer disclosure across every listed failure."
+      "note": "The lender keeps its diagnostic detail local when replying with unsupported-operation and sends no wire reply for the published invalid closing reference and closed conversation, with minimal peer disclosure still unverified across every listed failure."
     }
   ]
 }

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Codex GPT-6 (PR #762 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 1)
 import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";

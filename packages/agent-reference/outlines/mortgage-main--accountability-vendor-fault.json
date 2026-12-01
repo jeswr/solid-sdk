@@ -4096,14 +4096,6 @@
     {
       "agent": "sams-agent",
       "part": "record",
-      "kind": "check",
-      "check": "evidence",
-      "verdict": "pass",
-      "reason": "within-mandate"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "record",
       "kind": "decision"
     }
   ]

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 export function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
