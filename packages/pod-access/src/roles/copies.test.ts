@@ -5,7 +5,15 @@ import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import { bob, memoryAccess, owner, required, root } from "../../test/roles-helpers.js";
 import { ACL } from "../rdf.js";
-import { addGrant, isRoleError, readGrants, removeCopiedGrants, removeGrant } from "./index.js";
+import {
+  addGrant,
+  isRoleError,
+  readGrants,
+  readScopedGrants,
+  removeCopiedGrants,
+  removeGrant,
+  setScopedGrants,
+} from "./index.js";
 import { MATERIALIZED_FROM, properties } from "./rdf.js";
 
 const folder = `${root}notes/`;
@@ -510,5 +518,145 @@ describe("removeCopiedGrants", () => {
       // Its place inherits from the ACP document below a WAC folder: mixed models, refused.
       [nested, "invalid-response"],
     ]);
+  });
+});
+
+describe("removeCopiedGrants with separate folder and contents access", () => {
+  /** Bob's WAC rules on `url` as [accessTo targets, default targets, modes], inert rules left out. */
+  async function bobRules(mem: ReturnType<typeof setup>["mem"], url: string) {
+    const dataset = await parseRdf(required(mem.docs.get(`${url}.acl`)).body, "text/turtle", {
+      baseIRI: `${url}.acl`,
+    });
+    return [...new AclResource(dataset, DataFactory).authorizations]
+      .filter((auth) => auth.agent.has(bob))
+      .map((auth) => {
+        const node = properties(auth, dataset);
+        return [node.iris(`${ACL}accessTo`), node.iris(`${ACL}default`), [...auth.mode].sort()];
+      })
+      .filter(([accessTo, defaults]) => accessTo.length + defaults.length)
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  }
+  /** Give Bob `folderRole` on the folder itself and `contentsRole` on its contents. */
+  async function splitBob(
+    options: ReturnType<typeof setup>["options"],
+    folderRole: "viewer" | "editor" | null,
+    contentsRole: "viewer" | "editor" | null,
+  ) {
+    const scopedOptions = { ...options, kind: "folder" as const };
+    const expected = await readScopedGrants(folder, scopedOptions);
+    const others = (grants: typeof expected.folder) =>
+      grants.filter((g) => !(g.agent.type === "webid" && g.agent.id === bob));
+    const bobAs = (role: "viewer" | "editor" | null) =>
+      role ? [{ agent: bobRef, role, inherited: false, source: "" }] : [];
+    const result = await setScopedGrants(
+      folder,
+      {
+        folder: [...others(expected.folder), ...bobAs(folderRole)],
+        contents: [...others(expected.contents), ...bobAs(contentsRole)],
+      },
+      { ...scopedOptions, expected },
+    );
+    expect(result.failed).toEqual([]);
+  }
+  const R = `${ACL}Read`;
+  const W = `${ACL}Write`;
+
+  it("removes copies once Bob keeps access to the folder itself only", async () => {
+    const { mem, options } = setup(acl(ownerRule + rule("bob", [bob], "acl:Read, acl:Write")));
+    for (const url of [file, sub]) await shareWithCarol(options, url);
+    await splitBob(options, "editor", null);
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toEqual({
+      model: "wac",
+      removed: [file, sub],
+      remaining: [folder],
+      failed: [],
+      incomplete: false,
+    });
+    for (const url of [file, sub]) expect(await bobRules(mem, url)).toEqual([]);
+    // Nested inherits from sub/, which no longer names Bob.
+    expect(
+      (await readGrants(nested, options)).grants.some((g) => "id" in g.agent && g.agent.id === bob),
+    ).toBe(false);
+  });
+
+  it("narrows copies to the contents access when it is lower than the folder's own", async () => {
+    const { mem, options } = setup(acl(ownerRule + rule("bob", [bob], "acl:Read, acl:Write")));
+    for (const url of [file, sub]) await shareWithCarol(options, url);
+    await splitBob(options, "editor", "viewer");
+    expect(await bobRules(mem, folder)).toEqual([
+      [[folder], [], [`${ACL}Append`, R, W].sort()],
+      [[], [folder], [R]],
+    ]);
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toMatchObject({
+      removed: [file, sub],
+      remaining: [folder, file, sub],
+      failed: [],
+    });
+    expect(await bobRules(mem, file)).toEqual([[[file], [], [R]]]);
+    expect(await bobRules(mem, sub)).toEqual([[[sub], [sub], [R]]]);
+  });
+
+  it("keeps copies the contents access still covers when Bob has none on the folder itself", async () => {
+    const { mem, options } = setup();
+    for (const url of [file, sub]) await shareWithCarol(options, url);
+    await splitBob(options, null, "viewer");
+    expect(await bobRules(mem, folder)).toEqual([[[], [folder], [R]]]);
+    const writes = mem.writes().length;
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toMatchObject({ removed: [], remaining: [folder, file, sub], failed: [] });
+    expect(mem.writes()).toHaveLength(writes);
+  });
+
+  it.each([
+    ["grants Read on its contents", rule("bob", [bob], "acl:Read"), [R]],
+    ["grants nothing", "", null],
+  ] as const)("keeps a resource-only or default-only copy's scope when the folder %s", async (_, bobRule, kept) => {
+    const { mem, options } = setup(acl(ownerRule + bobRule));
+    const from = `<${MATERIALIZED_FROM}> <${folder}.acl>`;
+    mem.put(
+      `${sub}.acl`,
+      acl(
+        `${ownerRule}<#r> a acl:Authorization; acl:agent <${bob}>; acl:accessTo <./>; acl:mode acl:Read, acl:Write; ${from}.\n` +
+          `<#d> a acl:Authorization; acl:agent <${bob}>; acl:default <./>; acl:mode acl:Read, acl:Write; ${from}.\n`,
+      ),
+    );
+    mem.put(
+      `${nested}.acl`,
+      acl(
+        `${rule("owner", [owner], "acl:Read, acl:Write, acl:Control", false, "x.ttl")}` +
+          `<#c> a acl:Authorization; acl:agent <${bob}>; acl:accessTo <x.ttl>; acl:mode acl:Read, acl:Write; <${MATERIALIZED_FROM}> <${sub}.acl>.\n`,
+      ),
+    );
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toMatchObject({ removed: [sub, nested], failed: [], incomplete: false });
+    expect(await bobRules(mem, sub)).toEqual(
+      kept
+        ? [
+            [[sub], [], kept],
+            [[], [sub], kept],
+          ]
+        : [],
+    );
+    // The nested copy is judged by sub/'s contents access after its own copies were pruned.
+    expect(await bobRules(mem, nested)).toEqual(kept ? [[[nested], [], kept]] : []);
+  });
+
+  it("judges a nested copy by sub/'s contents access, not its resource-only access", async () => {
+    const { mem, options } = setup(acl(ownerRule));
+    // sub/ gives Bob editor on itself only; the nested copy from sub/ is stale.
+    mem.put(`${sub}.acl`, acl(ownerRule + rule("bob", [bob], "acl:Read, acl:Write", false)));
+    mem.put(
+      `${nested}.acl`,
+      acl(
+        `${rule("owner", [owner], "acl:Read, acl:Write, acl:Control", false, "x.ttl")}` +
+          `<#c> a acl:Authorization; acl:agent <${bob}>; acl:accessTo <x.ttl>; acl:mode acl:Read; <${MATERIALIZED_FROM}> <${sub}.acl>.\n`,
+      ),
+    );
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toMatchObject({ removed: [nested], remaining: [sub], failed: [] });
+    expect(await bobRules(mem, nested)).toEqual([]);
+    expect(await bobRules(mem, sub)).toEqual([[[sub], [], [R, W].sort()]]);
   });
 });
