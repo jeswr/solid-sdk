@@ -1,10 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  ExtensionSessionError,
-  STORAGE_CLASS,
-} from "../src/lib/session/extension-pod-session";
+import { ExtensionSessionError, STORAGE_CLASS } from "../src/lib/session/extension-pod-session";
 import {
   EXTENSION_CHANNEL,
   EXTENSION_READY_EVENT,
@@ -88,7 +85,9 @@ function fixture({ granted = false, remembered = [account] as SuiteAccount[] } =
     );
   }
   if (granted) grant();
-  const dataset = new Store([quad(namedNode(WEBID), namedNode(FOAF_NAME), literal("Alice Example"))]);
+  const dataset = new Store([
+    quad(namedNode(WEBID), namedNode(FOAF_NAME), literal("Alice Example")),
+  ]);
   const fetchRdf = vi.fn<NonNullable<ExtensionBackendDeps["fetchRdf"]>>(async () => ({ dataset }));
   const pageFetch = vi.fn<typeof fetch>(async () => new Response("public"));
   const storage = {
@@ -213,13 +212,29 @@ describe("sign-in", () => {
 
   it.each([
     ["a grant with no targets", () => [grantFor([])], "no-storage"],
-    ["only instance targets", () => [{ ...grantFor(), targets: [{ url: ROOT, kind: "instance" }] }], "no-storage"],
+    [
+      "only instance targets",
+      () => [{ ...grantFor(), targets: [{ url: ROOT, kind: "instance" }] }],
+      "no-storage",
+    ],
     ["a non-http root", () => [grantFor(["ftp://alice.example/"])], "no-storage"],
-    ["a root without a trailing slash", () => [grantFor(["https://alice.example/pod"])], "no-storage"],
-    ["a root with credentials", () => [grantFor(["https://user:pass@alice.example/"])], "no-storage"],
+    [
+      "a root without a trailing slash",
+      () => [grantFor(["https://alice.example/pod"])],
+      "no-storage",
+    ],
+    [
+      "a root with credentials",
+      () => [grantFor(["https://user:pass@alice.example/"])],
+      "no-storage",
+    ],
     ["a read-only grant", () => [grantFor([ROOT], { modes: ["read"] })], "not-granted"],
     ["an expired grant", () => [grantFor([ROOT], { expiresAt: Date.now() - 1 })], "not-granted"],
-    ["another data class", () => [grantFor([ROOT], { dataClass: "https://schema.org/Thing" })], "not-granted"],
+    [
+      "another data class",
+      () => [grantFor([ROOT], { dataClass: "https://schema.org/Thing" })],
+      "not-granted",
+    ],
     ["no grants", () => [], "not-granted"],
   ] as const)("refuses %s", async (_name, grants, code) => {
     const f = fixture();
@@ -251,7 +266,13 @@ describe("sign-in", () => {
         grantId: "kept",
         purpose: 42,
         modes: ["read", 3, "write"],
-        targets: [null, "x", { url: 1, kind: "container" }, { url: ROOT, kind: "folder" }, { url: ROOT, kind: "container" }],
+        targets: [
+          null,
+          "x",
+          { url: 1, kind: "container" },
+          { url: ROOT, kind: "folder" },
+          { url: ROOT, kind: "container" },
+        ],
       },
     ];
     expect(await f.backend.signIn(hint)).toEqual(account);
@@ -274,7 +295,12 @@ describe("sign-in", () => {
   });
 
   it.each([
-    ["a non-array grant list", (f: ReturnType<typeof fixture>) => void (f.state.grants = { length: 1 })],
+    [
+      "a non-array grant list",
+      (f: ReturnType<typeof fixture>) => {
+        f.state.grants = { length: 1 };
+      },
+    ],
     [
       "a missing listGrants",
       (f: ReturnType<typeof fixture>) =>
@@ -374,7 +400,12 @@ describe("sign-in", () => {
 
   it.each([
     ["absent", (f: ReturnType<typeof fixture>) => f.removeMarker()],
-    ["a non-object window.solid", (f: ReturnType<typeof fixture>) => void (f.win.solid = "solid" as never)],
+    [
+      "a non-object window.solid",
+      (f: ReturnType<typeof fixture>) => {
+        f.win.solid = "solid" as never;
+      },
+    ],
     [
       "a throwing window.solid",
       (f: ReturnType<typeof fixture>) =>
@@ -470,22 +501,33 @@ describe("restore", () => {
       () => {},
     ],
     ["the extension now holds another WebID", {}, (f: ReturnType<typeof fixture>) => f.grant(BOB)],
-    ["no grant is left", {}, (f: ReturnType<typeof fixture>) => void (f.state.grants = [])],
+    [
+      "no grant is left",
+      {},
+      (f: ReturnType<typeof fixture>) => {
+        f.state.grants = [];
+      },
+    ],
     [
       "the grant is read-only",
       {},
-      (f: ReturnType<typeof fixture>) => void (f.state.grants = [grantFor([ROOT], { modes: ["read"] })]),
+      (f: ReturnType<typeof fixture>) => {
+        f.state.grants = [grantFor([ROOT], { modes: ["read"] })];
+      },
     ],
     [
       "the grant has expired",
       {},
-      (f: ReturnType<typeof fixture>) =>
-        void (f.state.grants = [grantFor([ROOT], { expiresAt: Date.now() - 1 })]),
+      (f: ReturnType<typeof fixture>) => {
+        f.state.grants = [grantFor([ROOT], { expiresAt: Date.now() - 1 })];
+      },
     ],
     [
       "the grant has no usable root",
       {},
-      (f: ReturnType<typeof fixture>) => void (f.state.grants = [grantFor(["https://alice.example/x"])]),
+      (f: ReturnType<typeof fixture>) => {
+        f.state.grants = [grantFor(["https://alice.example/x"])];
+      },
     ],
     [
       "the grant list fails",
@@ -511,7 +553,10 @@ describe("restore", () => {
   });
 
   it("restores nothing when the WebID changes between the state read and the session", async () => {
-    const f = fixture({ granted: true, remembered: [account, { ...account, id: "bob", webId: BOB }] });
+    const f = fixture({
+      granted: true,
+      remembered: [account, { ...account, id: "bob", webId: BOB }],
+    });
     f.listGrants.mockImplementationOnce(async () => {
       f.grant(BOB);
       return [grantFor()];
@@ -662,7 +707,12 @@ describe("a grant that goes away", () => {
     const f = await signedIn();
     f.listGrants.mockClear();
     let release!: (grants: SolidExtensionGrant[]) => void;
-    f.listGrants.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    f.listGrants.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
     f.broadcast();
     f.win.dispatchEvent(new Event("focus"));
     f.broadcast();
@@ -709,7 +759,10 @@ describe("a grant that goes away", () => {
     f.state.grants = [grantFor([ROOT], { grantId: "renewed" })];
     let release!: () => void;
     f.fetchRdf.mockImplementationOnce(
-      () => new Promise((resolve) => (release = () => resolve({ dataset: new Store() }))),
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ dataset: new Store() });
+        }),
     );
     f.broadcast();
     await vi.waitFor(() => expect(f.fetchRdf).toHaveBeenCalledTimes(2));
@@ -725,7 +778,10 @@ describe("a grant that goes away", () => {
     f.state.grants = [grantFor([ROOT], { grantId: "renewed" })];
     let release!: () => void;
     f.fetchRdf.mockImplementationOnce(
-      () => new Promise((resolve) => (release = () => resolve({ dataset: new Store() }))),
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ dataset: new Store() });
+        }),
     );
     f.broadcast();
     await vi.waitFor(() => expect(f.fetchRdf).toHaveBeenCalledTimes(2));
@@ -753,7 +809,12 @@ describe("a grant that goes away", () => {
   it("ignores a grant read that answers after sign-out", async () => {
     const f = await signedIn();
     let release!: (grants: SolidExtensionGrant[]) => void;
-    f.listGrants.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    f.listGrants.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
     f.win.dispatchEvent(new Event("focus"));
     f.win.dispatchEvent(new Event("focus")); // Queues one more check behind the pending read.
     await f.backend.signOut(account);

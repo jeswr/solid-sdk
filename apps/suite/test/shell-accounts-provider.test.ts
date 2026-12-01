@@ -425,7 +425,10 @@ it("signs out, rather than expiring, when the only account's unrenewable session
 it("forgets a remembered account that its unrenewable backend did not restore", async () => {
   const first = backend(one);
   const gone = removable(two, null);
-  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [one, two] }));
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: two.id, accounts: [one, two] }),
+  );
   await mount(h(AccountsProvider, { backends: [first, gone.session], children: h(Probe) }));
   expect(accounts.accounts).toEqual([one]);
   expect(accounts.active).toEqual(one);
