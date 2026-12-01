@@ -192,3 +192,32 @@ and authorship metadata changed. The generator reduced the catalogue index from
 295 entries to five, and each retained entry matched `HEAD`. I restored
 the five trace files and index with `git checkout --` using a temporary copy of
 the read-only Git index. `traces/` and `scenario-runs.json` match `HEAD`.
+
+## Scenario build after merging main
+
+The `fault-was-the-principals` branch cited the tenth judged release. The
+updated audit returned fewer judged releases, and the vendor-fault test
+reproduced the runner's unresolved reference. The scenario now cites the first
+judged release. The test confirms that the unsupported claim still stops at
+the evidence check with `evidence-invalid`.
+
+All 62 focused engine tests passed, including the vendor-fault, record-audit,
+Pod-mirror, oracle, and conformance tests. Both packages passed lint and
+typecheck. The adapter passed 71 of 73 tests.
+This sandbox refused the ownership change and the Node child process used by
+the other two tests. Direct CLI checks passed for help output and both error
+cases. The full workspace gate stopped on a PDF preview test timeout in
+`@jeswr/suite-native`. A standalone rerun passed all 615 tests in that package.
+
+Schema export, baseline trace generation, and the full scenario runner
+completed under Node 24 in a temporary copy. The runner reported 292 runs,
+zero disagreements, and 10 blocked paths. Five paths were already blocked in
+the committed manifest. The other five require the optional SPARQ result-proof
+package. The mounted archive failed the installer's pinned SHA-256 check. The
+292 runnable paths matched their committed decisions, and the runner retained
+10 aggregate recordings after verifying their SHA-256 hashes.
+
+`check-no-trace-change.mjs` passed. All five generated baseline traces matched
+the committed events apart from the linked evidence references in the main
+mortgage scenario, whose core statement includes the scenario digest. The
+working tree's traces, outlines, and scenario manifest match `HEAD`.
