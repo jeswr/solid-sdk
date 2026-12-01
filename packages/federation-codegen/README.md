@@ -75,7 +75,8 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
 - **Closed config keys:** `codegen.config.json` is a closed vocabulary. An unknown key at the
   top level (other than `$comment`), on an entity, subject, composite node or field config
   throws before generation, so a misspelt `"decimals": "exact"` cannot silently fall back to
-  the number mapping. A config `default` or shape `sh:in` member that does not match a
+  the number mapping. An array or primitive where an object belongs (an entity, `subject`,
+  `fields`, a field config, `nodes`, a node, `links`) is rejected the same way. A config `default` or shape `sh:in` member that does not match a
   field's `^[A-Z]{3}$` pattern is also rejected at generation.
 - **The fidelity assertion** re-derives an order-independent projection of the merged shapes and
   asserts, field-for-field and constraint-for-constraint, that `model.json` covers it exactly — and

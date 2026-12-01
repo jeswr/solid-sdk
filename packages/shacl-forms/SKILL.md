@@ -29,8 +29,8 @@ shapes again. Import all six from `@jeswr/shacl-forms`.
   Display text (`rdfs:label`, `sh:name`, `sh:description`, `sh:message`) may have one
   value per language; plain wins, then `en`, then the lowest tag. Keys cannot contain
   `.`, `[`, `]`; colliding keys are suffixed by `sh:order`, then predicate IRI.
-- A graph where another shape targets a class the form writes is rejected
-  (`competing class target`); slice such shapes out before compiling.
+- A shape targeting a class the form writes on a node it does not validate (a foreign shape
+  or another of the form's own) is rejected (`competing class target`); slice it out first.
 - Date fields accept valid `Date`s, numeric fields numbers, boolean fields booleans.
   `maxCount: 1` parses as a scalar; all other cardinalities parse as arrays.
 - `validate().valid` ignores advisory issues; build throws on violations. Parse

@@ -363,6 +363,7 @@ function wacPrincipal(agent: AgentRef): [string, string] {
 }
 /**
  * Split changed WAC principals from shared authorizations; preserve all other targets/defaults.
+ * A rule left with no principal or no target is erased rather than kept as inert residue.
  * With `members`, `memberModes` (default `modes`) is the principal's contents access: equal
  * modes share one rule, different modes get a resource-only and a default-only rule.
  */
@@ -381,16 +382,28 @@ export function replaceWac(
       rule.values(ACL + name).has(resource),
     );
     if (!scopes.length || !rule.values(ACL + selector).has(principal)) continue;
-    const copy = clone(auth as Term, dataset, dataset, [
-      `${ACL}accessTo`,
-      `${ACL}default`,
-      `${ACL}defaultForNew`,
-    ]);
+    // A rule naming only this principal has nobody to keep: its split copy would be a
+    // principal-less rule, which grants nothing and which verifiers cannot place.
+    const shared =
+      ["agent", "agentGroup", "agentClass"].reduce(
+        (count, name) => count + rule.terms(ACL + name).size,
+        0,
+      ) > 1;
+    const copy = shared
+      ? clone(auth as Term, dataset, dataset, [
+          `${ACL}accessTo`,
+          `${ACL}default`,
+          `${ACL}defaultForNew`,
+        ])
+      : undefined;
     for (const scope of scopes) {
       rule.values(ACL + scope).delete(resource);
-      copy.add(ACL + scope, resource);
+      copy?.add(ACL + scope, resource);
     }
-    copy.values(ACL + selector).delete(principal);
+    copy?.values(ACL + selector).delete(principal);
+    // Likewise a rule whose every target moved away applies to nothing.
+    if (!["accessTo", "default", "defaultForNew"].some((name) => rule.terms(ACL + name).size))
+      erase(auth as Term, dataset);
   }
   const same =
     modes.length === memberModes.length && modes.every((mode) => memberModes.includes(mode));
@@ -767,7 +780,7 @@ export function pruneCopiedPrincipal(
   let changed = false;
   for (const auth of [...new AclResource(dataset, DataFactory).authorizations]) {
     const rule = properties(auth as Term, dataset);
-    // Only rules that apply here: role edits leave inert rules with no scope behind.
+    // Only rules that apply here: a document may hold rules for other targets or with none.
     if (![`${ACL}accessTo`, `${ACL}default`].some((scope) => rule.iris(scope).includes(resource)))
       continue;
     // A copy of a copy names every document it came from; all must be known sources.

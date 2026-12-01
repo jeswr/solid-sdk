@@ -22,6 +22,7 @@ const acl = `${folder}.acl`;
 const owner = "https://alice.example/profile#me";
 const bob = "https://bob.example/#me";
 const carol = "https://carol.example/#me";
+const bobRef = { type: "webid", id: bob } as const;
 const PIM = "http://www.w3.org/ns/pim/space#Storage";
 const PREFIX =
   "@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>.\n";
@@ -281,6 +282,68 @@ describe("ownOnly on WAC produces an owner-only document", () => {
     expect(result.failed).toEqual([]);
     expect(mem.writes().map((call) => call.url)).toEqual([`${resource}.acl`]);
     expect(mem.docs.get(`${comments}.acl`)?.body).toBe(before);
+  });
+  it("removes a dropped commenter's Append from the comments container, leaving no inert rule", async () => {
+    const A = "http://www.w3.org/ns/auth/acl#";
+    const mem = memoryAccess();
+    const comments = `${root}comments/`;
+    const append = (who: string, scopes: string) =>
+      `\n[] a <${A}Authorization>; ${scopes}; <${A}agent> ${who}; <${A}mode> <${A}Append>.\n`;
+    const both = `<${A}accessTo> <${comments}>; <${A}default> <${comments}>`;
+    for (const [extra, kept] of [
+      // bob alone: his rule keeps only its member scope, and no principal-less copy appears.
+      [append(`<${bob}>`, both), [bob, carol]],
+      // bob alone, container scope only: the whole rule goes.
+      [append(`<${bob}>`, `<${A}accessTo> <${comments}>`), [carol]],
+      // bob shares a rule with dave, whom the call does not mention: dave keeps his Append.
+      [append(`<${bob}>, <https://dave.example/#me>`, `<${A}accessTo> <${comments}>`), [carol]],
+    ] as const) {
+      mem.attach(
+        resource,
+        await fixture("wac", resource, [manager, { ...manager, agent: bobRef, role: "viewer" }]),
+      );
+      mem.attach(
+        comments,
+        (await fixture("wac", comments, [manager])) +
+          extra +
+          append(`<${carol}>`, `<${A}accessTo> <${comments}>`),
+      );
+      const before = mem.writes().length;
+      const result = await setGrants([resource], [manager], {
+        ...mem.options,
+        webId: roleOwner,
+        kind: "document",
+        commentsContainer: comments,
+        ownOnly: true,
+      });
+      expect(result.failed).toEqual([]);
+      expect(
+        mem
+          .writes()
+          .slice(before)
+          .map((call) => call.url)
+          .sort(),
+      ).toEqual([`${comments}.acl`, `${resource}.acl`].sort());
+      const dataset = new Store([
+        ...(await parseRdf(mem.docs.get(`${comments}.acl`)?.body as string, "text/turtle", {
+          baseIRI: `${comments}.acl`,
+        })),
+      ]);
+      const policy = readWac(dataset, comments, `${comments}.acl`, "css", true);
+      const direct = policy.grants.filter((g) => g.appliesTo !== "members");
+      const who = (grants: typeof policy.grants) =>
+        grants.flatMap((g) => g.who.flat().map((w) => (w.kind === "agent" ? w.webId : w.kind)));
+      expect(who(direct)).not.toContain(bob);
+      expect(who(direct)).toContain(carol);
+      expect(who(direct).includes("https://dave.example/#me")).toBe(extra.includes("dave"));
+      for (const name of kept) expect(mem.docs.get(`${comments}.acl`)?.body).toContain(name);
+      // Every rule left names a principal and a target.
+      for (const subject of dataset.getSubjects(null, null, null)) {
+        const has = (name: string) => dataset.countQuads(subject, `${A}${name}`, null, null) > 0;
+        expect(has("agent") || has("agentGroup") || has("agentClass")).toBe(true);
+        expect(has("accessTo") || has("default")).toBe(true);
+      }
+    }
   });
   it("never widens: the sealed document grants nothing the original did not", async () => {
     const r = await seal(ownerRule + pieces["public Read"] + pieces["separate per-agent rules"]);

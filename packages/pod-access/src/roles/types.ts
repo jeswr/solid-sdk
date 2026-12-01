@@ -103,8 +103,9 @@ export interface SetGrantsOptions extends GrantMutationOptions {
   /**
    * Replace/create own access, including empty ACP selections, without copying WAC defaults.
    * Also removes inert residue (WAC rules with no principal or no `acl:Authorization` type, ACP
-   * policies that match nobody). It seals the selected URL only: a `commentsContainer` keeps
-   * every principal the selection does not name.
+   * policies that match nobody). It seals the selected URL only: in a `commentsContainer` it
+   * removes the Append of each commenter the selection drops (erasing a rule left with no
+   * principal) and keeps every principal that holds no commenter role on the selected URL.
    */
   ownOnly?: boolean;
 }

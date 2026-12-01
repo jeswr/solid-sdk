@@ -481,30 +481,31 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
     return form;
   };
   const form = readNode(shapeIri, new Set());
-  // build() types its output with these classes. Another shape that targets one of them
-  // would apply to that output but is not part of this form, so it cannot be enforced here.
+  // build() types its output with these classes; each maps to the shapes that validate the
+  // nodes it types so. A shape that targets one of them applies to all those nodes, so it
+  // must be the one shape that validates every one of them: neither a shape outside the form
+  // nor another of the form's own shapes (a nested link's `sh:class` naming the root's target
+  // class, say) can be enforced on a node it did not validate.
   const written = new Map<string, Set<string>>();
-  const claim = (model: FormModel): void => {
-    const shapesFor = (type: string): Set<string> => {
+  const claim = (model: FormModel, linked?: string): void => {
+    for (const type of [model.targetClass, linked]) {
+      if (!type) continue;
       const shapes = written.get(type) ?? new Set<string>();
-      written.set(type, shapes);
-      return shapes;
-    };
-    if (model.targetClass) shapesFor(model.targetClass).add(model.shape);
-    for (const field of model.fields)
-      if (field.form) {
-        if (field.hasClass) shapesFor(field.hasClass);
-        claim(field.form);
-      }
+      written.set(type, shapes.add(model.shape));
+    }
+    for (const field of model.fields) if (field.form) claim(field.form, field.hasClass);
   };
   claim(form);
   for (const q of store.match(null, DataFactory.namedNode(`${SH}targetClass`))) {
     const shapes = written.get(q.object.value);
-    if (shapes && !(q.subject.termType === "NamedNode" && shapes.has(q.subject.value)))
+    if (
+      shapes &&
+      !(q.subject.termType === "NamedNode" && shapes.size === 1 && shapes.has(q.subject.value))
+    )
       reject(
         "competing class target",
         q.subject.value,
-        "another shape targets a class this form writes and would not be enforced",
+        "a shape targets a class this form writes on a node it does not validate",
       );
   }
   const freeze = (value: unknown): void => {

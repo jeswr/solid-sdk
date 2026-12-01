@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { AclResource } from "@solid/object";
-import { DataFactory } from "n3";
+import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { bob, memoryAccess, owner, required, root } from "../../test/roles-helpers.js";
 import { ACL } from "../rdf.js";
@@ -14,7 +14,7 @@ import {
   removeGrant,
   setScopedGrants,
 } from "./index.js";
-import { MATERIALIZED_FROM, properties } from "./rdf.js";
+import { MATERIALIZED_FROM, properties, pruneCopiedPrincipal } from "./rdf.js";
 
 const folder = `${root}notes/`;
 const file = `${folder}a.ttl`;
@@ -658,5 +658,19 @@ describe("removeCopiedGrants with separate folder and contents access", () => {
     expect(result).toMatchObject({ removed: [nested], remaining: [sub], failed: [] });
     expect(await bobRules(mem, nested)).toEqual([]);
     expect(await bobRules(mem, sub)).toEqual([[[sub], [], [R, W].sort()]]);
+  });
+  it("leaves copied rules that do not apply to the resource alone", async () => {
+    const body = acl(
+      `<#other> a acl:Authorization; acl:accessTo <${nested}>; acl:agent <${bob}>; acl:mode acl:Read; <${MATERIALIZED_FROM}> <${folder}.acl>.
+<#unscoped> a acl:Authorization; acl:agent <${bob}>; acl:mode acl:Read; <${MATERIALIZED_FROM}> <${folder}.acl>.`,
+    );
+    const dataset = new Store([
+      ...(await parseRdf(body, "text/turtle", { baseIRI: `${file}.acl` })),
+    ]);
+    const size = dataset.size;
+    expect(pruneCopiedPrincipal(dataset, file, bobRef, new Set([`${folder}.acl`]), new Set())).toBe(
+      false,
+    );
+    expect(dataset.size).toBe(size);
   });
 });

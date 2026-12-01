@@ -220,18 +220,77 @@ describe("pr576 F6 — the codegen config is a closed vocabulary", () => {
     expect(() => generate(cfg)).not.toThrow();
   });
 
-  it("leaves structurally malformed input to the existing checks", () => {
+  it("rejects a value of the wrong shape where an object belongs", () => {
+    const base = config();
+    const flat = { name: "X", targetClass: `${EX}Price`, subject: { convention: "self" } };
+    const node = { targetClass: `${EX}Price`, fragment: "it" };
+    const composite = { name: "X", kind: "composite", root: "a" };
+    for (const [entities, message] of [
+      [undefined, "entities must be an array"],
+      [{}, "entities must be an array"],
+      [[null], "entity 0 must be an object"],
+      [[[]], "entity 0 must be an object"],
+      [[{ ...flat, subject: "self" }], "entity X subject must be an object"],
+      [[{ ...flat, subject: undefined }], "entity X subject must be an object"],
+      [[{ ...flat, subject: ["self"] }], "entity X subject must be an object"],
+      [[{ ...flat, fields: [] }], "entity X fields must be an object"],
+      [[{ ...flat, fields: null }], "entity X fields must be an object"],
+      [[{ ...flat, fields: { a: 1 } }], "entity X field a must be an object"],
+      [[{ ...flat, fields: { a: null } }], "entity X field a must be an object"],
+      // The array form would otherwise generate the lossy number mapping silently.
+      [[{ ...flat, fields: { amount: [{ decimal: "exact" }] } }], "field amount must be an object"],
+      [[composite], "entity X nodes must be an object"],
+      [[{ ...composite, nodes: [] }], "entity X nodes must be an object"],
+      [[{ ...composite, nodes: { a: null } }], "entity X node a must be an object"],
+      [[{ ...composite, nodes: { a: [node] } }], "entity X node a must be an object"],
+      [
+        [{ ...composite, nodes: { a: { ...node, fields: [] } } }],
+        "node a fields must be an object",
+      ],
+      [
+        [{ ...composite, nodes: { a: { ...node, fields: { t: [{ rename: "u" }] } } } }],
+        "node a field t must be an object",
+      ],
+      [
+        [{ ...composite, nodes: { a: { ...node, links: ["b"] } } }],
+        "node a links must be an object",
+      ],
+    ] as const)
+      expect(
+        () => validateConfig({ ...base, entities } as unknown as CodegenConfig),
+        message,
+      ).toThrow(message);
+  });
+
+  it("admits absent optional objects and an undefined field config", () => {
     const base = config();
     for (const entities of [
-      undefined,
-      [null],
-      [{ name: "X", targetClass: `${EX}Price`, subject: "self", fields: [] }],
-      [{ name: "X", targetClass: `${EX}Price`, subject: { convention: "self" }, fields: { a: 1 } }],
-      [{ name: "X", kind: "composite", root: "a", nodes: [] }],
-      [{ name: "X", kind: "composite", root: "a", nodes: { a: null } }],
+      [{ name: "X", targetClass: `${EX}Price`, subject: { convention: "self" } }],
+      [
+        {
+          name: "X",
+          targetClass: `${EX}Price`,
+          subject: { convention: "self" },
+          fields: { a: undefined },
+        },
+      ],
+      [
+        {
+          name: "X",
+          kind: "composite",
+          root: "a",
+          nodes: { a: { targetClass: `${EX}Price`, fragment: "it", links: {} } },
+        },
+      ],
     ])
-      expect(() => validateConfig({ ...base, entities } as unknown as CodegenConfig)).not.toThrow(
-        /unknown key/,
-      );
+      expect(() => validateConfig({ ...base, entities } as unknown as CodegenConfig)).not.toThrow();
+  });
+
+  it("generates nothing for an array-valued field config", () => {
+    const cfg = config();
+    (cfg.entities[0] as unknown as { fields: Record<string, unknown> }).fields = {
+      amount: [{ decimal: "exact" }],
+    };
+    expect(() => generate(cfg)).toThrow("field amount must be an object");
   });
 });

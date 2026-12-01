@@ -605,8 +605,9 @@ async function prepare(
       else row.modes.delete("append");
       next.set(key, row);
     }
-    // A seal covers the selected resource only. The comments container keeps every principal
-    // this selection does not name; only the commenter rows computed above change there.
+    // A seal covers the selected resource only. In the comments container only the commenter
+    // rows computed above change: a commenter the selection drops loses Append there, and
+    // every principal that held no commenter role on the selected resource is kept.
     const commentWrite = await plan(comments, next, { ...options, ownOnly: false });
     if (commentWrite) writes.push(commentWrite);
   }

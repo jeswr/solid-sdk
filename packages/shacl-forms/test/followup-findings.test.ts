@@ -331,6 +331,47 @@ describe("F13: shapes that target a class the form writes", () => {
       "competing class target",
     );
   });
+  it("rejects the form's own shapes competing for a class (B-1)", () => {
+    const root =
+      "ex:Form a sh:NodeShape; sh:targetClass ex:P; sh:property [sh:path ex:name; sh:datatype xsd:string; sh:minCount 1]";
+    const lite = "ex:Lite a sh:NodeShape; sh:property [sh:path ex:nick; sh:datatype xsd:string]";
+    // A nested link types its node with the root's target class but validates it with Lite.
+    expect(
+      construct(`${root}, [sh:path ex:friend; sh:node ex:Lite; sh:class ex:P]. ${lite}.`),
+    ).toBe("competing class target");
+    // The nested shape targets the root's class itself.
+    expect(
+      construct(`${root}, [sh:path ex:friend; sh:node ex:Lite]. ${lite}; sh:targetClass ex:P.`),
+    ).toBe("competing class target");
+    // Two nested shapes: one targets the class the other's link writes.
+    expect(
+      construct(
+        `ex:Form a sh:NodeShape; sh:property [sh:path ex:a; sh:node ex:A], [sh:path ex:b; sh:node ex:Lite; sh:class ex:C]. ex:A a sh:NodeShape; sh:targetClass ex:C. ${lite}.`,
+      ),
+    ).toBe("competing class target");
+    // The competing use sits below a shape that is otherwise admitted.
+    expect(
+      construct(
+        `${root}, [sh:path ex:kid; sh:node ex:Mid]. ex:Mid a sh:NodeShape; sh:property [sh:path ex:friend; sh:node ex:Lite; sh:class ex:P]. ${lite}.`,
+      ),
+    ).toBe("competing class target");
+  });
+  it("admits one shape validating every node of a class it targets", () => {
+    // Both links are validated by ex:Child, the one shape that targets ex:C.
+    const model = compileForm(
+      graph(
+        "ex:Form a sh:NodeShape; sh:targetClass ex:R; sh:property [sh:path ex:a; sh:node ex:Child; sh:class ex:C], [sh:path ex:b; sh:node ex:Child]. ex:Child a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:nick; sh:datatype xsd:string].",
+      ),
+      SHAPE,
+    );
+    expect(model.fields.map((field) => field.form?.targetClass)).toEqual([`${EX}C`, `${EX}C`]);
+    // Untargeted shapes may share a link class: no shape in the graph targets it.
+    expect(
+      construct(
+        "ex:Form a sh:NodeShape; sh:property [sh:path ex:a; sh:node ex:A; sh:class ex:C], [sh:path ex:b; sh:node ex:B; sh:class ex:C]. ex:A a sh:NodeShape. ex:B a sh:NodeShape.",
+      ),
+    ).toBeUndefined();
+  });
   it("admits the form's own shapes and unrelated targets", () => {
     const model = compileForm(
       graph(
