@@ -438,6 +438,115 @@ test("the principal CLI hides and refuses a legacy request withheld on restart",
   }
 });
 
+test.each([
+  "key loading",
+  "signing",
+] as const)("the principal CLI refuses to queue a legacy request withheld during %s", async (when) => {
+  const directory = mkdtempSync(join(tmpdir(), "gate-adapter-withholding-race-"));
+  const f = await fixture(directory);
+  let gate = await f.open();
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const umask = process.umask();
+  try {
+    const held = await gate.adapter.propose("offer", {});
+    if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
+    const id = held.requestId;
+    writeLegacyCheckpoint(gate.store, directory, id, "saved");
+    gate.runtime.close();
+    gate = await f.open();
+    expect(await gate.adapter.status(held.id)).toEqual(held);
+
+    const key = join(directory, "principal.jwk.json");
+    const jwk = await crypto.subtle.exportKey("jwk", f.ownerKey.privateKey);
+    writeFileSync(key, JSON.stringify({ jwk, alg: f.ownerKey.alg }), { mode: 0o600 });
+    const withhold = async () => {
+      rmSync(join(directory, "gate-prompts", id));
+      await gate.adapter.pollApprovals();
+      expect(requests.requestWithheld(f.approvals, id)).toBe(true);
+    };
+    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    const pause =
+      when === "key loading"
+        ? vi.spyOn(crypto.subtle, "importKey").mockImplementation(async (...args) => {
+            if (args[4].includes("sign")) await withhold();
+            return importKey(...args);
+          })
+        : vi.spyOn(crypto.subtle, "sign").mockImplementationOnce(async (...args) => {
+            const signature = await sign(...args);
+            await withhold();
+            return signature;
+          });
+    try {
+      const args = ["--approvals", f.approvals, "--gate-key", f.gateKeyPath, "--key", key];
+      await expect.soft(approvalCli([...args, "approve", id])).rejects.toThrow(/withheld/i);
+      expect.soft(log).not.toHaveBeenCalled();
+      expect(queuedAnswer(f.approvals, id)).toBeUndefined();
+    } finally {
+      pause.mockRestore();
+    }
+  } finally {
+    process.umask(umask);
+    log.mockRestore();
+    gate.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("restart parks a hold whose withholding marker cannot be cleared", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gate-adapter-damaged-marker-"));
+  const f = await fixture(directory);
+  let gate = await f.open();
+  try {
+    const legacy = await gate.adapter.propose("offer", {});
+    const current = await gate.adapter.propose("offer", {});
+    if (legacy.outcome !== "ask-principal" || current.outcome !== "ask-principal")
+      throw new Error("Expected two pending approvals");
+    const id = legacy.requestId;
+    await f.answer(id);
+    const answer = queuedAnswer(f.approvals, id);
+    if (!answer) throw new Error("Missing queued answer");
+    writeLegacyCheckpoint(gate.store, directory, id, "saved");
+    const sidecar = join(directory, "gate-prompts", id);
+    const prompt = readFileSync(sidecar);
+    rmSync(sidecar);
+    gate.runtime.close();
+
+    gate = await f.open();
+    expect(await gate.adapter.status(legacy.id)).toMatchObject({ reason: "approval-required" });
+    const marker = join(f.approvals, `${id}.withheld`);
+    rmSync(marker);
+    mkdirSync(marker, { mode: 0o700 });
+    const markerContents = join(marker, "unexpected-file");
+    writeFileSync(markerContents, "damaged marker");
+    writeFileSync(sidecar, prompt, { mode: 0o600 });
+    gate.runtime.close();
+
+    gate = await f.open();
+    expect(await gate.adapter.pollApprovals()).toContain(
+      `${id}.request.json: the approval request could not be published`,
+    );
+    expect(await gate.adapter.status(legacy.id)).toEqual({
+      id: legacy.id,
+      outcome: "stop",
+      reason: "approval-required",
+    });
+    expect(queuedAnswer(f.approvals, id)).toBe(answer);
+    expect(readFileSync(markerContents, "utf8")).toBe("damaged marker");
+    expect(f.carry).not.toHaveBeenCalled();
+    await f.answer(current.requestId);
+    expect(await gate.adapter.status(current.id)).toMatchObject({ outcome: "go" });
+    expect(f.carry).toHaveBeenCalledOnce();
+
+    rmSync(marker, { recursive: true });
+    expect(await gate.adapter.status(legacy.id)).toMatchObject({ outcome: "go" });
+    expect(f.carry).toHaveBeenCalledTimes(2);
+  } finally {
+    gate.runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("keeps a payment prompt and signing scope paired when renewal crashes before saving", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-unsaved-renewal-"));
   const approvals = join(directory, "approvals");

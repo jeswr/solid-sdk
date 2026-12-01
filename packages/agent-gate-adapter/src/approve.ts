@@ -27,6 +27,11 @@ export async function loadPrincipalKey(keyPath: string): Promise<SigningKey> {
   return loadSigningKey(jwk, alg);
 }
 
+function requireAvailable(directory: string, id: string) {
+  if (requestWithheld(directory, id))
+    throw new Error("This approval request is unavailable or has been withheld.");
+}
+
 /**
  * Sign an answer to one verified request. The answer's id names the hash of that exact signed
  * request, so the gate submits it only while that issuance is the one it presents.
@@ -52,6 +57,7 @@ export async function answerRequest(
     validUntil: new Date(now.getTime() + answerLifetimeMs).toISOString(),
     ...(request.payment ? { payment: request.payment } : {}),
   });
+  requireAvailable(directory, request.id);
   writeAnswer(directory, request.id, jws);
 }
 
@@ -96,9 +102,7 @@ export async function approvalCli(args: string[]) {
       return;
     }
     if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);
-    const unavailable = () =>
-      new Error("This approval request is unavailable or has been withheld.");
-    if (requestWithheld(directory, id)) throw unavailable();
+    requireAvailable(directory, id);
     const verified = await approvalRequest(directory, id, gateKey);
     if (!verified) throw new Error("No such approval request");
     // With --request-hash the answer is signed only for the exact request that was listed.
@@ -107,7 +111,7 @@ export async function approvalCli(args: string[]) {
       throw new Error("The request changed since it was listed; list it again");
     if (!values.key) throw new Error("Missing --key");
     const key = await loadPrincipalKey(values.key);
-    if (requestWithheld(directory, id)) throw unavailable();
+    requireAvailable(directory, id);
     await answerRequest(directory, verified, key, command);
     console.log("Signed answer queued.");
   }

@@ -250,3 +250,32 @@ Both regressions failed on `afb49743b` before the source changes. Afterward,
 all 14 tests in `approval-resume.test.ts` and all 23 tests across the three
 adapter test files passed. The direct adapter build, typecheck and changed-file
 Biome check at error level passed. The changes remain in the working tree.
+
+## Review fixes (round 6)
+
+- **Withholding during approval signing.** On the merged branch the key-loading
+  regression already passed. The signing regression failed because the CLI
+  queued an answer and printed success after the adapter withheld the request.
+  The CLI still checks after loading the principal key, and the shared answer
+  writer checks again after signing, immediately before queueing.
+- **A damaged withholding marker on restart.** The merged branch already
+  started successfully and reported a publication failure. The
+  regression showed that it also consumed the queued answer for the affected
+  hold while its marker remained. Publication failures now keep that hold
+  inactive, and status reports `approval-required`. The test verifies that
+  the answer is preserved, another hold can release, and the original hold
+  releases once its marker is cleared.
+
+### Validation
+
+The direct adapter build and typecheck, changed-file Biome check and agent
+layer guard passed. All 18 tests in `approval-resume.test.ts` passed. The full
+adapter suite passed 88 of 90 tests. The sandbox returned `EINVAL` when the
+pinned-key test tried to change ownership to an unmapped UID, and Node's
+`spawnSync` returned `EPERM` with empty output in the CLI binary check. Direct
+invocations of the built binary passed the help, missing-directory and
+missing-flag checks. The existing CLI tests were left as written.
+
+The workspace-wide gate was started before the lane brief was recovered and
+stopped when its direct-build instructions were found. The edits remain in the
+working tree.

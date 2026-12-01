@@ -648,11 +648,11 @@ export class Adapter {
                 `${name}: replaced an entry that did not match the gate's signed request`,
               );
           }
-          if (!prompts) {
-            setRequestWithheld(approvals, digest, false);
-            this.withheld.delete(digest);
-          }
+          if (!prompts) setRequestWithheld(approvals, digest, false);
+          this.withheld.delete(digest);
         } catch {
+          // Keep any previously signed request inactive until publication fully succeeds.
+          this.withheld.add(digest);
           notices.push(`${name}: the approval request could not be published`);
         }
       }

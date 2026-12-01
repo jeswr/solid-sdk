@@ -149,7 +149,10 @@ saved action. An unsigned legacy request also needs a single committed hold of t
 digest and gets a new gate signature. A malformed or unmatched legacy request stays
 withheld, with its file and any queued answer preserved. The action remains parked
 and `status` reports `stop` with reason `approval-required`. The shared withholding
-marker makes `list` omit the request and `approve` and `deny` refuse to sign it.
+marker makes `list` omit the request. Both `approve` and `deny` check the marker before
+signing and again before queuing the answer. If the adapter cannot clear the marker,
+it reports a publication failure and keeps that hold parked with its answer for a
+later poll. The adapter continues to process other holds.
 
 Each request carries the prompt the gate bound to that action's digest, never text from
 another event, and names the hold it presents. The adapter keeps its own signed copy of
