@@ -4,10 +4,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6
 
 import {
   type AccessPointer,
@@ -135,9 +139,11 @@ import type { Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
+  type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
   checkRefs,
   claimRequest,
+  contentScopesOf,
   defaultName,
   type GateContext,
   type GateMemory,
@@ -309,6 +315,10 @@ export class InboundGate {
   private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
 
   constructor(private readonly deps: InboundDeps) {}
+
+  statementFitness(quality: StatementQualityNode, at: string) {
+    return fitnessOf(quality, this.deps.gate.reliance, at);
+  }
 
   private organizations(): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
@@ -1402,7 +1412,7 @@ export class InboundGate {
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
-    requiredRole?: "party",
+    subjectOfOrRequiredRole?: ((claim: Claim) => Iri | undefined) | "party",
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1412,6 +1422,9 @@ export class InboundGate {
     resolution?: Resolution;
     rule?: { id: string; text: string };
   }> {
+    const subjectOf =
+      typeof subjectOfOrRequiredRole === "function" ? subjectOfOrRequiredRole : undefined;
+    const requiredRole = subjectOfOrRequiredRole === "party" ? subjectOfOrRequiredRole : undefined;
     const at = this.deps.now();
     if (item.format === "origin-hosted") {
       const node = await this.deps.gate.originHosted?.verify(
@@ -1549,7 +1562,7 @@ export class InboundGate {
       ((s.derivation as JsonObject).assurance === "recomputed" || opaqueDerivation(s as JsonObject))
     )
       return { verdict: "pass", reason: "source-accepted", claim: s };
-    const about = sourceSubject ?? subject;
+    const about = sourceSubject ?? (subjectOf ? subjectOf(s) : subject);
     const input = {
       evaluator: this.deps.identity.actor,
       source: issuer,
@@ -1921,6 +1934,8 @@ export class InboundGate {
       jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
+      /** The task a content statement admitted without a task id may later be relayed in. */
+      contentTask?: string;
     },
     phase: "source" | "terms" | "fitness",
     cache: Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>,
@@ -2418,7 +2433,7 @@ export class InboundGate {
       ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
       : certified
         ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
-        : fitnessOf(quality, this.deps.gate.reliance, at);
+        : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
@@ -2604,6 +2619,9 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
+      ...(typeof c.contentDigest === "string" && {
+        contentAdmission: { scopes: this.contentScopes(c, subject, need) },
+      }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
       id: c.id ?? digestOf(c),
@@ -2631,6 +2649,28 @@ export class InboundGate {
       `${this.deps.gate.taskId ?? need.taskId ?? need.task}|${fact.id}`
     ];
     return true;
+  }
+
+  /**
+   * The scopes a content statement may be relayed under: one per real admission, never a
+   * wildcard. A re-admission of the same statement bytes adds its own scope and keeps the
+   * earlier ones; an admission with no task (a host admission without a task id) adds none.
+   */
+  private contentScopes(
+    c: Claim,
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string; contentTask?: string },
+  ): ContentAdmissionScope[] {
+    const prior = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const scopes = prior?.digest === digestOf(c) ? [...contentScopesOf(prior)] : [];
+    const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
+    if (!task) return scopes;
+    const scope: ContentAdmissionScope = {
+      task,
+      ...(need.purpose ? { purpose: need.purpose } : {}),
+      ...(!c.subject && subject ? { sourceSubject: subject } : {}),
+    };
+    return scopes.some((s) => digestOf(s) === digestOf(scope)) ? scopes : [...scopes, scope];
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
@@ -2694,6 +2734,7 @@ export class InboundGate {
       readonly taskId?: Iri;
       readonly operation?: Iri;
       readonly policyMetadata?: boolean;
+      readonly contentTask?: Iri;
       readonly reference?: {
         pointer: AccessPointer;
         conversation: string;

@@ -298,3 +298,21 @@ lock, and safety does not depend on it: the adapter never submits an answer for 
 withheld request. The success message now states that condition ("The adapter
 submits it only while it presents this request.") instead of implying the answer
 will be used. Claude adjudicated the remaining note as accepted.
+
+## Merge with main (round 2)
+
+- Payment approval preflight checks the exact terms, order and task budget without
+  writing. Submission checkpoints the verification when any of those checks fails.
+- Submission still records and checkpoints refusals for principal Stop and missing
+  stronger attestation. Main's outbound content binding, forum fixes and daemon trust
+  registers merged alongside the PR's ledger recovery and renewed approval handling.
+
+Both direct builds passed. The reference run passed 338 tests across 13 files,
+including a temporary check of the preflight and submission boundary. All 44 changed
+test paths match their respective merge parents byte-for-byte. Biome exited successfully
+on `agent.ts` with 20 warnings and one informational diagnostic.
+
+The full adapter suite passed 88 of 90 tests. The pinned-key test hit `EINVAL` changing
+ownership to unmapped UID 4242. The CLI binary test hit `EPERM` in `spawnSync` with empty
+output. Direct execution passed the help, missing-directory and missing-flag checks.
+The resolution and this report are in the worktree. The index was left untouched.

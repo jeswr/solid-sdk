@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 
@@ -17,8 +18,18 @@ export {
   type InboundGatePort,
   type OutboundMapping,
   openGate,
+  type RegisterFetch,
 } from "./gate.js";
-export { initGate, pinPeer } from "./gate-setup.js";
+export {
+  addTrustRegister,
+  addTrustRoot,
+  blockParty,
+  initGate,
+  pinPeer,
+  removeTrustRegister,
+  removeTrustRoot,
+  unblockParty,
+} from "./gate-setup.js";
 export { type ModelCallCounters, type TaskContext, TaskRecorder } from "./instrumentation.js";
 export { installLaunchd, launchdPlist } from "./launchd.js";
 export { createLocalState, createProcessLease } from "./local.js";

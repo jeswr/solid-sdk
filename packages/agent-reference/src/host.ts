@@ -79,6 +79,7 @@ export {
   type AgentIdentity,
   AgentRuntime,
   type AgentRuntimeOptions,
+  type ApprovalPreflightResult,
   type Disposition,
   type MandateReloadResult,
   type OutboundMessage,
