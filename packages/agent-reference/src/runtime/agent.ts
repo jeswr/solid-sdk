@@ -30,6 +30,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -9449,6 +9450,7 @@ export class AgentRuntime {
         } catch {
           return fail("lookup-failed");
         }
+        if (!allowed()) return false;
         if (!answer.ok) return fail(answer.reason);
         const checked = await verifyStatement(answer.jws, {
           trust: this.trust,
@@ -9459,6 +9461,7 @@ export class AgentRuntime {
           at: this.now(),
           verifier: this.identity.actor,
         });
+        if (!allowed()) return false;
         this.record(checked.verification);
         const status = checked.payload;
         if (
@@ -9479,7 +9482,6 @@ export class AgentRuntime {
             status.for !== actionDigest(plan.intent))
         )
           return fail("evidence-invalid");
-        if (!allowed()) return false;
         this.record({
           type: "single-use-answer",
           effect: plan.key,

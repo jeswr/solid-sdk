@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, AuthorisationDecision } from "../src/core/types.js";
@@ -159,6 +160,11 @@ it.each([
     description: "valid term approvals with a malformed platform identity",
     approvals: true,
     invalidPlatform: "https://",
+  },
+  {
+    description: "valid term approvals with an invalid percent escape in the platform identity",
+    approvals: true,
+    invalidPlatform: "https://platform.example/%GG",
   },
 ])("checks $description before accepting a term or disclosing data", async (test) => {
   const f = await fixture();

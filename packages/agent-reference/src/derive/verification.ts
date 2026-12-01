@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
 import { instantAtOrBefore } from "../core/schema.js";
@@ -28,7 +29,11 @@ import {
   SPARQ_ZK_RESULT,
   trustMember,
 } from "./adapters/sparq-zk-result.js";
-import { resultRequestPolicy } from "./result-trust.js";
+import {
+  type admittedResultPolicy,
+  issuedResultIssuerKeys,
+  resultRequestPolicy,
+} from "./result-trust.js";
 import { type DerivationRule, isBooleanRule, queryFor, ruleInputs } from "./rules.js";
 import type { FixedJointSession, JointOutcome, ProofBinds } from "./verifiers.js";
 
@@ -303,18 +308,22 @@ export function proofPolicy(
 function issuedProofIssuers(
   gate: GateContext,
   method: string,
-  policy: JsonObject,
-  presentation: JsonObject | undefined,
+  issuedPolicy: unknown,
+  presentation: unknown,
   sources: readonly string[],
 ): readonly string[] {
   const pins = gate.proofIssuerKeys ?? [];
+  const policy = (
+    issuedPolicy && typeof issuedPolicy === "object" && !Array.isArray(issuedPolicy)
+      ? issuedPolicy
+      : {}
+  ) as JsonObject;
   if (method === SPARQ_ZK_RESULT.method) {
     // Result-proof slots are public inputs authenticated by the verifier. For this precheck
     // they only select which of the receiver's issued authorities to consult.
     const issued = resultPolicy.safeParse(policy).data;
-    const slots = presentation?.issuer_slots;
-    if (!issued || !Array.isArray(slots)) return [];
-    const usedKeys = new Set(issued.trustedIssuers.filter((key) => slots.includes(key)));
+    if (!issued) return [];
+    const usedKeys = issuedResultIssuerKeys(issued.trustedIssuers, presentation);
     if (issued.trustMembers)
       return issued.trustMembers.filter((m) => usedKeys.has(m.publicKey)).map((m) => m.issuer);
     return pins
@@ -355,6 +364,10 @@ export async function verifyOpaqueDerivation(input: {
   evaluator?: string;
   receiver?: string;
   acceptsSource: (issuer: string, kind: string) => boolean;
+  checkResultMetadata?: (
+    policy: unknown,
+    presentation: unknown,
+  ) => ReturnType<typeof admittedResultPolicy>;
   verifyAttestations?: VerifyAttestations;
   event: (step: DerivationStep) => void;
 }): Promise<
@@ -647,6 +660,22 @@ export async function verifyOpaqueDerivation(input: {
       }
     }
     if (issuerBlocked(knownIssuers)) return fail("source-not-authoritative");
+    if (
+      method === SPARQ_ZK_RESULT.method &&
+      verifier.kind === "real" &&
+      input.checkResultMetadata
+    ) {
+      const metadata = input.checkResultMetadata(request.policy, presentation);
+      if (!metadata.ok) {
+        event({
+          clause: "DER-key-binding",
+          ok: false,
+          reason: metadata.reason,
+          text: metadata.detail,
+        });
+        return fail(metadata.reason);
+      }
+    }
 
     // Hold the native verifier's nonce claim in flight until the authority and output checks
     // pass. The verifier may call add() before reporting the keys or after a block arrives.

@@ -1,16 +1,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
-import { SPARQ_ZK_RESULT } from "../src/derive/adapters/sparq-zk-result.js";
-import { queryFor, ruleSchema } from "../src/derive/rules.js";
 import {
-  type DerivationStep,
-  proofPolicy,
-  verifyOpaqueDerivation,
-} from "../src/derive/verification.js";
+  resultVerificationMethod,
+  SPARQ_ZK_RESULT,
+} from "../src/derive/adapters/sparq-zk-result.js";
+import { queryFor, ruleSchema } from "../src/derive/rules.js";
+import { proofPolicy } from "../src/derive/verification.js";
 import { type ProofBinds, type ProofSystem, verifierRegistry } from "../src/derive/verifiers.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
@@ -351,25 +351,45 @@ it.each([
 it.each([
   { slot: "key-a", blockBeforeIssue: true, accepted: true },
   { slot: "key-a", blockBeforeIssue: false, accepted: true },
+  { slot: "key-a", blockBeforeIssue: false, accepted: false, omit: "proof.status" },
   { slot: "key-b", blockBeforeIssue: false, accepted: false },
-])("uses $slot from the issued result-proof policy (block before issuance: $blockBeforeIssue)", async ({
+])("checks $slot through inbound admission (block before issuance: $blockBeforeIssue, omitted metadata: $omit)", async ({
   slot,
   blockBeforeIssue,
   accepted,
+  omit,
 }) => {
-  const unusedIssuer = "urn:proof:issuer-b";
-  const block = { party: unusedIssuer, tasks: [], block: true };
+  const alternateIssuer = "urn:proof:issuer-b";
+  const block = { party: alternateIssuer, tasks: [], block: true };
   const ownList: OwnListEntry[] = blockBeforeIssue ? [block] : [];
+  const holderKey = await testKey("sst-ans.275d/result-holder");
+  const issuerKey = await testKey("sst-ans.275d/result-issuer");
+  const metadataKinds = ["proof.issuer-key", "proof.status"];
   const trust = await TrustStore.load({
     version: 1,
     owner,
-    keys: [],
-    sourceAuthority: [issuer, unusedIssuer].map((source) => ({
+    keys: [
+      {
+        kid: holderKey.kid,
+        alg: holderKey.alg,
+        publicJwk: holderKey.publicJwk,
+        role: "issuer",
+        subject: holder,
+      },
+      {
+        kid: issuerKey.kid,
+        alg: issuerKey.alg,
+        publicJwk: issuerKey.publicJwk,
+        role: "issuer",
+        subject: issuer,
+      },
+    ],
+    sourceAuthority: [issuer, alternateIssuer].map((source) => ({
       id: `${source}:authority`,
       version: "1",
       source,
-      claimTypes: [kind],
-      subjects: [subject],
+      claimTypes: [kind, ...metadataKinds],
+      subjects: [subject, source],
     })),
   });
   const resolver = new TrustResolver({ principal: "Sam", trust, ownList, name: String });
@@ -378,7 +398,7 @@ it.each([
     template: "membership",
     params: { input: kind, values: [true] },
     output: "test.eligibility",
-    inputsFrom: [issuer, unusedIssuer],
+    inputsFrom: [issuer, alternateIssuer],
     assurances: ["attested"],
   });
   const binds: ProofBinds[] = ["rule", "issuers", "fresh"];
@@ -392,6 +412,10 @@ it.each([
     };
   });
   const method = SPARQ_ZK_RESULT.method;
+  const resultSnapshots = [issuer, alternateIssuer].map((issuer) => ({
+    issuer,
+    snapshot: { status_list: `${issuer}:status`, version: 1, bits: [0] },
+  }));
   const gate = {
     ...verifierRegistry([
       {
@@ -411,14 +435,9 @@ it.each([
     ],
     proofIssuerKeys: [
       { issuer, key: { publicKey: "key-a" }, claimTypes: [kind] },
-      { issuer: unusedIssuer, key: { publicKey: "key-b" }, claimTypes: [kind] },
+      { issuer: alternateIssuer, key: { publicKey: "key-b" }, claimTypes: [kind] },
     ],
-    proofStatusPolicy: {
-      resultSnapshots: [issuer, unusedIssuer].map((issuer) => ({
-        issuer,
-        snapshot: { status_list: `${issuer}:status`, version: 1, bits: [0] },
-      })),
-    },
+    proofStatusPolicy: { resultSnapshots },
   };
   const acceptsSource = (source: string, claimType: string) =>
     resolver.resolveSource({ evaluator: owner, source, claimType, subject, at }).outcome ===
@@ -439,13 +458,71 @@ it.each([
     policy,
     consumed: false,
   };
-  const events: DerivationStep[] = [];
+  const events: TraceEventInput[] = [];
+  const memory = new GateMemory();
+  const saveDerivationState = vi.fn();
+  const inbound = new InboundGate({
+    identity: { actor: owner, party: owner },
+    trust,
+    limits: DEFAULT_LIMITS,
+    now: () => at,
+    record: () => {},
+    memory,
+    gate: {
+      ...gate,
+      derivedRequests: { [nonce]: request },
+      saveDerivationState,
+      reliance: {
+        id: "urn:reliance:result",
+        rules: [...metadataKinds, rule.output].map((claimType) => ({
+          id: `urn:reliance:${claimType}`,
+          claimType,
+          methods: ["derived", "recorded-by-authority"],
+          maxAgeDays: 1,
+          text: "Result proof test policy.",
+        })),
+      },
+      sink: { agent: owner, emit: (event) => events.push(event) },
+    },
+    agreementTerms: () => undefined,
+  });
+  const opts = { task: "urn:proof:task", purpose };
+  const snapshot = { status_list: `${issuer}:status`, version: 1, bits: [0] };
+  for (const [claimType, value] of [
+    [
+      "proof.issuer-key",
+      {
+        method,
+        publicKey: "key-a",
+        verificationMethod: resultVerificationMethod(issuer),
+        statusLists: [snapshot.status_list],
+      },
+    ],
+    ["proof.status", { method, ...snapshot }],
+  ] as const) {
+    if (claimType === omit) continue;
+    const jws = await signClaim(issuerKey, {
+      id: `urn:metadata:${claimType}`,
+      subject: issuer,
+      issuer,
+      claimType,
+      value,
+      method: "recorded-by-authority",
+      asOf: at,
+    });
+    expect(await inbound.admitStatements([{ jws }], { ...opts, policyMetadata: true })).toEqual({
+      admitted: 1,
+      refused: 0,
+    });
+  }
   const statement: JsonObject = {
+    id: "urn:proof:result",
     subject,
     issuer: holder,
     claimType: rule.output,
     value: true,
     method: "derived",
+    asOf: at,
     derivation: {
       rule: rule.id,
       ruleDigest,
@@ -457,24 +534,30 @@ it.each([
       proof: { method, nonce, presentation: { issuer_slots: [slot] } },
     },
   };
-  const saveDerivationState = vi.fn();
-  await expect(
-    verifyOpaqueDerivation({
-      statement,
-      gate: { ...gate, derivedRequests: { [nonce]: request }, saveDerivationState },
-      purpose,
-      at,
-      evaluator: owner,
-      acceptsSource,
-      event: (entry) => events.push(entry),
-    }),
-  ).resolves.toMatchObject(
-    accepted ? { ok: true } : { ok: false, reason: "source-not-authoritative" },
-  );
+  const jws = await signClaim(holderKey, statement);
+  expect(
+    await inbound.admitStatements([{ jws, format: "derivation+jws" }], { ...opts, subject }),
+  ).toEqual(accepted ? { admitted: 1, refused: 0 } : { admitted: 0, refused: 1 });
+  expect(memory.facts.has(String(statement.id))).toBe(accepted);
   expect(verify).toHaveBeenCalledTimes(accepted ? 1 : 0);
   expect(saveDerivationState).toHaveBeenCalledTimes(accepted ? 1 : 0);
   expect(request.consumed).toBe(accepted);
-  expect(events.some(({ resolution }) => resolution?.outcome === "blocked")).toBe(!accepted);
+  if (slot === "key-b") {
+    expect(events).toContainEqual(blockedSource(alternateIssuer, "DER-18"));
+  } else {
+    expect(events).not.toContainEqual(blockedSource(alternateIssuer));
+    if (accepted) expect(verify.mock.calls[0]?.[0].policy).toEqual(policy);
+    else
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          check: "source",
+          verdict: "fail",
+          reason: "source-not-accepted",
+          rule: expect.objectContaining({ id: "DER-key-binding" }),
+          caption: expect.stringContaining("status snapshot"),
+        }),
+      );
+  }
 });
 
 it("checks an issuer named in the signed input references before verification", async () => {

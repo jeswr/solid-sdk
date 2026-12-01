@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -11,7 +12,7 @@ import { expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { LocalSingleUseRegister } from "../src/mechanisms/single-use.js";
-import { signStatement } from "../src/mechanisms/statements.js";
+import * as statements from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
@@ -61,7 +62,7 @@ async function fixture(store: StateStore = new MemoryStateStore()) {
   };
   const service = new LocalSingleUseRegister(options);
   async function request(actor = 1, operation = "redeem", until?: string) {
-    return signStatement(required(keys[actor]), "awp-single-use-request+jws", {
+    return statements.signStatement(required(keys[actor]), "awp-single-use-request+jws", {
       type: "SingleUseRequest",
       id: `urn:request:${++requestId}`,
       actor: `urn:actor:${actor}`,
@@ -223,6 +224,8 @@ it("stops before querying or redeeming when the runtime has no block policy", as
 
 it.each([
   "signing",
+  "positive reply",
+  "negative reply",
   "first flush",
   "second flush",
 ] as const)("stops the first escrow effect when its register is blocked during %s", async (pendingStep) => {
@@ -287,11 +290,20 @@ it.each([
     return sign(key, typ, payload);
   });
   const request = LocalSingleUseRegister.prototype.request;
+  const pendingReply = pendingStep === "positive reply" || pendingStep === "negative reply";
+  const verification = vi.spyOn(statements, "verifyStatement");
+  let statusJws: string | undefined;
   const requests = vi
     .spyOn(LocalSingleUseRegister.prototype, "request")
     .mockImplementation(async function (this: LocalSingleUseRegister, token) {
+      const { operation } = decodeCompactPayload(token);
       const answer = await request.call(this, token);
-      if (answer.ok && decodeCompactPayload(token).operation === rule.operation) redeemed = true;
+      if (answer.ok && operation === rule.operation) redeemed = true;
+      if (pendingReply && operation === "status") {
+        if (answer.ok) statusJws = answer.jws;
+        await pause();
+        if (pendingStep === "negative reply") return { ok: false, reason: "status-withdrawn" };
+      }
       return answer;
     });
   try {
@@ -322,11 +334,18 @@ it.each([
       }),
     );
     const operations = requests.mock.calls.map(([token]) => decodeCompactPayload(token).operation);
-    expect(operations).toEqual(pendingStep === "signing" ? ["status"] : ["status", rule.operation]);
+    expect(operations).toEqual(
+      pendingStep === "signing" || pendingReply ? ["status"] : ["status", rule.operation],
+    );
+    if (pendingStep === "positive reply") {
+      expect(statusJws).toBeDefined();
+      expect(verification.mock.calls.some(([token]) => token === statusJws)).toBe(false);
+    }
     expect(execute).not.toHaveBeenCalled();
     if (pendingStep === "first flush") expect(flushesAfterRedemption).toBe(1);
   } finally {
     resume.resolve();
+    verification.mockRestore();
     requests.mockRestore();
     signing.mockRestore();
     runtime.mockRestore();
@@ -392,13 +411,17 @@ it("checks all escrow conditions, both acceptances, exact effect parameters and 
 it("an issuer can withdraw a reserved item through the register gate without erasing a redemption", async () => {
   const f = await fixture();
   await f.service.request(await f.request(1, "reserve", "2026-11-13T09:01:00.000Z"));
-  const withdrawal = await signStatement(f.options.key, "awp-single-use-withdrawal+jws", {
-    type: "SingleUseWithdrawal",
-    id: "urn:withdrawal",
-    issuer: "urn:register",
-    item: "urn:item",
-    at: "2026-11-13T09:00:00.000Z",
-  });
+  const withdrawal = await statements.signStatement(
+    f.options.key,
+    "awp-single-use-withdrawal+jws",
+    {
+      type: "SingleUseWithdrawal",
+      id: "urn:withdrawal",
+      issuer: "urn:register",
+      item: "urn:item",
+      at: "2026-11-13T09:00:00.000Z",
+    },
+  );
   expect(await f.service.withdraw(withdrawal)).toMatchObject({ ok: true });
   expect(await f.service.request(await f.request(1))).toMatchObject({ reason: "status-withdrawn" });
   const redeemed = await fixture();

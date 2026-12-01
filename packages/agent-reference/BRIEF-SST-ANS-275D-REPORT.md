@@ -1,4 +1,5 @@
 <!-- // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d) -->
+<!-- // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3) -->
 
 # sst-ans.275d own-list block coverage
 
@@ -66,3 +67,14 @@ The package compiled with `tsc` and the generated-file copy. Typecheck and Biome
 Verification ran from `packages/agent-reference` with `PATH=/opt/node24/bin:$PATH`. TypeScript compilation, the generated-file copy, typecheck, and Biome passed. Biome reported 28 existing warnings and two informational diagnostics. Both trace comparisons reported `311 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest. In a temporary copy, removing the post-verifier issuer check made the late-issuer regression fail at its own-list trace assertion.
 
 Vitest ran with `NODE_OPTIONS=--max-old-space-size=3072` and `--maxWorkers=1`. The related 26-file run passed 481 tests. The final focused eight-file run passed 105 tests. Both runs skipped 23 cases that require optional native proof packages and excluded `test/state-file-format.test.ts`.
+
+## Fix round 3
+
+- **Finding 1. Pre-existing and out of scope.** The verifier can consume the request nonce before the fitness check refuses the proof. Main already skips the nonce assertion for that case. [Proof test](test/proofs.test.ts#L228)
+- **Finding 2. Result-proof issuer metadata.** The own-list and metadata checks select the same issued issuer keys from the presentation's slots. The inbound gate admits an A-only proof with A's signed key and status statements even if B was listed after issuance. A proof that uses B is refused before verification, and the refusal names B's own-list entry. Missing status metadata for A still causes refusal. The verifier receives the original issued policy. [Inbound gate](src/gates/inbound.ts), [issuer metadata](src/derive/result-trust.ts), [inbound regression](test/trust-source-block-opaque.test.ts)
+- **Finding 3. Authority identities.** The shared authority IRI check rejects invalid percent escapes. An offline registration pin with `urn:register:%GG` reports that registration provenance is unavailable. The term acceptance and disclosure gates refuse approvals configured with `https://platform.example/%GG`. [Resolver](src/trust/resolver.ts), [approval gate](src/gates/outbound.ts), [offline pin tests](test/trust-source-block.test.ts), [approval tests](test/meaning-negotiated.test.ts)
+- **Finding 4. Escrow register replies.** The runtime rechecks the own list as soon as a register reply arrives and again after verifying a signed reply. Both reply regressions block the register while the request is pending, then require a refusal that names the own-list entry. The positive reply never reaches signature verification and the negative `status-withdrawn` reply cannot determine the refusal. [Runtime](src/runtime/agent.ts), [escrow tests](test/single-use.test.ts)
+
+Verification ran from `packages/agent-reference` with `PATH=/opt/node24/bin:$PATH`. TypeScript compilation, the generated-file copy, typecheck, and Biome passed. Biome reported 28 existing warnings and two informational diagnostics. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest. Removing only the check immediately after the register reply in a temporary Vitest transform made both new escrow regressions fail.
+
+Vitest ran with `NODE_OPTIONS=--max-old-space-size=3072` and `--maxWorkers=1`. The 11-file run passed 212 tests and skipped 23 cases that require optional native proof packages. `test/state-file-format.test.ts` was excluded. An additional broader run was stopped before it reported results.

@@ -14,6 +14,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 
 import {
   type AccessPointer,
@@ -2190,36 +2191,6 @@ export class InboundGate {
       }
     }
     if (phase === "source" && r.verdict === "pass" && c?.derivation && opaque) {
-      const proof = (c.derivation as JsonObject).proof as JsonObject | undefined;
-      if (
-        proof?.method === "sparq-zk-result/5" &&
-        this.deps.gate.proofSystems?.get("sparq-zk-result/5")?.kind === "real"
-      ) {
-        const request = this.deps.gate.derivedRequests?.[String(proof.nonce)];
-        const checked = admittedResultPolicy(
-          this.deps.memory,
-          request?.policy,
-          this.deps.gate.proofIssuerKeys ?? [],
-          {
-            agent: this.deps.identity.actor,
-            purpose: need.purpose,
-            at: this.deps.now(),
-            reliance: this.deps.gate.reliance,
-          },
-        );
-        if (!checked.ok) {
-          this.verdictEvent("source", "fail", checked.detail, {
-            reason: checked.reason,
-            rule: {
-              id: "DER-key-binding",
-              text: "Admit each identity-signed result key statement and status snapshot before using its native policy.",
-            },
-          });
-          cache.set(item.value, { ...r, verdict: "fail", reason: checked.reason });
-          this.failedClaim(c, checked.reason, need.taskId ?? need.task);
-          return false;
-        }
-      }
       const acceptsSource = this.derivationSourceCheck();
       const result = await verifyOpaqueDerivation({
         statement: c as JsonObject,
@@ -2231,6 +2202,19 @@ export class InboundGate {
         evaluator: this.deps.identity.actor,
         receiver: this.deps.identity.party ?? this.deps.identity.actor,
         acceptsSource: (issuer, kind) => acceptsSource(issuer, kind, c?.subject ?? subject),
+        checkResultMetadata: (policy, presentation) =>
+          admittedResultPolicy(
+            this.deps.memory,
+            policy,
+            presentation,
+            this.deps.gate.proofIssuerKeys ?? [],
+            {
+              agent: this.deps.identity.actor,
+              purpose: need.purpose,
+              at: this.deps.now(),
+              reliance: this.deps.gate.reliance,
+            },
+          ),
         verifyAttestations: this.checkInputAttestations.bind(this),
         event: (event) =>
           this.verdictEvent("source", event.ok ? "pass" : "fail", event.text, {

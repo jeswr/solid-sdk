@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 /** Research-grade, unaudited; sparq commitment-signed credentials (not standard VCs);
  * test-only issuer keys. Authenticate public inputs from admitted statements. */
 import { z } from "zod";
@@ -49,11 +50,26 @@ export function resultRequestPolicy(
   };
 }
 
+/** Slots select issued keys for prechecks. The native verifier authenticates the slots. */
+export function issuedResultIssuerKeys(
+  trustedIssuers: readonly string[],
+  presentation: unknown,
+): ReadonlySet<string> {
+  const slots =
+    presentation && typeof presentation === "object"
+      ? (presentation as { readonly issuer_slots?: unknown }).issuer_slots
+      : undefined;
+  if (!Array.isArray(slots)) return new Set();
+  const presented = new Set(slots);
+  return new Set(trustedIssuers.filter((key) => presented.has(key)));
+}
+
 /** Only previously admitted source statements authenticate these inputs. A key or
  * snapshot asserted inside a presentation never becomes receiver policy. */
 export function admittedResultPolicy(
   memory: GateMemory,
   candidate: unknown,
+  presentation: unknown,
   keys: readonly { issuer: string; key: unknown }[],
   use: { agent: string; purpose?: string; at: string; reliance?: RelianceProfile },
 ) {
@@ -65,6 +81,7 @@ export function admittedResultPolicy(
       detail: "Receiver policy is not an authenticated result-proof policy.",
     };
   const policy = parsed.data;
+  const usedKeys = issuedResultIssuerKeys(policy.trustedIssuers, presentation);
   const facts = [...memory.facts.values()].filter(
     (fact) =>
       fact.statement &&
@@ -82,10 +99,10 @@ export function admittedResultPolicy(
         at: use.at,
       }).verdict === "pass",
   );
-  const bindings = policy.trustedIssuers.map((publicKey) => {
+  const bindings = [...usedKeys].flatMap((publicKey) => {
     const pinned = keys.find((k) => resultPublicKey.safeParse(k.key).data?.publicKey === publicKey);
-    if (!pinned) return undefined;
-    return facts.flatMap((f) => {
+    if (!pinned) return [];
+    const binding = facts.flatMap((f) => {
       const value = keyStatement.safeParse(f.statement?.value);
       return f.claimType === "proof.issuer-key" &&
         f.source === pinned.issuer &&
@@ -97,14 +114,17 @@ export function admittedResultPolicy(
         ? [{ issuer: pinned.issuer, value: value.data }]
         : [];
     })[0];
+    return binding ? [binding] : [];
   });
   if (
-    bindings.some((b) => !b) ||
+    !usedKeys.size ||
+    bindings.length !== usedKeys.size ||
     policy.trustMembers?.some(
       (member) =>
+        usedKeys.has(member.publicKey) &&
         !bindings.some(
           (binding) =>
-            binding?.issuer === member.issuer &&
+            binding.issuer === member.issuer &&
             binding.value.publicKey === member.publicKey &&
             binding.value.verificationMethod === member.verificationMethod,
         ),
@@ -115,16 +135,27 @@ export function admittedResultPolicy(
       reason: "source-not-accepted",
       detail: "A trusted result issuer key has no admitted identity-signed key statement.",
     };
+  const missingStatus = {
+    ok: false as const,
+    reason: "source-not-accepted",
+    detail: "A result status snapshot has no admitted statement from its bound issuer.",
+  };
+  const hasUnusedKeys = policy.trustedIssuers.some((key) => !usedKeys.has(key));
+  const covered = new Set<string>();
   for (const snapshot of policy.snapshots) {
-    const bound = bindings.filter((b) => b?.value.statusLists.includes(snapshot.status_list));
+    const bound = bindings.filter((b) => b.value.statusLists.includes(snapshot.status_list));
+    const [binding] = bound;
+    // Snapshots outside the selected issuers' bindings remain in the issued native policy.
+    if (!binding && hasUnusedKeys) continue;
     if (
+      !binding ||
       bound.length !== 1 ||
       !facts.some((f) => {
         const value = snapshotStatement.safeParse(f.statement?.value);
         return (
           f.claimType === "proof.status" &&
-          f.source === bound[0]?.issuer &&
-          f.subject === bound[0]?.issuer &&
+          f.source === binding.issuer &&
+          f.subject === binding.issuer &&
           f.method === "recorded-by-authority" &&
           value.success &&
           f.digest === digestOf(f.statement) &&
@@ -138,11 +169,9 @@ export function admittedResultPolicy(
         );
       })
     )
-      return {
-        ok: false as const,
-        reason: "source-not-accepted",
-        detail: "A result status snapshot has no admitted statement from its bound issuer.",
-      };
+      return missingStatus;
+    covered.add(binding.value.publicKey);
   }
+  if (covered.size !== bindings.length) return missingStatus;
   return { ok: true as const, policy };
 }

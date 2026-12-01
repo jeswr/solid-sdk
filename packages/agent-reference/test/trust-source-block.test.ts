@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage } from "../src/core/types.js";
@@ -362,6 +363,7 @@ it.each([
   { provenance: { root: options.root.id, register: "unknown" }, blocked: register.id },
   { provenance: { root: "https://", register: register.id }, blocked: options.root.id },
   { provenance: { root: options.root.id, register: "urn:register##bad" }, blocked: register.id },
+  { provenance: { root: options.root.id, register: "urn:register:%GG" }, blocked: register.id },
 ])("refuses an offline role pin with missing or malformed provenance %j", ({
   provenance,
   blocked,
