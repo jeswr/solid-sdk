@@ -279,6 +279,12 @@ export interface LedgerBounds {
 
 export const DEFAULT_LEDGER_BOUNDS: LedgerBounds = { segmentMaxEntries: 5_000, maxSegments: 40 };
 
+/** Index of the last line feed, or -1. Indexed reads keep to the browser platform's Buffer shapes. */
+function lastNewline(bytes: Uint8Array): number {
+  for (let i = bytes.length - 1; i >= 0; i--) if (bytes[i] === 0x0a) return i;
+  return -1;
+}
+
 export interface FileLedgerOptions extends Partial<LedgerBounds> {
   /** Format for segments created by this writer. Existing segments keep their format. */
   readonly segmentFormat?: "nquads" | "jsonl";
@@ -428,7 +434,7 @@ function readSegment(path: string, allowIncompleteTail = false) {
   const prefix =
     cached && bytes.subarray(0, cached.bytes.length).equals(cached.bytes) ? cached : undefined;
   const suffix = bytes.subarray(prefix?.bytes.length ?? 0);
-  const unterminated = allowIncompleteTail && suffix.length > 0 && suffix.at(-1) !== 0x0a;
+  const unterminated = allowIncompleteTail && suffix.length > 0 && suffix[suffix.length - 1] !== 0x0a;
   // A torn append can end inside a UTF-8 code point. The streaming decode still
   // rejects invalid bytes and leaves only an unfinished terminal code point buffered.
   const text = unterminated
@@ -606,7 +612,7 @@ export class FileLedger implements EvidenceLedger {
             kept.map(({ entry }) => entry),
           );
         else {
-          const completeLines = bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1);
+          const completeLines = bytes.subarray(0, lastNewline(bytes) + 1);
           writeFileDurable(tmp, decodeLocalStoreUtf8(completeLines).slice(0, tail.end), "wx");
         }
         renameSync(tmp, path);
