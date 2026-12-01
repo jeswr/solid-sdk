@@ -13,6 +13,7 @@ import { LocalSingleUseRegister } from "../src/mechanisms/single-use.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 
@@ -178,6 +179,39 @@ it("stops before querying or redeeming at a blocked escrow register", async () =
     expect(requests).not.toHaveBeenCalled();
   } finally {
     requests.mockRestore();
+  }
+});
+
+it("stops before querying or redeeming when the runtime has no block policy", async () => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+  scenario.branches = [];
+  scenario.expect = [];
+  const actor = required(scenario.parties.find(({ id }) => id === "owner-agent")?.actor);
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const missingPolicy = vi
+    .spyOn(AgentRuntime, "create")
+    .mockImplementation((options) =>
+      create(
+        options.identity.actor === actor && options.gates?.singleUse
+          ? { ...options, gates: { ...options.gates, resolver: undefined } }
+          : options,
+      ),
+    );
+  const requests = vi.spyOn(LocalSingleUseRegister.prototype, "request");
+  try {
+    const [result] = await runScenario(profile, scenario, { compare: false });
+    expect(result?.trace?.events).toContainEqual(
+      expect.objectContaining({
+        check: "evidence",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+      }),
+    );
+    expect(result?.actual).toMatchObject({ outcome: "stop", reason: "source-not-authoritative" });
+    expect(requests).not.toHaveBeenCalled();
+  } finally {
+    requests.mockRestore();
+    missingPolicy.mockRestore();
   }
 });
 

@@ -24,6 +24,7 @@ import {
   resultPublicKey,
   resultSupportsSubject,
   SPARQ_ZK_RESULT,
+  trustMember,
 } from "./adapters/sparq-zk-result.js";
 import { resultRequestPolicy } from "./result-trust.js";
 import { type DerivationRule, isBooleanRule, queryFor, ruleInputs } from "./rules.js";
@@ -545,6 +546,54 @@ export async function verifyOpaqueDerivation(input: {
       );
       return fail("derivation-not-verified");
     }
+    const sources = rule.inputsFrom.map((source) => gate.sourceAliases?.[source] ?? source);
+    const dataset =
+      realQuery && request.policy.inputCommitment
+        ? gate.queryProofPolicies?.find(
+            (d) =>
+              d.rule === rule.id &&
+              d.subject === request.subject &&
+              d.policy.inputCommitment === request.policy.inputCommitment,
+          )
+        : undefined;
+    const issuerBlocked = (issuers: Iterable<string>) => {
+      for (const party of issuers) {
+        const resolution = gate.resolver?.resolveBlock({
+          party,
+          at: input.at ?? String(d.at),
+          question: `May the receiver rely on ${gate.name?.(party) ?? party} as a proof input issuer?`,
+        });
+        if (!resolution) continue;
+        event({
+          clause: "DER-18",
+          ok: false,
+          reason: "source-not-authoritative",
+          text: "The receiver cannot rely on the blocked proof input issuer.",
+          resolution,
+        });
+        return true;
+      }
+      return false;
+    };
+    // The native verifier can persist nonce consumption before reporting its issuer keys.
+    const knownIssuers = new Set([
+      ...sources,
+      ...(dataset?.coverage.map(({ issuer }) => issuer) ?? []),
+    ]);
+    if (Array.isArray(d.inputs)) {
+      for (const ref of d.inputs) {
+        if (ref && typeof ref === "object" && !Array.isArray(ref) && typeof ref.issuer === "string")
+          knownIssuers.add(ref.issuer);
+      }
+    }
+    if (Array.isArray(request.policy.trustMembers)) {
+      for (const value of request.policy.trustMembers) {
+        const member = trustMember.safeParse(value).data;
+        if (member) knownIssuers.add(member.issuer);
+      }
+    }
+    if (issuerBlocked(knownIssuers)) return fail("source-not-authoritative");
+
     let checked: Awaited<ReturnType<typeof verifier.verify>>;
     try {
       checked = await verifier.verify({
@@ -625,15 +674,12 @@ export async function verifyOpaqueDerivation(input: {
       );
     }
     const keys = checked.issuerKeys;
-    const dataset =
-      realQuery && request.policy.inputCommitment
-        ? gate.queryProofPolicies?.find(
-            (d) =>
-              d.rule === rule.id &&
-              d.subject === request.subject &&
-              d.policy.inputCommitment === request.policy.inputCommitment,
-          )
-        : undefined;
+    const pinnedIssuers = keys.map((key) => {
+      const keyDigest = digestOf(key);
+      return gate.proofIssuerKeys?.find((pinned) => digestOf(pinned.key) === keyDigest);
+    });
+    if (issuerBlocked(pinnedIssuers.flatMap((pinned) => (pinned ? [pinned.issuer] : []))))
+      return fail("source-not-authoritative");
     if (
       booleanQuery &&
       !step(
@@ -644,7 +690,6 @@ export async function verifyOpaqueDerivation(input: {
       )
     )
       return fail("derivation-not-verified");
-    const sources = rule.inputsFrom.map((s) => gate.sourceAliases?.[s] ?? s);
     const kinds = ruleInputs(rule);
     const conditions = "conditions" in rule.params ? rule.params.conditions : undefined;
     const positiveKinds = kinds.filter(
@@ -686,19 +731,17 @@ export async function verifyOpaqueDerivation(input: {
         keys.every((key) =>
           dataset.coverage.some((source) => digestOf(key) === digestOf(source.key)),
         )
-      : keys.length > 0 &&
-        keys.every((key) => {
-          const pinned = gate.proofIssuerKeys?.find((k) => digestOf(k.key) === digestOf(key));
-          return (
+      : pinnedIssuers.length > 0 &&
+        pinnedIssuers.every(
+          (pinned) =>
             pinned &&
             kinds.every(
               (kind) =>
                 pinned.claimTypes.includes(kind) &&
                 input.acceptsSource(pinned.issuer, kind) &&
                 sources.includes(pinned.issuer),
-            )
-          );
-        });
+            ),
+        );
     if (
       !step(
         "DER-18",

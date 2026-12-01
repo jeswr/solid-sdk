@@ -484,23 +484,26 @@ export class OutboundGate {
     return verdicts;
   }
 
-  private refuseBlockedDeliberation(
+  private refuseUntrustedDeliberation(
     verdicts: CheckVerdict[],
     subject: string,
     platform: Iri,
     at: string,
   ): boolean {
-    const blocked = this.deps.gate.resolver?.resolveBlock({
+    const resolver = this.deps.gate.resolver;
+    const blocked = resolver?.resolveBlock({
       party: platform,
       at,
       question: `May the agent rely on ${this.name(platform)} for term approval?`,
     });
-    if (!blocked) return false;
-    const caption = "The agent cannot rely on the blocked deliberation platform for term approval.";
+    if (resolver && !blocked) return false;
+    const caption = blocked
+      ? "The agent cannot rely on the blocked deliberation platform for term approval."
+      : "The agent cannot rely on the platform's approval because the own-list policy is unavailable.";
     const reason = "source-not-authoritative";
     this.verdict(verdicts, subject, "disclosure", "fail", caption, {
       reason,
-      ...resolutionTrace(blocked, this.deps.gate),
+      ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
     });
     this.decide("stop", caption, reason);
     return true;
@@ -1627,7 +1630,7 @@ export class OutboundGate {
         );
       if (
         approved &&
-        this.refuseBlockedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
+        this.refuseUntrustedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
       )
         return {
           outcome: "stop",
@@ -2613,17 +2616,19 @@ export class OutboundGate {
     });
   }
 
+  private recipientRole(party: string | undefined, role: string): Resolution | undefined {
+    if (!party) return undefined;
+    return this.deps.gate.resolver?.resolveRecipient({
+      party,
+      task: role,
+      taskLabel: idWords(role, this.name),
+      registeredRole: true,
+      at: this.deps.now(),
+    });
+  }
+
   private recipientAllows(party: string | undefined, role: string): boolean {
-    return (
-      !!party &&
-      this.deps.gate.resolver?.resolveRecipient({
-        party,
-        task: role,
-        taskLabel: idWords(role, this.name),
-        registeredRole: true,
-        at: this.deps.now(),
-      }).outcome === "accepted"
-    );
+    return this.recipientRole(party, role)?.outcome === "accepted";
   }
 
   private missingRecipientRole(terms: ItemTerms | undefined, recipient: Iri | undefined): boolean {
@@ -2837,6 +2842,7 @@ export class OutboundGate {
     const ruledItems = p.evidence.map((id) => {
       const fact = this.disclosedFact(intent, String(id));
       const terms: ItemTerms | undefined = fact?.terms;
+      let recipientBlock: Resolution | undefined;
       const t = evaluateItemTerms(terms, {
         name: this.deps.gate.name,
         agent: this.deps.identity.actor,
@@ -2848,23 +2854,30 @@ export class OutboundGate {
           ? { retentionDays: p.retentionDays }
           : {}),
         at: this.deps.now(),
-        recipientAllowed: (label) => this.recipientAllows(scope.recipient, label),
+        recipientAllowed: (role) => {
+          const resolution = this.recipientRole(scope.recipient, role);
+          if (resolution?.outcome === "blocked") recipientBlock = resolution;
+          return resolution?.outcome === "accepted";
+        },
       });
-      return { id: String(id), fact, terms, t };
+      return { id: String(id), fact, terms, t, recipientBlock };
     });
     const allRulesPermit = ruledItems.every(({ t }) => t.verdict === "pass");
     const accessPlan = access && allRulesPermit ? this.planAccess(intent, mandate) : undefined;
     if (access) this.checkedAccess.delete(subject);
 
-    for (const { id, fact, terms, t: rules } of ruledItems) {
+    for (const { id, fact, terms, t: rules, recipientBlock: blockedRole } of ruledItems) {
       const own = release ? this.principalUse(fact, scope, release.approved) : undefined;
       const t: PrincipalUseVerdict =
         own ?? (allRulesPermit ? this.modelTerms(rules, intent, id) : rules);
       let verdict = t.verdict;
       let text = t.text;
       let reason = t.reason;
+      let recipientBlock = blockedRole;
       if (verdict === "pass" && terms?.recipientMustBe && scope.recipient) {
-        if (!this.recipientAllows(scope.recipient, terms.recipientMustBe.task)) {
+        const resolution = this.recipientRole(scope.recipient, terms.recipientMustBe.task);
+        if (resolution?.outcome !== "accepted") {
+          if (resolution?.outcome === "blocked") recipientBlock = resolution;
           verdict = "fail";
           reason = "not-authorised";
           text = `Its terms allow sharing only with ${terms.recipientMustBe.label}; ${this.name(scope.recipient)} is not shown to be one.`;
@@ -2895,6 +2908,12 @@ export class OutboundGate {
         }
         blocked ??= reason ?? "indeterminate-policy";
       }
+      const { resolution, linkedInputs: trustInputs } = recipientBlock
+        ? resolutionTrace(recipientBlock, this.deps.gate)
+        : {};
+      if (resolution)
+        text = "The principal blocked the authority for the recipient's registration.";
+      const { linkedInputs: termsInputs } = termsLinks(this.deps.gate.sink?.linked, terms);
       this.verdict(
         verdicts,
         subject,
@@ -2903,7 +2922,10 @@ export class OutboundGate {
         `${fact?.label ?? "An item"}: ${lower(text)}`,
         {
           ...(reason ? { reason } : {}),
-          ...termsLinks(this.deps.gate.sink?.linked, terms),
+          ...(resolution ? { resolution } : {}),
+          ...(termsInputs || trustInputs
+            ? { linkedInputs: [...(termsInputs ?? []), ...(trustInputs ?? [])] }
+            : {}),
           rule: {
             id: terms?.policy?.id ?? "default-terms",
             text: terms
@@ -3179,7 +3201,7 @@ export class OutboundGate {
         );
       if (
         approved &&
-        this.refuseBlockedDeliberation(
+        this.refuseUntrustedDeliberation(
           verdicts,
           digest,
           this.deps.gate.negotiatedMeaning.platform,

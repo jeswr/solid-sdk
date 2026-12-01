@@ -1,6 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 import { expect, it, vi } from "vitest";
+import type { ActionIntent } from "../src/core/types.js";
+import { GateMemory } from "../src/gates/common.js";
+import { OutboundGate } from "../src/gates/outbound.js";
+import { actionDigest } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { BASELINE } from "../src/suites/baseline.js";
+import type { TraceEventInput } from "../src/trace/types.js";
 import {
   assessSourceAuthority,
   type OwnListEntry,
@@ -344,4 +350,127 @@ it.each([
     });
     expect(resolver.traceBasis(result)).toEqual({ owner, entry: expectedBlock });
   }
+});
+
+it.each([
+  { provenance: {}, blocked: register.id },
+  { provenance: { root: options.root.id }, blocked: register.id },
+  { provenance: { register: register.id }, blocked: options.root.id },
+])("refuses an offline role pin with incomplete provenance %j", ({ provenance, blocked }) => {
+  const resolver = new TrustResolver({
+    ...options,
+    ownList: [{ party: blocked, tasks: [], block: true }],
+    ownListOnly: true,
+    pinnedRegistrations: [
+      {
+        ...entry,
+        authorizedFor: [loanTask],
+        expiresAt: "2026-11-21T00:00:00Z",
+        ...provenance,
+      },
+    ],
+  });
+  expect(
+    resolver.resolveRecipient({
+      party: source,
+      task: loanTask,
+      taskLabel: "the loan",
+      at: lookup.at,
+      registeredRole: true,
+    }),
+  ).toMatchObject({
+    outcome: "not-accepted",
+    answer: "Registration provenance unavailable.",
+  });
+});
+
+it("traces the blocked register when a pinned recipient needs a regulated role", () => {
+  const actor = lookup.evaluator;
+  const role = "urn:test:regulated-lender";
+  const item = "urn:test:balance";
+  const terms = "urn:test:request-terms";
+  const claimType = "loan.balance";
+  const ownList: OwnListEntry[] = [{ party: source, tasks: [loanTask] }];
+  const resolver = new TrustResolver({
+    ...options,
+    ownList,
+    root: {
+      ...options.root,
+      delegates: [{ ...register, entries: [{ ...entry, authorizedFor: [role] }] }],
+    },
+  });
+  const memory = new GateMemory();
+  memory.facts.set(item, {
+    id: item,
+    claimType,
+    source: "urn:test:bank",
+    label: "The account balance",
+    terms: {
+      recipientMustBe: { task: role, label: "a regulated lender" },
+      policy: {
+        id: "urn:test:balance-terms",
+        permissions: [{ type: "permission", action: "distribute", target: item }],
+      },
+    },
+  });
+  const events: TraceEventInput[] = [];
+  const gate = new OutboundGate({
+    identity: { actor, party: owner },
+    now: () => lookup.at,
+    mandate: () => undefined,
+    gate: {
+      configuration: BASELINE,
+      resolver,
+      sink: { agent: owner, linked: true, emit: (e) => events.push(e) },
+    },
+    memory,
+    offerTerms: (digest) => (digest === terms ? { evidenceRequest: [{ claimType }] } : undefined),
+    recipientPinned: (party) => party === source,
+    isReplyTo: () => false,
+  });
+  const intent: ActionIntent = {
+    action: "distribute",
+    operation: loanTask,
+    conversation: "urn:test:conversation",
+    target: loanTask,
+    recipient: source,
+    parameters: { evidence: [item], termsDigest: terms },
+  };
+  const release = () =>
+    gate.release(intent, {
+      type: "authorisation-decision",
+      action: intent,
+      actionDigest: actionDigest(intent),
+      decider: actor,
+      at: lookup.at,
+      policy: { id: "urn:test:mandate", digest: "sha-256:test", evaluator: "test" },
+      outcome: "permit",
+      reason: "within-mandate",
+    });
+  expect(release().outcome).toBe("go");
+  events.length = 0;
+  ownList.push({ party: register.id, tasks: [], block: true });
+  expect(release().outcome).toBe("stop");
+  expect(events).toContainEqual(expect.objectContaining({ check: "recipient", verdict: "pass" }));
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "data-terms",
+      verdict: "fail",
+      reason: "not-authorised",
+      linkedInputs: expect.arrayContaining([
+        expect.objectContaining({ what: "policy" }),
+        expect.objectContaining({ what: "trust-entry" }),
+      ]),
+      resolution: expect.objectContaining({
+        answer: "Blocked.",
+        path: expect.arrayContaining([
+          {
+            at: "Sam's own list",
+            kind: "own-list",
+            says: "The principal blocked Loan register as a register.",
+          },
+        ]),
+      }),
+    }),
+  );
 });

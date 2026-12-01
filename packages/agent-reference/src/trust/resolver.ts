@@ -168,7 +168,7 @@ export interface TrustResolverOptions {
   readonly root?: TrustRoot;
   readonly name: (iri: string | undefined) => string;
   readonly ownListOnly?: boolean;
-  /** Previously accepted register entries available offline, with a fixed expiry. */
+  /** Previously accepted register entries with a fixed expiry. Both authorities are required at use. */
   readonly pinnedRegistrations?: readonly PinnedRegistration[];
   /** Time at which the offline agent takes its registration snapshot. */
   readonly pinRegistrationsAt?: string;
@@ -660,6 +660,20 @@ export class TrustResolver {
             },
             this.traceEntries?.get(block),
           );
+        }
+        if (!registration.root || !registration.register) {
+          path.push({
+            at: this.ownListName,
+            kind: "own-list",
+            says: "The pin must identify both authorities before the principal's list can clear the route.",
+          });
+          return {
+            question,
+            path,
+            answer: "Registration provenance unavailable.",
+            outcome: "not-accepted",
+            checkedAt: input.at,
+          };
         }
       }
       path.push({

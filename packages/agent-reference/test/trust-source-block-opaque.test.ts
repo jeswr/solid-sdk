@@ -26,6 +26,7 @@ async function proofCheck(
   assurance: "attested" | "proved" = "attested",
   actor = false,
   withProof = true,
+  issuerNamedBy: "rule" | "statement" | "verifier" = "rule",
 ) {
   const holderKey = await testKey("sst-ans.275b/opaque-holder");
   const trust = await TrustStore.load({
@@ -69,18 +70,18 @@ async function proofCheck(
     template: "membership",
     params: { input: kind, values: [true] },
     output: "test.eligibility",
-    inputsFrom: [issuer],
+    inputsFrom: [issuerNamedBy === "rule" ? "input-issuer" : "urn:proof:other-issuer"],
     assurances: [assurance],
   });
   const ruleDigest = digestOf(rule);
   const key = { test: "input issuer key" };
   const binds: ProofBinds[] =
     assurance === "proved" ? ["rule", "issuers", "subject"] : ["rule", "issuers"];
-  const verify = vi.fn<ProofSystem["verify"]>().mockResolvedValue({
-    ok: true,
-    released: true,
-    binds,
-    issuerKeys: [key],
+  const saveDerivationState = vi.fn();
+  const verify = vi.fn<ProofSystem["verify"]>(async ({ nonce, seenNonces }) => {
+    if (!seenNonces || seenNonces.has(nonce)) return { ok: false, reason: "nonce unavailable" };
+    seenNonces.add(nonce);
+    return { ok: true, released: true, binds, issuerKeys: [key] };
   });
   const system: ProofSystem = {
     method: "test-proof",
@@ -116,6 +117,7 @@ async function proofCheck(
       name: String,
       resolver,
       rules: [rule],
+      sourceAliases: { "input-issuer": issuer },
       attestedDerivers: [{ deriver: holder, rule: rule.id, purposes: [purpose] }],
       acceptedProofs:
         assurance === "proved"
@@ -123,10 +125,19 @@ async function proofCheck(
           : [],
       proofIssuerKeys: [{ issuer, key, claimTypes: [kind] }],
       derivedRequests: { [nonce]: request },
+      saveDerivationState,
       sink: { agent: owner, emit: (e) => events.push(e) },
     },
     agreementTerms: () => undefined,
   });
+  const input = {
+    id: "urn:proof:input",
+    digest: digestOf(true),
+    issuer,
+    claimType: kind,
+    method: "recorded-by-authority",
+    asOf: at,
+  };
   const item = {
     role: "credential" as const,
     format: "derivation+jws",
@@ -145,21 +156,12 @@ async function proofCheck(
         assurance,
         at,
         outputDigest: digestOf(true),
+        ...(!withProof || issuerNamedBy === "statement" ? { inputs: [input] } : {}),
         ...(withProof
           ? { proofBinds: binds, proof: { method: system.method, presentation: {}, nonce } }
           : {
               params: rule.params,
               basis: ["recorded-by-authority"],
-              inputs: [
-                {
-                  id: "urn:proof:input",
-                  digest: digestOf(true),
-                  issuer,
-                  claimType: kind,
-                  method: "recorded-by-authority",
-                  asOf: at,
-                },
-              ],
             }),
       },
     }),
@@ -171,7 +173,7 @@ async function proofCheck(
     "source",
     new Map(),
   );
-  return { accepted, events, request, verify };
+  return { accepted, events, request, verify, saveDerivationState };
 }
 
 function blockedSource(party: string) {
@@ -192,6 +194,7 @@ it("admits the proof source phase using the rule-and-purpose attester allowance"
   const result = await proofCheck();
   expect(result.accepted).toBe(true);
   expect(result.request.consumed).toBe(true);
+  expect(result.saveDerivationState).toHaveBeenCalled();
 });
 
 it("refuses a blocked rule-and-purpose attester before relying on the proof", async () => {
@@ -205,12 +208,28 @@ it("refuses a blocked rule-and-purpose attester before relying on the proof", as
 it.each([
   "attested",
   "proved",
-] as const)("records a %s input issuer's block path on the source event", async (assurance) => {
+] as const)("refuses a known blocked %s input issuer before verifier nonce consumption", async (assurance) => {
   const result = await proofCheck(issuer, assurance);
+  expect(result.accepted).toBe(false);
+  expect(result.request.consumed).toBe(false);
+  expect(result.saveDerivationState).not.toHaveBeenCalled();
+  expect(result.verify).not.toHaveBeenCalled();
+  expect(result.events).toContainEqual(blockedSource(issuer));
+});
+
+it("records a blocked issuer discovered only in the verifier result", async () => {
+  const result = await proofCheck(issuer, "proved", false, true, "verifier");
   expect(result.accepted).toBe(false);
   expect(result.verify).toHaveBeenCalledOnce();
   expect(result.events).toContainEqual(blockedSource(issuer));
+});
+
+it("checks an issuer named in the signed input references before verification", async () => {
+  const result = await proofCheck(issuer, "proved", false, true, "statement");
+  expect(result.accepted).toBe(false);
   expect(result.request.consumed).toBe(false);
+  expect(result.verify).not.toHaveBeenCalled();
+  expect(result.events).toContainEqual(blockedSource(issuer));
 });
 
 it("vetoes an authenticated actor attester when its pinned party is blocked", async () => {

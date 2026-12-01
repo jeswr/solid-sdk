@@ -9362,6 +9362,8 @@ export class AgentRuntime {
     };
     const key = this.keysByAlg.get("EdDSA");
     if (!key || !this.identity.party || !policy) return fail("not-authorised");
+    const resolver = gates?.resolver;
+    if (!resolver) return fail("source-not-authoritative");
     for (const rule of rules) {
       if (plan.intent.parameters.item !== rule.item) return fail("evidence-invalid");
       if (rule.parametersDigest && digestOf(plan.intent.parameters) !== rule.parametersDigest)
@@ -9369,7 +9371,7 @@ export class AgentRuntime {
       const service = policy.registers[rule.register];
       if (!service || service.identity !== rule.register) return fail("lookup-failed");
       const registerBlock = () =>
-        gates?.resolver?.resolveBlock({
+        resolver.resolveBlock({
           party: rule.register,
           at: this.now(),
           question: `May the agent rely on ${rule.register} to manage this single-use item?`,

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 1)
 import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
@@ -124,6 +125,8 @@ it("requires an unexpired cached registration for an offline regulated-role rest
         authorizedFor: [task],
         status: "authorized",
         expiresAt,
+        root: "urn:root",
+        register: "urn:register",
       },
     ],
   });

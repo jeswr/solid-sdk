@@ -143,6 +143,7 @@ it.each([
   { description: "missing term approvals", approvals: false, blocked: false },
   { description: "term approvals at a blocked platform", approvals: true, blocked: true },
   { description: "term approvals at an accepted platform", approvals: true, blocked: false },
+  { description: "valid term approvals without a block policy", approvals: true, noPolicy: true },
 ])("checks $description before accepting a term or disclosing data", async (test) => {
   const f = await fixture();
   await f.service.record(f.signed, f.accepted, test.approvals ? f.approvals : []);
@@ -167,12 +168,16 @@ it.each([
     gate: {
       configuration: BASELINE,
       name: String,
-      resolver: new TrustResolver({
-        principal: "Sam",
-        name: String,
-        trust: f.trust,
-        ownList: test.blocked ? [{ party: platform, tasks: [], block: true }] : [],
-      }),
+      ...(!test.noPolicy
+        ? {
+            resolver: new TrustResolver({
+              principal: "Sam",
+              name: String,
+              trust: f.trust,
+              ownList: test.blocked ? [{ party: platform, tasks: [], block: true }] : [],
+            }),
+          }
+        : {}),
       sink: { agent: owner, emit: (event) => events.push(event) },
       negotiatedMeaning: {
         operation,
@@ -238,6 +243,16 @@ it.each([
             path: [{ at: "Sam's own list", kind: "own-list", says: `${platform} is blocked.` }],
             answer: "Blocked.",
           },
+        }),
+      );
+    } else if (test.noPolicy) {
+      expect(result.outcome).toBe("stop");
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          check: "disclosure",
+          verdict: "fail",
+          reason: "source-not-authoritative",
+          caption: expect.stringContaining("own-list policy is unavailable"),
         }),
       );
     } else if (test.approvals) {

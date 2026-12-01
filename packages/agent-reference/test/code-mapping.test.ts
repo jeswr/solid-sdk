@@ -2,11 +2,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 
-async function run(attack = "none", lowered = false) {
+async function run(attack = "none", lowered = false, assurance?: "attested" | "recomputed") {
   const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "care-abroad");
   scenario.assurance = null;
   scenario.blocked = [];
@@ -15,6 +16,7 @@ async function run(attack = "none", lowered = false) {
   scenario.result = undefined;
   scenario.script = scenario.script.filter((s) => s.type !== "assert");
   if (!profile.codeMappings) throw new Error("mapping profile missing");
+  if (assurance) profile.codeMappings.assurance = assurance;
   const medicine = required(scenario.statements[0]),
     table = required(scenario.mappingTables[0]);
   if (attack === "approximate") medicine.value.code = "A2";
@@ -115,29 +117,42 @@ it("runs the no-mapping branch without needing attestation", async () => {
 });
 
 it("withholds a valid mapping when its publisher is blocked and records the own-list rule", async () => {
-  const result = await run("blocked-registry");
-  expect(result.actual).toMatchObject({ outcome: "refuse", reason: "source-not-authoritative" });
-  const events = required(result.trace).events;
-  expect(events).toContainEqual(
-    expect.objectContaining({
-      check: "source",
-      verdict: "fail",
-      reason: "source-not-authoritative",
-      refs: expect.arrayContaining([
-        expect.objectContaining({ id: "urn:fictional:care-abroad:mapping-registry" }),
-      ]),
-      resolution: expect.objectContaining({
-        question: expect.stringContaining("The fictional clinical mapping registry"),
-        path: [
-          expect.objectContaining({
-            kind: "own-list",
-            says: expect.stringContaining("is blocked"),
-          }),
-        ],
+  const { scenario } = loadCase(join(import.meta.dirname, ".."), "care-abroad");
+  const table = required(scenario.mappingTables[0]).value.id;
+  const resolve = vi.spyOn(LocalDocumentResolver.prototype, "resolve");
+  try {
+    // Recomputed mode isolates the receiver's lookup from fixture attestation issuance.
+    await run("none", false, "recomputed");
+    expect(resolve).toHaveBeenCalledWith(table);
+    resolve.mockClear();
+
+    const result = await run("blocked-registry", false, "recomputed");
+    expect(resolve).not.toHaveBeenCalled();
+    expect(result.actual).toMatchObject({ outcome: "refuse", reason: "source-not-authoritative" });
+    const events = required(result.trace).events;
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        check: "source",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        refs: expect.arrayContaining([
+          expect.objectContaining({ id: "urn:fictional:care-abroad:mapping-registry" }),
+        ]),
+        resolution: expect.objectContaining({
+          question: expect.stringContaining("The fictional clinical mapping registry"),
+          path: [
+            expect.objectContaining({
+              kind: "own-list",
+              says: expect.stringContaining("is blocked"),
+            }),
+          ],
+        }),
       }),
-    }),
-  );
-  expect(events.some((event) => event.fact?.claimType === "medicine.code")).toBe(false);
+    );
+    expect(events.some((event) => event.fact?.claimType === "medicine.code")).toBe(false);
+  } finally {
+    resolve.mockRestore();
+  }
 });
 
 function required<T>(value: T | undefined | null): T {

@@ -5,9 +5,14 @@ import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { id, iso } from "../core/schema.js";
-import type { JsonObject, ReasonCode, VerificationResult } from "../core/types.js";
+import type {
+  JsonObject,
+  ReasonCode,
+  SourceAuthorityAssessment,
+  VerificationResult,
+} from "../core/types.js";
 import { copyData } from "../model/copy.js";
-import type { SourceAssessor } from "../trust/resolver.js";
+import type { SourceLookup } from "../trust/resolver.js";
 import { currentStatus } from "./current-status.js";
 import type { DocumentResolver } from "./organizations.js";
 import { verifyStatement } from "./statements.js";
@@ -41,12 +46,14 @@ export const mappingPolicySchema = z.strictObject({
   ),
 });
 export type MappingPolicy = z.infer<typeof mappingPolicySchema>;
+export type PublisherBlockCheck = (input: SourceLookup) => SourceAuthorityAssessment | undefined;
+
 export async function mapCodeClaim(
   original: JsonObject,
   options: {
     policy: MappingPolicy;
     trust: TrustStore;
-    assessSource?: SourceAssessor;
+    publisherBlock?: PublisherBlockCheck;
     resolver: DocumentResolver;
     at: string;
     verifier: string;
@@ -56,7 +63,13 @@ export async function mapCodeClaim(
   },
 ): Promise<
   | { ok: true; statement: JsonObject }
-  | { ok: false; reason: ReasonCode; outcome: "ask-more" | "refuse"; code?: string }
+  | {
+      ok: false;
+      reason: ReasonCode;
+      outcome: "ask-more" | "refuse";
+      code?: string;
+      publisherBlocked?: true;
+    }
 > {
   const fail = (reason: ReasonCode, outcome: "ask-more" | "refuse" = "refuse") => ({
     ok: false as const,
@@ -68,6 +81,21 @@ export async function mapCodeClaim(
     (r) => r.fromList === original.codeList && options.policy.acceptedLists.includes(r.toList),
   );
   if (!route) return fail("unsupported-term", "ask-more");
+  const lookup = {
+    evaluator: options.verifier,
+    source: route.registry,
+    claimType: "code-mapping",
+    subject: route.fromList,
+    at: options.at,
+  };
+  const publisherBlock = () => {
+    const blocked = options.publisherBlock?.(lookup);
+    if (!blocked) return;
+    options.record(blocked);
+    return { ...fail("source-not-authoritative"), publisherBlocked: true as const };
+  };
+  const beforeLookup = publisherBlock();
+  if (beforeLookup) return beforeLookup;
   let jws: string | undefined;
   try {
     jws = await options.resolver.resolve(route.table);
@@ -100,14 +128,9 @@ export async function mapCodeClaim(
     Date.parse(table.validUntil) <= Date.parse(options.at)
   )
     return fail("expired");
-  const assessSource = options.assessSource ?? ((input) => options.trust.assessSource(input));
-  const authority = assessSource({
-    evaluator: options.verifier,
-    source: route.registry,
-    claimType: "code-mapping",
-    subject: route.fromList,
-    at: options.at,
-  });
+  const beforeUse = publisherBlock();
+  if (beforeUse) return beforeUse;
+  const authority = options.trust.assessSource(lookup);
   options.record(authority);
   if (authority.outcome !== "accepted") return fail("source-not-authoritative");
   const current = await currentStatus({

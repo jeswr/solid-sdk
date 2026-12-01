@@ -556,6 +556,7 @@ export interface GateContext {
   /** Set by the runtime: the pilot configuration of the exchange being checked now. */
   readonly carriage?: () => string | undefined;
   readonly name?: Namer;
+  /** Required to rely on a single-use register or a deliberation platform's approval. */
   readonly resolver?: TrustResolver;
   readonly principalLimits?: PrincipalLimits;
   /** Display label for an operation id ("a mortgage application"). */

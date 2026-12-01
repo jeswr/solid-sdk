@@ -29,7 +29,7 @@ import { readCarried } from "../settlement/carried.js";
 // AUTHORED-BY Codex GPT-6
 
 import { digestBytes as credentialDigest } from "../core/canonical.js";
-import { mapCodeClaim } from "../mechanisms/code-mapping.js";
+import { mapCodeClaim, type PublisherBlockCheck } from "../mechanisms/code-mapping.js";
 import { isClaimEvidence, verifySelectivePresentation } from "../mechanisms/selective.js";
 import { copyData } from "../model/copy.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -136,7 +136,7 @@ import { BASELINE } from "../suites/baseline.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
-import { assessSourceAuthority, type Resolution, type SourceAssessor } from "../trust/resolver.js";
+import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
   alternativeInstalled,
@@ -1966,17 +1966,17 @@ export class InboundGate {
     };
   }
 
-  private readonly assessMappingPublisher: SourceAssessor = (lookup) => {
+  private readonly mappingPublisherBlock: PublisherBlockCheck = (lookup) => {
     const { assessment, resolution } = assessSourceAuthority(
       lookup,
       this.deps.trust,
       this.deps.gate.resolver,
     );
-    if (resolution)
-      this.verdictEvent("source", "fail", "The receiver cannot rely on this mapping publisher.", {
-        reason: "source-not-authoritative",
-        ...resolutionTrace(resolution, this.deps.gate),
-      });
+    if (!resolution) return undefined;
+    this.verdictEvent("source", "fail", "The receiver cannot rely on this mapping publisher.", {
+      reason: "source-not-authoritative",
+      ...resolutionTrace(resolution, this.deps.gate),
+    });
     return assessment;
   };
 
@@ -2454,7 +2454,7 @@ export class InboundGate {
     ) {
       const interpretation = await interpretEmployment(c, {
         ...this.deps.gate.registryMeaning,
-        assessSource: this.assessMappingPublisher,
+        publisherBlock: this.mappingPublisherBlock,
         seenVersions: this.mappingVersions,
         trust: this.deps.trust,
         at,
@@ -2638,7 +2638,7 @@ export class InboundGate {
     ) {
       const result = await mapCodeClaim(c as JsonObject, {
         ...this.deps.gate.codeMappings,
-        assessSource: this.assessMappingPublisher,
+        publisherBlock: this.mappingPublisherBlock,
         attestedDerivers: this.deps.gate.attestedDerivers,
         purpose: need.purpose ?? "",
         trust: this.deps.trust,
