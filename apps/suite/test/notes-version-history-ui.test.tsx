@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, type MockInstance, vi } from "vitest";
 import {
@@ -110,6 +111,16 @@ async function selectFirst() {
     ),
   );
 }
+/**
+ * While the confirm dialog is open, Radix marks the history dialog aria-hidden, so
+ * `queryByRole("dialog", { name: "Version history" })` is null before the restore
+ * even runs (and a hidden dialog has no computed name, so `hidden: true` is no
+ * better). The restore's final state updates land outside act, so wait on the
+ * DOM until React has really unmounted the history dialog.
+ */
+async function restoreFinished() {
+  await waitFor(() => expect(document.querySelector(".notes-version-history")).toBeNull());
+}
 async function restoreFirst() {
   await selectFirst();
   fireEvent.click(button("Restore this version"));
@@ -148,12 +159,14 @@ it("confirms restore, flushes local edits first, preserves metadata and uses the
   fireEvent.change(screen.getByLabelText("Note title"), { target: { value: "Pending title" } });
   await openHistory();
   await selectFirst();
+  // The 800 ms autosave may or may not have fired by now; either way Cancel must not save.
+  const before = save.mock.calls.length;
   fireEvent.click(button("Restore this version"));
   fireEvent.click(button("Cancel"));
-  expect(save).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledTimes(before);
   fireEvent.click(button("Restore this version"));
   fireEvent.click(button("Restore"));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Version history" })).toBeNull());
+  await restoreFinished();
   const saved = await store.read(stored.url);
   expect(saved).toMatchObject({
     title: "Original",
@@ -173,6 +186,38 @@ it("confirms restore, flushes local edits first, preserves metadata and uses the
   expect(getPendingDrafts(webId).get(stored.url)).toBeUndefined();
   expect((screen.getByLabelText("Note title") as HTMLInputElement).value).toBe("Original");
   await waitFor(() => expect(document.activeElement).toBe(button("More note actions")));
+});
+
+it("shows the restored version in the editor after the pending edit already autosaved", async () => {
+  render(<NoteDialog note={stored} />);
+  fireEvent.change(screen.getByLabelText("Note title"), { target: { value: "Pending title" } });
+  await openHistory();
+  await selectFirst();
+  // Wait past the 800 ms draft debounce so the pending edit autosaves before the restore.
+  await waitFor(() => expect(getPendingDrafts(webId).get(stored.url)).toBeUndefined(), {
+    timeout: 3000,
+  });
+  expect(save).toHaveBeenCalledOnce();
+  fireEvent.click(button("Restore this version"));
+  fireEvent.click(button("Restore"));
+  await restoreFinished();
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(writes.map((headers) => headers.get("if-match"))).toEqual([
+    stored.etag,
+    (await save.mock.results[0]?.value)?.etag,
+  ]);
+  const saved = await store.read(stored.url);
+  expect(saved).toMatchObject({ title: "Original", body: "<p>Original body</p>" });
+  expect(saved?.revisions[0]).toMatchObject({
+    label: "Before restore",
+    title: "Pending title",
+    body: "<p>Current body</p>",
+  });
+  expect(getPendingDrafts(webId).get(stored.url)).toBeUndefined();
+  expect((screen.getByLabelText("Note title") as HTMLInputElement).value).toBe("Original");
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Note body" }).textContent).toBe("Original body"),
+  );
 });
 
 it("keeps a restore conflict in the normal draft flow, leaves the server intact, and loads the latest version", async () => {
@@ -279,7 +324,7 @@ it("previews legacy HTML through the editor sanitizer and keeps the title for un
   expect(screen.getByRole("heading", { name: "Untitled note" })).toBeTruthy();
   fireEvent.click(button("Restore this version"));
   fireEvent.click(button("Restore"));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Version history" })).toBeNull());
+  await restoreFinished();
   expect((await store.read(stored.url))?.title).toBe("");
 });
 
@@ -325,7 +370,7 @@ it("restores a revision whose title is over the 200 character limit, keeping the
   await selectFirst();
   fireEvent.click(button("Restore this version"));
   fireEvent.click(button("Restore"));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Version history" })).toBeNull());
+  await restoreFinished();
   expect(screen.queryByText("Couldn't restore this version")).toBeNull();
   const saved = await store.read(stored.url);
   expect(saved).toMatchObject({ title: "Current title", body: "<p>Original body</p>" });
