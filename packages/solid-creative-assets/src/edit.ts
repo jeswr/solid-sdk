@@ -25,7 +25,9 @@ import { FRAGMENTS, PREFIXES, RDF_TYPE } from "./vocab.js";
  * The fields an edit may change. `undefined` (or an absent key) leaves a field alone and
  * `null` removes it. A string `name` must not be blank; a `thumbnail` value sets the model's
  * own `#thumbnail` node to exactly this `contentUrl` and `encodingFormat` (an omitted
- * `encodingFormat` clears it; a given one must not be blank), and keeps its `width` and
+ * `encodingFormat` clears it; a given one must not be blank). Padding (whitespace and
+ * zero-width characters at either end) is trimmed from `name` and `encodingFormat`, and a
+ * value with nothing else left is invalid, and keeps its `width` and
  * `height` only when the normalised `contentUrl` is unchanged.
  */
 export interface AssetDocumentPatch {
@@ -65,6 +67,12 @@ const refuse = (reason: AssetEditRefusal): never => {
   throw new AssetEditRefusedError(reason);
 };
 
+const EDGE = /^[\s\u200b-\u200d\u2060\ufeff]+|[\s\u200b-\u200d\u2060\ufeff]+$/gu;
+/** Padding trimmed; `undefined` when nothing but whitespace, zero-width or format characters is left. */
+const tidy = (value: string): string | undefined => {
+  const t = value.replace(EDGE, "");
+  return /[^\s\p{Cf}]/u.test(t) ? t : undefined;
+};
 const own = (o: object, key: string): boolean => Object.prototype.propertyIsEnumerable.call(o, key);
 const PATCH_KEYS = ["name", "thumbnail"];
 const THUMB_PATCH_KEYS = ["contentUrl", "encodingFormat"];
@@ -85,10 +93,11 @@ function checkPatch(patch: unknown): AssetDocumentPatch {
   }
   const out: AssetDocumentPatch = {};
   if (own(p, "name") && p.name !== undefined) {
-    if (p.name !== null && (typeof p.name !== "string" || p.name.trim() === "")) {
+    const name = typeof p.name === "string" ? tidy(p.name) : p.name;
+    if (name === undefined || (name !== null && typeof name !== "string")) {
       throw new TypeError("name must be a non-blank string, or null to remove it");
     }
-    out.name = p.name as string | null;
+    out.name = name;
   }
   if (own(p, "thumbnail") && p.thumbnail !== undefined) {
     if (p.thumbnail === null) out.thumbnail = null;
@@ -100,10 +109,17 @@ function checkPatch(patch: unknown): AssetDocumentPatch {
       const contentUrl = own(t, "contentUrl") ? t.contentUrl : undefined;
       const format = own(t, "encodingFormat") ? t.encodingFormat : undefined;
       if (typeof contentUrl !== "string") throw new TypeError("thumbnail needs a contentUrl");
-      if (format !== undefined && (typeof format !== "string" || format.trim() === "")) {
+      const tidyFormat = typeof format === "string" ? tidy(format) : format;
+      if (format !== undefined && tidyFormat === undefined) {
         throw new TypeError("thumbnail encodingFormat must be a non-blank string");
       }
-      out.thumbnail = { contentUrl, ...(format === undefined ? {} : { encodingFormat: format }) };
+      if (tidyFormat !== undefined && typeof tidyFormat !== "string") {
+        throw new TypeError("thumbnail encodingFormat must be a non-blank string");
+      }
+      out.thumbnail = {
+        contentUrl,
+        ...(tidyFormat === undefined ? {} : { encodingFormat: tidyFormat }),
+      };
     }
   }
   return out;
@@ -267,8 +283,9 @@ async function edit(
         { contentUrl: before.asset.contentUrl, name: wanted.name },
         "name",
       );
-      name = (Entity.parse(iri, probe) as { name?: string } | undefined)?.name;
-      if (name === undefined || name.trim() === "") {
+      const written = (Entity.parse(iri, probe) as { name?: string } | undefined)?.name;
+      name = written === undefined ? undefined : tidy(written);
+      if (name === undefined) {
         throw new TypeError("name was not written because its value is invalid");
       }
     }
@@ -342,7 +359,8 @@ async function edit(
   assertDiff(original, after, iri, thumbIri, was, now);
   const reread = parseAssetDocument(doc, store);
   if (reread === undefined || !sameValue(reread, expected)) {
-    throw new TypeError("the edit did not read back: a patch value is invalid");
+    // The patch values were validated first, so a mismatch is the document's problem.
+    return refuse("invariant");
   }
   return serialise(store);
 }

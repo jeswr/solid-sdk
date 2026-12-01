@@ -91,7 +91,7 @@ describe("editAssetDocument name", () => {
     const set = (await editAssetDocument(DOC, await asTurtle(bare), TTL, {
       name: " Fox\u0000 ",
     })) as string;
-    expect((await parsed(set))?.asset.name).toBe(" Fox ");
+    expect((await parsed(set))?.asset.name).toBe("Fox");
     const changed = (await editAssetDocument(DOC, set, TTL, { name: "Wolf" })) as string;
     expect((await parsed(changed))?.asset.name).toBe("Wolf");
     const removed = (await editAssetDocument(DOC, changed, TTL, { name: null })) as string;
@@ -184,7 +184,7 @@ describe("editAssetDocument hostile input", () => {
   });
 
   it("applies exactly the builder's normalisation (no extra limits or bidi stripping)", async () => {
-    for (const name of [" \u0000\u202e ", "x".repeat(100_000), "\u200b\ud83e\udd8a", "a\u0085b"]) {
+    for (const name of ["x".repeat(100_000), "\u200b\ud83e\udd8a", "a\u0085b"]) {
       const built = await asTurtle({
         kind: "image",
         asset: { contentUrl: "https://pod.example/f.png", name },
@@ -192,7 +192,12 @@ describe("editAssetDocument hostile input", () => {
       const out = (await editAssetDocument(DOC, await asTurtle(fullImage), TTL, {
         name,
       })) as string;
-      expect((await parsed(out))?.asset.name).toBe((await parsed(built))?.asset.name);
+      expect((await parsed(out))?.asset.name).toBe(
+        (await parsed(built))?.asset.name?.replace(
+          /^[\s\u200b-\u200d\u2060\ufeff]+|[\s\u200b-\u200d\u2060\ufeff]+$/g,
+          "",
+        ),
+      );
     }
   });
 
@@ -425,6 +430,9 @@ describe("review findings", () => {
     for (const patch of [
       { name: "" },
       { name: "   " },
+      { name: "\u200b\u2060" },
+      { name: " \u0000\u202e " },
+      { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "\u200b" } },
       { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "" } },
       { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "  " } },
     ]) {
@@ -474,5 +482,18 @@ describe("review findings", () => {
         { name: "x" },
       ),
     ).rejects.toThrow();
+  });
+});
+
+describe("N1 padding", () => {
+  it("trims name and encodingFormat before writing", async () => {
+    const out = (await editAssetDocument(DOC, await asTurtle(fullImage), TTL, {
+      name: " \u200bA name\u2060 ",
+      thumbnail: { contentUrl: "https://pod.example/p.png", encodingFormat: " image/webp " },
+    })) as string;
+    const d = await parsed(out);
+    expect(d?.asset.name).toBe("A name");
+    expect(d?.thumbnail?.encodingFormat).toBe("image/webp");
+    expect(await editAssetDocument(DOC, out, TTL, { name: "  A name " })).toBeUndefined();
   });
 });

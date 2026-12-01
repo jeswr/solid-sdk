@@ -196,9 +196,11 @@ changes nothing, so a second identical patch returns `undefined`.
   with named graphs (TriG, N-Quads, JSON-LD `@graph`) rejects with the RDF parser's error,
   as `parseAssetDocumentTtl` does.
 - **Invalid patch values throw `TypeError`** and write nothing: non-object patch, unknown or
-  non-string fields, a blank `name`, a blank `encodingFormat`, an unusable `contentUrl`.
-  Values get the builder's normalisation (control characters stripped, `contentUrl` and
-  format normalised, no name length limit, no bidi stripping). Only own enumerable
+  non-string fields, a `name` or `encodingFormat` with nothing left after trimming (only
+  whitespace, zero-width or format characters), an unusable `contentUrl`.
+  Values get the builder's normalisation (`name` and `encodingFormat` trimmed of
+  leading and trailing whitespace and zero-width characters, control characters stripped,
+  `contentUrl` normalised, no name length limit, no bidi stripping). Only own enumerable
   `name` and `thumbnail` keys are read.
 - **`AssetEditRefusedError`** (`reason` is one of `AssetEditRefusal`) means this description
   cannot be edited safely; nothing is written:
@@ -207,13 +209,15 @@ changes nothing, so a second identical patch returns `undefined`.
   not a plain string literal; asked only when `name` is patched), `ambiguous-thumbnail`
   (several `schema:thumbnail` values), `foreign-thumbnail` (see below), `too-large` (over the
   model's read budget), `unserialisable` and `invariant` (the output could not be written
-  safely, or the quad diff left the allowed set).
+  safely, the quad diff left the allowed set, or the result did not read back as the original plus the patch).
 - **Thumbnail.** Only a `schema:thumbnail` link from `<doc#it>` to `<doc#thumbnail>` is the
   model's. Setting replaces that node's four fields and class (it is set to exactly the given
   `contentUrl` and `encodingFormat`; an omitted format clears it; `width` and `height` are
   kept while the normalised `contentUrl` is unchanged) and leaves every other triple on the
   node. `null` removes the link and the four fields and class, including for an invalid own
-  node. A foreign thumbnail (a link to another IRI or a blank node) is never replaced or
+  node. Setting over an invalid own node (for example two `contentUrl` values) rewrites its
+  four fields from the patch: the extra values go, and `width` and `height` are dropped
+  because the old `contentUrl` cannot be compared. A foreign thumbnail (a link to another IRI or a blank node) is never replaced or
   removed: setting is refused (`foreign-thumbnail`), `null` is a no-op (`undefined`). A
   `<doc#thumbnail>` that `<doc#it>` does not link is not ours: it is never touched, and setting a
   thumbnail while it exists is refused (`foreign-thumbnail`).
