@@ -71,8 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:880f7870d2bd7c2f141f008a1f46eac8fac9b147ddeaa5c5bb59660eba0558ac"
   },
   "standIns": [
     {
@@ -242,7 +243,7 @@
       "caption": "The borrower's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:98f916335200533d6a6676e27587eea6f1b74a89fc06e5c0ec23d2c5768f7a0d"
+        "sha-256:7b5176279aef9d062ef0dcf1c76058c8557e2f04265044e44b5081b1df59be94"
       ]
     },
     {
@@ -538,7 +539,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:24caaac5bcdf027c6342ace9266e3f9796439c1b4ccdcd39c81744593fe10d8b"
+        "sha-256:489fe7396dd54cd469be4f8aaceb9c7865099346b0d461ede3c336807d045d1e"
       ]
     },
     {
@@ -956,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e83e00ded2fb769946c04c443b8ba7577c4437f8c95915e2e4054bccfce7d9b2"
+        "sha-256:a5ea2cb57ecdd59450dcf5200ff1e1182c2e90ccf1171e64b978e5989f7b6176"
       ]
     },
     {
@@ -1162,7 +1163,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c8a7e370aeb7253c050f871ebc0aeab52cf033272c2003b497c1d237470ceee3"
+        "sha-256:dbaefa67096d2dea1af97fba5c03fefc7893e6dadbe03888a8bddeccb04451c1"
       ]
     },
     {
@@ -1214,7 +1215,7 @@
       "caption": "The borrower declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d65adff6e12b58a39ac5df9e9f00d24ed09835c229ca2e6fb72f24f6db0c0957"
+        "sha-256:a3c6ef5555ed8e72a0c1a92c320b0c8efefa2867604c95b1b504fc212bede843"
       ]
     }
   ],

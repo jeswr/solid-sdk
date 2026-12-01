@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
@@ -112,24 +113,28 @@ describe.skipIf(!backend)("joint contributor minimum with the optional aggregate
   ])("uses the local minimum of three even when the requester states %s", async (minimum) => {
     const { profile, scenario } = loadCase(root, "salary-benchmark");
     threeEmployers(scenario, minimum);
-    if (minimum === 1)
-      scenario.script = [...stopAfterContributions(scenario.script, employers), ...assertNoFacts];
+    if (minimum === 1) {
+      const lastOpen = scenario.script.findLastIndex((step) => step.id.startsWith("receive-open-"));
+      expect(lastOpen).toBeGreaterThanOrEqual(0);
+      scenario.script = [...scenario.script.slice(0, lastOpen + 1), ...assertNoFacts];
+    }
     const [path] = await runScenario(profile, scenario, aggregateOptions);
     const events = path!.trace!.events;
     if (minimum === 1) {
       expect(events).toContainEqual(
         expect.objectContaining({
           agent: employers[0],
-          check: "data-terms",
+          check: "source",
           verdict: "fail",
-          reason: "prohibited",
+          reason: "rule-not-accepted",
+          rule: expect.objectContaining({ id: "DA-8" }),
         }),
       );
       expect(events).toContainEqual(
         expect.objectContaining({
           agent: employers[0],
-          outcome: "stop",
-          reason: "prohibited",
+          outcome: "refuse",
+          reason: "rule-not-accepted",
         }),
       );
     } else {
@@ -236,7 +241,13 @@ describe.skipIf(!backend)("joint contributor minimum with the optional aggregate
       await verifyJointMessageOutcome(
         {
           acceptedJoint: [
-            { rule, method: protocol.method, purposes: [purpose], minimumContributors: 3 },
+            {
+              rule,
+              method: protocol.method,
+              purposes: [purpose],
+              minimumContributors: 3,
+              item: "joint.sum",
+            },
           ],
           jointProtocols: verifierRegistry([protocol]).jointProtocols,
           fixedJointSessions: {
@@ -246,6 +257,13 @@ describe.skipIf(!backend)("joint contributor minimum with the optional aggregate
               method: protocol.method,
               purpose,
               assurances: ["joint"],
+              question: {
+                rule,
+                purpose,
+                subject: "urn:subject",
+                receiver: "urn:receiver",
+                item: "joint.sum",
+              },
             },
           },
         },
@@ -253,9 +271,16 @@ describe.skipIf(!backend)("joint contributor minimum with the optional aggregate
           sessionId: made.session.sessionId!,
           outcome: outcome as unknown as JsonObject,
           contributions,
+          attestations: [],
         },
+        async () => ({ ok: true, attestations: [] }),
+        () => true,
         purpose,
       ),
-    ).toMatchObject({ ok: false, reason: "derivation-not-verified" });
+    ).toMatchObject({
+      ok: false,
+      reason: "derivation-not-verified",
+      detail: expect.stringContaining("below the receiver's minimum"),
+    });
   }, 60_000);
 });

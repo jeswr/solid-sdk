@@ -1,11 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { type Identity as Claims, sameIssuer } from "@jeswr/reactive-authentication";
 import { createAgentAuth } from "./agent.js";
 import { storageDiscoveryOf } from "./boundary.js";
 import { StorageFailure } from "./kv.js";
-import { secureUrl, validateOptions } from "./options.js";
+import { accountMatches, extraResourceOrigins, secureUrl, validateOptions } from "./options.js";
 import { AmbiguousIssuerError, createProviders } from "./providers.js";
 import { decideSilentRestore } from "./session-restore.js";
 import { type LoginOwnership, OwnershipChangedError } from "./sessions.js";
@@ -30,6 +29,8 @@ export type {
   AuthEvent,
   AuthEventType,
   CidSubject,
+  FetchAccount,
+  FetchForOptions,
   GrantOwner,
   GrantRetirementResult,
   Identity,
@@ -236,9 +237,8 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     }
     return false;
   };
-  /** `interactive: false` lets providers use cached and refreshed credentials only; see nonInteractiveFetch. */
-  const authFetch =
-    (interactive: boolean): typeof fetch =>
+  const fetchWithExpiry =
+    (fetch: typeof globalThis.fetch): typeof globalThis.fetch =>
     async (input, init) => {
       lifetime.signal.throwIfAborted();
       if (expired) throw new Error("Session expired");
@@ -246,14 +246,11 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       if (await checkExpiry(started)) throw new Error("Session expired");
       if (started !== epoch) throw new Error("Session changed during authentication");
       const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-      const merged = {
-        ...init,
-        signal: AbortSignal.any([lifetime.signal, ...(signal == null ? [] : [signal])]),
-      };
       try {
-        const response = await (interactive
-          ? providers.manager.fetch(input, merged)
-          : providers.manager.client.fetch(input, merged, { interactive: false }));
+        const response = await fetch(input, {
+          ...init,
+          signal: AbortSignal.any([lifetime.signal, ...(signal == null ? [] : [signal])]),
+        });
         if (response.status === 401) await checkExpiry(started);
         return response;
       } catch (error) {
@@ -262,8 +259,45 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       }
     };
   const api: PodAuth = {
-    fetch: authFetch(true),
-    nonInteractiveFetch: authFetch(false),
+    fetch: fetchWithExpiry(providers.manager.fetch),
+    // Same expiry checks as fetch; providers use cached and refreshed credentials only.
+    nonInteractiveFetch: fetchWithExpiry((input, init) =>
+      providers.manager.client.fetch(input, init, { interactive: false }),
+    ),
+    fetchFor: (account, fetchOptions) => {
+      const origins = extraResourceOrigins(fetchOptions);
+      if (!accountMatches(account, current)) throw new Error("Account session is unavailable");
+      const selected = snapshot()!;
+      const started = epoch;
+      const sessionSignal = providers.fence.signal;
+      const assertSession = () => {
+        if (
+          started !== epoch ||
+          !accountMatches(selected, current) ||
+          (origins.length > 0 && current?.protocol !== "solid-oidc")
+        )
+          throw new Error("Account session is unavailable");
+        sessionSignal.throwIfAborted();
+      };
+      const scoped = origins.length
+        ? providers.fetchFor(origins, selected, assertSession)
+        : providers.manager.fetch;
+      const fetchScoped = fetchWithExpiry((input, init) => {
+        assertSession();
+        return scoped(input, init);
+      });
+      return async (input, init) => {
+        const body = init?.body;
+        const request = new Request(input, init);
+        // Durable generation reads detect another realm's logout even before its broadcast arrives.
+        await readIdentity();
+        assertSession();
+        return await fetchScoped(
+          new Request(request, { signal: AbortSignal.any([request.signal, sessionSignal]) }),
+          body instanceof Blob ? { body } : undefined,
+        );
+      };
+    },
     identity: readIdentity,
     remembered: async () => {
       const account = await providers.persistence.active();

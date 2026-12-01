@@ -79,8 +79,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "core": "scripted",
+    "statement": "sha-256:21093cef22b17056c587e19edd5897b7399b4c9c3daf4cc1bdec3d80800cdc19"
   },
   "standIns": [
     {
@@ -264,7 +265,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8600d67165deca1ab88d01ba8ea911a6ac60d4442d3b51a815c878692a668e33"
+        "sha-256:caf91de69c5ff772e50ee1995efc0c08c95f0aaf8494ee2814a530f2f1da80cb"
       ]
     },
     {
@@ -464,7 +465,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a27fde95991983e7ab4eac3504f71969f1d2ab6a114a4063f54a1e78784efd93"
+        "sha-256:f7823a53e1906254c31f59289f6aa598666da9de814df2a6d946357048c8cb74"
       ]
     },
     {
@@ -664,7 +665,7 @@
       "caption": "The accepted repair garage's unstructured content statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4c22e6f1b5856fe13f3ce45553edd033c556612f4115624a13eec59ae02dc6fc"
+        "sha-256:4aba0129b3af77408262a4cc4dd364f4a686bedc0125b916fe28d0209157ee76"
       ]
     },
     {
@@ -960,7 +961,7 @@
       "caption": "The invoke message goes to The policyholder’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6e75ad18bc51152587a25758a8f808607a6edc15a4299b17b9138ea100c67fde"
+        "sha-256:4432fb8aa7025ef79f4b29b23342a3fa7e522e4c9cc65ff3fd2ebd3283524dd6"
       ]
     },
     {
@@ -1378,7 +1379,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:731b53b4eb23c60dd0eb9efbf5f2d5fd03d9daf8872dd99cfc32d770d3d4e8e7"
+        "sha-256:24b46b46abc7bb61d452ddeb597352112be55abe67c0a7fc6ca720fcfa937570"
       ]
     },
     {
@@ -1487,7 +1488,7 @@
       ],
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:c35283e046d627476f6585c6b302d22847adbed025cbe1c9b416230cc633fac8"
+        "sha-256:e4f789a847ca1d61ab443aee99c77765fd92b525737ca40e7cf139da548727d5"
       ]
     }
   ],

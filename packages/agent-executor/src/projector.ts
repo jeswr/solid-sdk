@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import type { ActionProposal } from "@jeswr/agent-model";
-import { proposalTermsDigest } from "./executor.js";
+import { approvalPreview, proposalTermsDigest } from "./executor.js";
 import type { AccountRef, OutboxEntry, RenderableProposal, SendBinding } from "./types.js";
 
 export type ProposalRelease =
@@ -20,6 +20,8 @@ export function createOutboxProjector(options: {
   /** Trusted outbound account selection, keyed by binding. */
   readonly accounts: Readonly<Record<string, AccountRef>>;
   readonly sign: (proposal: ActionProposal) => Promise<ProposalRelease>;
+  /** Pure, trusted summary of the gate release. Use the same function in the executor. */
+  readonly summarize: (renderable: RenderableProposal) => string;
 }): (proposal: ActionProposal) => Promise<OutboxEntry> {
   const bindings = new Map(Object.entries(options.bindings));
   const accounts = new Map(Object.entries(options.accounts));
@@ -33,9 +35,20 @@ export function createOutboxProjector(options: {
     const release = await options.sign(proposal);
     if (!release.ok) throw new ProposalRefusedError(release.reason);
     const { renderable, preview } = release;
+    try {
+      if (options.summarize(renderable) !== preview) throw new Error("Invalid gate summary");
+    } catch {
+      throw new ProposalRefusedError("preview-mismatch");
+    }
     const wire = await binding.send.render(renderable, binding.carriage, expected);
+    let renderedPreview: string;
+    try {
+      renderedPreview = await approvalPreview(preview, binding, wire, renderable);
+    } catch {
+      throw new ProposalRefusedError("preview-mismatch");
+    }
     const entry = {
-      proposal: { ...proposal, renderedPreview: preview, intent: { ...proposal.intent } },
+      proposal: { ...proposal, renderedPreview, intent: { ...proposal.intent } },
       renderable,
       account,
       wire,

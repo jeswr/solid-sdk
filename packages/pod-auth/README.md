@@ -84,7 +84,26 @@ storage's grant and are not reported in `Identity.storages`. A path ending in `/
 descendants; any other path matches exactly. A path that is itself a verified storage or a static
 root stays a storage with its own grant.
 
-`auth.fetch` buffers request bodies so it can replay them after a 401. `maxReplayBodyBytes`
+`auth.fetchFor({ webId, issuer }, { extraResourceOrigins: ['https://relay.example'] })`
+returns an account-bound fetch for explicitly trusted resource servers such as the mobile push
+relay. Configure these origins in the application build; never take them from a pod document or
+challenge. Each must be a canonical HTTPS origin, without a trailing slash, credentials, path,
+query, fragment or wildcard host. The account must already be signed in. Token and registration
+endpoints advertised by its OIDC issuer are excluded, including endpoints on other origins and
+requests with query parameters. Extra resources reuse its existing
+Solid-OIDC access token, DPoP key and refresh rotation, refuse redirects and omit cookies; they
+never start sign-in or perform LWS/UMA exchange. No tokens are returned to the application.
+Ordinary pod URLs retain their usual provider routing. The extra origins do not change
+`auth.fetch`, storage discovery or `Identity.storages`. A scoped handle becomes unusable after
+logout, including another tab's logout, even if the same account signs in again. Obtain a new
+handle after restore/login. Omitting the options retains the normal boundary with the same
+account pinning. Only a current human Solid-OIDC session can add extra origins. LWS sessions
+(including those with an underlying Solid grant), CID and client-credentials agents reject them.
+An existing extra-origin handle also fails if the session changes to LWS; LWS-only relay
+authentication waits for MOB-P2g (P2-PUSH-RELAY §3 P2).
+
+`auth.fetch` and account-bound `auth.fetchFor` buffer request bodies so they can replay them after
+a 401. `maxReplayBodyBytes`
 (default 16 MiB, `16 * 1024 * 1024`) caps that buffer: a larger body rejects with the re-exported
 `ReplayBodyTooLargeError` (a `ReactiveAuthenticationError` with a `maxBytes` field) before the
 request is sent. A streamed body, including one of unknown length, is cancelled as soon as more than

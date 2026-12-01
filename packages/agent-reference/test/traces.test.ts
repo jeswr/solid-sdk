@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -70,7 +71,7 @@ it("all committed traces are named in the manifest and linked views are resolvab
     if (!group) throw new Error(`Trace file ${file} is not named in the manifest`);
     const trace: TraceFile = read(file);
     const keys = trace.events.flatMap((event) => event.linked ?? []);
-    if (keys.length || trace.linked || trace.linkedTable !== undefined) schema.parse(trace);
+    schema.parse(trace);
     if (trace.linkedTable === undefined) continue;
     expect(trace.linkedTable, file).toBe(
       `linked/${group.scenario}--${group.configuration ?? "baseline"}.json`,

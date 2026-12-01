@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 /** A bounded MIME subset for the offline exchange, with an opaque base64 structured part. */
+
 import { digestBytes } from "../core/canonical.js";
+import { Buffer } from "../platform/index.js";
 import { type ByteMessage, CarriageError, oneCopy } from "./bytes.js";
 
 const boundary = "answerable-mime-v1";

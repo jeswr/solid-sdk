@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // Bundles data/model.json, data/scenarios.json, data/roadmap.json (if present), traces/*.json,
-// tours/*.json and the spec documents in ../../docs/specs/agent/*.md (if present) into
+// tours/*.json, media/chapters.json and the optional spec and conformance documents into
 // data/bundle.js (metadata and summaries), plus fetchable traces and their shared tables.
 // Usage: node scripts/bundle-data.mjs
 import {
@@ -20,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import linked from "../js/linked.js";
 import traceData from "../js/trace-data.js";
-import { printSizeReport } from "./site-files.mjs";
+import { printSizeReport, readConformance } from "./site-files.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
@@ -80,10 +82,11 @@ function linkedTable(reference) {
       throw new Error(`${reference}: linked table must be a regular file in traces/linked`);
     }
     const bytes = stat.size;
-    if (bytes > MAX_LINKED_TABLE_BYTES) {
-      throw new Error(
-        `${reference}: linked table is ${bytes} bytes; limit is ${MAX_LINKED_TABLE_BYTES} bytes`,
-      );
+    // Match the importer allowance for the three-path, six-party cohort recording.
+    const limit =
+      reference === "linked/cohort-count--baseline.json" ? 15_000_000 : MAX_LINKED_TABLE_BYTES;
+    if (bytes > limit) {
+      throw new Error(`${reference}: linked table is ${bytes} bytes; limit is ${limit} bytes`);
     }
     const text = readFileSync(source, "utf8");
     linkedTables.set(reference, { text, table: linked.validateTable(JSON.parse(text)) });
@@ -309,6 +312,14 @@ function readSpecs() {
 const specs = readSpecs();
 
 const payload = { model, scenarios, traces, tours, specs };
+const chaptersPath = join(root, "media/chapters.json");
+if (existsSync(chaptersPath)) payload.walkthrough = readJson(chaptersPath);
+const conformanceSource = join(root, "../../packages/agent-reference/conformance");
+const sourceDocuments = readConformance(conformanceSource);
+const conformance = sourceDocuments.length
+  ? sourceDocuments
+  : readConformance(join(root, "data/conformance"));
+if (conformance.length) payload.conformance = conformance;
 if (roadmap) payload.roadmap = roadmap;
 const useCasesPath = join(root, "data/use-cases.json");
 if (existsSync(useCasesPath)) payload.useCases = readJson(useCasesPath);

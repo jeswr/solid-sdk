@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // The Explore view: configuration bar, chat, stage, inspector, timeline, player. Classic script.
 (function () {
   'use strict';
@@ -10,6 +11,8 @@
 
   var root = null;
   var loadVersion = 0;
+  var fileReadVersion = 0;
+  var localTrace = null;
   var S = {
     trace: null,
     idx: 0,
@@ -26,7 +29,7 @@
   var raf = null;
   var LEVELS = [['steps', 'Steps'], ['checks', 'Checks'], ['raw', 'Raw']];
   var SPEEDS = [0.5, 1, 2];
-  function displayText(text) { return AX.tracePartyText(S.trace, AX.phone.displayText(S.trace, text)); }
+  function displayText(text) { return S.trace.local ? text : AX.tracePartyText(S.trace, AX.phone.displayText(S.trace, text)); }
 
   // ---- Icons ---------------------------------------------------------------
   var ICON = {
@@ -50,12 +53,15 @@
     return '' +
       '<section class="explore" aria-label="Explore a trace">' +
       '<div class="cfg" data-anchor="config">' +
-      '  <div class="cfg-scn"><label for="scenario">Scenario</label><select id="scenario">' + scen + '</select>' +
+      '  <div class="cfg-scn" id="indexed-scenario"><label for="scenario">Scenario</label><select id="scenario">' + scen + '</select>' +
       '  <p class="scn-summary" id="scn-summary"></p>' +
       (AX.model.configurationNote ? '<details class="cfg-note"><summary>How configurations work</summary><p>' + esc(AX.model.configurationNote) + '</p></details>' : '') +
       '</div>' +
       '  <details class="cfg-layers" id="cfg-layers" open><summary><span>Configuration</span> <span class="cfg-name" id="cfg-name"></span></summary>' +
       '  <div class="cfg-grid">' + cfg + '</div></details>' +
+      '  <div class="local-config" id="local-config" hidden></div>' +
+      '  <div class="trace-file"><label for="open-trace">Open a trace file</label><input type="file" id="open-trace" accept=".json,application/json">' +
+      '  <p id="trace-status" role="status"></p></div>' +
       '</div>' +
       '<aside class="chat" data-anchor="chat" aria-label="The principal\'s side"><details id="chat-details" open><summary>Sam\'s phone</summary>' +
       '<div class="chat-mode seg small" role="group" aria-label="Show the principal\'s side as"><button type="button" data-chat-mode="phone">Phone</button><button type="button" data-chat-mode="messages">Messages</button></div>' +
@@ -105,6 +111,7 @@
       S.pair = null;
       E.apply({ scenario: e.target.value, config: base.configuration.id, level: S.level });
     });
+    root.querySelector('#open-trace').addEventListener('change', openFile);
     root.querySelectorAll('.cfg-item select').forEach(function (sel) {
       sel.addEventListener('change', function () { changeSuite(sel.dataset.layer, sel.value); });
     });
@@ -157,6 +164,27 @@
   E.isMounted = function () { return !!root; };
 
   // ---- State ---------------------------------------------------------------
+  function traceStatus(message) { root.querySelector('#trace-status').textContent = message; }
+
+  async function openFile(e) {
+    var file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    var fileVersion = ++fileReadVersion;
+    var routeVersion = loadVersion;
+    function isCurrent() { return root && routeVersion === loadVersion && fileVersion === fileReadVersion; }
+    traceStatus('');
+    var t;
+    try { t = await AX.readTraceFile(file); }
+    catch (error) {
+      if (isCurrent()) traceStatus(error.message);
+      return;
+    }
+    if (!isCurrent()) return;
+    localTrace = t;
+    return E.apply({ local: '1' });
+  }
+
   function stops() {
     if (S.level === 'steps') return AX.stepsOf(S.trace).map(function (s) { return s.last; });
     return S.trace.events.map(function (_, i) { return i; });
@@ -173,30 +201,53 @@
   E.apply = async function (p) {
     var version = ++loadVersion;
     stop();
-    var scenario = p.scenario && AX.tracesFor(p.scenario).length ? p.scenario : AX.defaultScenario;
-    if (!scenario) { root.innerHTML = '<p class="empty">No traces are loaded. Run node scripts/bundle-data.mjs.</p>'; return; }
-    var index = (p.config && AX.traceByKey[scenario + '--' + p.config]) || AX.baselineTrace(scenario);
-    var changed = !S.trace || index.key !== S.trace.key;
-    S.target = index;
+    var t;
+    var note = '';
+    if (p.local === 'session') {
+      try { t = await AX.takeTraceSession(); }
+      catch (error) { note = error.message; }
+      if (!root || version !== loadVersion) return;
+      if (t) localTrace = t;
+    } else if (p.local === '1') {
+      t = localTrace;
+      if (!t) note = 'This local trace is no longer open. Open the file again to view it.';
+    }
+    if (note) p = {};
+    traceStatus(note);
+    var index;
+    if (!t) {
+      const scenario = p.scenario && AX.tracesFor(p.scenario).length ? p.scenario : AX.defaultScenario;
+      index = (p.config && AX.traceByKey[scenario + '--' + p.config]) || AX.baselineTrace(scenario);
+    }
+    var changed = t ? t !== S.trace : !S.trace || !index || index.key !== S.trace.key;
+    S.target = t || index;
     S.pending = p;
     if (changed) {
       S.trace = null;
       cancelAnimationFrame(raf);
-      renderConfig();
-      root.querySelector('#stage-figure').innerHTML = '<p class="empty" role="status">Loading trace: ' + esc(index.scenario.title) + '…</p>';
       ['#chat-list', '#phone-host', '#inspector', '#scrub', '#pos', '#caption', '#parties', '#legend'].forEach(function (id) { root.querySelector(id).innerHTML = ''; });
       root.querySelector('#raw').hidden = true;
       root.querySelector('#pay-choice').hidden = true;
       root.querySelectorAll('.timeline button').forEach(function (b) { b.disabled = true; });
     }
-    var t;
-    try { t = await AX.loadTrace(index); }
-    catch (error) {
-      if (!root || version !== loadVersion) return;
-      root.querySelector('#stage-figure').innerHTML = '<div class="empty" role="alert"><p>Could not load this trace. ' + esc(error.message) + '</p><button type="button" class="btn" data-retry-trace>Try again</button></div>';
-      return;
+    if (!t) {
+      if (note) AX.go('#/explore', { replace: true, silent: true });
+      if (changed) renderConfig();
+      if (!index) {
+        S.present = false;
+        applyPresent();
+        root.querySelector('#stage-figure').innerHTML = '<p class="empty">No indexed traces are available.</p>';
+        return;
+      }
+      if (changed) root.querySelector('#stage-figure').innerHTML = '<p class="empty" role="status">Loading trace: ' + esc(index.scenario.title) + '…</p>';
+      try { t = await AX.loadTrace(index); }
+      catch (error) {
+        if (!root || version !== loadVersion) return;
+        root.querySelector('#stage-figure').innerHTML = '<div class="empty" role="alert"><p>Could not load this trace. ' + esc(error.message) + '</p><button type="button" class="btn" data-retry-trace>Try again</button></div>';
+        return;
+      }
+      if (!root || version !== loadVersion) return; // navigation won while the request was pending
     }
-    if (!root || version !== loadVersion) return; // navigation won while the request was pending
     S.trace = t;
     root.querySelectorAll('.timeline button').forEach(function (b) { b.disabled = false; });
     S.level = LEVELS.some(function (l) { return l[0] === p.level; }) ? p.level : (p.level ? 'checks' : S.level || 'checks');
@@ -221,7 +272,7 @@
       }
     }
     if (S.level === 'steps') idx = stepOf(idx).last;
-    if (changed) S.pair = null;
+    if (changed) { S.pair = null; S.phoneTab = null; }
     S.idx = idx;
     if (changed || !root.querySelector('.scrub-track')) renderScrub();
     renderConfig();
@@ -234,7 +285,10 @@
   function writeHash() {
     if (!root || !S.trace) return;
     var e = S.trace.events[S.idx];
-    var params = { scenario: S.trace.scenario.id, config: S.trace.configuration.id, step: e.step, seq: e.seq, level: S.level };
+    var params = S.trace.local ? { local: 1 } : { scenario: S.trace.scenario.id, config: S.trace.configuration.id };
+    params.step = e.step;
+    params.seq = e.seq;
+    params.level = S.level;
     if (S.speed !== 1) params.speed = S.speed;
     if (S.playing) params.play = 1;
     if (S.present) params.present = 1;
@@ -336,6 +390,17 @@
   }
   function renderConfig() {
     var t = S.trace || S.target;
+    var indexed = !!t && !t.local;
+    var local = root.querySelector('#local-config');
+    root.querySelector('#indexed-scenario').hidden = !indexed;
+    root.querySelector('#cfg-layers').hidden = !indexed;
+    local.hidden = !(t && t.local);
+    if (!indexed) {
+      local.innerHTML = t ? localConfigHtml(t) : '';
+      document.dispatchEvent(new CustomEvent('ax:trace', { detail: t }));
+      return;
+    }
+    local.innerHTML = '';
     root.querySelector('#scenario').value = t.scenario.id;
     var standIns = (t.standIns || []).map(function (x) { return x.what + ': ' + x.replacedBy; }).join('. ');
     root.querySelector('#scn-summary').textContent = AX.scenarioMeta(t.scenario.id).summary || (standIns ? 'Local stand-ins in this run. ' + standIns + '.' : '');
@@ -360,6 +425,15 @@
     });
     document.dispatchEvent(new CustomEvent('ax:trace', { detail: t }));
   }
+  function localConfigHtml(t) {
+    var layers = Object.entries(t.configuration.layers).map(function (entry) {
+      return '<div><dt>' + esc(entry[0]) + '</dt><dd><code>' + esc(entry[1]) + '</code></dd></div>';
+    }).join('');
+    return '<p><strong>' + esc(t.scenario.title) + '</strong></p>' +
+      '<p>Configuration <code>' + esc(t.configuration.id) + '</code></p>' +
+      (layers ? '<dl>' + layers + '</dl>' : '') +
+      (AX.defaultScenario ? '<a href="#/explore">Back to indexed traces</a>' : '');
+  }
 
   // ---- The choice at the point of payment ----------------------------------
   // Shown only while the trace is inside its payment stretch. Changing it switches to the
@@ -367,7 +441,7 @@
   function renderPayChoice() {
     var el = root.querySelector('#pay-choice');
     var st = AX.settlement;
-    var r = st && AX.segmentRange(S.trace, 'payment');
+    var r = !S.trace.local && st && AX.segmentRange(S.trace, 'payment');
     if (!st || !r || S.idx < r[0] || S.idx > r[1]) { el.hidden = true; el.innerHTML = ''; return; }
     var cur = S.trace.layersFull[st.id];
     var curSuite = AX.suite(st.id, cur) || {};
@@ -445,16 +519,17 @@
     var t = S.trace;
     var html = '';
     var last = -1;
+    var owner = principalName();
+    var agent = chatAgentName();
     for (var i = 0; i <= S.idx; i++) if (t.events[i].chat) last = i;
     for (var k = 0; k <= S.idx; k++) {
       var e = t.events[k];
       if (!e.chat) continue;
       var who = e.chat.who === 'principal' ? 'principal' : 'agent';
-      var name = who === 'principal' ? principalName() : chatAgentName();
+      const name = who === 'principal' ? owner : agent;
       html += '<li class="bubble ' + who + (k === last ? ' latest' : '') + (k === S.idx ? ' now' : '') + '"><span class="who">' + esc(name) + '</span>' + esc(displayText(e.chat.text)) + '</li>';
     }
     var list = root.querySelector('#chat-list');
-    var owner = principalName();
     var sum = root.querySelector('#chat-details summary');
     list.innerHTML = html || '<li class="chat-empty">' + esc(owner === 'Principal' ? 'This run has no conversation with a principal.' : 'The conversation with ' + owner.replace(/^The /, 'the ') + ' appears here as the agent works. In this run nothing was put to them.') + '</li>';
     var phone = S.chatMode === 'phone';
@@ -466,7 +541,7 @@
     if (phone) {
       var model = AX.phone.model(t, S.idx, {
         principal: owner,
-        agentName: chatAgentName(),
+        agentName: agent,
         stepTitle: function (idx) { return AX.stepTitle(t, stepOf(idx)); },
       });
       var tab = S.phoneTab && S.phoneTab.at === S.idx ? S.phoneTab.tab : null;
@@ -477,6 +552,11 @@
     box.scrollTop = box.scrollHeight;
   }
   function principalName() {
+    if (S.trace.local) {
+      const agentId = AX.phone.principalAgent(S.trace);
+      const localAgent = S.trace.agents.find(function (a) { return a.id === agentId; });
+      return localAgent && localAgent.actsFor ? AX.tracePartyName(S.trace, localAgent.actsFor) : 'Principal';
+    }
     var a = S.trace.agents.filter(function (x) { return (AX.partyById[x.id] || {}).kind === 'person'; })[0];
     if (a) return a.name;
     var ag = S.trace.agents.filter(function (x) { return x.id === 'sams-agent'; })[0] || S.trace.agents[0];
@@ -488,12 +568,14 @@
     return (ag && ag.actsFor) || 'Principal';
   }
   function chatAgentName() {
+    if (S.trace.local) return AX.tracePartyName(S.trace, AX.phone.principalAgent(S.trace)) || 'The agent';
     var ag = S.trace.agents.filter(function (x) { return x.id === 'sams-agent'; })[0] || S.trace.agents[0];
     return ag ? ag.name : 'The agent';
   }
 
   // ---- Stage --------------------------------------------------------------
   function partyKind(id) {
+    if (S.trace.local) return 'agent';
     var p = AX.partyById[id];
     return p ? p.kind : 'agent';
   }
@@ -569,7 +651,7 @@
       left: left,
       right: right,
       layout: stageLayout(),
-      lane: { name: AX.suiteName('transport', laneSuite), lit: e.part === 'transport' },
+      lane: { name: t.local ? laneSuite : AX.suiteName('transport', laneSuite), lit: e.part === 'transport' },
       message: msg,
       label: left.name + (right ? ' and ' + right.name : '') + '. ' + displayText(e.caption),
     });
@@ -578,7 +660,7 @@
     // Party strip.
     var strip = t.agents.map(function (a) {
       var on = a.id === acting ? ' acting' : (a.id === other ? ' counterpart' : '');
-      if (a.id === 'sam' && e.part === 'principal') on = ' acting';
+      if (!t.local && a.id === 'sam' && e.part === 'principal') on = ' acting';
       return '<span class="party ' + partyKind(a.id) + on + '" title="' + esc(a.role) + '"><span class="dot"></span>' + esc(AX.tracePartyName(t, a.id)) + '</span>';
     }).join('');
     root.querySelector('#parties').innerHTML = strip;
@@ -622,6 +704,10 @@
   function refsHtml(refs) {
     if (!refs || !refs.length) return '';
     return '<dl class="kv"><dt>Spec layers exercised</dt><dd><ul class="refs">' + refs.map(function (r) {
+      if (S.trace.local) {
+        return '<li><span class="ref-layer">' + esc(r.layer) + '</span> <span class="ref-suite">' +
+          esc(r.suite) + '</span>' + (r.clause ? ' <code>' + esc(r.clause) + '</code>' : '') + '</li>';
+      }
       var l = AX.layerById[r.layer];
       return '<li><a href="' + AX.buildHash('layers', { select: r.layer + '/' + r.suite }) + '"><span class="ref-layer">' + esc(l ? AX.layerTitle(l) : r.layer) + '</span><span class="ref-suite">' + esc(AX.suiteName(r.layer, r.suite)) + '</span></a>' + (r.clause ? '<code>' + esc(r.clause) + '</code>' : '') + '</li>';
     }).join('') + '</ul></dd></dl>';
@@ -640,7 +726,8 @@
     if (p.attachments && p.attachments.length) {
       h += '<details class="layer present"><summary>Attachments</summary>' + codeBlock(JSON.stringify(p.attachments, null, 2)) + '</details>';
     }
-    h += '<div class="layer carriage"><div class="layer-head"><span class="ln">Carriage</span><span class="lstate untrusted">Never trusted</span></div><p>' + esc(AX.suiteName('transport', p.carriage.suite) + '. ' + displayText(p.carriage.summary)) + '</p></div>';
+    var carriageSuite = S.trace.local ? p.carriage.suite : AX.suiteName('transport', p.carriage.suite);
+    h += '<div class="layer carriage"><div class="layer-head"><span class="ln">Carriage</span><span class="lstate untrusted">Never trusted</span></div><p>' + esc(carriageSuite + '. ' + displayText(p.carriage.summary)) + '</p></div>';
     h += '<div class="signed"><div class="signed-label">Signed by ' + esc(sender) + '</div>';
     AX.model.message.layers.filter(function (l) { return l.signed; }).forEach(function (ml) {
       var lv = (p.layers && p.layers[ml.id]) || { present: false, summary: 'Not in this trace.' };
@@ -662,7 +749,7 @@
   // gate lifted from them and checked. The second part reads the same under every choice.
   function show(v) { return typeof v === 'string' ? v : JSON.stringify(v, null, 2); }
   function settlementHtml(s) {
-    var suite = AX.suite('settlement', s.suite) || { name: s.suite };
+    var suite = (!S.trace.local && AX.suite('settlement', s.suite)) || { name: s.suite };
     var h = '<section class="settle" data-anchor="inspector.settlement"><h3>Payment: ' + esc(suite.name) + '</h3>';
     var objects = s.objects || [];
     if (objects.length) h += '<p class="settle-sub">What was sent, in this protocol\'s own form</p>';
@@ -687,7 +774,7 @@
       } else {
         h += codeBlock(show(facts), undefined, true);
       }
-      h += '<p class="rdf-note">These terms are the same whichever way of settling is chosen, and the same checks run on them.</p>';
+      if (!S.trace.local) h += '<p class="rdf-note">These terms are the same whichever way of settling is chosen, and the same checks run on them.</p>';
     }
     return h + '</section>';
   }
@@ -748,7 +835,7 @@
     var h = '<header class="insp-head"><p class="eyebrow">Step ' + step.position + ' of ' + AX.stepsOf(t).length + '</p>';
     h += '<h2>' + esc(AX.stepTitle(t, step)) + '</h2>';
     h += '<p class="who"><span class="chip">' + esc(traceAgent(e.agent).name) + '</span><span class="chip">' + esc(AX.partName(e.part)) + '</span><span class="chip quiet">' + esc(AX.kindLabels[e.kind] || e.kind) + '</span></p></header>';
-    h += omittedAttachmentsHtml(e);
+    if (!t.local) h += omittedAttachmentsHtml(e);
     if (t.linkedTableUnavailable) h += '<p class="rdf-note">The linked RDF views could not be loaded.</p>';
     if (S.level === 'steps') h += stepSummaryHtml(step);
     if (e.kind === 'check') h += checkHtml(e);

@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Claude Opus 5.5
-import { useState, useSyncExternalStore } from "react";
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type { ProductView } from "../engine/types.js";
-import { AGENT_NAME, PERSONAS } from "../engine/world.js";
-import { ApprovalSheet, HoldToConfirm } from "./approval.js";
+import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
 import { Icon } from "./art.js";
 import { Composer, Conversation } from "./chat.js";
 import { Accounts, Activity, CanDo, Glance } from "./screens.js";
@@ -16,23 +17,40 @@ const NAV: { id: View; label: string; icon: "chat" | "shield" | "activity" | "ke
   { id: "accounts", label: "Accounts", icon: "key" },
 ];
 
-export function App({ session, demoHref }: { session: Session; demoHref?: string }) {
+export function App({
+  session,
+  demoHref,
+  restoring,
+}: {
+  session: Session;
+  demoHref?: string;
+  restoring?: boolean;
+}) {
   const engine = session.engine;
   const state = useSyncExternalStore(
     (fn) => engine.subscribe(fn),
     () => engine.getState(),
   );
-  const [view, setView] = useState<View>("chat");
+  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
+  const [view, setView] = useState<View>(accountsPreview ? "accounts" : "chat");
   const [record, setRecord] = useState<string>();
-  const [sheetHidden, setSheetHidden] = useState(false);
+  const [hiddenRequest, setHiddenRequest] = useState<string>();
+  const resume = useSigning(engine.demoMode);
   const [resuming, setResuming] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
+  const sentPresence = useRef(false);
+  const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
   const chat = state.chats.find((c) => c.id === state.activeChat);
-  const products: ProductView[] = state.chats.flatMap((c) =>
-    c.messages.flatMap((m) => (m.type === "products" ? m.items : [])),
-  );
   const pending = state.pending;
+  const canVerify = !state.handoverPending && !state.readOnly;
+  const showSetup = canVerify && state.needsSetup && view === "chat";
   const showSheet =
-    pending && !sheetHidden && pending.chatId === state.activeChat && view === "chat";
+    canVerify &&
+    pending &&
+    pending.request.id !== hiddenRequest &&
+    pending.chatId === state.activeChat &&
+    view === "chat";
   const openRecord = (id?: string) => {
     setRecord(id);
     setView("activity");
@@ -41,8 +59,48 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
     setView(v);
     if (v !== "activity") setRecord(undefined);
   };
+  const openApproval = () => {
+    if (!pending) return;
+    engine.openChat(pending.chatId);
+    setHiddenRequest(undefined);
+    go("chat");
+  };
   const title =
     view === "chat" ? (chat?.title ?? "New chat") : NAV.find((n) => n.id === view)?.label;
+
+  useEffect(() => {
+    void engine.ready.then(() => setOpened(true));
+  }, [engine]);
+
+  const starting = !opened && !state.startupError;
+  const ready = opened && !state.startupError;
+  const verificationOpen = Boolean(
+    showSheet || showSetup || resume.locked || state.working || state.resetting,
+  );
+
+  useLayoutEffect(() => {
+    const update = (takeOver?: boolean) => {
+      if (ready) engine.updateTab(document.hidden, verificationOpen, takeOver);
+      else if (takeOver !== undefined) pendingTakeover.current = takeOver;
+    };
+    const focus = () => update(true);
+    const blur = () => update(false);
+    const visibility = () => update(document.hidden ? false : document.hasFocus() || undefined);
+    if (ready) {
+      const initiallyFocused = !sentPresence.current && !document.hidden && document.hasFocus();
+      update(pendingTakeover.current ?? (initiallyFocused || undefined));
+      pendingTakeover.current = undefined;
+      sentPresence.current = true;
+    }
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+    };
+  }, [engine, ready, verificationOpen]);
 
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
@@ -56,6 +114,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         <button
           type="button"
           className="btn new"
+          disabled={state.readOnly || state.resetting}
           onClick={() => {
             engine.newChat();
             go("chat");
@@ -79,7 +138,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           </button>
         ))}
         <h6>You</h6>
-        {NAV.slice(1).map((n) => (
+        {navigation.slice(1).map((n) => (
           <button
             key={n.id}
             type="button"
@@ -101,6 +160,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
           type="button"
           className="icon-btn menu"
           aria-label="New chat"
+          disabled={state.readOnly || state.resetting}
           onClick={() => {
             engine.newChat();
             go("chat");
@@ -110,7 +170,7 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         </button>
         <div className="title">{title}</div>
         {engine.demoMode && <span className="demo-label">Demo: Face ID simulated</span>}
-        {demoHref && (
+        {demoHref && !showSetup && (
           <a className="demo-label" href={demoHref}>
             Try with simulated Face ID
           </a>
@@ -118,58 +178,106 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         <button
           type="button"
           className={`stop-pill ${state.working ? "working" : ""}`}
-          onClick={() => engine.stop()}
-          disabled={state.stopped}
+          data-dialog-stop
+          onClick={() => void engine.stop()}
+          disabled={!ready || state.resetting}
           aria-label={`Stop ${AGENT_NAME}`}
         >
-          <span className="dot" /> {state.stopped ? "Stopped" : "Stop"}
+          <span className="dot" /> Stop
         </button>
       </header>
 
       <main className="main">
-        {state.stopped && (
-          <div className="stopped-banner" role="status">
-            <Icon name="pause" size={16} />
-            <span>Stopped. {AGENT_NAME} will take no action until you resume.</span>
-            {resuming ? (
-              <div style={{ width: 170 }}>
-                <HoldToConfirm
-                  label="Hold to resume"
-                  onConfirm={() => {
-                    setResuming(false);
-                    engine.resume();
-                  }}
-                />
-              </div>
-            ) : (
-              <button type="button" className="btn" onClick={() => setResuming(true)}>
-                Resume
-              </button>
-            )}
+        {starting && (
+          <p className="column muted" role="status">
+            {restoring ? "Restoring your session" : "Starting the agent"}
+          </p>
+        )}
+        {state.startupError && (
+          <div className="column">
+            <p role="alert">Could not start the agent. {state.startupError}</p>
+            <button type="button" className="btn" onClick={() => window.location.reload()}>
+              Retry
+            </button>
           </div>
         )}
-        {view === "chat" && (
+        {ready &&
+          (state.readOnly ||
+            state.storageNotice ||
+            state.restoreNotice ||
+            state.savedHistoryNotice) && (
+            <div className="column muted" role="status">
+              {state.readOnly && !state.restoreNotice && !state.resumeBlocked && (
+                <div>
+                  Errand is open in another tab. This tab is read-only. You can still press Stop
+                  here.
+                </div>
+              )}
+              {state.storageNotice && <div>{state.storageNotice}</div>}
+              {state.restoreNotice && <div>{state.restoreNotice}</div>}
+              {state.savedHistoryNotice && <div>{state.savedHistoryNotice}</div>}
+            </div>
+          )}
+        {state.stopped && !state.resetting && (
+          <div className="stopped-banner" role="status">
+            <Icon name="pause" size={16} />
+            <span>
+              {state.resumeBlocked
+                ? state.readOnly
+                  ? "Stopped. Reload to try again."
+                  : "Stopped. Use Start over to clear the saved session."
+                : `Stopped. ${AGENT_NAME} will take no action until you resume.`}
+            </span>
+            {canVerify &&
+              !state.resumeBlocked &&
+              (resuming && !resume.locked ? (
+                <div style={{ width: 170 }}>
+                  <HoldToConfirm
+                    label="Hold to resume"
+                    onConfirm={() => {
+                      void resume
+                        .sign((authorize) => engine.resume(authorize))
+                        .then(() => setResuming(false));
+                    }}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={resume.locked}
+                  onClick={() => setResuming(true)}
+                >
+                  Resume
+                </button>
+              ))}
+            {resume.error && <span role="alert">{resume.error}</span>}
+          </div>
+        )}
+        {view === "chat" && !state.resetting && (
           <>
             <Conversation
               session={session}
               state={state}
               onWhy={openRecord}
-              onOpenApproval={() => setSheetHidden(false)}
+              onOpenApproval={openApproval}
             />
-            <Composer session={session} state={state} />
+            <Composer session={session} state={state} starting={!ready} />
           </>
         )}
-        {view === "can-do" && (
+        {ready && view === "can-do" && (
           <CanDo session={session} state={state} onStop={() => engine.stop()} />
         )}
-        {view === "activity" && <Activity state={state} open={record} onOpen={setRecord} />}
-        {view === "accounts" && <Accounts />}
+        {ready && view === "activity" && (
+          <Activity session={session} state={state} open={record} onOpen={setRecord} />
+        )}
+        {view === "accounts" && accountsPreview && <Accounts />}
       </main>
 
       {view === "chat" && <Glance state={state} onOpenActivity={openRecord} />}
 
       <nav className="tabbar" aria-label="Sections">
-        {NAV.map((n) => (
+        {navigation.map((n) => (
           <button
             key={n.id}
             type="button"
@@ -183,13 +291,14 @@ export function App({ session, demoHref }: { session: Session; demoHref?: string
         ))}
       </nav>
 
+      {!state.handoverPending && resume.dialog}
+      {showSetup && <SetupSheet engine={engine} demoHref={demoHref} />}
       {showSheet && pending && (
         <ApprovalSheet
           key={pending.request.id}
           request={pending.request}
           engine={engine}
-          products={products}
-          onClose={() => setSheetHidden(true)}
+          onClose={() => setHiddenRequest(pending.request.id)}
         />
       )}
     </div>

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Trace format `agent-trace/0.1`: the ordered events an agent emits as work crosses each part
  * of the architecture. The gates and the runtime emit these events themselves; a scenario
@@ -9,6 +10,8 @@
 import type { LayerId, SuiteId } from "../suites/registry.js";
 
 export const TRACE_SCHEMA = "agent-trace/0.1" as const;
+export const TRACE_SCHEMA_COMPACT = "agent-trace/0.2" as const;
+export type TraceRecordKey = `sha-256:${string}`;
 
 export type Part =
   | "principal"
@@ -207,6 +210,8 @@ export interface TraceFile {
   readonly generated: {
     readonly commit: string;
     readonly core: "scripted" | "recorded-model";
+    /** Statement in force for the first runtime in the trace's agent order. */
+    readonly statement?: string;
     readonly method?: string;
     readonly package?: string;
     readonly packageCommit?: string;
@@ -217,6 +222,25 @@ export interface TraceFile {
   readonly linked?: Readonly<Record<string, TraceLinkedView>>;
   /** Relative path from the trace directory to the scenario and configuration's shared views. */
   readonly linkedTable?: string;
+}
+
+export interface CompactPacketView extends Omit<PacketView, "layers"> {
+  readonly documentRef?: TraceRecordKey;
+  readonly layers: Readonly<
+    Record<PacketLayer, PacketLayerView & { readonly rawRef?: TraceRecordKey }>
+  >;
+}
+
+export interface CompactTraceEvent extends Omit<TraceEvent, "settlement" | "packet"> {
+  readonly settlement?: TraceEvent["settlement"];
+  readonly settlementRef?: TraceRecordKey;
+  readonly packet?: CompactPacketView;
+}
+
+export interface CompactTraceFile extends Omit<TraceFile, "schema" | "events"> {
+  readonly schema: typeof TRACE_SCHEMA_COMPACT;
+  readonly events: readonly CompactTraceEvent[];
+  readonly records?: Readonly<Record<TraceRecordKey, unknown>>;
 }
 
 /** One entry of an expected outline. */

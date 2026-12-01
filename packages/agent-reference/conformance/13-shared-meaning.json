@@ -1,0 +1,64 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "13-shared-meaning.md",
+  "requirements": [
+    {
+      "id": "SM-1",
+      "status": "document-only",
+      "code": ["src/profile/vocabulary.ts", "src/suites/meaning-registry.ts"],
+      "tests": ["test/vocabulary.test.ts", "test/meaning-registry.test.ts"],
+      "traces": ["mortgage-main--meaning-registry-lookup.json"],
+      "reasons": [],
+      "note": "The suite names the publisher and the immutable versioned term definitions."
+    },
+    {
+      "id": "SM-2",
+      "status": "document-only",
+      "code": ["src/profile/description.ts", "src/profile/vocabulary.ts"],
+      "tests": ["test/vocabulary.test.ts", "test/meaning-negotiated.test.ts"],
+      "traces": ["mortgage-main--meaning-negotiated.json"],
+      "reasons": [],
+      "note": "An implementation description declares versioned vocabularies for the operations that implement them."
+    },
+    {
+      "id": "SM-3",
+      "status": "partly",
+      "code": ["src/gates/quality.ts", "src/suites/meaning-registry.ts"],
+      "tests": ["test/terms-rulings.test.ts", "test/meaning-registry.test.ts"],
+      "traces": [
+        "mortgage-main--mapping-from-nobody--meaning-registry-lookup.json",
+        "no-training-terms--branch-1--baseline.json"
+      ],
+      "reasons": ["unsupported-term"],
+      "note": "An unknown policy term or registry code gives indeterminate with unsupported-term and published runs show it leading to an ask and to a refusal, but an unrecognised field in strict operation input takes the unsupported-term reply path without an indeterminate check."
+    },
+    {
+      "id": "SM-4",
+      "status": "partly",
+      "code": ["src/suites/meaning-registry.ts", "src/mechanisms/code-mapping.ts"],
+      "tests": ["test/meaning-registry.test.ts", "test/code-mapping.test.ts"],
+      "traces": ["care-abroad--baseline.json", "mortgage-main--meaning-registry-lookup.json"],
+      "reasons": [],
+      "note": "Exact mappings carry direction, table version and original provenance in the care-abroad and meaning-registry traces, and approximate mappings ask for more or lower standing in code-mapping.test.ts, but no committed trace shows an approximate mapping handled."
+    },
+    {
+      "id": "SM-5",
+      "status": "partly",
+      "code": ["src/model/quality.ts", "src/mechanisms/code-mapping.ts", "src/domains/mortgage.ts"],
+      "tests": ["test/code-mapping.test.ts", "test/mortgage-data.test.ts"],
+      "traces": ["care-abroad--baseline.json"],
+      "reasons": [],
+      "note": "Mortgage evidence schemas require an explicit currency and period and mappings keep qualifiers in provenance, but no test or trace shows a quantity without its unit, period or subject being refused."
+    },
+    {
+      "id": "SM-6",
+      "status": "document-only",
+      "code": ["src/suites/meaning-negotiated.ts", "src/runtime/agent.ts"],
+      "tests": ["test/meaning-negotiated.test.ts", "test/meaning-reliance-adversarial.test.ts"],
+      "traces": ["mortgage-main--agents-agree-between-themselves--meaning-negotiated.json"],
+      "reasons": [],
+      "note": "The negotiated suite states who must approve a changed definition and records the precise version it approves."
+    }
+  ]
+}

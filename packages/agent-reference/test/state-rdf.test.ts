@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 
 import { parseRdfSync } from "@jeswr/fetch-rdf";
@@ -8,6 +11,7 @@ import ShaclValidator from "rdf-validate-shacl";
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { GENERIC_SECTIONS, stateDataset, stateFromRdf } from "../src/model/store/state.js";
+import { CONFIG_ED25519, CONFIGURATION_STEP_DOWN } from "../src/profile/configurations.js";
 import { emptyState, normaliseState } from "../src/store/state.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
@@ -16,6 +20,43 @@ it("round-trips a populated real state across every section, including native or
     readFileSync(new URL("fixtures/state-complete.json", import.meta.url), "utf8"),
   );
   const state = normaliseState(fixture.state);
+  state.principalControl = { stopped: true, sequence: 1, stoppedAt: "2026-11-13T09:00:00.000Z" };
+  state.senderWindows = { unattributed: [1794560400000] };
+  state.taskBudgets = { "task:urn:task:fictional": { steps: 3, actions: [1794560400000] } };
+  state.mandateVersions = { "urn:mandate:fictional": { version: 3, digest: digestOf("mandate") } };
+  const expiresAt = "2026-11-13T10:00:00.000Z";
+  state.strongestConfigurations = {
+    "urn:party:fictional": { configuration: CONFIG_ED25519, lastSeenAt: expiresAt },
+    "urn:party:legacy": { configuration: CONFIG_ED25519 },
+  };
+  state.configurationEvictions = [
+    { party: "urn:party:oldest", lastSeenAt: "2026-11-10T10:00:00.000Z", at: expiresAt },
+    {
+      party: "urn:party:latest",
+      configuration: CONFIG_ED25519,
+      lastSeenAt: "2026-11-11T10:00:00.000Z",
+      at: expiresAt,
+    },
+  ];
+  state.configurationEvictionTimes = [Date.parse(expiresAt), Date.parse(expiresAt)];
+  state.configurationHolds = {
+    [digestOf("hold")]: {
+      intent: {
+        action: "use",
+        target: CONFIGURATION_STEP_DOWN,
+        operation: CONFIGURATION_STEP_DOWN,
+        conversation: "urn:conversation:fictional",
+        parameters: { party: "urn:party:fictional" },
+      },
+      wire: { format: "awp-jws-compact/0.1", jws: "held.fixture.bytes" },
+      binding: "direct-local/0.1",
+      admissionReceipt: "urn:receipt:fictional",
+      settlement: true,
+      messageId: "urn:message:fictional",
+      expiresAt,
+    },
+  };
+  state.configurationRefusals = { [digestOf("refusal")]: expiresAt };
   for (const [section, value] of Object.entries(state))
     if (section !== "version") expect(Object.keys(value), section).not.toHaveLength(0);
   expect(Object.keys(state.ledgerAuditHead!)).not.toHaveLength(0);

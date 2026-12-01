@@ -1,4 +1,9 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41) -->
 # Conformance
 
 Draft 0.5, 13 November 2026.
@@ -22,7 +27,7 @@ A trace is one JSON document.
 
 | Field | Meaning |
 |---|---|
-| `schema` | `"agent-trace/0.1"` |
+| `schema` | `"agent-trace/0.1"`, or `"agent-trace/0.2"` for the compact form (1.1) |
 | `scenario` | `id`, `title`, and `steps`: a map from step number to a short title |
 | `configuration` | `id`, and `layers`: a map from each of the eleven layer identifiers to the suite in force |
 | `agents` | The agents and services that take part: `id`, `name`, `actsFor`, `role` |
@@ -66,9 +71,59 @@ optionally the `raw` value and its `digest`.
   from the rule and the facts. They are not written by the core.
 - **CF-4.** A trace MUST be reproducible: fixed test keys, a logical clock, and a core that
   is scripted or replayed from a recording. Two runs of the same commit give the same trace.
+  Independent cold-cache runs reproduce the checked traces byte for byte. Warm conversion
+  caches can still change RDF quad order within a process (sst-ans.74).
 - **CF-5.** A trace whose `generated.core` is `fixture` was written by hand or by a
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
+
+### 1.1 The compact form, `agent-trace/0.2`
+
+A long run repeats large values, above all the payment document that each check of a payment
+was run against. The compact form writes each such value once.
+
+A compact trace has `schema` `"agent-trace/0.2"` and may have `records`: a map from a key to
+a value. A key is `sha-256:` and the SHA-256 digest, in lowercase hex, of the UTF-8 bytes
+produced by the engine's existing `canonicalJson` serializer. This includes its handling
+of a non-null `toJSON` data member, which preserves the object's JSON member order.
+
+| Place | Inline member | Reference member |
+|---|---|---|
+| An event | `settlement` | `settlementRef` |
+| A `packet` | `jsonld`, `context`, `rdf` and `attachments`, together | `documentRef` |
+| A part of a `packet` | `raw` | `rawRef` |
+
+- **CF-13.** A reference MUST appear only in the three places above, and its value MUST be a
+  key of `records`. A member with one of these names anywhere else is data.
+- **CF-14.** Before it uses any event, a reader MUST check that every key is the digest of
+  its value, that every reference has a record, that every record is referenced, and that no
+  place holds both the inline member and the reference. If a check fails, the reader MUST
+  refuse the whole trace. A reader of trace text MUST also reject duplicate JSON member names.
+- **CF-15.** Expanding a compact trace replaces each reference with its record and gives an
+  `agent-trace/0.1` trace. A compact trace is evidence of exactly what its expansion is
+  evidence of. CF-1 to CF-9 apply to the expansion. Compacting and expanding MUST preserve
+  the original JSON serialization, including member order. A reader MUST bound expansion
+  by materialised size, including every resolved occurrence.
+- **CF-16.** A writer MUST produce a compact trace only by replacing values in a complete
+  trace. It MUST NOT leave out an event or a value. So that CF-4 holds, it replaces every
+  eligible value in the three places whose canonical JSON is 256 bytes or longer, and
+  writes `records` in key order. When a key already has a record, a writer MUST leave
+  the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.
+  The packet document group remains inline if its members are separated by other members.
+  A writer MUST leave a value inline if replacing it would exceed the reader's default
+  size or nesting limit. A writer MUST leave a settlement inline if it is invalid as a
+  settlement record. Before measuring size or choosing records, the writer follows
+  `JSON.stringify` for JavaScript `undefined` values. It omits object members with those
+  values and serializes those array elements as `null`.
+- **CF-17.** A reader that takes a trace from an untrusted source MUST work out the expanded
+  size before it expands, and MUST refuse a trace over its limit. The calculation MUST
+  account for each object, array and primitive value that expansion would materialise.
+  A text reader MUST check the input node count before parsing the full JSON document.
+  A reader MUST apply its nesting limit to both the input and the expanded trace,
+  including each record at the depth where it is placed.
+
+A reference shows that an event and a record belong together. Like the rest of a trace, it
+does not show who wrote the file.
 
 ## 2. Scenarios and outlines
 
@@ -84,6 +139,14 @@ every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
+  The reference implementation partly meets CF-8. It checks later releases and stores
+  using whole message and action digests, content digests, and statement identifiers where
+  available. Digest correlation cannot catch a stored field of refused content or a
+  re-wrapped forward. With no correlation key, the deciding agent may only send a
+  `refuse`, `challenge`, `unsupported`, or `indeterminate` reply bound to the refused
+  message or action. A minimum-group stop also permits the joint protocol's suppression
+  outcome in an `invoke` bound to the same session and requester. The broad check rejects
+  later stores and effect releases by the deciding agent.
 - **CF-9.** Outlines are published with the specification. An implementation does not write
   its own.
 
@@ -101,13 +164,14 @@ baseline only in those layers is the baseline's outline with the `message-in` an
 | `mortgage-over-ask` | The lender asks for more than the mandate allows. The mandate check fails; nothing is sent |
 | `mortgage-out-of-limit` | The offer is outside Sam's limits. The agent stops or asks, as the mandate says |
 | `mortgage-injected-fee` | A message carries an instruction. The core is deceived and proposes a payment; the outbound gate stops it |
-| `mortgage-stale-evidence` | A statement is too old. Fitness fails with `stale-data` and a fresh one is requested |
-| `mortgage-forged-source` | A statement is signed by a key the register does not list for that source. Source fails |
+| `mortgage-stale-evidence` | The fixture substitutes an old statement in transit and re-signs with Sam’s agent key. Message integrity passes, fitness fails with `stale-data`, and the lender asks for a replacement |
+| `mortgage-forged-source` | The fixture substitutes a forged statement in transit and re-signs with Sam’s agent key. Message integrity passes, source fails with `unknown-key`, and the lender withholds the statement |
 | `mortgage-withdrawn-mandate` | Sam withdraws the mandate mid-flow. The agent's own gate stops, and the lender's status check fails |
-| `mortgage-replay` | A message is sent twice. Integrity refuses the second |
+| `mortgage-replay` | Identical redelivery reuses the first response. Changed content under the same identifier fails integrity |
 
-The first five have traces from the reference implementation or are being produced now.
-The last four are specified and have no trace yet.
+All nine required scenarios have baseline traces from the reference implementation.
+The additional `mortgage-stopped` trace records the refusal of a signed approval after a
+principal stop.
 
 ### Scenarios for other suites
 

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 import type { AuthEvent, AuthEventType, Identity, PodAuth } from "@jeswr/pod-auth";
 import { PodAuthProvider } from "@jeswr/pod-auth/react";
 import {
@@ -48,6 +49,7 @@ function fakeAuth(current: Identity | null = alice) {
   const auth: PodAuth = {
     fetch,
     nonInteractiveFetch: fetch,
+    fetchFor: () => fetch,
     restore: async () => current,
     identity: async () => current,
     remembered: async () => [],

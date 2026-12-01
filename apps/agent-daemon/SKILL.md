@@ -81,6 +81,41 @@ requires an out-of-band comparison through the operator. Only the operator
 can add peers. `awp gate status` displays pins, ledger integrity, counts and
 interrupted digests without message content or signing material.
 
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80c) -->
+<!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
+Trust registers (`src/trust-registers.ts`): `awp gate root`, `register`, `block` and their
+removals (`unroot`, `unregister`, `unblock`) write the private `trust-registers.json` only
+after out-of-band confirmation of a review that still matches under the lock. Keep every
+check in the runtime key seam (`gates.webId`), which runs after carriage decoding on every
+binding; never pre-parse wire units in the daemon. Blocks cover the identities bound to the
+signing key and the declared ones. A pinned key never triggers a lookup; an unpinned key never
+speaks for a pinned identity or the gate, and a register-listed party signs as itself. Ask
+only registers configured for the message's declared purpose; verify answers only with the
+reference `verifyFederationChain`, at response time, and fail a route through an unconfigured
+register before reading scope. Unreachable or unverifiable gives `lookup-failed` and never
+falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); cache signed
+statements, not decisions; budget lookups before any fetch. Record lookups content-free:
+digests for declared identities, configured block and register IRIs only, and accepted
+lookups only when the runtime verified with that key. After each admitting receive, check the
+envelope's verified sender (the one verification over the compact bytes the seam saw, never a
+credential's) and declared party against the own list; while any block exists, refuse a signed
+admission without that single envelope verification, which includes every signed document;
+with no block, keep a pin basis when the document's own verification is the sole valid
+one attributed to its sender and uses that sender's pinned key. Compact credentials from
+other actors leave the document basis independent, and ambiguous or unpinned attribution
+leaves no basis.
+Record the admission basis (`trust-admission`) under the receive's admission receipt; reuse a
+saved admission, or recall its facts, only while the basis for its own receipt is retained in
+the ledger and still holds (pin thumbprint and identities, or register IRI, scope and root keys
+with the actor still unpinned), never without one.
+Register answers authenticate senders only; never grant source authority from them, because the
+effective reliance purpose is not visible to the daemon. Budget fetches, not cache hits: charge
+a party's count only for the fetch matching the register and key thumbprint that verified
+the message. Every fetch spends the window total. A failed fetch belongs to the key that
+missed. A "no entry" answer drops that register's chains for the party and purpose.
+All lookup state stays in ES private
+fields: the reference runtime walks the gate context for known identifiers.
+
 Maintain 30-second authority reconciliation independent of ingest and 60-second
 heartbeat writes. Every detected approval/control availability change must invoke
 the executor's invalidation hooks synchronously, including removals and resync.
@@ -96,6 +131,18 @@ bounded ingress, explicit cloud binding allowlist, UID 65532 owner-only Files
 storage, Key Vault/UAMI secret references, and complete shutdown drain. The normal
 CLI still has no inbound server. The A2A protocol remains a trusted host seam.
 The GitOps files are an undeployed handoff; never deploy or enable without Jesse's go.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+Brief 60-80d adds `createCarriageReplies(gate)` (in `src/cloud-receivers.ts`), the reply
+intake for the channels A2A and MCP send halves, and the `a2a-result`/`mcp-result`
+gate carriage with `replyTo`. Keep TR-8: never derive a verdict from HTTP status, task
+state or `isError`, and never pass unsigned content to the gate as a reply. Keep TR-4:
+`replyTo` must reach the runtime as `directHttp.replyTo`, so a reply correlates with the
+sent outbox message and its conversation. MCP intake uses the grant's `sent.resource`,
+never the endpoint, and refuses without it. Daemon code must not import send subpaths;
+operators compose them in the trusted preload. Only `test/carriage-send-e2e.test.ts` may
+import `a2a/send` and `mcp/send` (a narrow layer-lint exception) for the end-to-end test. `mcp-http` is the cloud ID for remote MCP;
+`mcp` stays local-only.
 
 Installer confirmation precedes all filesystem writes. Refuse existing plist files
 and symlinks; never load launchd automatically. Logs exclude bodies and secret or
@@ -117,3 +164,44 @@ The normal daemon derives stable task labels before model invocation from accoun
 import location and raw digest, and stamps TaskContext on successful/failed model
 calls and proposal evidence. Preserve replay identities independently of model output.
 Unassigned legacy counters remain visible separately in JSON and CSV statistics.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80b) -->
+Gate recovery invariants. Write the attempt record before any verdict or release
+receipt can be published. Write `suite-gate-authorized` only after the proof files
+are synced; recovery finalizes a positive result only from that record plus complete
+proofs, and withdraws every other staged proof on disk before recording
+`indeterminate`. Proof positivity never depends on ledger records, so pruning cannot
+revive a withdrawn proof. A sync failure after the fence removal is a
+`GateCommitFault`: the gate stops answering and restart recovers. So is a failed
+cleanup once the fence removal was attempted. After any decision write faults, append
+nothing more to the gate ledger in that process. Never swallow a directory sync error on
+the verdict path. Startup repairs a torn RDF segment only after verifying the retained
+chain against the saved sequence and hash, installs exactly the rows through the saved
+head, and never repairs a legacy JSONL segment. A start that stops on `Gate decision does not match its attempt` is for
+the operator: `awp gate resolve-mismatch` records only an indeterminate attempt when every
+unfinished result names the same operation (outbound records need a replay key). A start
+that stops on `Malformed gate decision attempt` has no command: restore the gate directory
+from backup (`awp gate status` reports it as `malformedAttempt` and exits 1). The gate
+summary reads only the signed payload; a summary failure is a recorded `malformed`
+refusal. The daemon rebuilds the exact approval preview from private copies of the
+release and the projected entry with `DaemonOptions.bindings`, refuses any other preview
+(CORE-OUT-7), throws when the entry's proposal differs from the released one in anything
+but the preview and terms digest, and refuses a Proposer declaration that a pre-opened
+gate cannot sign.
+
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80f) -->
+Prose replies and memory writes. `OutboundMapping.reply` is the only way to send free
+text, and it stays off (no composition supplies it) until sst-ans.293 and sst-ans.294
+land. The gate, never the host, builds the content part, digest, deliver body and
+intent, checks the raw text with `assertPreviewableText` and the worst-case preview length before signing, and rechecks
+the peer pin in `verifyOwn`. The executor always requires an owner approval for a
+payload with `authorship` or `content`. Keep the recipient bound to the conversation's pinned peer party and the
+digest to the gate's own admitted verdict. A released prose payload must stay one
+text/plain part bound by digest and named by the deliver output; the gate summary
+carries its exact text. Staged `remember` proposals reach memory only through
+`createRememberApprovals.settle`: an approval verified by the executor's approval
+store for the exact terms digest, consumed before `approveRemember` runs, never reused
+for another proposal. A verified denial wins in every state, is re-checked right before the write, and is
+latched in the process so the record is never promoted after it. Settle under the lease,
+never while stopped, with the stop fence checked per record before each write; a bad
+record is quarantined, never a reason to fence outbound effects.

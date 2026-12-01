@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 /**
  * Direct local binding: an in-process message bus between runtimes. The wire unit is
  * serialised to JSON and back on every hop, exactly as it would be on a socket or file
@@ -27,6 +29,8 @@ export type Interceptor = (item: {
   to: AgentRuntime;
   out: OutboundMessage;
 }) => WireMessage | "drop" | { redirect: AgentRuntime; wire?: WireMessage } | undefined;
+
+const MAX_DELIVERY_CHECKS = 8;
 
 export class DirectBus {
   private readonly byActor = new Map<Iri, AgentRuntime>();
@@ -62,7 +66,10 @@ export class DirectBus {
   }
 
   /** Deliver until quiescent or the step bound is reached (workflow loop bound). */
-  async run(intercept?: Interceptor): Promise<{ steps: number; bounded: boolean }> {
+  async run(
+    intercept?: Interceptor,
+    beforeDelivery?: (item: Parameters<Interceptor>[0]) => PromiseLike<unknown> | boolean,
+  ): Promise<{ steps: number; bounded: boolean }> {
     let steps = 0;
     while (this.queue.length > 0) {
       if (steps >= this.maxSteps) return { steps, bounded: true };
@@ -84,6 +91,27 @@ export class DirectBus {
         if (decision.wire) wire = decision.wire;
       } else if (decision) {
         wire = decision;
+      }
+      if (beforeDelivery) {
+        const out = wire === item.out.wire ? item.out : { ...item.out, wire };
+        const hop = { from: item.from, to, out };
+        let permission = beforeDelivery(hop);
+        // Only a synchronous true can release the wire. A promise delays the decision.
+        for (
+          let checks = 1;
+          typeof permission === "object" &&
+          permission !== null &&
+          typeof permission.then === "function";
+          checks++
+        ) {
+          await permission;
+          if (checks >= MAX_DELIVERY_CHECKS) break;
+          permission = beforeDelivery(hop);
+        }
+        if (permission !== true) {
+          this.trace.push(this.entry(item.from, to, out, "dropped-in-transit"));
+          continue;
+        }
       }
       steps++;
       this.step++;
