@@ -1,16 +1,180 @@
 ---
 name: suite-sdk
-description: Use when working on @jeswr/suite-sdk accounts, PWA installation, registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, pod-backed preferences and offline preference replay, pure notification digests and scheduling, or scoped undo/redo history and useUndoStack.
+description: Use when building or changing suite app code on @jeswr/suite-sdk, including the ./react facade (SuiteSdkProvider, useSession, useAccounts, useCapabilities and deriveSuiteCaps, useStorage, useResource, useContainer, useSubscription, useProfile, useClientId, useTypeIndex, encodeRef/decodeRef, classifyError), the ./testing fake provider, PWA installation, registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox, the offline outbox, pod-backed preferences, pure notification digests and scheduling, or scoped undo/redo history and useUndoStack.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
 
 # @jeswr/suite-sdk
 
-The root exposes SDK-APP-02's `AccountsProvider` / `useAccounts()`, SDK-APP-05's `useRegistration()` and SDK-APP-07's `useNotify()`, `useInbox()` and
-notification builders. SDK-APP-09's search facade lives at `@jeswr/suite-sdk/search`; SDK-APP-11's
-pod-backed preferences live at `@jeswr/suite-sdk/preferences`. Application shell wiring is separate.
-Do not infer that the other planned SDK facade APIs are implemented.
+Apps import `@jeswr/suite-sdk/react` (one entry point for the provider, every hook and the
+pure helpers) and their data models; nothing else from the SDK. The root entry still exposes
+`AccountsProvider` / `useAccounts()`, `useRegistration()`, `useNotify()`, `useInbox()` and the
+notification builders for code that mounts `PodAuthProvider` itself. Search lives at `./search`,
+preferences at `./preferences`, and the pure helpers also at `./refs`, `./errors` and `./caps`
+(no React, safe in server code).
+
+## React facade (`./react`, SDK-APP-01)
+
+```ts
+import {
+  classifyError,
+  decodeRef,
+  SuiteSdkProvider,
+  type SuiteSdkConfigProps,
+  useCapabilities,
+  useContainer,
+  useSession,
+  useStorage,
+} from '@jeswr/suite-sdk/react';
+import { createElement, type ReactNode } from 'react';
+
+// Popup or redirect UI that returns the complete callback URL (see pod-auth).
+declare const ui: SuiteSdkConfigProps['ui'];
+
+export function App({ children }: { children?: ReactNode }) {
+  return createElement(
+    SuiteSdkProvider,
+    {
+      clientId: 'https://suite.example/.well-known/solid-client-id.jsonld',
+      redirectUri: 'https://suite.example/auth/callback.html',
+      idp: 'https://login.example/',
+      ui,
+    },
+    children,
+  );
+}
+
+/** A route such as /drive/f/[ref]; decodeRef throws RefError for a bad segment (render 404). */
+export function useFolder(ref: string) {
+  const session = useSession();
+  const { caps } = useCapabilities();
+  const storage = useStorage();
+  const folder = useContainer(decodeRef(ref));
+  return {
+    signedIn: session.status === 'signed-in',
+    entries: folder.listing?.entries ?? [],
+    offlineCopy: folder.fromCache && folder.stale,
+    problem: folder.error === undefined ? null : classifyError(folder.error),
+    canTrash: caps?.trash === true,
+    // Queued in the outbox when the storage is unreachable; resolves { queued: true }.
+    addNote: (name: string, text: string) =>
+      storage.create(folder.listing?.url ?? storage.root ?? '', text, {
+        name,
+        contentType: 'text/plain',
+      }),
+  };
+}
+```
+
+**Provider.** `SuiteSdkProvider` takes either `{ clientId, redirectUri, ui, auth? }` (it creates
+one `createAccountManager`, calls `restoreAll()`, disposes it on unmount, and renders `fallback`
+until the manager exists: the first commit and server rendering) or `{ manager, restoring?,
+clientId? }` for a caller-owned manager. Common props: `idp` (issuer for `signIn()` without a
+hint), `storageUrl` (instead of the identity's first storage), `client: { name, logo }`,
+`capabilities: { hasInbox, selfRegistration }` and `adapters`. It renders `AccountsProvider`,
+so `usePodAuth`, `useAccounts`, `useNotify`, `useInbox` and `useRegistration` work underneath
+and follow the active account. Everything below `AccountsProvider` remounts when the active
+core changes; keep state that must survive an account switch above the provider.
+
+One connection exists per (active WebID, storage, session fetch): a `createPodClient` over that
+account's `auth.fetch`, a shared in-memory description cache, an outbox, and lazily a
+notifications client, Type Index and preferences store. It opens after commit and closes on
+account switch, sign-out and unmount. Facades returned by hooks wait for discovery; a facade
+retained from a replaced session rejects with `StorageError('unauthenticated')` (category
+`reauth`) and never reaches another account's storage. Never create a second auth path or
+storage client beside it.
+
+**Hooks.**
+- `useSession()` → `{ status: 'restoring'|'signed-out'|'signed-in'|'expired', account?, fetch,
+  signIn({ issuer?, webId? }?), signOut({ all? }?) }`. `signIn` is `accounts.add(hint)`: other
+  accounts stay signed in. `expired` lasts from the manager's `expired` event until the next
+  sign-in or sign-out, and only while no account is active; re-authenticate in place.
+  `account` is `{ webId, issuer, storages, protocol }`; names and avatars come from `useProfile`.
+- `useCapabilities()` → `{ caps?, features?, loading, error?, refresh() }`. `caps` is
+  `deriveSuiteCaps(features, context)`: a boolean is true only for `state === 'available'`
+  (unknown is false). `move` is native move only; `publicLinks`/`authenticatedAgentGrants` need
+  model wac or acp; `grantExpiry`/`grantPurpose` need odrl-grants; `notifyAgents` is Solid;
+  `accessRequests` is the feature or a Solid identity with `hasInbox`; `selfRegistration` comes
+  from the provider prop; `quota` is always false. Flags change only through `refresh()`, which
+  drops the cached description and reconnects.
+- `useStorage()` → the storage operations plus `client` (resolved client or null), `root` and
+  `protocol`. `listAll` returns an array. `write`, `writeRdf`, `create` and `delete` pass
+  `offline: 'queue'` unless called with `requiresOnline: true` (share changes, registration,
+  purges) or no outbox exists; a queued call resolves `{ queued: true, etag: null }`. `patch`,
+  `move` and metadata edits are never queued. Every mutation still needs `ifMatch`.
+- `useResource(url, parse)` / `useContainer(url)` → `{ data | listing, etag, error?, loading,
+  stale, fromCache, refresh() }`. Earlier data stays while a read runs. `fromCache` and `stale`
+  come from the offline worker's `X-Solid-Offline-Cache` header on the GETs of that read
+  (`hit` → fromCache; `stale` → both; `miss` or no header → neither; a listing takes the least
+  fresh page). A failed revalidation keeps the data, sets `error` and `stale`. Both re-read on
+  the browser `online` event. `parse` gets storage-client's `ReadResult`, may be async, and is
+  not a dependency. Pass `undefined` to read nothing.
+- `useSubscription(url, handler, { recursive?, onResync?, onError? })`: pod-notifications
+  `ChangeEvent`s as invalidation hints. The subscription closes while `document.hidden`; on
+  return `onResync(hiddenSince)` reports the gap. Re-read on `onResync`. Handlers are not
+  dependencies.
+- `useProfile(webId)` → `{ displayName?, avatarUrl?, loading, error? }` through `@solid/object`
+  `Agent`, cached per WebID and session fetch (256 entries); failures are retried on next mount.
+- `useClientId()` → `{ url, name, logo }` from the provider props.
+- `useTypeIndex()` → `find`, `findAll`, `register`, `unregister`, `listClasses` of
+  `@jeswr/pod-type-index` for the active storage. A Solid profile outside the storage rejects
+  with `scope`.
+- `useSearch(query)` uses the active storage: server search when advertised, else the index from
+  `adapters.localIndex`; neither gives `unsupported`. `useSearch(query, search)` is unchanged.
+- `useOutbox()` is the active account's outbox; `useOutbox(outbox | null)` is unchanged.
+  The provider replays on connect and on `online`, only while that account is connected.
+- `usePreferencesStore()` → the `./preferences` hook for the active connection, or null until
+  connected (and for a Solid profile outside the storage). Render its consumers only while it
+  is non-null. The provider disposes it.
+
+**Pure helpers.** `encodeRef(url)` is unpadded base64url of the normalised absolute http(s) URL
+(TypeError otherwise); `decodeRef(ref)` throws `RefError` unless the ref decodes to a normalised
+http(s) URL. `encodeIdentifierRef`/`decodeIdentifierRef` keep an RDF identifier byte for byte.
+`classifyError(error, online = navigator.onLine)` returns one of `reauth`, `forbidden`,
+`not-found`, `conflict` (412), `name-taken` (409), `unsupported`, `offline`, `unreachable`,
+`quota`, `too-large`, `unknown`. It matches structurally on `code`, then `status`, so it also
+classifies `CapabilitiesError` and pod-auth errors. `STORAGE_ERROR_CATEGORIES` is the table;
+adding a `StorageErrorCode` fails compilation until it has a category.
+
+**Adapters** replace construction for tests and unusual hosts: `createClient`, `createOutbox`
+(default: IndexedDB outbox per WebID, none without IndexedDB), `createNotifications`,
+`localIndex({ webId, root })` (caller-owned rdf-engine `LocalIndex`; `readRdf`, `listAll` and
+`useContainer` then feed it through `createSearchFeeder`), and `readProfile`. They are read
+when a connection opens; inline objects do not reconnect.
+
+### Testing apps (`./testing`)
+
+```ts
+import { useContainer } from '@jeswr/suite-sdk/react';
+import { createFakeSuite } from '@jeswr/suite-sdk/testing';
+import { createElement } from 'react';
+
+function Names({ url }: { url: string }) {
+  const { listing } = useContainer(url);
+  return createElement('ul', null, listing?.entries.map((entry) => entry.url).join(' '));
+}
+
+export async function fixture(protocol: 'solid' | 'lws') {
+  const suite = createFakeSuite({ protocol });
+  const root = suite.storage().root;
+  await suite.storage().create(root, 'hello', { name: 'note.txt', contentType: 'text/plain' });
+  // Render this element with the test renderer; Alice is already signed in.
+  return createElement(suite.Provider, null, createElement(Names, { url: root }));
+}
+```
+
+`createFakeSuite({ protocol?, accounts?, signedIn?, fetch?, adapters? })` returns `{ manager,
+storage(root?), adapters, Provider }`: a fake account manager (no credentials, `expire(webId)`
+simulates a lost session) and one memory storage per storage root. `FakeSuiteSdkProvider` is the
+same as a component. No outbox is created unless `adapters.createOutbox` is given. Run app tests
+in both protocols. Under jsdom, `Blob.prototype.stream` is missing and typed arrays from Node
+APIs belong to another realm; restore Node's `Blob`, `Uint8Array` and `ArrayBuffer` globals as
+`src/react/react.test.ts` does before reading through the memory backend or using the outbox.
+
+Keep `src/react/**` and the pure helpers at 100% coverage, test hooks against both memory
+protocols, and update this skill and the README with every public change.
 
 ## PWA installation (`./pwa`)
 
@@ -108,16 +272,19 @@ successful StorageClient listing. Build synthetic quads through ldp-container's 
 `buildListingDataset` accessors, preserving the shared n3 terms. Include decoded member names
 and listing metadata so binary names and recents work without fetching binary bytes. Do not pass an incomplete page
 as a complete listing. `containerSearchDataset(url, entries)` exposes the same RDF/JS builder.
-The current solid-offline `onVisit` is observability only and has no dataset; the page's cache
-pipeline calls the feeder after parsing, and calls `.container` after collecting all listAll
-entries. This facade does not modify the warmer or subscribe to notifications.
+The current solid-offline `onVisit` is observability only and has no dataset, so the warmer
+cannot feed the index. Under `SuiteSdkProvider` with `adapters.localIndex`, the facade feeds it:
+`useStorage().readRdf` calls `.resource`, and `listAll` / `useContainer` call `.container` with
+the complete listing. Other callers invoke the feeder after parsing. This facade does not
+modify the warmer or subscribe to notifications.
 
 The caller owns index lifecycle: partition persistence by WebID/storage, dispose and purge
 on logout/account switch, and refeed/remove graphs after changes. Local results cover only
 fed cached data and are not authoritative. `LocalIndex.put` replaces the resource graph.
 Local WASM SELECT has no interrupt API: AbortSignal rejects delivery after completion.
 
-`useSearch(queryOrNull, client.search)` debounces 250 ms and returns `{ status, page, error }`.
+From `./react`, `useSearch(queryOrNull)` takes the search from `SuiteSdkProvider`. From
+`./search`, `useSearch(queryOrNull, client.search)` debounces 250 ms and returns `{ status, page, error }`.
 Null is idle; a non-null query is loading during debounce. Keep the callable stable. Query
 values may be inline objects. Abort on replacement/unmount and ignore late success or failure,
 even when the supplied implementation ignores its signal. Do not add app shell integration here.

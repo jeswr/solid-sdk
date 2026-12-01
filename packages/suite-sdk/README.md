@@ -1,12 +1,107 @@
 <!-- // AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # @jeswr/suite-sdk
 
-> **Experimental — AI-agent-generated.** Private account, registration, notification, search, preferences and offline facades.
+> **Experimental — AI-agent-generated.** The suite apps' React facade: session, accounts, capabilities, storage, resources, subscriptions, registration, notifications, search, preferences and offline.
 
-Mount `PodAuthProvider` from `@jeswr/pod-auth/react`, then use the provider's authenticated
-fetch and current actor through the hook:
+## React facade (`./react`, SDK-APP-01)
+
+Suite apps import one entry point, `@jeswr/suite-sdk/react`, plus their data models.
+
+```ts
+import {
+  classifyError,
+  SuiteSdkProvider,
+  type SuiteSdkConfigProps,
+  useResource,
+  useSession,
+  useStorage,
+} from '@jeswr/suite-sdk/react';
+import { createElement, type ReactNode } from 'react';
+
+declare const ui: SuiteSdkConfigProps['ui']; // returns the complete OIDC callback URL
+
+export function App({ children }: { children?: ReactNode }) {
+  return createElement(
+    SuiteSdkProvider,
+    {
+      clientId: 'https://suite.example/.well-known/solid-client-id.jsonld',
+      redirectUri: 'https://suite.example/auth/callback.html',
+      idp: 'https://login.example/',
+      ui,
+    },
+    children,
+  );
+}
+
+export function useNote(url: string) {
+  const { status, signIn } = useSession();
+  const storage = useStorage();
+  const note = useResource(url, (result) => result.text());
+  return {
+    needsSignIn: status === 'signed-out' || status === 'expired',
+    signIn: () => signIn(),
+    text: note.data,
+    offlineCopy: note.fromCache && note.stale,
+    problem: note.error === undefined ? null : classifyError(note.error),
+    save: (text: string) =>
+      storage.write(url, text, { contentType: 'text/plain', ifMatch: note.etag ?? '*' }),
+  };
+}
+```
+
+| Export | Contract |
+| --- | --- |
+| `SuiteSdkProvider` | `{ clientId, redirectUri, ui, auth?, fallback? }` (owns the account manager) or `{ manager, restoring?, clientId? }`; plus `idp`, `storageUrl`, `client`, `capabilities`, `adapters`. Renders `AccountsProvider`, so the root hooks work underneath. |
+| `useSession()` | `{ status, account?, fetch, signIn(hint?), signOut({ all? }?) }`; status is `restoring`, `signed-out`, `signed-in` or `expired`. Follows the active account. |
+| `useAccounts()` | `{ accounts, active, switchTo, add, remove }` (pod-auth identities). |
+| `useCapabilities()` | `{ caps?, features?, loading, error?, refresh() }`; `caps` is `deriveSuiteCaps(features, context)`. |
+| `useStorage()` | Storage operations for the active account, `client`, `root`, `protocol`. Queueable writes default to `offline: 'queue'`; pass `requiresOnline: true` to send now or fail. |
+| `useResource(url, parse)`, `useContainer(url)` | `{ data \| listing, etag, error?, loading, stale, fromCache, refresh() }`, keeping data while revalidating. |
+| `useSubscription(url, handler, options?)` | Change hints from pod-notifications; paused while the document is hidden; `onResync`, `onError`, `recursive`. |
+| `useProfile(webId)` | `{ displayName?, avatarUrl?, loading, error? }`, cached per WebID and session. |
+| `useClientId()` | `{ url, name, logo }`. |
+| `useTypeIndex()` | `@jeswr/pod-type-index` for the active storage. |
+| `useSearch(query, search?)` | The provider's search when `search` is omitted. |
+| `useOutbox(outbox?)` | The active account's outbox when the argument is omitted. |
+| `usePreferencesStore()` | The `./preferences` hook for the active connection, or null. |
+| `encodeRef`, `decodeRef`, `RefError`, `encodeIdentifierRef`, `decodeIdentifierRef` | Route references: unpadded base64url of an absolute http(s) URL. Also at `./refs`. |
+| `classifyError`, `STORAGE_ERROR_CATEGORIES`, `ErrorCategory` | One UI category per error. Also at `./errors`. |
+| `deriveSuiteCaps`, `SuiteCaps` | Pure capability derivation. Also at `./caps`. |
+
+`fromCache` and `stale` are read from the `X-Solid-Offline-Cache` header that the
+`@jeswr/solid-offline` worker adds to pod GETs: `hit` sets `fromCache`, `stale` sets both, and
+`miss` or a missing header sets neither. A revalidation that fails keeps the data shown and sets
+`stale`. A facade retained after an account switch or sign-out rejects with
+`StorageError('unauthenticated')`.
+
+`classifyError` categories: `unauthenticated` → `reauth`; `forbidden`; `not-found`;
+`precondition-failed` → `conflict`; `conflict` → `name-taken`; `unsupported`; `network` →
+`offline` when `navigator.onLine` is false, else `unreachable`; `server` and `rate-limited` →
+`unreachable`; `insufficient-storage` → `quota`; `payload-too-large` → `too-large`; every other
+code → `unknown`. Discovery (`CapabilitiesError`) and pod-auth sign-in errors are covered.
+
+### Migrating from the app-local helpers
+
+`encodeRef`/`decodeRef` produce and accept the same strings as `apps/suite/src/lib/refs.ts`;
+the error class is `RefError` instead of `InvalidRefError`. `classifyError(error, online)` gives
+the same category as `apps/suite/src/apps/tasks/lib/model/errors.ts` for every input that copy
+handled, with two additions: `online` defaults to `navigator.onLine` instead of `true`, and
+discovery and pod-auth errors are classified instead of `unknown`. `SuiteCaps` has every key of
+suite-ui's `CapabilityKey`, so `useCapabilities().caps` can be passed to `CapabilityProvider`.
+
+### Testing
+
+`@jeswr/suite-sdk/testing` exports `createFakeSuite(options)`, `FakeSuiteSdkProvider` and
+`createFakeAccountManager(options)`: fake accounts and one memory storage per storage root, in
+either protocol, with no network, IndexedDB or service worker. See `SKILL.md` for an example.
+
+## Notifications
+
+Mount `SuiteSdkProvider` (or `PodAuthProvider` from `@jeswr/pod-auth/react`), then use the
+provider's authenticated fetch and current actor through the hook:
 
 ```ts
 import { assignmentAnnounce, useNotify } from '@jeswr/suite-sdk';
@@ -37,7 +132,7 @@ fetch; retained refreshes reject with `Notification session changed`. Refresh re
 cancels prior listing work and ignores late settlements. Discovery/body/scope/concurrency
 limits match [pod-access](../pod-access/README.md). No read-state writes are performed.
 
-`./testing` re-exports `createNotify` for fixture-fetch tests. Run this package's `lint`, `build`,
+`./testing` also re-exports `createNotify` for fixture-fetch tests. Run this package's `lint`, `build`,
 `typecheck` and `test` scripts; tests enforce 100% coverage.
 
 ## PWA installation
@@ -174,6 +269,9 @@ and the listing's RDF types, built through `@jeswr/ldp-container`'s typed metada
 the RDF/JS quads directly. A complete replacement removes old listing members while retaining
 cached resource graphs; remove those separately with `index.remove(resourceUrl)` on deletion.
 
+Under `SuiteSdkProvider`, pass `adapters.localIndex` and the facade feeds the index itself:
+`useStorage().readRdf` feeds resources, `listAll` and `useContainer` feed complete listings,
+and `useSearch(query)` needs no second argument.
 solid-offline's warmer currently exposes `onVisit` metadata without a dataset. Invoke
 `feeder.resource` from the page's parsed-cache pipeline and `feeder.container` from completed
 listings; the facade does not change the warmer. The caller owns refresh/invalidation and
