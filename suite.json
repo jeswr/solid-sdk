@@ -46,6 +46,7 @@
     "@jeswr/solid-chat-interop",
     "@jeswr/solid-community-feeds",
     "@jeswr/solid-components",
+    "@jeswr/solid-creative-assets",
     "@jeswr/solid-dav-bridge",
     "@jeswr/solid-docs",
     "@jeswr/solid-dpop",
