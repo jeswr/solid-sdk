@@ -3,6 +3,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
+// AUTHORED-BY Codex GPT-6 (Brief 60-38f)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -75,7 +77,7 @@ it("preserves every recorded decision, reason and check position in every execut
       }
     }
   }
-  expect(Object.keys(actual)).toHaveLength(182);
+  expect(Object.keys(actual)).toHaveLength(196);
   expect(recordings).toBe(aggregate ? 0 : 10);
   expect(actual).toEqual(saved);
 }, 900_000);

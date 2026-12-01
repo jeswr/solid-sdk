@@ -1,16 +1,20 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
   "schema": "agent-conformance/0.1",
   "document": "18-commitments.md",
   "requirements": [
     {
       "id": "CM-1",
-      "status": "document-only",
-      "code": ["src/core/conversation.ts", "src/profile/description.ts"],
-      "tests": ["test/configuration-matrix.test.ts", "test/settlement/payment-journeys.test.ts"],
-      "traces": ["shopping-agent--asked-to-look-not-to-buy--baseline.json"],
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/profile/description.ts",
+        "src/reference/fixtures.ts"
+      ],
+      "tests": [],
+      "traces": ["mortgage-core--baseline.json"],
       "reasons": [],
-      "note": "The commitment suite identifies descriptive and indicative messages that cannot be accepted as an offer."
+      "note": "Descriptions carry a notice that they bind no one, the decision in principle is marked binding false, and the conversation lets an accept name only an open propose, but no test or trace shows an accept of a description, product record or quote being refused."
     },
     {
       "id": "CM-2",
@@ -116,16 +120,24 @@
     },
     {
       "id": "CM-10",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/gates/payment.ts",
         "src/mechanisms/agreements.ts",
         "src/wire/agreement-credential.ts"
       ],
-      "tests": ["test/settlement/payment-checks.test.ts", "test/agreement-credential.test.ts"],
-      "traces": ["mortgage-main--fee-no-offer--baseline.json", "mortgage-main--baseline.json"],
+      "tests": [
+        "test/settlement/payment-checks.test.ts",
+        "test/agreement-credential.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--fee-no-offer--baseline.json",
+        "mortgage-main--baseline.json",
+        "mortgage-fee-refusals--agreement-expired--baseline.json"
+      ],
       "reasons": ["no-agreement", "expired"],
-      "note": "Payment requires a verified current agreement, but the committed fee cases do not show the expired-agreement refusal."
+      "note": "Payment requires a verified current agreement, and a published run stops a fee collected after the agreement's end time at P1 with expired."
     },
     {
       "id": "CM-11",
@@ -165,12 +177,19 @@
     },
     {
       "id": "CM-13",
-      "status": "partly",
+      "status": "met",
       "code": ["src/gates/payment.ts", "src/runtime/agent.ts", "src/settlement/ledger.ts"],
-      "tests": ["test/settlement/payment-checks.test.ts", "test/settlement/replay.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
+      "tests": [
+        "test/settlement/payment-checks.test.ts",
+        "test/settlement/replay.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-fee-refusals--order-repeated--baseline.json"
+      ],
       "reasons": ["replay-conflict"],
-      "note": "The gate derives a once-key from terms and instalment and tests reject repeats, but the committed corpus lacks the duplicate-order refusal."
+      "note": "The gate derives a once-key from terms and instalment, and a published run stops the same order presented twice at P7 with replay-conflict."
     },
     {
       "id": "CM-14",
@@ -183,15 +202,19 @@
     },
     {
       "id": "CM-15",
-      "status": "partly",
+      "status": "met",
       "code": ["src/gates/payment.ts", "src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": [
         "test/settlement/payment-journeys.test.ts",
-        "test/settlement/receipt-admission.test.ts"
+        "test/settlement/receipt-admission.test.ts",
+        "test/refusal-scenarios.test.ts"
       ],
-      "traces": ["mortgage-main--baseline.json"],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-fee-refusals--receipt-differs--baseline.json"
+      ],
       "reasons": ["receipt-mismatch"],
-      "note": "Receipts are independently admitted and compared with the agreement, but the mismatched provider-signed receipt has only in-memory evidence."
+      "note": "Receipts are admitted through the inbound checks and compared with the agreement, and a published run refuses a provider-signed receipt for another amount with receipt-mismatch."
     }
   ]
 }

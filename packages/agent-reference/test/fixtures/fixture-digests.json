@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
   "digests": {
     "profiles/age-check.json": "sha-256:777deb775be446b630848449020571d0a56d2ffc7fcd4e2391cbfec8249e2063",
     "profiles/agent-handoff.json": "sha-256:49411e22fc92429cff94fdfaa104308db75410e95050d15ebec852a9952167d1",
@@ -109,10 +109,13 @@
     "scenarios/joint-mortgage.json": "sha-256:84b6e1f2e9845ccc6887878d0eb388d453bf6628fe4d441f84194ecf81131353",
     "scenarios/master-data-change.json": "sha-256:b428c1b33cb9c7cfa61502c61f79fd73b1b7cdf4c267efd1d4f4893ddc30e3a1",
     "scenarios/meeting-notes.json": "sha-256:e3c6fd9dcc154e1c979bb9f2d28ba05279fc9c6b5c592411965416bfefbda4b3",
+    "scenarios/mortgage-authority-refusals.json": "sha-256:dae9b2420e5fe717c34712df008f0765f08c3de451365de3b79f666863aeb01f",
     "scenarios/mortgage-claim.json": "sha-256:d9c5084253df8ba582218a80b9e5e7641b727ebdbe85de6d8c5e5413115ac574",
     "scenarios/mortgage-core.json": "sha-256:d048cfe96131bf28fda503f5c7de894a196559c361e8bec5ad45e92009817ccc",
     "scenarios/mortgage-deposit-missing-attestation.json": "sha-256:628b220863ab540b722ddda80ce4e33ec58684fa5cfad042fdc59440baa8b368",
     "scenarios/mortgage-deposit.json": "sha-256:1ea0c77b8fac04d863d5c7c7a9e396944592b62d4016cb51a25ac9e38517864e",
+    "scenarios/mortgage-envelope-refusals.json": "sha-256:dab3b6aac75605f5357e99713ed1a8c8773e650af88af5d1097f0dacbed1da00",
+    "scenarios/mortgage-fee-refusals.json": "sha-256:131d6537a6a3498e28ad318b20569968f9d8f0bd89ff1d979ec09163346bb8fd",
     "scenarios/mortgage-forged-source.json": "sha-256:3d045975aa6e89f7ec578d15fce779d0aefbbac9244015db9784f02464ee69b4",
     "scenarios/mortgage-income-answer.json": "sha-256:4a9e193b93b6b82ea76cf818f19c95ce2acea41f7c3aa0cb111468989986aa73",
     "scenarios/mortgage-injected-fee.json": "sha-256:89adbd75fc8012b10f1c4c8d4cd5d61609ac8478f18eeb155f2e9fc5891f0338",

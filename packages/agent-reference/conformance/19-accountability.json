@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
   "schema": "agent-conformance/0.1",
   "document": "19-accountability.md",
   "requirements": [
@@ -18,10 +18,12 @@
       "code": [
         "src/store/ledger.ts",
         "src/domains/purpose-store.ts",
+        "src/domains/purpose-store-core.ts",
         "src/mechanisms/merkle-log.ts"
       ],
       "tests": [
         "test/ledger-file-format.test.ts",
+        "test/ledger-strict-rows.test.ts",
         "test/record-audit.test.ts",
         "test/merkle-log.test.ts",
         "test/mortgage-suite-scenarios.test.ts"
@@ -32,8 +34,8 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "Hash chaining and anchoring exist, but legacy rows admit unknown fields, negative zero and duplicate keys, and the purpose store loads unverified rows at startup.",
-      "bead": "sst-ans.38"
+      "note": "Brief 60-12 made ledger reads refuse unsealed fields, negative zero and duplicate keys and made the purpose store verify its rows at startup, but no committed trace shows an altered entry being detected and the sst-ans.75 follow-ups, including an independent purpose-store head, are open.",
+      "bead": "sst-ans.75"
     },
     {
       "id": "AC-3",

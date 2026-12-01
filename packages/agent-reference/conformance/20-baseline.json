@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
   "schema": "agent-conformance/0.1",
   "document": "20-baseline.md",
   "requirements": [
@@ -8,6 +8,7 @@
       "status": "partly",
       "code": [
         "src/profile/configurations.ts",
+        "src/profile/description.ts",
         "src/suites/baseline.ts",
         "src/suites/public-read.ts",
         "src/engine/carriage.ts",
@@ -20,7 +21,8 @@
         "test/runtime-graph-ingress.test.ts",
         "test/mandate-status.test.ts",
         "test/scenario-runs.test.ts",
-        "test/direct-http.test.ts"
+        "test/direct-http.test.ts",
+        "test/conformance-claim.test.ts"
       ],
       "traces": [
         "mortgage-core--baseline.json",
@@ -35,7 +37,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "All nine required scenarios have direct-local baseline traces, and the direct HTTP binding runs mortgage-core with the published baseline verdicts."
+      "note": "All nine required scenarios pass with published baseline traces and mortgage-core also runs over live direct HTTP, but no test or trace shows that ordinary ledger entries are signed as the local-ledger suite requires."
     },
     {
       "id": "BL-2",
@@ -105,7 +107,7 @@
       "tests": ["test/email-footer.test.ts"],
       "traces": ["mortgage-main--transport-email.json"],
       "reasons": [],
-      "note": "The fixed link reaches the explorer's explanation, but its two setup routes are currently described as being built and demo only.",
+      "note": "The fixed link reaches a page with two routes and no provider account, but the page labels the adapter route a source-only preview and the hosted route demo only.",
       "bead": "sst-ans.20"
     },
     {

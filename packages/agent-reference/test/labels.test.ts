@@ -5,6 +5,8 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
+// AUTHORED-BY Codex GPT-6 (Brief 60-38f)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -99,11 +101,11 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // Brief 60-03 adds five runnable scenarios in baseline and data integrity, ten runs in all;
   // brief 60-09 adds the mortgage-core transport-direct-http-live run; brief 60-11 adds the
   // mortgage-main step-down-refused run. Brief 60-14 adds five named mortgage baseline paths.
-  // Brief 60-28 adds two mortgage deposit branches.
-  // Brief 60-38 and its follow-ups add seven baseline paths and four transport-email runs.
-  expect(manifest.paths).toHaveLength(313);
-  expect(traces).toBe(308 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(187 - missingPaths.length);
+  // Brief 60-28 adds two mortgage deposit branches. Brief 60-36 adds fourteen baseline
+  // refusal paths. Brief 60-38 and its follow-ups add seven baseline and four email paths.
+  expect(manifest.paths).toHaveLength(327);
+  expect(traces).toBe(322 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(201 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

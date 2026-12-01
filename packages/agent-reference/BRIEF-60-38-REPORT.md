@@ -366,3 +366,38 @@ New:
   without the browser platform alias provided by the dedicated test config.
 - The isolated state-file run passed all 43 tests with a 6 GB heap. The
   dedicated browser configuration passed all 11 tests with a 3 GB heap.
+
+## Merge main #743 (60-38f)
+
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-38f) -->
+
+- Resolved the 12 conflicted files in the worktree. Kept all 14 of main’s
+  published envelope, fee and authority refusal paths and all 11 offer
+  withdrawal and lender selection runs from #745.
+- Preserved the common manifest and index order, then appended the new rows
+  in scenario, configuration and declared branch order, as used by the runner.
+  The merged manifest has 327 rows, with 322 published traces and five blocked
+  paths. The trace index matches the published filenames and event counts.
+- Regenerated the 196-path oracle with the snapshot tool. Every decision matched
+  the corresponding staged entry. In the blocked lender path, the recipient
+  check follows the principal instruction directly and stops the send as
+  `not-authorised`. Both published transport variants resolve their linked views.
+- Kept main’s matrix evidence, combined the closing-notice evidence with the
+  CM-7 exception and withdrawal traces, and retained the branch’s key rotation
+  and historical verification evidence for ID-4 and ID-5.
+- Recomputed all 159 engine-object fixture digests with the migration test’s
+  loader and digest method. All values matched their staged entries.
+
+### Verification
+
+- TypeScript compilation, the generated-file copy, typecheck, lint, and the
+  agent-layer guard passed. Lint reported existing diagnostics and the RDF
+  pipeline reported zero failures.
+- The trace-preservation guard passed both targeted checks in a temporary
+  copy. Published trace and outline files in the worktree retain their
+  source-branch bytes.
+- All 130 tests passed across 11 focused files with a 3 GB heap and one
+  worker. The run included the refusal scenarios and oracle snapshot tests.
+- `git diff --check` passed and the conflict-marker scan found no matches.
+  The lead still needs to stage the 12 resolutions and the report, then
+  commit the merge.

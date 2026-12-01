@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
   "schema": "agent-conformance/0.1",
   "document": "12-identity.md",
   "requirements": [
@@ -50,7 +50,7 @@
       ],
       "traces": ["mortgage-main--identity-webid.json", "mortgage-main--identity-did.json"],
       "reasons": ["unknown-key"],
-      "note": "Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The scenario schema cannot express rotation. Requiring validUntil remains a profile choice."
+      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys. Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The scenario schema cannot express rotation. Requiring validUntil remains a profile choice."
     },
     {
       "id": "ID-5",
