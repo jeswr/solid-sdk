@@ -93,9 +93,13 @@ discovery is anonymous. Diagnostics go to stderr; stdout carries MCP messages on
 
 The CLI passes `clientIri` as the trusted `clientInfo.clientId` of the personal tools:
 the owner policy names it as assignee and memory provenance records it. It must be an
-absolute `http(s)` IRI without credentials; any other value stops startup. It is not a
-credential and is never derived from the secret `clientId`. Without it, memory, profile,
-address and health tools refuse with a fixed message that names the setting.
+absolute `http(s)` IRI without credentials; any other value stops startup of this server
+(tools that only share the config file, such as `agent-session-capture`, do not read it and
+keep working). It is not a credential and is never derived from the secret `clientId`.
+Without it, recall and the profile, address and health tools refuse with a fixed message
+that names the setting; on a read-only server `memory_remember` and `memory_forget` refuse
+with `write disabled: server is read-only` first. The Claude Desktop bundle does not
+expose this setting yet, so personal tools stay unavailable there.
 
 ### Claude Desktop
 
@@ -464,7 +468,9 @@ existing policy and never creates one. Existing owner policies are preserved, an
 unreadable or malformed policies fail closed. When the policy document does not exist,
 recall and the profile, address and health tools fail with the fixed diagnostic
 `Personal data policy missing: private/pkg/mcp-policy.ttl does not exist …`, which names
-the fix: one `memory_remember` call on a writable server (`readOnly: false`).
+the fix: one `memory_remember` call on a writable server (`readOnly: false`). On a pod
+where the access control of `private/` cannot be read as WAC (an ACP pod), the fixed
+diagnostic `Memory protection unavailable` is returned instead; both fail closed.
 
 ## Profile, address and health tools
 

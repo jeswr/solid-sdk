@@ -23,7 +23,7 @@ import {
 } from "./validation.js";
 import { V } from "./vocab.js";
 
-export { MoneyDocument, MoneyNode, migrateMoney, V };
+export { DEFAULT_DESCRIPTION, MoneyDocument, MoneyNode, migrateMoney, V };
 
 /** Upsert generated fields only; retain unknown predicates, types and other subjects.
  * Build in a small Store so the runtime migration budget is independent of shard size.

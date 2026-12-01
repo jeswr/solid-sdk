@@ -87,9 +87,11 @@ apart from import paths. The app oracle remains untouched.
 - Malformed or ambiguous optional descriptions drop, using the existing `Transaction`
   default. The stored terms are not lost on the next save: `putTransaction` keeps them when
   the snapshot still carries that default, and replaces them only when given another
-  description. `document.unreadableDescription(id)` returns those terms; a caller that
-  moves a record to another document should check it, since the copy carries only the
-  default. A present category parent that cannot be projected rejects the category snapshot.
+  description. The exported `DEFAULT_DESCRIPTION` (`"Transaction"`) is that sentinel: a
+  save carrying exactly that text never replaces an unreadable description, so replacing
+  one needs another text. `document.unreadableDescription(id)` returns those terms; a caller
+  that moves a record to another document must check it, since the copy carries only the
+  default (Suite Money refuses such a move). A present category parent that cannot be projected rejects the category snapshot.
   Ambiguous required account links reject the record.
 - A present optional transaction link (`pm:category`, `fin:hasCounterparty`,
   `prov:wasDerivedFrom`, `fin:debitAccount`, `fin:creditAccount`) that does not project

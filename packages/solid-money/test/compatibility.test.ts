@@ -5,6 +5,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { expect, it } from "vitest";
 import {
+  DEFAULT_DESCRIPTION,
   isTransactionWritable,
   MoneyDocument,
   parseMoney,
@@ -97,6 +98,34 @@ it.each([
   expect(() => putBalance(new MoneyDocument(), { ...balance, account: unsafe })).toThrow(
     "Invalid money resource IRI",
   );
+});
+
+it.each([
+  "javascript:alert(1)",
+  "data:text/html,x",
+  "file:///etc/passwd",
+  "urn:x:1",
+])("rejects an account or balance whose record ID is not an http(s) IRI: %s", (unsafe) => {
+  expect(DEFAULT_DESCRIPTION).toBe("Transaction");
+  const document = new MoneyDocument();
+  putAccount(document, { id: account, label: "Current" });
+  putBalance(document, balance);
+  expect(document.accounts().map((value) => value.id)).toEqual([account]);
+  expect(document.balances().map((value) => value.id)).toEqual([balance.id]);
+  // Rename each record's subject, as a hostile or foreign producer could store it.
+  const rename = (from: string) => {
+    for (const quad of [...document.dataset.match(DataFactory.namedNode(from))]) {
+      document.dataset.delete(quad);
+      document.dataset.add(
+        DataFactory.quad(DataFactory.namedNode(unsafe), quad.predicate, quad.object),
+      );
+    }
+  };
+  rename(account);
+  expect(() => document.accounts()).toThrow("Invalid money resource IRI");
+  expect(document.balances().map((value) => value.id)).toEqual([balance.id]);
+  rename(balance.id);
+  expect(() => document.balances()).toThrow("Invalid money resource IRI");
 });
 
 it("putMoney validates the owner IRI, amount and currency before writing", () => {

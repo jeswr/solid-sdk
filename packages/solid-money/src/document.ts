@@ -71,10 +71,11 @@ export class MoneyDocument {
     return nodes;
   }
   accounts(): Account[] {
-    return this.nodes(V.accountClass).map((node) => ({
-      id: node.value,
-      label: required(entities.Account.parse(node.value, this.dataset)).label,
-    }));
+    return this.nodes(V.accountClass).map((node) => {
+      const { label } = required(entities.Account.parse(node.value, this.dataset));
+      // Untrusted pod data: a record ID is a safe http(s) IRI, as for every other record.
+      return { id: iri(node.value), label };
+    });
   }
   money(node: MoneyNode): Money {
     const amount = this.node(required(node.amountNode));
@@ -94,10 +95,13 @@ export class MoneyDocument {
     return this.nodes(V.balanceClass).map((node) => {
       const asOf = node.asOf;
       if (asOf !== undefined) instant(asOf);
+      // Untrusted pod data: only a safe http(s) account IRI leaves the model.
+      const account = iri(
+        required(entities.Balance.parse(node.value, this.dataset)).balanceAccount,
+      );
       return {
-        id: node.value,
-        // Untrusted pod data: only a safe http(s) account IRI leaves the model.
-        account: iri(required(entities.Balance.parse(node.value, this.dataset)).balanceAccount),
+        id: iri(node.value),
+        account,
         ...this.money(node),
         ...(asOf === undefined ? {} : { asOf }),
       };

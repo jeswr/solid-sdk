@@ -152,7 +152,10 @@ in `test/compatibility.test.ts`:
   2 March) now read as `undefined` instead of a Date. Closing a task stamps the
   current time only when no completion time is stored: a stored value the model cannot
   read (an `xsd:date` from another client, a malformed literal, several values) is
-  kept, as the hand-written wrapper kept a readable `xsd:date`. Reopening clears it. A scalar IRI accessor returns the exact spelling of a lone http(s) IRI
+  kept, as the hand-written wrapper kept a readable `xsd:date`. Closing therefore does
+  not repair such a value: the closed task still reads `endedAt` as `undefined` (or as an
+  Invalid Date for a malformed `xsd:dateTime`), so a consumer must guard both before it
+  counts or formats completion times. Reopening clears it. A scalar IRI accessor returns the exact spelling of a lone http(s) IRI
   that `URL` cannot parse, such as `http://a%zz/`. The IRI must have an authority and
   no forbidden or control characters. Plain-data `parseTask` still drops both values.
   Ambiguous, otherwise-typed, non-http(s) and lexically unsafe values stay dropped.

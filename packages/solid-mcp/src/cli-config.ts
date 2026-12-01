@@ -17,8 +17,10 @@ export interface CliConfig {
   /**
    * Operator-configured http(s) IRI identifying this local MCP client for personal-tool
    * policy and provenance. Not a credential; without it the personal tools refuse.
+   * `loadCliConfig` carries the configured value unchecked, so that a bad value does not stop
+   * tools that share this file and never use it. Read it only through `cliClientIri`.
    */
-  clientIri?: string;
+  clientIri?: unknown;
   clientSecret?: string;
   oidcIssuer?: string;
   tokenUrl?: string;
@@ -77,6 +79,20 @@ function isClientIri(value: string): boolean {
   }
 }
 
+/**
+ * The validated client IRI of a loaded configuration, or `undefined` when none is set.
+ * Throws, without echoing the value, on anything but an absolute http(s) IRI without
+ * credentials. The stdio server calls this before it starts.
+ */
+export function cliClientIri(config: Pick<CliConfig, "clientIri">): string | undefined {
+  const clientIri = stringValue(config.clientIri, "SOLID_MCP_CLIENT_IRI");
+  if (clientIri && !isClientIri(clientIri))
+    throw new Error(
+      "SOLID_MCP_CLIENT_IRI (or config clientIri) must be an absolute http(s) IRI without credentials.",
+    );
+  return clientIri;
+}
+
 /** Read configuration without exposing values in diagnostics. */
 export async function loadCliConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -99,12 +115,8 @@ export async function loadCliConfig(
     "SOLID_MCP_OIDC_ISSUER",
   );
   const tokenUrl = stringValue(env.SOLID_MCP_TOKEN_URL ?? file.tokenUrl, "SOLID_MCP_TOKEN_URL");
-  // Never derived from the secret client-credentials id: this IRI is written to pod provenance.
-  const clientIri = stringValue(env.SOLID_MCP_CLIENT_IRI ?? file.clientIri, "SOLID_MCP_CLIENT_IRI");
-  if (clientIri && !isClientIri(clientIri))
-    throw new Error(
-      "SOLID_MCP_CLIENT_IRI (or config clientIri) must be an absolute http(s) IRI without credentials.",
-    );
+  // Never derived from the secret client-credentials id. Validated by `cliClientIri`.
+  const clientIri = env.SOLID_MCP_CLIENT_IRI ?? file.clientIri;
   let readOnly = file.readOnly === undefined ? true : file.readOnly;
   if (env.SOLID_MCP_READONLY !== undefined) {
     const value = env.SOLID_MCP_READONLY.toLowerCase();

@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadCliConfig } from "../src/cli-config.js";
+import { cliClientIri, loadCliConfig } from "../src/cli-config.js";
 
 const POD = "https://pod.example/alice/";
 let home: string;
@@ -108,22 +108,23 @@ describe("CLI config", () => {
   });
   it("reads an explicit client IRI and never derives one from the client id", async () => {
     await file({ podRoot: POD, clientIri: "https://client.example/file" });
-    expect((await loadCliConfig({}, home)).clientIri).toBe("https://client.example/file");
+    expect(cliClientIri(await loadCliConfig({}, home))).toBe("https://client.example/file");
     expect(
-      (await loadCliConfig({ SOLID_MCP_CLIENT_IRI: "http://localhost:3000/client#id" }, home))
-        .clientIri,
+      cliClientIri(
+        await loadCliConfig({ SOLID_MCP_CLIENT_IRI: "http://localhost:3000/client#id" }, home),
+      ),
     ).toBe("http://localhost:3000/client#id");
     await file({ podRoot: POD });
-    expect(
-      await loadCliConfig(
-        {
-          SOLID_MCP_CLIENT_ID: "https://client.example/id",
-          SOLID_MCP_CLIENT_SECRET: "fixture",
-          SOLID_MCP_OIDC_ISSUER: "https://issuer.example/",
-        },
-        home,
-      ),
-    ).not.toHaveProperty("clientIri");
+    const config = await loadCliConfig(
+      {
+        SOLID_MCP_CLIENT_ID: "https://client.example/id",
+        SOLID_MCP_CLIENT_SECRET: "fixture",
+        SOLID_MCP_OIDC_ISSUER: "https://issuer.example/",
+      },
+      home,
+    );
+    expect(config).not.toHaveProperty("clientIri");
+    expect(cliClientIri(config)).toBeUndefined();
   });
   it.each([
     "",
@@ -135,16 +136,26 @@ describe("CLI config", () => {
     "https://client.example/a b",
     " https://client.example/",
     "https://client.example/<x>",
-  ])("refuses client IRI %j without echoing it", async (clientIri) => {
-    const failure = await loadCliConfig(
+  ])("refuses client IRI %j where it is used, without echoing it", async (clientIri) => {
+    // Loading succeeds: capture, export and migration share this file and never use the value.
+    const fromEnv = await loadCliConfig(
       { SOLID_MCP_POD_ROOT: POD, SOLID_MCP_CLIENT_IRI: clientIri },
       home,
-    ).catch((error: Error) => error);
+    );
+    expect(fromEnv.podRoot).toBe(POD);
+    let failure: unknown;
+    try {
+      cliClientIri(fromEnv);
+    } catch (error) {
+      failure = error;
+    }
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toMatch(/SOLID_MCP_CLIENT_IRI/);
     if (clientIri.trim()) expect((failure as Error).message).not.toContain(clientIri.trim());
     await file({ podRoot: POD, clientIri: clientIri || 3 });
-    await expect(loadCliConfig({}, home)).rejects.toThrow(/SOLID_MCP_CLIENT_IRI/);
+    const fromFile = await loadCliConfig({}, home);
+    expect(fromFile.podRoot).toBe(POD);
+    expect(() => cliClientIri(fromFile)).toThrow(/SOLID_MCP_CLIENT_IRI/);
   });
   it("accepts token URL without an issuer and HTTP loopback development", async () => {
     expect(
