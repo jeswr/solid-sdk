@@ -5,6 +5,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
@@ -431,10 +432,14 @@ export interface GateContext {
     binds: readonly import("../derive/verifiers.js").ProofBinds[];
     purposes: readonly string[];
   }[];
+  readonly jointOpeningFailure?: (sender: string, message: unknown) => string | undefined;
   readonly acceptedJoint?: readonly {
     rule: string;
     method: string;
     minimumContributors: number;
+    item: string;
+    receivers?: readonly string[];
+    completeness?: string;
     purposes: readonly string[];
   }[];
   readonly proofIssuerKeys?: readonly {

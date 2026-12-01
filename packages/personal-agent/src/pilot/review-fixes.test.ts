@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import {
   buildMeetingTerms,
   MEETING_MODEL,
@@ -199,7 +200,8 @@ describe("finding 2 — state lock ownership", () => {
     expect(() => new FileStateStore(path)).toThrow(/recovery is in progress or was interrupted/);
   });
 
-  it("is held by a live competing process, and recovered only after that process dies", async () => {
+  it("is held by a live competing process, and recovered only after that process dies", async (ctx) => {
+    await needs("spawn")(ctx);
     const dir = tempDir("awp-lock-");
     const path = join(dir, "state.json");
     const lockPath = `${path}.lock`;

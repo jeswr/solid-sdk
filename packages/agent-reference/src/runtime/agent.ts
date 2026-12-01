@@ -14,6 +14,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
@@ -22,6 +23,8 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -63,7 +66,7 @@ import {
   resolveLimits,
   withinWindow,
 } from "../core/limits.js";
-import { instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
+import { instantBefore, instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   Agreement,
@@ -127,6 +130,16 @@ import {
 } from "../mechanisms/forum.js";
 import { verifiedImplementationRecord } from "../mechanisms/implementation-record.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
+import {
+  attestedQuality,
+  JOINT_INPUT_ATTESTATION,
+  type JointQuestion,
+  jointInputFailure,
+  jointMethodOrder,
+  jointPolicy,
+  jointQuestionSchema,
+  type UnsignedJointAttestation,
+} from "../mechanisms/joint-attestation.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
 import {
   generateSigningKey,
@@ -3501,6 +3514,58 @@ export class AgentRuntime {
     };
     return { statement, jws: await signCompact(this.options.sourceKey, TYP.statement, statement) };
   }
+  acceptedJointPolicy(fixed: FixedJointSession) {
+    return jointPolicy(this.options.gates ?? {}, fixed);
+  }
+  jointMethodOrder(fixed: FixedJointSession) {
+    return jointMethodOrder(this.options.gates?.reliance, fixed.question.item);
+  }
+  /** The holder's check of its own facts against the question, expiry included (DA-9). */
+  jointInputFailure(facts: readonly unknown[], question: JointQuestion) {
+    return jointInputFailure(facts, question, this.now());
+  }
+  /**
+   * The holder's freshest completeness statement for the item, only when it is fit now: within the
+   * question's floor and expiry, and fit under this agent's reliance profile for its kind, so
+   * its age and method are judged as any input's would be (60-28c M1). Without a reliance rule
+   * for the kind nothing is fit, and the holder attests no reference.
+   */
+  jointCompleteness(fixed: FixedJointSession, kind: string) {
+    const at = this.now();
+    let freshest: JsonObject | undefined;
+    for (const fact of this.admittedStatements()) {
+      if (
+        fact.issuer === this.identity.party &&
+        fact.subject === fixed.question.subject &&
+        fact.claimType === kind &&
+        fact.complete === true &&
+        fact.forClaim === fixed.question.item &&
+        !jointInputFailure([fact], fixed.question, at) &&
+        fitnessOf(
+          StatementQualityNode.from(fact as unknown as import("../gates/quality.js").QualityClaim),
+          this.options.gates?.reliance,
+          at,
+        ).verdict === "pass" &&
+        (!freshest || instantBefore(freshest.asOf, fact.asOf))
+      )
+        freshest = fact;
+    }
+    return freshest;
+  }
+  async signJointInputAttestation(statement: UnsignedJointAttestation) {
+    const key = this.options.sourceKey;
+    if (
+      !key ||
+      this.trust.resolver("party")(key.kid)?.subject !== this.identity.party ||
+      statement.issuer !== this.identity.party ||
+      statement.claimType !== JOINT_INPUT_ATTESTATION
+    )
+      throw new Error("unknown-key");
+    return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
+  }
+  verifyInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
+    return this.inbound.checkInputAttestations(...args);
+  }
   async newJointSession(
     method: string,
     params: Omit<import("../derive/verifiers.js").SessionParams, "sessionId">,
@@ -3526,6 +3591,12 @@ export class AgentRuntime {
     return true;
   }
   fixJointSession(fixed: FixedJointSession): void {
+    if (
+      !jointQuestionSchema.safeParse(fixed.question).success ||
+      fixed.question.rule !== fixed.rule ||
+      fixed.question.purpose !== fixed.purpose
+    )
+      throw new Error("rule-not-accepted");
     const sessions = this.state.domain.fixedJointSessions as unknown as Record<
       string,
       FixedJointSession
@@ -3539,12 +3610,20 @@ export class AgentRuntime {
   async jointResult(ruleId: string, joint: JsonObject) {
     const rule = this.options.gates?.rules?.find((r) => r.id === ruleId);
     const protocol = this.options.gates?.jointProtocols?.get(String(joint.method));
-    const session = joint.session as JsonObject,
+    const session = joint.session as JsonObject | undefined,
       outcome = joint.outcome as unknown as import("../derive/verifiers.js").JointOutcome;
     const fixed = (
       this.state.domain.fixedJointSessions as unknown as Record<string, FixedJointSession>
-    )[String(session.sessionId)];
-    if (!rule || !protocol || !fixed || digestOf(session) !== digestOf(fixed.session))
+    )[String(session?.sessionId)];
+    if (
+      !rule ||
+      !protocol ||
+      !fixed ||
+      !session ||
+      fixed.rule !== ruleId ||
+      fixed.method !== protocol.method ||
+      digestOf(session) !== digestOf(fixed.session)
+    )
       return { ok: false as const, reason: "derivation-not-verified" };
     const checked = await protocol.verifyOutcome({
       session,
@@ -3553,6 +3632,14 @@ export class AgentRuntime {
     });
     if (!checked.ok || !["release", "threshold-verdict"].includes(outcome.type))
       return { ok: false as const, reason: "derivation-not-verified" };
+    const verified = await this.verifyInputAttestations(
+      fixed,
+      joint.contributions as JsonObject[],
+      joint.attestations,
+    );
+    if (!verified.ok) return { ok: false as const, reason: "derivation-not-verified" };
+    const quality = attestedQuality(verified.attestations, this.jointMethodOrder(fixed));
+    if (!quality) return { ok: false as const, reason: "derivation-not-verified" };
     const value =
       outcome.type === "threshold-verdict"
         ? outcome.verdict
@@ -3568,10 +3655,13 @@ export class AgentRuntime {
     const statement: JsonObject = {
       id: this.newId(),
       issuer,
-      subject: String(session.sessionId),
+      subject: fixed.question.subject,
       claimType: rule.output,
       method: "derived",
-      asOf: this.now(),
+      asOf: quality.asOf,
+      ...(quality.validUntil ? { validUntil: quality.validUntil } : {}),
+      ...(quality.currency === null ? {} : { currency: quality.currency }),
+      terms: quality.terms,
       value: value as Json,
       derivation: {
         rule: rule.id,
@@ -3580,13 +3670,21 @@ export class AgentRuntime {
         deriver: issuer,
         outputDigest: digestOf(value),
         at: this.now(),
-        joint,
-        inputs: [],
+        joint: { ...joint, question: fixed.question },
+        inputs: quality.inputs,
+        basis: quality.basis,
+        completeness: quality.completeness,
       },
     };
     if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
-    this.record({ type: "joint-derivation", statement });
+    this.record({
+      type: "joint-derivation",
+      statement: jointLogView(statement, {
+        acceptedJoint: this.options.gates?.acceptedJoint,
+        fixedJointSessions: { [String(session.sessionId)]: fixed },
+      }),
+    });
     this.persist();
     return { ok: true as const, statement, jws };
   }
@@ -11656,16 +11754,9 @@ export class AgentRuntime {
           this.state.domain.fixedJointSessions as unknown as Record<string, FixedJointSession>
         )[parsed.data.sessionId];
         const protocol = fixed && this.options.gates?.jointProtocols?.get(fixed.method);
-        const entry =
-          fixed &&
-          this.options.gates?.acceptedJoint?.find(
-            (a) =>
-              a.rule === fixed.rule &&
-              a.method === fixed.method &&
-              a.purposes.includes(fixed.purpose),
-          );
-        ok = !!fixed && !!protocol && !!entry;
-        if (fixed && protocol && entry) {
+        const entry = fixed && this.acceptedJointPolicy(fixed);
+        ok = !!fixed && !!protocol && !!entry && conv.peer.party === fixed.question.receiver;
+        if (ok && fixed && protocol && entry) {
           try {
             const checked = await protocol.verifyOutcome({
               session: fixed.session,
@@ -11675,8 +11766,16 @@ export class AgentRuntime {
             const suppressed = ["below-minimum-group", "too-few-contributors"].includes(
               parsed.data.outcome.type,
             );
+            const attestations = checked.ok
+              ? await this.verifyInputAttestations(
+                  fixed,
+                  parsed.data.contributions,
+                  parsed.data.attestations,
+                )
+              : undefined;
             ok =
               checked.ok &&
+              attestations?.ok === true &&
               (suppressed ||
                 contributorUpperBound(fixed, checked.contributors) >= entry.minimumContributors);
             if (!checked.ok) {

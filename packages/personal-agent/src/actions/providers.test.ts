@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { needs } from "../test-support/requires.js";
 import { type ProviderEnvironment, zonedToUtc, zonedToUtcChecked } from "./providers/common.js";
 import {
   type AccessTokenProvider,
@@ -427,7 +428,8 @@ describe("credential supply (separable, no stored tokens)", () => {
     ).toHaveLength(1);
   });
 
-  it("runs the operator's helper without a shell and maps its answers", async () => {
+  it("runs the operator's helper without a shell and maps its answers", async (ctx) => {
+    await needs("spawn")(ctx);
     const helper = (body: string) => {
       const p = join(dir, `helper-${Math.random().toString(36).slice(2)}.mjs`);
       writeFileSync(p, body);
@@ -472,7 +474,8 @@ describe("credential supply (separable, no stored tokens)", () => {
       ).rejects.toMatchObject({ code: "invalid" });
   });
 
-  it("settles once with a typed error when the helper exits early, hangs or floods", async () => {
+  it("settles once with a typed error when the helper exits early, hangs or floods", async (ctx) => {
+    await needs("spawn")(ctx);
     const script = (body: string) => {
       const p = join(dir, `h-${Math.random().toString(36).slice(2)}.mjs`);
       writeFileSync(p, body);

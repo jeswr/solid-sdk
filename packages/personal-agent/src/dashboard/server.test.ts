@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { freePort } from "../test-support/free-port.js";
+import { needs } from "../test-support/requires.js";
 import type { Connection, Settings } from "./model.js";
 import { DENY_ALL } from "./model.js";
 import { createDashboardApp, type DashboardApp, listenDashboard } from "./server.js";
@@ -177,8 +178,10 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "awp-dash-test-"));
   mkdirSync(join(dir, "agents"));
 });
+beforeEach(needs("listen"));
 afterEach(async () => {
-  await new Promise<void>((r) => server?.close(() => r()));
+  // No server when the test did not start one (a missing listen capability stops it first).
+  if (server) await new Promise<void>((r) => server.close(() => r()));
   server?.closeAllConnections();
   rmSync(dir, { recursive: true, force: true });
 });
