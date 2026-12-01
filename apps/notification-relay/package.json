@@ -13,7 +13,9 @@
     "build": "pnpm -w exec tsc -p apps/notification-relay/tsconfig.json",
     "typecheck": "pnpm -w exec tsc -p apps/notification-relay/tsconfig.json --noEmit",
     "lint": "pnpm -w exec biome check apps/notification-relay",
-    "test": "pnpm -w exec vitest run --root apps/notification-relay",
+    "test": "pnpm run test:unit && pnpm run test:e2e",
+    "test:unit": "pnpm -w exec vitest run --root apps/notification-relay",
+    "test:e2e": "pnpm -w exec vitest run --root apps/notification-relay --config test/e2e/vitest.config.ts",
     "start": "node dist/src/server.js"
   },
   "dependencies": {
