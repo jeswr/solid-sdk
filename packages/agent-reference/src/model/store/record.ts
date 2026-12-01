@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
+// AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -158,6 +161,17 @@ export const configurationEvictionFields = Object.fromEntries(
 );
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
+  "offer-withdrawn": {
+    className: "OfferWithdrawnRecord",
+    fields: {
+      conversation: iri("conversation"),
+      offer: iri("withdrawnOffer"),
+      termsDigest: text("termsDigest"),
+      by: text("withdrawalBy"),
+      withdrawal: iri("withdrawal"),
+      at,
+    },
+  },
   derivation: {
     className: "DerivationRecord",
     fields: {
@@ -230,6 +244,18 @@ const formerlyUntypedPayloads = {
 } satisfies Readonly<Record<string, PayloadSpec>>;
 
 const payloads: Readonly<Record<string, PayloadSpec>> = {
+  "agreement-voided": {
+    className: "AgreementVoidedRecord",
+    fields: {
+      agreement: iri("agreement"),
+      conversation: iri("conversation"),
+      withdrawal: iri("withdrawal"),
+      effects: field("value", "voidedAgreementEffects"),
+      duties: field("value", "voidedAgreementDuties"),
+      released: list("voidedAgreementReleases"),
+      at,
+    },
+  },
   "gate-check": {
     className: "GateCheckRecord",
     fields: {

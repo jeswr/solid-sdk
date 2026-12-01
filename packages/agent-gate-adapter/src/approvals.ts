@@ -7,6 +7,10 @@ import {
   type PublicKeyRecord,
   verifyCompact,
 } from "@jeswr/agent-reference/mechanisms/jws";
+import type {
+  PaymentApprovalBinding,
+  PaymentTaskBudget,
+} from "@jeswr/agent-reference/settlement/types";
 import { createHash, randomUUID } from "crypto";
 import {
   closeSync,
@@ -102,16 +106,9 @@ export interface ApprovalRequest {
   readonly issuance: string;
   readonly issuedAt: string;
   readonly occurrence: number;
-  readonly payment?: {
-    readonly termsDigest: string;
-    readonly orderDigest: string;
-    readonly taskBudget?: {
-      readonly task: string;
-      readonly maxSteps: number;
-      readonly maxActions: number;
-      readonly actionWindowMs: number;
-    };
-  };
+  readonly payment?: Readonly<
+    Omit<PaymentApprovalBinding, "taskBudget"> & { taskBudget?: Readonly<PaymentTaskBudget> }
+  >;
 }
 
 /** An approvals folder entry that was not read. Its name is escaped for display. */
@@ -297,6 +294,21 @@ export async function approvalRequest(
   return { request: await verifyRequest(raw, id, gateKey), requestHash: requestHash(raw) };
 }
 
+function withheldPath(directory: string, id: string) {
+  return path(directory, id, ".withheld");
+}
+
+export function requestWithheld(directory: string, id: string): boolean {
+  return lstatSync(withheldPath(directory, id), { throwIfNoEntry: false }) !== undefined;
+}
+
+export function setRequestWithheld(directory: string, id: string, withheld: boolean) {
+  if (withheld === requestWithheld(directory, id)) return;
+  const marker = withheldPath(directory, id);
+  if (withheld) writeLocal(marker, "", 0o640, false);
+  else removeEntry(marker);
+}
+
 /** List verified requests. Unsafe, unsigned, malformed or misnamed entries are reported. */
 export async function listRequests(
   directory: string,
@@ -312,6 +324,7 @@ export async function listRequests(
       continue;
     }
     try {
+      if (requestWithheld(directory, id)) continue;
       const request = await approvalRequest(directory, id, gateKey);
       if (request) requests.push(request);
     } catch {
@@ -321,8 +334,10 @@ export async function listRequests(
   return { requests, skipped };
 }
 
-export function writeRequest(directory: string, id: string, jws: string) {
-  writeLocal(path(directory, id, requestSuffix), jws, 0o640, false);
+export function writeRequest(directory: string, id: string, jws: string, replace = false) {
+  const file = path(directory, id, requestSuffix);
+  if (replace && lstatSync(file, { throwIfNoEntry: false })?.isDirectory()) removeEntry(file);
+  writeLocal(file, jws, 0o640, replace);
 }
 
 /** Remove a folder entry, a symlink itself or an empty directory. A missing entry is fine. */
