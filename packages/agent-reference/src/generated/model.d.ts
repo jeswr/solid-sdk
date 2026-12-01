@@ -287,6 +287,7 @@ export interface TrustPinData {
   "instantLexical"?: string;
   "kid": string;
   "party": string;
+  "verifiedKey"?: string;
 }
 
 export interface TrustPinWrapper extends EntityWrapper {
@@ -295,6 +296,7 @@ export interface TrustPinWrapper extends EntityWrapper {
   "instantLexical"?: string;
   "kid"?: string;
   "party"?: string;
+  "verifiedKey"?: string;
 }
 
 export interface TrustPinEntity {

@@ -509,6 +509,13 @@ const manifest = {
           "guards": {
             "requiredFailClosed": true
           }
+        },
+        {
+          "name": "verifiedKey",
+          "predicate": "https://w3id.org/jeswr/awp#trustActorKey",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
         }
       ]
     },

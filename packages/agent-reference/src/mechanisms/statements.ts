@@ -1,5 +1,7 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 /**
  * Protected statements other than interaction messages: owner mandates, representation
  * statements, owner approvals, and domain statements (evidence credentials, grants,
@@ -10,7 +12,7 @@
  */
 import type { JWK } from "jose";
 import { z } from "zod";
-import { isIri } from "../core/canonical.js";
+import { digestBytes, isIri } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
 import { isIsoInstant } from "../core/schema.js";
 import type { Iri, VerificationResult } from "../core/types.js";
@@ -130,8 +132,9 @@ export async function verifyStatement<T>(
     algs?: readonly KeyAlg[];
   },
 ): Promise<StatementCheck<T>> {
+  const keyAt = options.trust.receiptTime(digestBytes(jws), options.at);
   const result = await verifyCompact(jws, {
-    resolve: options.trust.resolver(options.role),
+    resolve: options.trust.resolver(options.role, options.algs, keyAt),
     typ: options.typ,
     allowedAlgs: options.algs ?? ["EdDSA", "ES256"],
     limits: options.limits,
@@ -160,7 +163,7 @@ export async function verifyStatement<T>(
     !options.trust.recordKeyAllowed(
       result.kid,
       typeof claimType === "string" ? claimType : undefined,
-      options.at,
+      keyAt,
     )
   )
     return {
@@ -181,7 +184,9 @@ export async function verifyStatement<T>(
       ? [
           "establishes integrity of these bytes and attribution to the pinned key only",
           "does not establish truth, source authority or permission",
-          "key state is the locally pinned state at verification time (no history)",
+          keyAt === options.at
+            ? "key state is the locally pinned state at verification time (no history)"
+            : "the key window was checked at the first local receipt of these bytes",
         ]
       : ["signature valid but payload does not match the statement schema"],
   };

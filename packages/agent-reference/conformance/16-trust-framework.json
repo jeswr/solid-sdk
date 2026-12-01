@@ -24,22 +24,25 @@
     {
       "id": "TF-3",
       "status": "partly",
-      "code": ["src/suites/trust-federation.ts", "src/trust/resolver.ts"],
+      "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
       "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
       "traces": ["mortgage-main--trust-federation.json"],
       "reasons": [],
-      "note": "reference engine: met; daemon: it uses a pinned list and has no trusted-root lookup (sst-ans.29).",
-      "bead": "sst-ans.29"
+      "note": "apps/agent-daemon/test/trust-registers.test.ts covers operator confirmation of named roots against out-of-band key thumbprints, but no committed trace shows the principal or operator accepting or declining a trusted root.",
+      "bead": "sst-ans.333"
     },
     {
       "id": "TF-4",
       "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/wire/federation.ts", "src/trust/resolver.ts"],
       "tests": ["test/trust-federation-proofs.test.ts", "test/trust-federation-mortgage.test.ts"],
-      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
-      "reasons": [],
-      "note": "reference engine: met; daemon: it does not follow register delegations (sst-ans.29).",
-      "bead": "sst-ans.29"
+      "traces": [
+        "mortgage-main--trust-federation.json",
+        "mortgage-main--federation-business-only--trust-federation.json"
+      ],
+      "reasons": ["source-not-authoritative"],
+      "note": "The reference verifier checks signed delegation scopes at every hop and apps/agent-daemon/test/trust-registers.test.ts covers the hop limit, but no committed trace shows a delegation refused for exceeding the hop limit.",
+      "bead": "sst-ans.328"
     },
     {
       "id": "TF-5",
@@ -48,32 +51,42 @@
       "tests": ["test/trust-federation-proofs.test.ts", "test/register-freshness.test.ts"],
       "traces": ["mortgage-main--trust-federation.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "reference engine: met; daemon: it does not read signed register answers (sst-ans.29).",
-      "bead": "sst-ans.29"
+      "note": "The daemon's signed federation answers lack the explicit registration status required by TF-5, such as a signed suspension.",
+      "bead": "sst-ans.322"
     },
     {
       "id": "TF-6",
       "status": "partly",
       "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
       "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
-      "traces": ["mortgage-main--trust-federation.json"],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-main--trust-federation.json",
+        "mortgage-main--chain-with-a-gap--trust-federation.json"
+      ],
       "reasons": [],
-      "note": "reference engine: met; daemon: it has no register lookup path to record (sst-ans.29).",
-      "bead": "sst-ans.29"
+      "note": "The daemon records one check time and optional expiry for the whole lookup rather than freshness per answer in the path, and its restart test does not reassert the saved path, freshness and decision association.",
+      "bead": "sst-ans.329"
     },
     {
       "id": "TF-7",
       "status": "partly",
-      "code": ["src/suites/trust-federation.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
+      "code": [
+        "src/suites/trust-federation.ts",
+        "src/gates/common.ts",
+        "src/gates/inbound.ts",
+        "src/trust/resolver.ts"
+      ],
       "tests": [
         "test/trust-federation-mortgage.test.ts",
         "test/trust-pinned-mortgage.test.ts",
-        "test/register-freshness.test.ts"
+        "test/register-freshness.test.ts",
+        "test/trust-own-list-block.test.ts"
       ],
       "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
       "reasons": ["lookup-failed"],
-      "note": "reference engine: met; daemon: it only consults pins and has no register ordering or failure behavior (sst-ans.29).",
-      "bead": "sst-ans.29"
+      "note": "An unreachable register still produces a failed integrity check and a daemon refusal with lookup-failed, leaving the required indeterminate check verdict absent.",
+      "bead": "sst-ans.323"
     },
     {
       "id": "TF-8",

@@ -5051,6 +5051,7 @@
           "type": "string",
           "enum": [
             "email-readable-copy-differs",
+            "email-footer-altered",
             "a2a-text-part-instruction",
             "a2a-task-state-lies",
             "mcp-tool-description-poisoned",
@@ -12600,7 +12601,8 @@
                   "invoke",
                   "deliver",
                   "receipt",
-                  "accept"
+                  "accept",
+                  "refuse"
                 ]
               },
               "body": {
@@ -14345,7 +14347,15 @@
           },
           "resign": {
             "default": false,
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              }
+            ]
           }
         },
         "required": [

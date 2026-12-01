@@ -1665,3 +1665,33 @@ The isolated trace check passed for both selected scenarios.
 
 All seven worktree conflicts are resolved. Staging and committing remain with
 the lead.
+
+## Merge main #745 (60-29o)
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o) -->
+
+Merged main’s offer withdrawal, mirrored release ordering, saved-state
+principal check, and receipt-time key history with the subject-grant admission
+checks and dataset input-source bindings. Preserved both parent versions’
+authorship and regenerated the RDF model and embedded package files.
+
+The package and explorer manifests contain the same 339 paths, with 334
+runnable paths, 213 runnable baseline paths, zero disagreements and five
+blocked paths. The explorer catalogue now includes seven previously omitted
+mortgage scenarios. Its import added 25 existing recordings and their seven
+linked tables. The 207-path decision oracle includes both refreshed payroll
+entries, and the separate mortgage scenario test covers the second-person
+refusal. The fixture migration snapshot contains 163 digests.
+
+The requested compile, generated-file copy, typecheck, lint, and agent layer
+guard passed. Schema export, embedded assets, and fixture digests passed their
+drift checks, and all 163 JSON-LD fixtures parsed. The isolated trace check
+preserved the recordings, outlines and manifest rows for both selected
+replays. Vitest passed all 376 tests across 18 reference files, including the
+decision oracle, subject-grant and withdrawal scenarios, and record and trust
+round trips. All 105 explorer tests passed. The Errand Stop retry regression
+passed with temporary test aliases for the workspace packages, which were
+missing from the app’s local dependency links.
+
+All ten worktree conflicts are resolved. Staging and committing remain with
+the lead under the brief’s read-only Git constraint.

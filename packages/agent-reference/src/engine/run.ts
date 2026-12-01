@@ -1,9 +1,12 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -4320,7 +4323,8 @@ async function runPath(
             const next = injections[index + 1];
             if (next && next.target !== "wire") continue;
             const config = configurationById(hostileMessage.configuration);
-            const key = cast.get(item.from).actorKey;
+            const signer = injection.resign === true ? item.from : injection.resign;
+            const key = cast.get(signer).actorKey;
             wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), {
               suite:
                 config?.integrity.status === "selected" &&
@@ -4402,6 +4406,13 @@ async function runPath(
         break;
       }
       case "message":
+        if (step.kind === "refuse") {
+          if (Object.keys(step.body).length || step.intent || step.evidence.length)
+            throw new Error(`${step.id}: a scripted withdrawal takes no body, intent or evidence`);
+          result = await runtime.withdrawOffer(template<Iri>(step.conversation));
+          enqueue(step.agent, result as StepResult);
+          break;
+        }
         try {
           result = await runtime.sendMessage(template<Iri>(step.conversation), {
             kind: step.kind,
