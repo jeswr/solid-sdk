@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
@@ -16,6 +17,7 @@ import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
 import { usePageRouteParams } from "../../../lib/route-params";
 import { workbookHref } from "../../sheets/lib/routes";
+import { groupRecentByDay } from "../lib/activity";
 import {
   type DriveClient,
   DriveError,
@@ -77,7 +79,7 @@ export function FolderView({ url }: { url?: string }) {
         onRetry={listing.reload}
         refreshing={listing.status === "ready" && listing.refreshing}
         {...(folder ? { folder } : {})}
-        columns={["owner", "modified", "size"]}
+        columns={["owner", "modified", "size", "shared"]}
         empty={
           isRoot
             ? {
@@ -215,6 +217,11 @@ function useTreeFiles(query?: string) {
   return { items: current?.items, error: current?.error, load };
 }
 
+/** Recent's Today / Yesterday / Earlier this week / Earlier headers (04-drive §2.3). */
+function groupByDay(items: readonly BrowserItem[]) {
+  return groupRecentByDay(items, new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
 export function RecentView() {
   const { items, error, load } = useTreeFiles();
   return (
@@ -225,6 +232,7 @@ export function RecentView() {
       onRetry={load}
       columns={["location", "modified", "size"]}
       fixedOrder
+      groupBy={groupByDay}
       empty={{
         title: "Nothing recent yet",
         body: "Files you open or change will show up here",
