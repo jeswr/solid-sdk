@@ -474,4 +474,4 @@ it("the real evidence gate holds on mirror failure, then releases after recovery
   expect(failure.trace.events.findLast((event) => event.kind === "decision")?.outcome).toBe(
     "admit",
   );
-}, 300_000);
+}, 300_000); // ~50 s on an idle machine; over 120 s on a loaded gate runner.

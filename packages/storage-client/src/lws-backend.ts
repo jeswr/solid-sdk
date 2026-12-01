@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 // LWS backend (ADR-003 §7, T-023/T-024).
 import { deriveFeatures, type Features } from "@jeswr/storage-capabilities";
 import { StorageError } from "./errors.js";
@@ -13,7 +14,7 @@ import {
   type ReadShape,
   scoped,
 } from "./http.js";
-import { listingTooLarge, paginate, validateMaxBytes } from "./internal.js";
+import { listingTooLarge, paginate, throwIfAborted, validateMaxBytes } from "./internal.js";
 import { lwsWrites } from "./lws-write.js";
 import {
   acceptReadStatus,
@@ -332,9 +333,10 @@ export function createLwsBackend(options: LwsBackendOptions): StorageClient {
       );
     },
     metadata,
-    async parentOf(url) {
+    async parentOf(url, opts = {}) {
       const target = scoped(root, "HEAD", url);
-      return isRoot(target) ? null : (await head(target)).parent;
+      throwIfAborted("HEAD", target, opts.signal);
+      return isRoot(target) ? null : (await head(target, { signal: opts.signal })).parent;
     },
     ...lwsWrites({ ...options, root }, () => client, inspect, metadata, list),
   };
