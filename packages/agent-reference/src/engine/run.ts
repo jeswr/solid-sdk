@@ -8,6 +8,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -2288,28 +2289,6 @@ async function runPath(
       : [];
     const ownList = scenario.trust.ownLists[agent.id];
     const pinnedOnly = configuration.id === "trust-pinned-list";
-    // Provision the fictional offline agent with an expiring snapshot of its pinned parties'
-    // register entries. The pins and the registers supply different facts.
-    const pinnedRegistrations = pinnedOnly
-      ? scenario.trust.root?.delegates.flatMap(({ entries, answerTtlMs }) =>
-          entries.flatMap((entry) => {
-            // CORE-K-3: a party with a live block gets no retained registration.
-            const pin = unblockedEntries(ownList, now().toISOString()).find(
-              ({ party }) => party === entry.party,
-            );
-            return pin?.expiresAt
-              ? [
-                  {
-                    ...entry,
-                    expiresAt: new Date(
-                      Math.min(Date.parse(pin.expiresAt), now().getTime() + answerTtlMs),
-                    ).toISOString(),
-                  },
-                ]
-              : [];
-          }),
-        )
-      : undefined;
     const gate: GateContext = {
       ...(accessPod
         ? {
@@ -2683,6 +2662,7 @@ async function runPath(
             negotiatedMeaning: {
               operation: negotiated.operation,
               term: negotiated.term,
+              platform: deliberation.identity,
               approved: (
                 exchange: string,
                 principal: string | undefined,
@@ -2761,7 +2741,7 @@ async function runPath(
         ownList,
         root: scenario.trust.root,
         ownListOnly: pinnedOnly,
-        pinnedRegistrations,
+        ...(pinnedOnly ? { pinRegistrationsAt: now().toISOString() } : {}),
         name,
         ...(scenario.trust.answeredRegisters?.[agent.id]
           ? { answeredRegisters: scenario.trust.answeredRegisters[agent.id] }

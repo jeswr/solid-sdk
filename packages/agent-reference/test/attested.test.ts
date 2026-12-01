@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const referenceKey = "$ref";
 
@@ -15,6 +16,8 @@ import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
+import { assessSourceAuthority, type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { deferred } from "./helpers/deferred.js";
 
 const root = join(import.meta.dirname, "..");
 it("runs both previously blocked attested main paths and retains the joint-computation blocker", async () => {
@@ -167,7 +170,7 @@ async function mappingFixture() {
   );
   if (!issued) throw new Error("mapping source failed to derive");
   docs[issued.ref] = issued.jws;
-  return { options, original, issued, docs, registry };
+  return { options, original, issued, docs, registry, table };
 }
 it("checks the mapping deriver's signature over the original digest, table version and actual mapped output", async () => {
   const f = await mappingFixture();
@@ -203,6 +206,64 @@ it("checks the mapping deriver's signature over the original digest, table versi
   expect(await mapCodeClaim(f.original, { ...f.options, attestedDerivers: [] })).toMatchObject({
     reason: "source-not-authoritative",
   });
+});
+
+it.each([
+  "table",
+  "status",
+  "attestation",
+] as const)("refuses a mapping when the publisher is blocked during the %s lookup", async (pendingLookup) => {
+  const f = await mappingFixture();
+  const refs = [f.table.id, f.table.status.ref, f.issued.ref];
+  const pendingIndex = ["table", "status", "attestation"].indexOf(pendingLookup);
+  const started = deferred();
+  const resume = deferred();
+  const ownList: OwnListEntry[] = [];
+  const trustResolver = new TrustResolver({
+    principal: "Clinic",
+    name: String,
+    trust: f.options.trust,
+    ownList,
+  });
+  const resolve = vi.fn(async (ref: string) => {
+    if (ref === refs[pendingIndex]) {
+      started.resolve();
+      await resume.promise;
+    }
+    return f.options.resolver.resolve(ref);
+  });
+  const record = vi.fn<(entry: { type: string }) => void>();
+  const mapped = mapCodeClaim(f.original, {
+    ...f.options,
+    publisherBlock: (lookup) => {
+      const { assessment, resolution } = assessSourceAuthority(
+        lookup,
+        f.options.trust,
+        trustResolver,
+      );
+      return resolution ? assessment : undefined;
+    },
+    resolver: { resolve },
+    record,
+  });
+  await Promise.race([
+    started.promise,
+    mapped.then(() => {
+      throw new Error(`Mapping ended before the ${pendingLookup} lookup`);
+    }),
+  ]);
+  ownList.push({ party: f.table.issuer, tasks: [], block: true });
+  resume.resolve();
+  await expect(mapped).resolves.toMatchObject({
+    ok: false,
+    outcome: "refuse",
+    reason: "source-not-authoritative",
+    publisherBlocked: true,
+  });
+  expect(resolve.mock.calls.flat()).toEqual(refs.slice(0, pendingIndex + 1));
+  expect(record).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: "code-mapping-derivation" }),
+  );
 });
 
 function required<T>(value: T | undefined | null): T {
