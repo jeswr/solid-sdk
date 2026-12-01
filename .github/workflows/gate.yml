@@ -1,7 +1,6 @@
 # AUTHORED-BY Claude Fable 5
-# The workspace gate. NOTE: GitHub Actions is currently account-billing-blocked for this
-# estate — until restored, the same gate runs LOCALLY (`pnpm run gate`) before every push,
-# per the suite discipline. This workflow arms automatically when billing returns.
+# The workspace gate. It runs the same checks as `pnpm run gate`, split across parallel
+# runners (see the `shard` job). Run `pnpm run gate` locally before a push.
 name: gate
 
 on:
@@ -9,14 +8,50 @@ on:
     branches: [main]
   pull_request:
 
-# A new push to a PR supersedes its queued or running gate; main pushes always run in full.
+# A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
+  # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
+  # One runner used to run every affected task. Four heavy Vitest suites then shared four
+  # cores for up to two hours, tests timed out under the load and the runner sometimes
+  # lost contact with GitHub. Each heavy suite now has a runner to itself and `rest` takes
+  # everything else, so no suite competes with another for cores.
+  #
+  # `--affected` and `--filter` intersect: a shard whose packages are unaffected runs no
+  # tasks. A package added to a heavy shard's `filter` must also be excluded from `rest`.
+  shard:
+    name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: suite
+            filter: --filter=@jeswr/app-suite
+          - name: agent-reference
+            filter: --filter=@jeswr/agent-reference
+          - name: agent-chat
+            filter: --filter=@jeswr/app-agent-chat
+          - name: agents
+            filter: >-
+              --filter=@jeswr/personal-agent
+              --filter=@jeswr/app-agent-daemon
+              --filter=@jeswr/agent-gate-adapter
+          - name: rest
+            root: true
+            filter: >-
+              --filter=!@jeswr/app-suite
+              --filter=!@jeswr/agent-reference
+              --filter=!@jeswr/app-agent-chat
+              --filter=!@jeswr/personal-agent
+              --filter=!@jeswr/app-agent-daemon
+              --filter=!@jeswr/agent-gate-adapter
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +60,8 @@ jobs:
       # PR checkout has no local `main` ref (only origin/main + the merge ref), so base
       # resolution fails and turbo falls back to running EVERY task. Pin the documented
       # TURBO_SCM_BASE override to the PR's base SHA — always resolvable under
-      # fetch-depth: 0. Push builds on main intentionally keep the full run.
+      # fetch-depth: 0. On a push to main, turbo takes the base from the push event's
+      # `before` commit, so the run covers what that push changed.
       - name: Resolve --affected base (pull requests)
         if: github.event_name == 'pull_request'
         run: echo "TURBO_SCM_BASE=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_ENV"
@@ -34,12 +70,60 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # Turbo's local cache, per shard. Runs on main save it; pull requests only restore
+      # it, so a task whose inputs match main's (most dependency builds) is replayed
+      # instead of run, and pull requests cannot evict main's entries.
+      - name: Restore Turbo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: turbo-${{ matrix.name }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run gate
+      # The root checks and every affected package's lint run once, on `rest`. `--only`
+      # stops each lint task from running `//#lint:root` a second time.
+      - name: Root checks
+        if: matrix.root
+        run: pnpm run lint:root
+      - name: Lint affected packages
+        if: matrix.root
+        run: pnpm exec turbo run lint --affected --only --concurrency=4
+      - name: Build and typecheck
+        run: pnpm exec turbo run build typecheck --affected ${{ matrix.filter }} --concurrency=4
+      # Vitest starts one worker per core, so more than two suites at once oversubscribes
+      # the four-core runner.
+      - name: Test
+        run: >-
+          pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
+          --affected ${{ matrix.filter }} --concurrency=2
+      # Turbo never evicts, so drop entries older than a week before saving; a still-valid
+      # one is rebuilt and saved again by the next run that needs it.
+      - name: Prune Turbo cache
+        if: always() && github.event_name == 'push'
+        run: |
+          mkdir -p .turbo/cache
+          find .turbo/cache -type f -mtime +7 -delete
+      - name: Save Turbo cache
+        if: always() && github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ matrix.name }}-${{ github.sha }}
+
+  # The single result for the whole gate: green only when every shard is.
+  gate:
+    needs: [shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard to pass
+        run: test "${{ needs.shard.result }}" = "success"
 
   # AUTHORED-BY Codex GPT-6
   suite-native:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
