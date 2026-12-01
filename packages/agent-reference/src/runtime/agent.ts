@@ -28,6 +28,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -9349,36 +9350,48 @@ export class AgentRuntime {
     }
   }
 
-  private async redeemForEffect(plan: EffectPlan): Promise<boolean> {
+  private refuseSingleUseEffect(
+    plan: EffectPlan,
+    reason: string,
+    blocked?: import("../trust/resolver.js").Resolution,
+  ): false {
+    for (const verdict of this.outbound.rejectEffect(plan.intent, reason, blocked))
+      this.record(verdict);
+    this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
+    return false;
+  }
+
+  private singleUseAllowed(plan: EffectPlan, registers: readonly string[]) {
+    if (!registers.length) return true;
+    const resolver = this.options.gates?.resolver;
+    if (!resolver) return this.refuseSingleUseEffect(plan, "source-not-authoritative");
+    const blocked = resolver.resolveAuthorityBlock(
+      registers,
+      this.now(),
+      (party) => `May the agent rely on ${party} to manage this single-use item?`,
+    );
+    return !blocked || this.refuseSingleUseEffect(plan, "source-not-authoritative", blocked);
+  }
+
+  private async redeemForEffect(
+    plan: EffectPlan,
+    rules: NonNullable<GateContext["singleUse"]>["actions"],
+    allowed: () => boolean,
+  ): Promise<boolean> {
     const gates = this.options.gates;
     const policy = gates?.singleUse;
-    const rules = policy?.actions.filter((r) => r.action === plan.intent.action) ?? [];
     if (!rules.length) return true;
-    const fail = (reason: string, blocked?: import("../trust/resolver.js").Resolution) => {
-      for (const verdict of this.outbound.rejectEffect(plan.intent, reason, blocked))
-        this.record(verdict);
-      this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
-      return false;
-    };
+    const fail = (reason: string) => this.refuseSingleUseEffect(plan, reason);
     const key = this.keysByAlg.get("EdDSA");
     if (!key || !this.identity.party || !policy) return fail("not-authorised");
-    const resolver = gates?.resolver;
-    if (!resolver) return fail("source-not-authoritative");
+    if (!allowed()) return false;
     for (const rule of rules) {
       if (plan.intent.parameters.item !== rule.item) return fail("evidence-invalid");
       if (rule.parametersDigest && digestOf(plan.intent.parameters) !== rule.parametersDigest)
         return fail("terms-digest-mismatch");
       const service = policy.registers[rule.register];
       if (!service || service.identity !== rule.register) return fail("lookup-failed");
-      const registerBlock = () =>
-        resolver.resolveBlock({
-          party: rule.register,
-          at: this.now(),
-          question: `May the agent rely on ${rule.register} to manage this single-use item?`,
-        });
       for (const operation of ["status", rule.operation] as const) {
-        const blocked = registerBlock();
-        if (blocked) return fail("source-not-authoritative", blocked);
         const request = {
           type: "SingleUseRequest",
           id: this.newId(),
@@ -9394,9 +9407,9 @@ export class AgentRuntime {
         };
         let answer: import("../mechanisms/single-use.js").RegisterResult;
         try {
-          answer = await service.request(
-            await signCompact(key, "awp-single-use-request+jws", request),
-          );
+          const token = await signCompact(key, "awp-single-use-request+jws", request);
+          if (!allowed()) return false;
+          answer = await service.request(token);
         } catch {
           return fail("lookup-failed");
         }
@@ -9430,8 +9443,7 @@ export class AgentRuntime {
             status.for !== actionDigest(plan.intent))
         )
           return fail("evidence-invalid");
-        const blockedAtAnswer = registerBlock();
-        if (blockedAtAnswer) return fail("source-not-authoritative", blockedAtAnswer);
+        if (!allowed()) return false;
         this.record({
           type: "single-use-answer",
           effect: plan.key,
@@ -9685,14 +9697,20 @@ export class AgentRuntime {
         "direct-response",
       );
     }
-    if (!(await this.redeemForEffect(plan))) {
+    const singleUseRules =
+      this.options.gates?.singleUse?.actions.filter((r) => r.action === plan.intent.action) ?? [];
+    const registers = [...new Set(singleUseRules.map(({ register }) => register))];
+    const singleUseAllowed = () => this.singleUseAllowed(plan, registers);
+    const singleUseRefused = () => {
       if (expiryGrant) return [];
       return this.conclude(
         planned,
         { conclusion: "not-executed", reason: "single-use check refused" },
         "direct-response",
       );
-    }
+    };
+    if (!(await this.redeemForEffect(plan, singleUseRules, singleUseAllowed)))
+      return singleUseRefused();
     if (!(await this.outbound.ensureRecord(plan.key))) {
       if (expiryGrant) return [];
       return this.conclude(
@@ -9701,6 +9719,7 @@ export class AgentRuntime {
         "direct-response",
       );
     }
+    if (!singleUseAllowed()) return singleUseRefused();
     this.outbound.sealEffect(plan.intent, plan.key, plan.params);
     if (!(await this.outbound.ensureRecord(plan.key))) {
       if (expiryGrant) return [];
@@ -9710,6 +9729,7 @@ export class AgentRuntime {
         "direct-response",
       );
     }
+    if (!singleUseAllowed()) return singleUseRefused();
     const attempting: EffectState = {
       ...planned,
       status: "attempting",

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -14,8 +15,13 @@ import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
+import type { EffectAdapter } from "../src/runtime/operations.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
+import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
+import * as jws from "../src/wire/jws-compact.js";
+import { deferred } from "./helpers/deferred.js";
 
 async function fixture(store: StateStore = new MemoryStateStore()) {
   const keys = await Promise.all(["register", "a", "b"].map((x) => testKey(`once/${x}`)));
@@ -212,6 +218,118 @@ it("stops before querying or redeeming when the runtime has no block policy", as
   } finally {
     requests.mockRestore();
     missingPolicy.mockRestore();
+  }
+});
+
+it.each([
+  "signing",
+  "first flush",
+  "second flush",
+] as const)("stops the first escrow effect when its register is blocked during %s", async (pendingStep) => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+  scenario.branches = [];
+  scenario.expect = [];
+  const owner = required(scenario.parties.find(({ id }) => id === "owner-agent"));
+  const rule = required(profile.singleUse[0]);
+  const ownList: OwnListEntry[] = [...required(scenario.trust.ownLists["owner-agent"])];
+  const started = deferred();
+  const resume = deferred();
+  const pause = () => {
+    started.resolve();
+    return resume.promise;
+  };
+  const execute = vi.fn<EffectAdapter["execute"]>().mockResolvedValue({
+    conclusion: "completed",
+    observed: {},
+  });
+  let redeemed = false;
+  let flushesAfterRedemption = 0;
+  const flush = async () => {
+    if (redeemed) {
+      flushesAfterRedemption++;
+      if (
+        (pendingStep === "first flush" && flushesAfterRedemption === 1) ||
+        (pendingStep === "second flush" && flushesAfterRedemption === 2)
+      )
+        await pause();
+    }
+    return true;
+  };
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const runtime = vi.spyOn(AgentRuntime, "create").mockImplementation((options) => {
+    const gates = options.gates;
+    if (options.identity.actor !== owner.actor || !gates?.singleUse) return create(options);
+    return create({
+      ...options,
+      effects: options.effects?.map((effect) =>
+        effect.id === "urn:scenario:effect" ? { ...effect, execute } : effect,
+      ),
+      gates: {
+        ...gates,
+        resolver: new TrustResolver({
+          principal: owner.name,
+          trust: options.trust,
+          name: gates.name ?? String,
+          ownList,
+        }),
+        recordMirror: { flush },
+      },
+    });
+  });
+  const sign = jws.signCompact;
+  const signing = vi.spyOn(jws, "signCompact").mockImplementation(async (key, typ, payload) => {
+    if (
+      pendingStep === "signing" &&
+      typ === "awp-single-use-request+jws" &&
+      (payload as { operation?: string }).operation === rule.operation
+    )
+      await pause();
+    return sign(key, typ, payload);
+  });
+  const request = LocalSingleUseRegister.prototype.request;
+  const requests = vi
+    .spyOn(LocalSingleUseRegister.prototype, "request")
+    .mockImplementation(async function (this: LocalSingleUseRegister, token) {
+      const answer = await request.call(this, token);
+      if (answer.ok && decodeCompactPayload(token).operation === rule.operation) redeemed = true;
+      return answer;
+    });
+  try {
+    const running = runScenario(profile, scenario, { compare: false });
+    await Promise.race([
+      started.promise,
+      running.then(() => {
+        throw new Error(`Escrow run ended before ${pendingStep}`);
+      }),
+    ]);
+    ownList.push({ party: rule.register, tasks: [], block: true });
+    resume.resolve();
+    const [result] = await running;
+    expect(result?.actual).toMatchObject({ outcome: "stop", reason: "source-not-authoritative" });
+    expect(result?.trace?.events).toContainEqual(
+      expect.objectContaining({
+        check: "evidence",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        resolution: expect.objectContaining({
+          path: [
+            expect.objectContaining({
+              kind: "own-list",
+              says: expect.stringContaining("The escrow register"),
+            }),
+          ],
+        }),
+      }),
+    );
+    const operations = requests.mock.calls.map(([token]) => decodeCompactPayload(token).operation);
+    expect(operations).toEqual(pendingStep === "signing" ? ["status"] : ["status", rule.operation]);
+    expect(execute).not.toHaveBeenCalled();
+    if (pendingStep === "first flush") expect(flushesAfterRedemption).toBe(1);
+  } finally {
+    resume.resolve();
+    requests.mockRestore();
+    signing.mockRestore();
+    runtime.mockRestore();
   }
 });
 

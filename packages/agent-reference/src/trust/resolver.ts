@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 /**
  * Trust as a lookup, not one stored list (trust suite `register-chain`). A question goes
  * first to the principal's own list (scoped by task or claim type; it can also block), then
@@ -20,6 +21,8 @@
  * the pilot's domain handlers read the same rules. Roots and registers here are synthetic
  * in-memory fixtures.
  */
+import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
+import { isIri } from "../core/canonical.js";
 import { instantAtOrBefore } from "../core/schema.js";
 import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
 import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
@@ -37,6 +40,11 @@ export type ResolutionOutcome = "accepted" | "not-accepted" | "blocked" | "no-ro
 
 export type SourceLookup = Parameters<TrustStore["assessSource"]>[0];
 export type SourceAssessor = (input: SourceLookup) => SourceAuthorityAssessment;
+
+/** Validate host-supplied authority identities without changing the spelling used by the own list. */
+export function isAuthorityIri(value: unknown): value is Iri {
+  return isSafeAbsoluteIri(value) && isIri(value);
+}
 
 /** Apply the own-list veto to a caller whose authority policy uses only scoped local rules. */
 export function assessSourceAuthority(
@@ -385,6 +393,19 @@ export class TrustResolver {
     );
   }
 
+  /** The current veto, if any, across the identities required for one reliance decision. */
+  resolveAuthorityBlock(
+    parties: Iterable<Iri | undefined>,
+    at: string,
+    question: (party: Iri) => string,
+  ): Resolution | undefined {
+    for (const party of parties) {
+      if (!party) continue;
+      const blocked = this.resolveBlock({ party, at, question: question(party) });
+      if (blocked) return blocked;
+    }
+  }
+
   /**
    * CORE-K-3 for an outgoing address. With a party, the party is the selected binding and only
    * it (and the actor IRI itself) is checked. With an actor only (or an IRI that is a pinned
@@ -661,7 +682,7 @@ export class TrustResolver {
             this.traceEntries?.get(block),
           );
         }
-        if (!registration.root || !registration.register) {
+        if (!isAuthorityIri(registration.root) || !isAuthorityIri(registration.register)) {
           path.push({
             at: this.ownListName,
             kind: "own-list",

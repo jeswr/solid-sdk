@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 /** Source-phase checks for opaque proofs and joint evidence. No prover-supplied policy. */
 import { digestOf } from "../core/canonical.js";
 import { instantAtOrBefore } from "../core/schema.js";
@@ -21,6 +22,7 @@ import { StatementQualityNode } from "../model/quality.js";
 import { queryVerificationMethod } from "../model/sparq-query.js";
 import { queryPolicyOptions, SPARQ_ZK_QUERY } from "./adapters/sparq-zk-query.js";
 import {
+  resultPolicy,
   resultPublicKey,
   resultSupportsSubject,
   SPARQ_ZK_RESULT,
@@ -297,6 +299,50 @@ export function proofPolicy(
       : {}),
   };
 }
+
+function issuedProofIssuers(
+  gate: GateContext,
+  method: string,
+  policy: JsonObject,
+  presentation: JsonObject | undefined,
+  sources: readonly string[],
+): readonly string[] {
+  const pins = gate.proofIssuerKeys ?? [];
+  if (method === SPARQ_ZK_RESULT.method) {
+    // Result-proof slots are public inputs authenticated by the verifier. For this precheck
+    // they only select which of the receiver's issued authorities to consult.
+    const issued = resultPolicy.safeParse(policy).data;
+    const slots = presentation?.issuer_slots;
+    if (!issued || !Array.isArray(slots)) return [];
+    const usedKeys = new Set(issued.trustedIssuers.filter((key) => slots.includes(key)));
+    if (issued.trustMembers)
+      return issued.trustMembers.filter((m) => usedKeys.has(m.publicKey)).map((m) => m.issuer);
+    return pins
+      .filter(({ key }) => {
+        const parsed = resultPublicKey.safeParse(key).data;
+        return parsed && usedKeys.has(parsed.publicKey);
+      })
+      .map(({ issuer }) => issuer);
+  }
+  if (Array.isArray(policy.trustMembers))
+    return policy.trustMembers.flatMap((value) => {
+      const member = trustMember.safeParse(value).data;
+      return member ? [member.issuer] : [];
+    });
+  // An opaque method with alternative issuers must report which keys the proof used.
+  const issuedKeys = Array.isArray(policy.issuerKeys)
+    ? new Set(policy.issuerKeys.map(digestOf))
+    : undefined;
+  const candidates = new Set(
+    issuedKeys
+      ? pins
+          .filter(({ issuer, key }) => sources.includes(issuer) && issuedKeys.has(digestOf(key)))
+          .map(({ issuer }) => issuer)
+      : sources,
+  );
+  return candidates.size === 1 ? [...candidates] : [];
+}
+
 export async function verifyOpaqueDerivation(input: {
   statement: JsonObject;
   /** Party bound to the authenticated actor key for this statement. */
@@ -305,6 +351,8 @@ export async function verifyOpaqueDerivation(input: {
   purpose: string;
   /** The receiver's current time, for the completeness reference's fitness (DER-14c). */
   at?: string;
+  now?: () => string;
+  evaluator?: string;
   receiver?: string;
   acceptsSource: (issuer: string, kind: string) => boolean;
   verifyAttestations?: VerifyAttestations;
@@ -389,26 +437,27 @@ export async function verifyOpaqueDerivation(input: {
     );
     return fail("derivation-not-verified");
   }
+  const now = () => input.now?.() ?? input.at ?? String(d.at);
   // Only attested assurance relies on the deriver's signature for source authority.
-  if (d.assurance === "attested" && gate.resolver) {
-    for (const party of new Set([String(s.issuer), input.signerParty])) {
-      if (!party) continue;
-      const resolution = gate.resolver.resolveBlock({
-        party,
-        at: input.at ?? String(d.at),
-        question: `May the receiver rely on ${gate.name?.(party) ?? party} to attest this derived statement?`,
-      });
-      if (!resolution) continue;
-      event({
-        clause: "DER-18",
-        ok: false,
-        reason: "source-not-authoritative",
-        text: "The receiver cannot rely on the blocked deriver's signature.",
-        resolution,
-      });
-      return fail("source-not-authoritative");
-    }
-  }
+  const attesterBlocked = () => {
+    if (d.assurance !== "attested") return false;
+    const resolution = gate.resolver?.resolveAuthorityBlock(
+      [String(s.issuer), input.signerParty],
+      now(),
+      (party) =>
+        `May the receiver rely on ${gate.name?.(party) ?? party} to attest this derived statement?`,
+    );
+    if (!resolution) return false;
+    event({
+      clause: "DER-18",
+      ok: false,
+      reason: "source-not-authoritative",
+      text: "The receiver cannot rely on the blocked deriver's signature.",
+      resolution,
+    });
+    return true;
+  };
+  if (attesterBlocked()) return fail("source-not-authoritative");
   if (d.assurance === "joint" && joint && fixed && protocol && jointEntry) {
     if (fixed.consumed || inFlight.has(fixed)) return fail("replay-conflict");
     inFlight.add(fixed);
@@ -556,58 +605,65 @@ export async function verifyOpaqueDerivation(input: {
               d.policy.inputCommitment === request.policy.inputCommitment,
           )
         : undefined;
+    const kinds = ruleInputs(rule);
     const issuerBlocked = (issuers: Iterable<string>) => {
-      for (const party of issuers) {
-        const resolution = gate.resolver?.resolveBlock({
-          party,
-          at: input.at ?? String(d.at),
-          question: `May the receiver rely on ${gate.name?.(party) ?? party} as a proof input issuer?`,
-        });
-        if (!resolution) continue;
-        event({
-          clause: "DER-18",
-          ok: false,
-          reason: "source-not-authoritative",
-          text: "The receiver cannot rely on the blocked proof input issuer.",
-          resolution,
-        });
-        return true;
+      const resolver = gate.resolver;
+      if (!resolver) return false;
+      const at = now();
+      for (const issuer of new Set(issuers)) {
+        const claimTypes = dataset?.coverage
+          .filter((source) => source.issuer === issuer)
+          .flatMap((source) => source.claimTypes);
+        for (const claimType of claimTypes?.length ? new Set(claimTypes) : kinds) {
+          const resolution = resolver.resolveSource({
+            evaluator: input.evaluator ?? input.receiver ?? "",
+            source: issuer,
+            claimType,
+            subject: request.subject,
+            at,
+          });
+          if (resolution.outcome !== "blocked") continue;
+          event({
+            clause: "DER-18",
+            ok: false,
+            reason: "source-not-authoritative",
+            text: "The receiver cannot rely on the blocked proof input authority.",
+            resolution,
+          });
+          return true;
+        }
       }
       return false;
     };
-    // The native verifier can persist nonce consumption before reporting its issuer keys.
-    const knownIssuers = new Set([
-      ...sources,
-      ...(dataset?.coverage.map(({ issuer }) => issuer) ?? []),
-    ]);
+    const presentation = proof.presentation as JsonObject;
+    const knownIssuers = new Set(
+      issuedProofIssuers(gate, method, request.policy, presentation, sources),
+    );
+    for (const { issuer } of dataset?.coverage ?? []) knownIssuers.add(issuer);
     if (Array.isArray(d.inputs)) {
       for (const ref of d.inputs) {
         if (ref && typeof ref === "object" && !Array.isArray(ref) && typeof ref.issuer === "string")
           knownIssuers.add(ref.issuer);
       }
     }
-    if (Array.isArray(request.policy.trustMembers)) {
-      for (const value of request.policy.trustMembers) {
-        const member = trustMember.safeParse(value).data;
-        if (member) knownIssuers.add(member.issuer);
-      }
-    }
     if (issuerBlocked(knownIssuers)) return fail("source-not-authoritative");
 
+    // Hold the native verifier's nonce claim in flight until the authority and output checks
+    // pass. The verifier may call add() before reporting the keys or after a block arrives.
+    let consumedByVerifier = false;
     let checked: Awaited<ReturnType<typeof verifier.verify>>;
     try {
       checked = await verifier.verify({
         expectedQuery: queryFor(rule),
-        presentation: proof.presentation as JsonObject,
+        presentation,
         policy: request.policy,
         nonce: request.nonce,
         ...(booleanQuery ? { booleanResult: true } : {}),
         seenNonces: gate.saveDerivationState
           ? {
-              has: () => request.consumed,
+              has: () => request.consumed || consumedByVerifier,
               add: () => {
-                request.consumed = true;
-                gate.saveDerivationState?.();
+                consumedByVerifier = true;
               },
             }
           : undefined,
@@ -678,8 +734,6 @@ export async function verifyOpaqueDerivation(input: {
       const keyDigest = digestOf(key);
       return gate.proofIssuerKeys?.find((pinned) => digestOf(pinned.key) === keyDigest);
     });
-    if (issuerBlocked(pinnedIssuers.flatMap((pinned) => (pinned ? [pinned.issuer] : []))))
-      return fail("source-not-authoritative");
     if (
       booleanQuery &&
       !step(
@@ -690,7 +744,6 @@ export async function verifyOpaqueDerivation(input: {
       )
     )
       return fail("derivation-not-verified");
-    const kinds = ruleInputs(rule);
     const conditions = "conditions" in rule.params ? rule.params.conditions : undefined;
     const positiveKinds = kinds.filter(
       (kind) =>
@@ -698,6 +751,13 @@ export async function verifyOpaqueDerivation(input: {
         conditions.some((c) => c.input === kind && c.operator !== "not-in"),
     );
     const negativeOnlyKinds = kinds.filter((kind) => !positiveKinds.includes(kind));
+    if (
+      issuerBlocked([
+        ...knownIssuers,
+        ...pinnedIssuers.flatMap((pinned) => (pinned ? [pinned.issuer] : [])),
+      ])
+    )
+      return fail("source-not-authoritative");
     // Completeness can establish absence without a row from an issuer whose authority is
     // limited to a negative-only input. Keep the coverage requirement for positive suppliers.
     const sourcesOk = dataset
@@ -753,6 +813,7 @@ export async function verifyOpaqueDerivation(input: {
       )
     )
       return fail("source-not-authoritative");
+    if (attesterBlocked()) return fail("source-not-authoritative");
     request.consumed = true;
     gate.saveDerivationState?.();
     return {

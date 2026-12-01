@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 /** Vocabulary translation is an explicit derivation; it never changes the clinical source. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
@@ -100,6 +101,8 @@ export async function mapCodeClaim(
   try {
     jws = await options.resolver.resolve(route.table);
   } catch {}
+  const afterLookup = publisherBlock();
+  if (afterLookup) return afterLookup;
   if (!jws) return fail("lookup-failed", "ask-more");
   const args = {
     trust: options.trust,
@@ -143,6 +146,8 @@ export async function mapCodeClaim(
     maxAgeSeconds: options.policy.maxStatusAgeSeconds,
     record: (r: VerificationResult) => options.record(r),
   });
+  const afterStatus = publisherBlock();
+  if (afterStatus) return afterStatus;
   if (!current.ok)
     return fail(current.reason, current.reason === "lookup-failed" ? "ask-more" : "refuse");
   const entries = table.entries.filter((e) => e.from === original.code);
@@ -241,6 +246,8 @@ export async function mapCodeClaim(
       policy: { id: `urn:mapped-terms:${digestOf(statement.id).slice(8)}` },
       inherited: [{ target: String(original.id ?? digestOf(original)), terms: original.terms }],
     };
+  const beforeReturn = publisherBlock();
+  if (beforeReturn) return beforeReturn;
   options.record({
     type: "code-mapping-derivation",
     statement,

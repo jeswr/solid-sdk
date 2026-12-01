@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 import { expect, it, vi } from "vitest";
-import type { ActionIntent } from "../src/core/types.js";
-import { GateMemory } from "../src/gates/common.js";
+import { digestOf } from "../src/core/canonical.js";
+import type { ActionIntent, AnyMessage } from "../src/core/types.js";
+import { type AdmittedFact, GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -356,7 +358,14 @@ it.each([
   { provenance: {}, blocked: register.id },
   { provenance: { root: options.root.id }, blocked: register.id },
   { provenance: { register: register.id }, blocked: options.root.id },
-])("refuses an offline role pin with incomplete provenance %j", ({ provenance, blocked }) => {
+  { provenance: { root: "unknown", register: register.id }, blocked: options.root.id },
+  { provenance: { root: options.root.id, register: "unknown" }, blocked: register.id },
+  { provenance: { root: "https://", register: register.id }, blocked: options.root.id },
+  { provenance: { root: options.root.id, register: "urn:register##bad" }, blocked: register.id },
+])("refuses an offline role pin with missing or malformed provenance %j", ({
+  provenance,
+  blocked,
+}) => {
   const resolver = new TrustResolver({
     ...options,
     ownList: [{ party: blocked, tasks: [], block: true }],
@@ -384,12 +393,18 @@ it.each([
   });
 });
 
-it("traces the blocked register when a pinned recipient needs a regulated role", () => {
+it.each([
+  "data terms",
+  "structured payload",
+  "free text",
+  "email",
+] as const)("traces the blocked registration authority for a pinned recipient in %s", (surface) => {
   const actor = lookup.evaluator;
   const role = "urn:test:regulated-lender";
   const item = "urn:test:balance";
   const terms = "urn:test:request-terms";
   const claimType = "loan.balance";
+  const purpose = "urn:test:balance-disclosure";
   const ownList: OwnListEntry[] = [{ party: source, tasks: [loanTask] }];
   const resolver = new TrustResolver({
     ...options,
@@ -400,11 +415,12 @@ it("traces the blocked register when a pinned recipient needs a regulated role",
     },
   });
   const memory = new GateMemory();
-  memory.facts.set(item, {
+  const fact: AdmittedFact = {
     id: item,
     claimType,
     source: "urn:test:bank",
     label: "The account balance",
+    statement: { value: "1234" },
     terms: {
       recipientMustBe: { task: role, label: "a regulated lender" },
       policy: {
@@ -412,6 +428,13 @@ it("traces the blocked register when a pinned recipient needs a regulated role",
         permissions: [{ type: "permission", action: "distribute", target: item }],
       },
     },
+  };
+  memory.facts.set(item, fact);
+  memory.enter("*", {
+    ...fact,
+    kind: "statement",
+    digest: digestOf(fact.statement),
+    accepted: true,
   });
   const events: TraceEventInput[] = [];
   const gate = new OutboundGate({
@@ -421,12 +444,16 @@ it("traces the blocked register when a pinned recipient needs a regulated role",
     gate: {
       configuration: BASELINE,
       resolver,
+      identifiers: [loanTask, "urn:test:balance-request"],
+      purposes: { [purpose]: [claimType] },
+      vocabulary: { "output.balance": { type: "code", values: ["1234"], claimType } },
       sink: { agent: owner, linked: true, emit: (e) => events.push(e) },
     },
     memory,
     offerTerms: (digest) => (digest === terms ? { evidenceRequest: [{ claimType }] } : undefined),
     recipientPinned: (party) => party === source,
-    isReplyTo: () => false,
+    conversationPurpose: () => purpose,
+    isReplyTo: () => true,
   });
   const intent: ActionIntent = {
     action: "distribute",
@@ -434,10 +461,38 @@ it("traces the blocked register when a pinned recipient needs a regulated role",
     conversation: "urn:test:conversation",
     target: loanTask,
     recipient: source,
+    purpose,
     parameters: { evidence: [item], termsDigest: terms },
   };
-  const release = () =>
-    gate.release(intent, {
+  const message: AnyMessage = {
+    profile: "https://w3id.org/jeswr/awp#profile/pilot/0.1",
+    configuration: BASELINE.pilotConfiguration,
+    id: "urn:test:balance-message",
+    conversation: intent.conversation,
+    kind: "deliver",
+    from: { actor, onBehalfOf: owner },
+    to: { actor: "urn:test:recipient-agent", party: source },
+    createdAt: lookup.at,
+    expiresAt: "2026-11-20T12:01:00Z",
+    body: {
+      ref: "urn:test:balance-request",
+      basis: { kind: "public" },
+      operation: { id: loanTask, version: "0.1" },
+      output:
+        surface === "structured payload" ? { balance: "1234" } : { note: "The balance is 1234." },
+    },
+  };
+  const release = () => {
+    if (surface === "email")
+      return gate
+        .checkEmailContext(intent, "The balance is 1234.", true)
+        .some((check) => check.verdict === "fail")
+        ? "stop"
+        : "go";
+    if (surface !== "data terms")
+      return gate.checkMessage(message, { operation: loanTask, approved: surface === "free text" })
+        .outcome;
+    return gate.release(intent, {
       type: "authorisation-decision",
       action: intent,
       actionDigest: actionDigest(intent),
@@ -446,19 +501,21 @@ it("traces the blocked register when a pinned recipient needs a regulated role",
       policy: { id: "urn:test:mandate", digest: "sha-256:test", evaluator: "test" },
       outcome: "permit",
       reason: "within-mandate",
-    });
-  expect(release().outcome).toBe("go");
+    }).outcome;
+  };
+  expect(release()).toBe("go");
   events.length = 0;
   ownList.push({ party: register.id, tasks: [], block: true });
-  expect(release().outcome).toBe("stop");
-  expect(events).toContainEqual(expect.objectContaining({ check: "recipient", verdict: "pass" }));
+  expect(release()).toBe("stop");
+  if (surface !== "email")
+    expect(events).toContainEqual(expect.objectContaining({ check: "recipient", verdict: "pass" }));
   expect(events).toContainEqual(
     expect.objectContaining({
       check: "data-terms",
       verdict: "fail",
       reason: "not-authorised",
       linkedInputs: expect.arrayContaining([
-        expect.objectContaining({ what: "policy" }),
+        ...(surface === "data terms" ? [expect.objectContaining({ what: "policy" })] : []),
         expect.objectContaining({ what: "trust-entry" }),
       ]),
       resolution: expect.objectContaining({

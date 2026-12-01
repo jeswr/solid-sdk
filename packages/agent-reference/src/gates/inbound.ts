@@ -13,6 +13,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6 (PR #762 fix round 2)
 
 import {
   type AccessPointer,
@@ -1968,7 +1969,7 @@ export class InboundGate {
 
   private readonly mappingPublisherBlock: PublisherBlockCheck = (lookup) => {
     const { assessment, resolution } = assessSourceAuthority(
-      lookup,
+      { ...lookup, at: this.deps.now() },
       this.deps.trust,
       this.deps.gate.resolver,
     );
@@ -2226,6 +2227,8 @@ export class InboundGate {
         gate: this.deps.gate,
         purpose: need.purpose ?? "",
         at: this.deps.now(),
+        now: this.deps.now,
+        evaluator: this.deps.identity.actor,
         receiver: this.deps.identity.party ?? this.deps.identity.actor,
         acceptsSource: (issuer, kind) => acceptsSource(issuer, kind, c?.subject ?? subject),
         verifyAttestations: this.checkInputAttestations.bind(this),
