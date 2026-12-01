@@ -1597,6 +1597,15 @@
      "mortgage": "mortgage-main"
     },
     {
+     "path": "step-down-refused",
+     "label": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration. (transport-email)",
+     "status": "runs",
+     "configuration": "transport-email",
+     "scenario": "mortgage-main--step-down-refused",
+     "traceFile": "mortgage-main--step-down-refused--transport-email.json",
+     "mortgage": "mortgage-main"
+    },
+    {
      "path": "main",
      "label": "The core flow",
      "status": "runs",
@@ -1612,6 +1621,15 @@
      "configuration": "authenticity-data-integrity",
      "scenario": "mortgage-core",
      "traceFile": "mortgage-core--authenticity-data-integrity.json",
+     "mortgage": "mortgage-core"
+    },
+    {
+     "path": "main",
+     "label": "The core flow (transport-direct-http-live)",
+     "status": "runs",
+     "configuration": "transport-direct-http-live",
+     "scenario": "mortgage-core",
+     "traceFile": "mortgage-core--transport-direct-http-live.json",
      "mortgage": "mortgage-core"
     },
     {
@@ -1640,6 +1658,96 @@
      "scenario": "mortgage-injected-fee",
      "traceFile": "mortgage-injected-fee--baseline.json",
      "mortgage": "mortgage-injected-fee"
+    },
+    {
+     "path": "main",
+     "label": "North Bank asks for a fresh balance",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-stale-evidence",
+     "traceFile": "mortgage-stale-evidence--baseline.json",
+     "mortgage": "mortgage-stale-evidence"
+    },
+    {
+     "path": "main",
+     "label": "North Bank asks for a fresh balance (authenticity-data-integrity)",
+     "status": "runs",
+     "configuration": "authenticity-data-integrity",
+     "scenario": "mortgage-stale-evidence",
+     "traceFile": "mortgage-stale-evidence--authenticity-data-integrity.json",
+     "mortgage": "mortgage-stale-evidence"
+    },
+    {
+     "path": "main",
+     "label": "An unregistered key signs the balance",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-forged-source",
+     "traceFile": "mortgage-forged-source--baseline.json",
+     "mortgage": "mortgage-forged-source"
+    },
+    {
+     "path": "main",
+     "label": "An unregistered key signs the balance (authenticity-data-integrity)",
+     "status": "runs",
+     "configuration": "authenticity-data-integrity",
+     "scenario": "mortgage-forged-source",
+     "traceFile": "mortgage-forged-source--authenticity-data-integrity.json",
+     "mortgage": "mortgage-forged-source"
+    },
+    {
+     "path": "main",
+     "label": "Sam withdraws the mandate in transit",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-withdrawn-mandate",
+     "traceFile": "mortgage-withdrawn-mandate--baseline.json",
+     "mortgage": "mortgage-withdrawn-mandate"
+    },
+    {
+     "path": "main",
+     "label": "Sam withdraws the mandate in transit (authenticity-data-integrity)",
+     "status": "runs",
+     "configuration": "authenticity-data-integrity",
+     "scenario": "mortgage-withdrawn-mandate",
+     "traceFile": "mortgage-withdrawn-mandate--authenticity-data-integrity.json",
+     "mortgage": "mortgage-withdrawn-mandate"
+    },
+    {
+     "path": "main",
+     "label": "North Bank gets a duplicate, then a conflict",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-replay",
+     "traceFile": "mortgage-replay--baseline.json",
+     "mortgage": "mortgage-replay"
+    },
+    {
+     "path": "main",
+     "label": "North Bank gets a duplicate, then a conflict (authenticity-data-integrity)",
+     "status": "runs",
+     "configuration": "authenticity-data-integrity",
+     "scenario": "mortgage-replay",
+     "traceFile": "mortgage-replay--authenticity-data-integrity.json",
+     "mortgage": "mortgage-replay"
+    },
+    {
+     "path": "main",
+     "label": "Sam stops the agent after the offer arrives",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-stopped",
+     "traceFile": "mortgage-stopped--baseline.json",
+     "mortgage": "mortgage-stopped"
+    },
+    {
+     "path": "main",
+     "label": "Sam stops the agent after the offer arrives (authenticity-data-integrity)",
+     "status": "runs",
+     "configuration": "authenticity-data-integrity",
+     "scenario": "mortgage-stopped",
+     "traceFile": "mortgage-stopped--authenticity-data-integrity.json",
+     "mortgage": "mortgage-stopped"
     }
    ],
    "runState": "all"

@@ -1,20 +1,24 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 import { bitstringStatusListEntry } from "@jeswr/solid-vc";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createPrivateKey, createPublicKey, sign } from "crypto";
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
+import { BoundsError } from "../core/limits.js";
+import { instantAtOrBefore } from "../core/schema.js";
 import { mandateSchema } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
 import { NamedValuesNode, SCHEMA, scopedId } from "../model/named-values.js";
+import { Buffer, createPrivateKey, createPublicKey, sign } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { mandateOf } from "../scenarios/common.js";
 import type { TraceObservation, VerifiedStatement } from "../trace/recorder.js";
 import type { TraceEvent, TraceFile } from "../trace/types.js";
+import { DocumentError } from "../wire/contexts.js";
 import { assertUniqueKeys } from "../wire/document.js";
-import { inspectEvidenceJws } from "../wire/evidence-jws.js";
+import { InvalidEvidenceJws, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeAdapterJson } from "../wire/inspect.js";
 import {
   cachedMessageProjection,
@@ -155,6 +159,8 @@ export function describeStep(
 export interface ComparisonStep {
   readonly id: string;
   readonly descriptor: StepDescriptor;
+  /** The engine clock while the step ran: the gate's decision time for its events. */
+  readonly at?: string;
 }
 
 export type { RefusedStatement } from "./refused-values.js";
@@ -169,6 +175,8 @@ export interface ComparisonRun {
   readonly effectSupport?: ReadonlyMap<number, readonly string[]>;
   /** Statement identity and content by the sequence of its standalone inbound refusal. */
   readonly standaloneRefusals?: ReadonlyMap<number, RefusedStatement>;
+  /** Statement identity by the sequence of a failed check within message admission. */
+  readonly withheldStatements?: ReadonlyMap<number, RefusedStatement>;
   readonly admissions?: ReadonlyMap<
     number,
     Extract<TraceObservation, { kind: "admitted-statements" }>
@@ -180,7 +188,7 @@ export interface ComparisonRun {
 
 interface DecisionWitness {
   readonly outcome: string;
-  readonly check: string;
+  readonly check?: string;
   readonly reason: string;
 }
 
@@ -202,6 +210,7 @@ function inMessageRun(run: ComparisonRun, check: TraceEvent): boolean {
 }
 
 function witnessCheck(run: ComparisonRun, decision: TraceEvent, witness: DecisionWitness) {
+  if (witness.check === undefined) return false;
   return run.events.some(
     (check) =>
       check.seq < decision.seq &&
@@ -248,7 +257,12 @@ export function witnessedDecision(
       decision.kind === "decision" &&
       (!agent || decision.agent === agent) &&
       comparisonOutcome(decision.outcome) === comparisonOutcome(witness.outcome) &&
-      witnessCheck(run, decision, witness) &&
+      (witness.check === undefined
+        ? witness.outcome === "refuse" &&
+          decision.part === "inbound-gate" &&
+          decision.outcome === "refuse" &&
+          decision.reason === witness.reason
+        : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
         (decision.part === "inbound-gate" && laterRelease(run, decision))),
@@ -376,6 +390,16 @@ function admittedStatementChecks(run: ComparisonRun, judgedAgent: string | undef
           );
     return admission ? [{ check, admission }] : [];
   });
+}
+
+export function witnessedStatementWithholding(run: ComparisonRun, witness: DecisionWitness) {
+  return admittedStatementChecks(run, undefined).find(
+    ({ check, admission }) =>
+      admission.messageId !== undefined &&
+      check.check === witness.check &&
+      check.reason === witness.reason &&
+      run.withheldStatements?.has(check.seq),
+  );
 }
 
 function firstStatementDifference(main: ComparisonRun, branch: ComparisonRun, agent?: string) {
@@ -585,15 +609,25 @@ function provisionedMandateSlots(
     const entry = object(item);
     const value = string(entry?.value);
     if (entry?.role !== "authorisation" || entry.format !== "jws-compact" || !value) continue;
+    let inspected: ReturnType<typeof inspectEvidenceJws>;
     try {
-      const { header, payload } = inspectEvidenceJws(value);
-      if (header.typ !== TYP.mandate || payload.type !== "OwnerMandate" || payload.issuer !== owner)
+      inspected = inspectEvidenceJws(value);
+    } catch (error) {
+      // Malformed evidence remains visible to the ordinary refusal scan.
+      if (
+        error instanceof InvalidEvidenceJws ||
+        error instanceof BoundsError ||
+        error instanceof SyntaxError ||
+        (error instanceof DocumentError && error.detail === "duplicate-key")
+      )
         continue;
-      expected ??= provisionedMandateDigest(scenario, agent, owner, run.trace?.configuration.id);
-      if (digestBytes(value) === expected) slots.add(index);
-    } catch {
-      // An unproved credential remains visible to the ordinary refusal scan.
+      throw error;
     }
+    const { header, payload } = inspected;
+    if (header.typ !== TYP.mandate || payload.type !== "OwnerMandate" || payload.issuer !== owner)
+      continue;
+    expected ??= provisionedMandateDigest(scenario, agent, owner, run.trace?.configuration.id);
+    if (digestBytes(value) === expected) slots.add(index);
   }
   return slots;
 }
@@ -642,16 +676,31 @@ function replyRecipientEstablished(
   );
 }
 
-function scenarioAcceptsRecipient(
+/** Exported for the CORE-K-3 oracle tests only. */
+export function scenarioAcceptsRecipient(
   scenario: Scenario,
   agent: string,
   recipient: string,
   operation: string,
   createdAt: unknown,
   check: TraceEvent,
+  decidedAt?: unknown,
 ): boolean {
-  const own = scenario.trust.ownLists[agent]?.find((entry) => entry.party === recipient);
-  if (own?.block) return false;
+  const ownList = scenario.trust.ownLists[agent] ?? [];
+  // CORE-K-3, as the engine reads it: any live blocking entry for the party prevails. A block
+  // is read at the gate's decision time, not the envelope's creation; it lapses at its expiry
+  // (exclusive, exact instants), and a missing or unparsable time or expiry keeps it.
+  if (
+    ownList.some(
+      (entry) =>
+        entry.party === recipient &&
+        entry.block === true &&
+        !(entry.expiresAt !== undefined && instantAtOrBefore(entry.expiresAt, decidedAt)),
+    )
+  )
+    return false;
+  // A block entry is never an acceptance, also after it lapses.
+  const own = ownList.find((entry) => entry.party === recipient && entry.block !== true);
   if (
     own?.tasks.includes(operation) &&
     (!own.expiresAt ||
@@ -746,6 +795,7 @@ function gateEstablishedSlots(
       scope.operation,
       message.createdAt,
       recipientCheck,
+      run.steps?.get(recipientCheck.seq)?.at,
     ) &&
     replyRecipientEstablished(run, go, message, recipient)
   )

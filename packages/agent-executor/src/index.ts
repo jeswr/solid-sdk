@@ -1,5 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-export { createExecutor, proposalApprovalTerms, proposalTermsDigest } from "./executor.js";
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+export {
+  approvalPreview,
+  assertPreviewableText,
+  composeApprovalPreview,
+  createExecutor,
+  GATE_DECISION_HEADING,
+  proposalApprovalTerms,
+  proposalTermsDigest,
+} from "./executor.js";
 export {
   createFileTransmissionStore,
   createHaltFileCheck,

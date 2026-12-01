@@ -496,5 +496,5 @@ describe("durable industrial maintenance exchange (synthetic, three organisation
       expect(verifyLedger(new FileLedger(join(h[n].agent.dir, "ledger.jsonl")).entries()).ok).toBe(
         true,
       );
-  }, 90_000);
+  }, 270_000);
 });

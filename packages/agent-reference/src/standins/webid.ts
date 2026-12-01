@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 /** Fictional WebID hosting and issuer-only key commitments. Discovery never conveys authority. */
+
 import { publishVerificationMethod, resolveWebIdKey } from "@jeswr/solid-vc";
 import {
   calculateJwkThumbprint,
@@ -12,6 +13,7 @@ import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { type SigningKey, signCompact, verifyCompact } from "../mechanisms/jws.js";
 import type { PinnedKey } from "../mechanisms/trust.js";
+import { Buffer } from "../platform/index.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { FictionalSolidStorage, type StorageFetch } from "./storage.js";
 

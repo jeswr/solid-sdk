@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { execFile } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -19,20 +22,26 @@ import { assertPublishable } from "../dist/engine/publication.js";
 import { runScenario } from "../dist/engine/run.js";
 import { outlineOf } from "../dist/trace/types.js";
 import { publishScenarioRuns, readScenarioRuns } from "./publish-scenario-runs.mjs";
-import { jointPaths, recordedJoint, traceHash } from "./recorded-joint.mjs";
+import { jointPaths, recordedJoint, shouldRecordJoint, traceHash } from "./recorded-joint.mjs";
 import { ScenarioTraceWriter } from "./write-scenario-traces.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const linked = !process.argv.includes("--no-linked");
+const compact = process.argv.includes("--compact");
 const record = process.argv.includes("--record-outlines");
+const rerecord = process.argv.includes("--rerecord-joint");
 const selected = process.argv.find((arg) => arg.startsWith("--scenario="))?.slice(11);
+if (rerecord && (!record || !selected))
+  throw new Error("--rerecord-joint requires a targeted --scenario and --record-outlines");
 const requestedConfiguration = process.argv
   .find((arg) => arg.startsWith("--configuration="))
   ?.slice(16);
 const selectedConfiguration = requestedConfiguration === "all" ? undefined : requestedConfiguration;
 if (selectedConfiguration && !selected)
   throw new Error("A configuration selection requires --scenario");
-const status = { "x-authored-by": "Codex GPT-6", schema: "agent-scenario-runs/0.1", paths: [] };
+const authorship =
+  "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)";
+const status = { "x-authored-by": authorship, schema: "agent-scenario-runs/0.1", paths: [] };
 const recordedPaths = readScenarioRuns(root);
 const index = [];
 const writers = [];
@@ -40,6 +49,8 @@ using stages = new DisposableStack();
 let retained = 0;
 let executed = 0;
 const registry = await availableAdapters();
+if (rerecord && !registry.jointProtocols.has("sparq-aggregate/1"))
+  throw new Error("--rerecord-joint requires the installed aggregate adapter");
 let commit = "unknown";
 try {
   commit = (await promisify(execFile)("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
@@ -57,7 +68,9 @@ async function* pathsFor(profile, scenario) {
   const proofCache = new ProofCache(join(root, "proofs"));
   for (const configuration of configurations) {
     const writer = stages.use(
-      new ScenarioTraceWriter(join(root, "traces"), scenario.id, configuration ?? "baseline"),
+      new ScenarioTraceWriter(join(root, "traces"), scenario.id, configuration ?? "baseline", {
+        compact,
+      }),
     );
     const paths = await runScenario(profile, scenario, {
       commit,
@@ -81,7 +94,26 @@ for (const file of readdirSync(join(root, "scenarios"))
   const { profile, scenario } = loadCase(root, id);
   for await (const { path, writer } of pathsFor(profile, scenario)) {
     assertPublishable(path);
-    if (!path.configuration && jointPaths.has(`${id}/${path.path}`)) {
+    const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
+    const suffix = path.configuration ?? "baseline";
+    const jointRecording = !path.configuration && jointPaths.has(`${id}/${path.path}`);
+    if (jointRecording && rerecord && !path.trace)
+      throw new Error(`Cannot re-record a joint path without a live trace: ${id}/${path.path}`);
+    const recordJoint =
+      jointRecording &&
+      shouldRecordJoint({
+        record,
+        rerecord,
+        selected,
+        scenario: id,
+        hasTrace: !!path.trace,
+        hasRecording:
+          existsSync(join(root, "traces", `${stem}--${suffix}.json`)) ||
+          recordedPaths.some(
+            (row) => row.scenario === id && row.path === path.path && !row.configuration,
+          ),
+      });
+    if (jointRecording && !recordJoint) {
       const saved = recordedJoint(root, recordedPaths, id, path.path);
       status.paths.push(saved);
       const trace = JSON.parse(readFileSync(join(root, "traces", saved.trace), "utf8"));
@@ -94,10 +126,9 @@ for (const file of readdirSync(join(root, "scenarios"))
       retained++;
       continue;
     }
-    const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
-    const suffix = path.configuration ?? "baseline";
+    const authoredBy = rerecord ? authorship : "Codex GPT-6";
     const traceBytes = path.trace
-      ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": "Codex GPT-6", ...path.trace })
+      ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": authoredBy, ...path.trace })
       : undefined;
     status.paths.push({
       scenario: id,
@@ -133,7 +164,7 @@ for (const file of readdirSync(join(root, "scenarios"))
                 }
               : {}),
             trace: `${stem}--${suffix}.json`,
-            ...(jointPaths.has(`${id}/${path.path}`) && traceBytes
+            ...(jointRecording && traceBytes
               ? { traceSha256: traceHash(traceBytes), recordedWith: SPARQ_AGGREGATE }
               : {}),
           }),
@@ -152,7 +183,7 @@ for (const file of readdirSync(join(root, "scenarios"))
     } catch {}
     writeFileSync(
       outlinePath,
-      `${JSON.stringify(legacyArray ? outline : { "x-authored-by": "Codex GPT-6", schema: "agent-outline/0.1", entries: outline }, null, 2)}\n`,
+      `${JSON.stringify(legacyArray ? outline : { "x-authored-by": authoredBy, schema: "agent-outline/0.1", entries: outline }, null, 2)}\n`,
     );
     index.push({
       file: `${stem}--${suffix}.json`,

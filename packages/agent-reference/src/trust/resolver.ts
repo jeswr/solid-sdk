@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 /**
  * Trust as a lookup, not one stored list (trust suite `register-chain`). A question goes
  * first to the principal's own list (scoped by task or claim type; it can also block), then
@@ -7,10 +9,16 @@
  * kind of party. Every answer carries the path that produced it, when it was checked and
  * when it expires.
  *
+ * CORE-K-3: a block in the own list prevails over everything else, in every mode and for
+ * sources as well as recipients. It is read before the trust store's source rules, a root, a
+ * register (local or from admitted signed answers), a retained registration or a presented
+ * federation chain, and the answer records only the own-list step.
+ *
  * The own list for sources is the local trust store's source-authority rules, so the gate and
  * the pilot's domain handlers read the same rules. Roots and registers here are synthetic
  * in-memory fixtures.
  */
+import { instantAtOrBefore } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
 
@@ -44,6 +52,44 @@ export interface OwnListEntry {
   readonly block?: boolean;
   readonly note?: string;
   readonly expiresAt?: string;
+}
+
+/**
+ * CORE-K-3 / TF-2: the own-list entry that blocks `party` at `at`, if any. A block with
+ * `expiresAt` lapses at that instant (exclusive, like the own list's other entries). A time or
+ * an expiry that does not parse keeps the block (fail closed). Without `at`, every block
+ * counts, so a caller that cannot know the time of use never drops one.
+ */
+export function ownListBlock(
+  ownList: readonly OwnListEntry[] | undefined,
+  party: string,
+  at?: string,
+): OwnListEntry | undefined {
+  return (ownList ?? []).find(
+    (entry) =>
+      entry.party === party &&
+      entry.block === true &&
+      // Exact instants (sub-millisecond precision); invalid either side keeps the block.
+      !(
+        entry.expiresAt !== undefined &&
+        at !== undefined &&
+        instantAtOrBefore(entry.expiresAt, at)
+      ),
+  );
+}
+
+/**
+ * The own-list entries that may grant anything: no block entry, and no entry for a party that
+ * a live block covers at `at` (CORE-K-3). Pins and retained registrations are built from this,
+ * so a block listed after an accepting entry still removes the party.
+ */
+export function unblockedEntries<T extends OwnListEntry>(
+  ownList: readonly T[] | undefined,
+  at?: string,
+): T[] {
+  return (ownList ?? []).filter(
+    (entry) => entry.block !== true && !ownListBlock(ownList, entry.party, at),
+  );
 }
 
 export interface RegisterEntry {
@@ -183,6 +229,98 @@ export class TrustResolver {
   }
 
   /**
+   * CORE-K-3: the principal's block of `party`, if a live entry of the own list blocks it
+   * (see `ownListBlock`). A block is not scoped by task or claim type, and one blocking entry
+   * prevails over any other entry for the same party. Subclasses that answer from elsewhere (a
+   * presented federation chain) call this before their own answer.
+   */
+  protected blockedBy(party: Iri, question: string, at: string): Resolution | undefined {
+    const entry = ownListBlock(this.opts.ownList, party, at);
+    if (!entry) return undefined;
+    return this.traced(
+      {
+        question,
+        path: [
+          { at: this.ownListName, kind: "own-list", says: `${this.opts.name(party)} is blocked.` },
+        ],
+        answer: "Blocked.",
+        outcome: "blocked",
+        checkedAt: at,
+      },
+      entry,
+    );
+  }
+
+  /**
+   * CORE-K-3: the principal's block of exactly `party` (or an actor IRI the own list names
+   * directly), for a check that does not go through `resolveRecipient`: an admission, a release
+   * or a handler question. The caller passes the verified or selected binding; no other party
+   * is looked up, so a block never spills over to a party that merely shares an actor.
+   */
+  resolveBlock(input: { party: Iri; at: string; question?: string }): Resolution | undefined {
+    return this.blockedBy(
+      input.party,
+      input.question ?? `Is ${this.opts.name(input.party)} a party I can send this message to?`,
+      input.at,
+    );
+  }
+
+  /**
+   * CORE-K-3 for an outgoing address. With a party, the party is the selected binding and only
+   * it (and the actor IRI itself) is checked. With an actor only (or an IRI that is a pinned
+   * actor key's subject), the parties its pinned keys are bound to are the candidates: one
+   * candidate is checked as the binding; with more than one candidate and any of them blocked,
+   * the address is refused as ambiguous instead of guessing (outcome `unresolved`).
+   */
+  resolveAddressBlock(input: {
+    party?: Iri;
+    actor?: Iri;
+    at: string;
+    question?: string;
+  }): Resolution | undefined {
+    const keys = this.opts.trust.data.keys.filter((key) => key.role === "actor");
+    let { party, actor } = input;
+    if (party && !actor && keys.some((key) => key.subject === party)) {
+      actor = party;
+      party = undefined;
+    }
+    const label = party ?? actor;
+    if (!label) return undefined;
+    const question =
+      input.question ?? `Is ${this.opts.name(label)} a party I can send this message to?`;
+    for (const iri of [party, actor]) {
+      const blocked = iri ? this.blockedBy(iri, question, input.at) : undefined;
+      if (blocked) return blocked;
+    }
+    if (party || !actor) return undefined;
+    const candidates = [
+      ...new Set(keys.flatMap((key) => (key.subject === actor && key.party ? [key.party] : []))),
+    ];
+    const blockedEntry = candidates
+      .map((candidate) => ownListBlock(this.opts.ownList, candidate, input.at))
+      .find((entry) => entry !== undefined);
+    if (!blockedEntry) return undefined;
+    const [only] = candidates;
+    if (candidates.length === 1 && only) return this.blockedBy(only, question, input.at);
+    return this.traced(
+      {
+        question,
+        path: [
+          {
+            at: this.ownListName,
+            kind: "own-list",
+            says: `${this.opts.name(actor)} is bound to more than one party and one of them is blocked; the address must name the party.`,
+          },
+        ],
+        answer: "Ambiguous recipient.",
+        outcome: "unresolved",
+        checkedAt: input.at,
+      },
+      blockedEntry,
+    );
+  }
+
+  /**
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
    */
@@ -197,22 +335,14 @@ export class TrustResolver {
     const question = `Is ${name(input.source)} an authority for ${input.claimType} claims${
       input.subject ? ` about ${name(input.subject)}` : ""
     }?`;
-    const blocked = this.pinnedOnly
-      ? (this.opts.ownList ?? []).find((e) => e.party === input.source && e.block)
-      : undefined;
-    const a = blocked
-      ? {
-          outcome: "not-accepted" as const,
-          reason: "The principal blocked this source.",
-          rule: undefined,
-        }
-      : this.opts.trust.assessSource(input);
+    const blocked = this.blockedBy(input.source, question, input.at);
+    if (blocked) return blocked;
+    const a = this.opts.trust.assessSource(input);
     if (
       a.outcome === "accepted" ||
       a.outcome === "unresolved" ||
       !this.opts.root ||
-      this.pinnedOnly ||
-      blocked
+      this.pinnedOnly
     ) {
       const resolution: Resolution = {
         question,
@@ -232,11 +362,10 @@ export class TrustResolver {
             : a.outcome === "unresolved"
               ? "Cannot tell."
               : `Not accepted for ${input.claimType}.`,
-        outcome: blocked
-          ? "blocked"
-          : this.pinnedOnly &&
-              a.outcome === "not-accepted" &&
-              !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
+        outcome:
+          this.pinnedOnly &&
+          a.outcome === "not-accepted" &&
+          !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
             ? "no-route"
             : a.outcome,
         checkedAt: input.at,
@@ -252,7 +381,7 @@ export class TrustResolver {
             candidate.version === rule.version &&
             candidate.source === input.source,
         );
-      return this.traced(resolution, blocked ?? entry);
+      return this.traced(resolution, entry);
     }
     const path: PathStep[] = [
       {
@@ -314,29 +443,24 @@ export class TrustResolver {
     );
   }
 
-  /** May `party` receive this for `task` (an operation id)? Own list, then root, then register. */
+  /** May `party` take part in `task` (an operation id)? Own list, root, then register. */
   resolveRecipient(input: {
     party: Iri;
     task: Iri;
     taskLabel: string;
     at: string;
     registeredRole?: boolean;
+    incoming?: boolean;
   }): Resolution {
     const { name } = this.opts;
-    const question = `Is ${name(input.party)} a party I can send ${input.taskLabel} to?`;
+    const question = input.incoming
+      ? `Is ${name(input.party)} allowed to send me a message for ${input.taskLabel}?`
+      : `Is ${name(input.party)} a party I can send ${input.taskLabel} to?`;
+    const blocked = this.blockedBy(input.party, question, input.at);
+    if (blocked) return blocked;
     const path: PathStep[] = [];
-    const own = (this.opts.ownList ?? []).find((e) => e.party === input.party);
-    if (own?.block) {
-      path.push({
-        at: this.ownListName,
-        kind: "own-list",
-        says: `${name(input.party)} is blocked.`,
-      });
-      return this.traced(
-        { question, path, answer: "Blocked.", outcome: "blocked", checkedAt: input.at },
-        own,
-      );
-    }
+    // A block entry is never an acceptance, also after it lapses.
+    const own = (this.opts.ownList ?? []).find((e) => e.party === input.party && !e.block);
     if (
       !input.registeredRole &&
       own?.tasks.includes(input.task) &&

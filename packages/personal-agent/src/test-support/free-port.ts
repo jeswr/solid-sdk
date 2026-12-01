@@ -15,11 +15,16 @@ export async function freePort(): Promise<number> {
     const port = 20_000 + Math.floor(Math.random() * 12_000);
     if (handedOut.has(port)) continue;
     const s = createServer();
-    const bound = await new Promise<boolean>((r) => {
-      s.once("error", () => r(false));
-      s.listen(port, "127.0.0.1", () => r(true));
+    const failure = await new Promise<NodeJS.ErrnoException | undefined>((r) => {
+      s.once("error", (err: NodeJS.ErrnoException) => r(err));
+      s.listen(port, "127.0.0.1", () => r(undefined));
     });
-    if (bound) {
+    // Only a taken port is worth another attempt; a refusal (a sandbox's EPERM) is reported as is.
+    if (failure && failure.code !== "EADDRINUSE")
+      throw new Error(
+        `listen ${failure.code ?? "error"} while looking for a free port (${failure.message}); a test that listens declares needs("listen")`,
+      );
+    if (!failure) {
       await new Promise<void>((r) => s.close(() => r()));
       handedOut.add(port);
       return port;

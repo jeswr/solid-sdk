@@ -1,4 +1,5 @@
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 @prefix awp: <https://w3id.org/jeswr/awp#>.
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
@@ -1693,3 +1694,9 @@ awp:mandateCredential a rdf:Property;
     rdfs:comment "The principal-signed operational mandate bound to this representation, including its status entries.";
     rdfs:domain <https://www.w3.org/2018/credentials#VerifiableCredential>;
     rdfs:range <https://www.w3.org/2018/credentials#VerifiableCredential>.
+
+awp:acceptedConfigurations a rdf:Property;
+    rdfs:label "Accepted configurations";
+    rdfs:domain [ <http://www.w3.org/2002/07/owl#unionOf> (awp:RefuseBody awp:UnsupportedBody awp:IndeterminateBody) ];
+    rdfs:range <https://schema.org/ItemList>;
+    rdfs:comment "The configuration identifiers the receiver accepts, ordered by policy preference." .

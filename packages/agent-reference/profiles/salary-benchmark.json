@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "schema": "agent-profile/0.2",
   "id": "salary-benchmark",
   "parties": {
@@ -83,6 +83,19 @@
       ],
       "methods": ["recorded-by-authority"],
       "maxAgeDays": 30
+    },
+    {
+      "kind": "joint.input-attestation",
+      "sources": [
+        "urn:fictional:salary-benchmark:contributor-1",
+        "urn:fictional:salary-benchmark:contributor-2",
+        "urn:fictional:salary-benchmark:contributor-3",
+        "urn:fictional:salary-benchmark:contributor-4",
+        "urn:fictional:salary-benchmark:contributor-5",
+        "urn:fictional:salary-benchmark:contributor-6"
+      ],
+      "methods": ["recorded-by-authority"],
+      "maxAgeDays": 31
     }
   ],
   "purposes": [
@@ -93,7 +106,8 @@
         "joint.count",
         "joint.sum",
         "salary-benchmark.total",
-        "joint.keys"
+        "joint.keys",
+        "joint.input-attestation"
       ]
     }
   ],
@@ -126,7 +140,8 @@
       "rule": "urn:rule:salary-benchmark:aggregate",
       "method": "sparq-aggregate/1",
       "minimumContributors": 3,
-      "purposes": ["urn:purpose:salary-benchmark"]
+      "purposes": ["urn:purpose:salary-benchmark"],
+      "item": "joint.sum"
     }
   ],
   "decisionsForPerson": [],

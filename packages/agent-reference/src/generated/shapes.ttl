@@ -4,6 +4,10 @@
 @prefix shapes: <https://w3id.org/jeswr/awp/shapes/v1#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
+awp:ConfigurationMemoryEvictionShape a sh:NodeShape;
+    sh:name "ConfigurationMemoryEviction";
+    sh:property shapes:04aa1c6284a4dca54fcdc29096b0756e05454b70ab1981d97721fe42fbc0c6ad-ConfigurationMemoryEviction-configurationLastSeenAt, shapes:3fd7a691799c18dc51cf701ddc95cf967aa03cc9d63b177baeb8f480d1d4eac1-ConfigurationMemoryEviction-at, shapes:5d937e8483ace9ebe8e9db9feec2fd69878c0633461dd4e5a684ddf6302086ca-ConfigurationMemoryEviction-evictedConfiguration, shapes:639088bb187e287d0ce8a84faf430424282f95c7a945b34e3d04dfc5189620ce-ConfigurationMemoryEviction-party;
+    sh:targetClass awp:ConfigurationMemoryEviction.
 awp:GrantRecordShape a sh:NodeShape;
     <http://www.w3.org/2000/01/rdf-schema#comment> "A grant: an authorisation artefact (mandate, data-use grant, access grant) (A4).";
     sh:name "GrantRecord";
@@ -44,6 +48,11 @@ shapes:01e1ac5a9231dd01565e36c8025c9db2ffdfee67b6ccdcfb2013c007c5005e12-MandateR
     sh:minCount 1;
     sh:name "version";
     sh:path awp:stateMandateVersion.
+shapes:04aa1c6284a4dca54fcdc29096b0756e05454b70ab1981d97721fe42fbc0c6ad-ConfigurationMemoryEviction-configurationLastSeenAt sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "lastSeenAt";
+    sh:path awp:configurationLastSeenAt.
 shapes:07c0fc29b8ae8de403fbff9ddce0a52e8a4e8a2c16fe8fee8659c745a50c8d7d-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "model-output";
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
 shapes:099844aec4957e7524dd393927f3fe5b54dbd7173180f1e46c799d3c83d5e763-RecordEntry-previousEntryHash sh:datatype xsd:string;
@@ -80,6 +89,11 @@ shapes:3e84aafae8130d33f9e129ea97becbc13156a524441307a938ace99ec6593b26-RecordEn
     sh:maxCount 1;
     sh:name "recordDigest";
     sh:path awp:recordDigest.
+shapes:3fd7a691799c18dc51cf701ddc95cf967aa03cc9d63b177baeb8f480d1d4eac1-ConfigurationMemoryEviction-at sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "at";
+    sh:path awp:at.
 shapes:4373902ac7e6b0ef191cb06361e26fd4f31090da199358ea2ff024537b3a3a43-WithheldRecordEntry-record sh:maxCount 0;
     sh:name "record";
     sh:nodeKind sh:IRI;
@@ -109,6 +123,10 @@ shapes:56fdcd470d88e99c329811e229bc2b0cc9ff37182d6d92de53a6c03b89a1e8fd-Withheld
     sh:minCount 1;
     sh:name "entryHash";
     sh:path awp:entryHash.
+shapes:5d937e8483ace9ebe8e9db9feec2fd69878c0633461dd4e5a684ddf6302086ca-ConfigurationMemoryEviction-evictedConfiguration sh:maxCount 1;
+    sh:name "configuration";
+    sh:nodeKind sh:IRI;
+    sh:path awp:evictedConfiguration.
 shapes:6122e770278ddc72c2c8a482750df46aec38edb89d01a4a7787fe1c4c5ecf445-GrantRecord-grantor sh:maxCount 1;
     sh:minCount 1;
     sh:name "grantor";
@@ -120,6 +138,11 @@ shapes:61fd81a6fcbcd57e867a595f4627783db4a20c15cb89b5ea6ec7e90e8ede52e2-RecordEn
     sh:name "record";
     sh:nodeKind sh:IRI;
     sh:path awp:record.
+shapes:639088bb187e287d0ce8a84faf430424282f95c7a945b34e3d04dfc5189620ce-ConfigurationMemoryEviction-party sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "party";
+    sh:nodeKind sh:IRI;
+    sh:path awp:party.
 shapes:6f71a376fb821a204bb20e11ff2f88e4c59dad5b68567599b22afce56161b5d5-InvokeBodyChallenge-nonce sh:maxCount 1;
     sh:minCount 1;
     sh:name "nonce";

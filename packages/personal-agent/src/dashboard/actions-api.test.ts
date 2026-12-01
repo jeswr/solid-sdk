@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addFixtureProviderCalendars } from "../actions/cli.js";
 import { fixtureProviders } from "../actions/providers/fixtures.js";
 import { freePort } from "../test-support/free-port.js";
+import { needs } from "../test-support/requires.js";
 import { createDashboardApp, type DashboardApp, listenDashboard } from "./server.js";
 
 // Synthetic only: fixture providers, temporary state, loopback.
@@ -113,8 +114,10 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "awp-dash-actions-"));
   mkdirSync(join(dir, "agents"));
 });
+beforeEach(needs("listen"));
 afterEach(async () => {
-  await new Promise<void>((r) => server?.close(() => r()));
+  // No server when the test did not start one (a missing listen capability stops it first).
+  if (server) await new Promise<void>((r) => server.close(() => r()));
   server?.closeAllConnections();
   rmSync(dir, { recursive: true, force: true });
 });

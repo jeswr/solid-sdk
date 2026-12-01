@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** Gate-side carriage checks. Readable text is derived only after signature verification. */
 
 import { readA2a } from "../bindings/a2a.js";
@@ -15,7 +16,7 @@ import {
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import type { AnyMessage } from "../core/types.js";
-import type { InboundGate } from "../gates/inbound.js";
+import type { InboundGate, IntegrityResult } from "../gates/inbound.js";
 import { type SigningKey, verifyCompact } from "../mechanisms/jws.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { configurationById } from "../profile/configurations.js";
@@ -123,23 +124,30 @@ function emailReadable(message: AnyMessage, name: (id: string | undefined) => st
 /** Only the receive hand-off calls this; existing gates still decide all message semantics. */
 export async function receiveCarriage(
   input: unknown,
-  meta: { binding?: string },
+  meta: { binding?: string; directHttp?: object },
   gate: InboundGate,
   name: (id: string | undefined) => string,
-  answersOurs: (id: string) => boolean,
-  accept: (wire: unknown) => Promise<StepResult>,
+  accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
+  rate: {
+    preflight: (wire: unknown) => Promise<StepResult | undefined>;
+    check: (wire: unknown) => Promise<IntegrityResult>;
+    refuse: (wire: unknown) => StepResult;
+    carriageRefused: () => void;
+  },
 ): Promise<StepResult> {
   if (
     !isDelivery(input) &&
     !(input && typeof input === "object" && "bytes" in input && "mediaType" in input)
   )
-    return accept(input);
+    return (await rate.preflight(input)) ?? accept(input);
   let wire: unknown;
   let readable: string | undefined;
+  let checked: IntegrityResult | undefined;
   try {
     const notices: CarriageNotice[] = [];
     let hasDescriptionHint = false;
-    if (!isDelivery(input)) wire = carriageWire(input as ByteMessage);
+    if (!isDelivery(input))
+      wire = carriageWire(input as ByteMessage, meta.directHttp !== undefined);
     else {
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
@@ -191,10 +199,13 @@ export async function receiveCarriage(
         }
       }
     }
+    const refused = await rate.preflight(wire);
+    if (refused) return refused;
     if (readable !== undefined) {
-      const checked = await gate.verifyIntegrity(wire, meta, answersOurs);
+      checked = await rate.check(wire);
+      if (!checked.ok && checked.rateRefused) return rate.refuse(wire);
       // A failed signature is handled by the ordinary gate, with its original reason.
-      if (!checked.ok) return accept(wire);
+      if (!checked.ok) return accept(wire, checked);
       if (!checked.signedBy)
         throw new CarriageError(
           "no-structured-content",
@@ -222,13 +233,15 @@ export async function receiveCarriage(
     const admission = gate.arrive(wire, meta.binding, peekWire(wire));
     admission.failIntegrity(reason, "The carriage was refused before reaching the core.");
     admission.refuse(reason, "The carriage was refused before reaching the core.");
+    rate.carriageRefused();
     return {
       disposition: "rejected",
+      ...(meta.directHttp ? { malformedCarriage: true as const } : {}),
       reason,
       detail: error instanceof Error ? error.message : "Invalid carriage",
       outbound: [],
       decisions: [],
     };
   }
-  return accept(wire);
+  return accept(wire, checked);
 }

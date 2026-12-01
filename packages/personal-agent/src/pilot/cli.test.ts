@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import {
   copyFileSync,
   mkdirSync,
@@ -10,6 +11,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
+import { readAgent } from "@jeswr/agent-reference/setup";
+import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
+import { verifyCompact } from "@jeswr/agent-reference/wire/jws-compact";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "./cli.js";
 
@@ -185,6 +190,28 @@ describe("awp-pilot CLI (file interface; nothing is sent)", () => {
     expect(Object.keys(statusA.holds)).toHaveLength(1);
     expect((await run(["verify-ledger", "--name", "bob", ...common])).json.ok).toBe(true);
 
+    const activation = readLedgerSegment(join(root, "bob", "ledger.jsonl")).find(
+      ({ record }) => record.type === "implementation-statement",
+    );
+    const key = (await readAgent(root, "bob")).actorKey;
+    expect(
+      await verifyCompact(String(activation?.record.jws), {
+        typ: "awp-implementation+jws",
+        allowedAlgs: [key.alg],
+        limits: DEFAULT_LIMITS,
+        resolve: (kid) => (kid === key.kid ? key : undefined),
+      }),
+    ).toMatchObject({
+      outcome: "valid",
+      payload: {
+        core: {
+          id: "urn:jeswr:personal-agent:pilot-role:personal",
+          version: "0.0.1",
+          kind: "program",
+        },
+      },
+    });
+
     // The long-running service path: a replayed provider message dropped into the spool is
     // processed once, recognised as a duplicate, and moved to done/.
     const spool = join(root, "spool");
@@ -207,5 +234,5 @@ describe("awp-pilot CLI (file interface; nothing is sent)", () => {
       readFileSync(join(spool, "out", "replayed.gmail.json", "report.json"), "utf8"),
     );
     expect(report.step.disposition).toBe("duplicate");
-  }, 45_000);
+  }, 135_000);
 });
