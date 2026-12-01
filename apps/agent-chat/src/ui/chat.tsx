@@ -2,15 +2,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { formatMoney, type Money, shortDate } from "@jeswr/agent-consent";
 import { useEffect, useRef, useState } from "react";
-import { AGENT_NAME, PRINCIPAL } from "../engine/engine.js";
+import { AGENT_NAME, displayableReceipt, PRINCIPAL } from "../engine/engine.js";
 import type { Session } from "../engine/session.js";
-import type {
-  ActivityCheck,
-  ActivityChecks,
-  ActivityEntry,
-  ChatMessage,
-  EngineState,
-  ProductView,
+import {
+  type ActivityCheck,
+  type ActivityChecks,
+  type ActivityEntry,
+  type ChatMessage,
+  type EngineState,
+  type ProductView,
+  SAVED_HISTORY,
 } from "../engine/types.js";
 import { useSigning } from "./approval.js";
 import { Icon, ProductArt, Seal } from "./art.js";
@@ -40,7 +41,7 @@ export function CheckList({ checks }: { checks: readonly ActivityCheck[] }) {
         return (
           <li key={check.seq} className={tone}>
             <span className={`glyph ${tone}`} aria-hidden="true">
-              {CHECK_MARK[check.verdict]}
+              {check.savedHistory ? "–" : CHECK_MARK[check.verdict]}
             </span>
             <span>
               <strong>{check.caption}</strong>
@@ -49,6 +50,7 @@ export function CheckList({ checks }: { checks: readonly ActivityCheck[] }) {
               <code>
                 {check.check} · {check.reason}
               </code>
+              {check.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
           </li>
         );
@@ -347,6 +349,12 @@ function Message({
         </div>
       );
     case "receipt":
+      if (!displayableReceipt(m))
+        return (
+          <div className="msg indent">
+            <div className="card card-pad muted">{SAVED_HISTORY}</div>
+          </div>
+        );
       return (
         <div className="msg indent">
           <div className="card card-pad">
@@ -365,7 +373,13 @@ function Message({
             </dl>
             {checks}
             <div className="authority">
-              <Icon name="check" size={16} /> {m.authority}
+              {m.savedHistory ? (
+                SAVED_HISTORY
+              ) : (
+                <>
+                  <Icon name="check" size={16} /> {m.authority}
+                </>
+              )}
               <span className="links">
                 <button type="button" className="link-btn" onClick={() => onWhy(m.recordId)}>
                   Why
@@ -382,7 +396,7 @@ function Message({
       return (
         <div className="msg indent">
           <span className={`limit-chip ${m.tone}`}>
-            <Icon name="check" size={15} />
+            {!m.savedHistory && <Icon name="check" size={15} />}
             <span>
               {m.label}:{" "}
               <span className="num">
@@ -391,6 +405,7 @@ function Message({
               used
               {m.tone === "ask" &&
                 `, ${formatMoney({ minor: m.limit.minor - m.used.minor, currency: m.limit.currency })} left`}
+              {m.savedHistory && <span className="sub">{SAVED_HISTORY}</span>}
             </span>
           </span>
         </div>
@@ -448,12 +463,13 @@ function Message({
             onClick={pending ? onOpenApproval : undefined}
             disabled={!pending}
           >
-            <Icon name={pending ? "shield" : "check"} size={16} />
-            {words[m.state]}: {m.summary}
+            {!m.savedHistory && <Icon name={pending ? "shield" : "check"} size={16} />}
+            {m.savedHistory ? m.summary : `${words[m.state]}: ${m.summary}`}
             {m.resolvedAt && !pending
               ? ` · ${new Date(m.resolvedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
               : ""}
           </button>
+          {m.savedHistory && <div className="sub">{SAVED_HISTORY}</div>}
           {checks}
         </div>
       );
@@ -485,6 +501,15 @@ function Message({
         </div>
       );
     case "rule-change": {
+      if (m.savedHistory)
+        return (
+          <div className="msg indent">
+            <div className="rule-change">
+              <span>{m.summary}</span>
+              <span className="sub">{SAVED_HISTORY}</span>
+            </div>
+          </div>
+        );
       const live = m.change !== "revoked" && m.undoUntil && Date.parse(m.undoUntil) > Date.now();
       const active = state.rules.some((r) => r.store === m.rule.store);
       return (
@@ -550,11 +575,21 @@ export function Composer({
   starting: boolean;
 }) {
   const [text, setText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const disabled = starting || state.stopped || state.readOnly || state.needsSetup;
-  const send = () => {
-    if (!text.trim() || disabled) return;
-    void session.send(text);
-    setText("");
+  const send = async () => {
+    if (!text.trim() || disabled || submitting) return;
+    setSubmitting(true);
+    let accepted = false;
+    try {
+      await session.send(text, () => {
+        accepted = true;
+        setText((draft) => (draft === text ? "" : draft));
+        setSubmitting(false);
+      });
+    } finally {
+      if (!accepted) setSubmitting(false);
+    }
   };
   return (
     <div className="composer-wrap">
@@ -562,7 +597,7 @@ export function Composer({
         className="composer"
         onSubmit={(e) => {
           e.preventDefault();
-          send();
+          void send();
         }}
       >
         <label className="sr-only" htmlFor="composer">
@@ -586,7 +621,7 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              send();
+              void send();
             }
           }}
         />
@@ -594,7 +629,7 @@ export function Composer({
           type="submit"
           className="send"
           aria-label="Send"
-          disabled={!text.trim() || disabled}
+          disabled={!text.trim() || disabled || submitting}
         >
           <Icon name="send" />
         </button>

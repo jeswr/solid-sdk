@@ -23,6 +23,9 @@ type Call = {
 export type ToHost =
   | { type: "open"; id: number; options: OpenOptions }
   | Call
+  | { type: "tab"; hidden: boolean; verificationOpen: boolean; takeOver?: boolean }
+  | { type: "chat-flushed"; id: number; ok: boolean }
+  | { type: "chat-confirmed"; id: number; status: "ready" | "busy" | "failed" }
   | { type: "verification"; id: number; result: AuthorizationResult };
 
 export interface Failure {
@@ -30,11 +33,24 @@ export interface Failure {
   readonly message: string;
 }
 
-export type FromHost =
+export type HostOutput =
   | { type: "state"; view: HostView }
-  | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> }
   | { type: "result"; id: number; value: unknown }
   | { type: "error"; id: number; error: Failure };
+
+export type FromHost =
+  | (HostOutput & { sequence: number })
+  | {
+      type: "diagnostic";
+      diagnostic: "securitypolicyviolation";
+      effectiveDirective: string;
+      blockedURI: string;
+      disposition: SecurityPolicyViolationEvent["disposition"];
+    }
+  | { type: "flush-chat"; id: number; through: number }
+  | { type: "confirm-chat-flush"; id: number }
+  | { type: "flush-chat-done"; id: number }
+  | { type: "verify"; id: number; callId: number; args: Parameters<Authorize> };
 
 export interface Endpoint<Incoming, Outgoing> {
   postMessage(message: Outgoing): void;
